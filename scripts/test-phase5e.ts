@@ -29,6 +29,8 @@ import {
   DynamicCameraController,
 } from '../src/host/render/cockpit-cam';
 import { DriverDatabase } from '../src/server/db/driver-database';
+import { GhostCarManager } from '../src/host/gameplay/ghost-car';
+import { buildPorscheWireframeGroup } from '../src/host/render/porsche-model-cache';
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -180,6 +182,52 @@ async function runPhase5eValidation(): Promise<void> {
         menuSrc.includes('id="paddock-copy-link-btn"') &&
         menuSrc.includes('id="menu-start-btn"'),
       'Streamlined MainMenu preserves solo, inline 1-click multiplayer create/join, copy invite link & drive CTA IDs'
+    );
+  }
+
+  // 6. Premium Porsche GLB Cache, Zero Proxy Flash & Real Porsche Wireframe Ghost
+  console.log('\n--- 5E.6: Shared Porsche GLB Cache & Real Porsche Wireframe Ghost ---');
+  {
+    const template = new THREE.Group();
+    const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.5, 4.4));
+    bodyMesh.name = 'Chassis_Paint';
+    const wingMesh = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.06, 0.42));
+    wingMesh.name = 'Aero_Wing';
+    const glassMesh = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.3, 1.0));
+    glassMesh.name = 'Windshield_Glass';
+    template.add(bodyMesh, wingMesh, glassMesh);
+
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc });
+    const fillMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
+    const built = buildPorscheWireframeGroup(template, lineMat, fillMat);
+    const wireNames: string[] = [];
+    built.wireframeGroup.traverse((c) => {
+      if (c instanceof THREE.LineSegments) wireNames.push(c.name);
+    });
+    assert(
+      wireNames.includes('Chassis_Paint_wire') &&
+        wireNames.includes('Aero_Wing_wire') &&
+        !wireNames.includes('Windshield_Glass_wire'),
+      `buildPorscheWireframeGroup extracts exterior bodywork & wing edges while skipping glass/interior clutter (${wireNames.join(', ')})`
+    );
+
+    const ghost = new GhostCarManager(undefined, 'nordschleife');
+    ghost.applyPorscheTemplateToGhost(template);
+    assert(
+      ghost.hasPorscheWireframe() === true,
+      'GhostCarManager upgrades Ghost_Wireframe_Layer from primitive boxes to real Porsche GLB silhouette'
+    );
+    ghost.dispose();
+
+    const carMeshSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/render/car-mesh.ts'), 'utf-8');
+    const showroomSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/render/showroom-stage.ts'), 'utf-8');
+    const lobbySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/net/webrtc-lobby.ts'), 'utf-8');
+    assert(
+      carMeshSrc.includes('clonePorscheModel') &&
+        carMeshSrc.includes('this.proxyGroup.visible = false') &&
+        showroomSrc.includes('loadPorscheTemplate') &&
+        lobbySrc.includes('clonePorscheModel'),
+      'ShowroomStage, CarMeshRig, and WebRTCMultiplayerLobby share preloaded Porsche GLB cache with proxyGroup hidden in browser'
     );
   }
 

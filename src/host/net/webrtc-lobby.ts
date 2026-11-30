@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { TrackMode } from '../../common/types';
+import {
+  PRESET_LIVERIES,
+  VehicleModelAdapter,
+} from '../render/livery-system';
+import {
+  clonePorscheModel,
+  loadPorscheTemplate,
+} from '../render/porsche-model-cache';
 
 export interface PeerTelemetryPacket {
   peerId: string;
@@ -1210,6 +1218,10 @@ export class WebRTCMultiplayerLobby {
         if (msg.carNumber || msg.payload?.carNumber) {
           session.carNumber = msg.carNumber || msg.payload?.carNumber;
         }
+        const peerPorsche = session.meshGroup.getObjectByName('Peer_Porsche_911_Model');
+        if (peerPorsche) {
+          this.applyPeerPorscheLivery(peerPorsche, session.liveryIndex ?? 0, session.carNumber || '80');
+        }
         this.onPaddockRosterUpdate?.(this.getPaddockRoster());
       }
     } else if (msg.type === 'paddock_return') {
@@ -1918,6 +1930,34 @@ export class WebRTCMultiplayerLobby {
     }
   }
 
+  private applyPeerPorscheLivery(peerModel: THREE.Object3D, liveryIndex: number, carNumber: string): void {
+    const liv = PRESET_LIVERIES[liveryIndex] || PRESET_LIVERIES[0];
+    const paintMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(liv.primaryColor),
+      roughness: 0.22,
+      metalness: 0.28,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.055,
+      envMapIntensity: 1.5,
+    });
+    const caliperMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(liv.caliperColor),
+      roughness: 0.35,
+      metalness: 0.2,
+    });
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(liv.rimColor),
+      roughness: 0.3,
+      metalness: 0.85,
+    });
+    const endplateMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(liv.accentColor),
+      roughness: 0.3,
+      metalness: 0.4,
+    });
+    VehicleModelAdapter.applyLivery(peerModel, liv, paintMat, caliperMat, rimMat, endplateMat, carNumber);
+  }
+
   private buildRemotePeerCarMesh(peerId: string): {
     meshGroup: THREE.Group;
     wheelGroups: THREE.Group[];
@@ -1925,6 +1965,13 @@ export class WebRTCMultiplayerLobby {
     const group = new THREE.Group();
     group.name = `WebRTC_Peer_Car_${peerId}`;
     group.visible = false;
+
+    const fallbackGroup = new THREE.Group();
+    fallbackGroup.name = 'Peer_Proxy_Fallback';
+    if (typeof window !== 'undefined') {
+      fallbackGroup.visible = false;
+    }
+    group.add(fallbackGroup);
 
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0xe11d48,
@@ -1940,15 +1987,40 @@ export class WebRTCMultiplayerLobby {
     const tub = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.36, 4.4), bodyMat);
     tub.position.set(0, 0.18, 0);
     tub.castShadow = true;
-    group.add(tub);
+    fallbackGroup.add(tub);
 
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.48, 1.85), darkMat);
     cabin.position.set(0, 0.62, -0.15);
-    group.add(cabin);
+    fallbackGroup.add(cabin);
 
     const wing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 0.42), darkMat);
     wing.position.set(0, 1.12, -2.05);
-    group.add(wing);
+    fallbackGroup.add(wing);
+
+    const mountPorscheClone = (template?: THREE.Group) => {
+      const cloned = clonePorscheModel(template);
+      if (!cloned) return;
+      cloned.name = 'Peer_Porsche_911_Model';
+      cloned.position.set(0, -0.305, 0.23);
+      const session = this.peers.get(peerId);
+      this.applyPeerPorscheLivery(cloned, session?.liveryIndex ?? 0, session?.carNumber ?? '80');
+      group.add(cloned);
+      fallbackGroup.visible = false;
+    };
+
+    const cached = clonePorscheModel();
+    if (cached) {
+      cached.name = 'Peer_Porsche_911_Model';
+      cached.position.set(0, -0.305, 0.23);
+      this.applyPeerPorscheLivery(cached, 0, '80');
+      group.add(cached);
+    } else if (typeof window !== 'undefined') {
+      loadPorscheTemplate()
+        .then((tpl) => mountPorscheClone(tpl))
+        .catch(() => {
+          fallbackGroup.visible = true;
+        });
+    }
 
     // Floating Driver Tag Sprite
     if (typeof document !== 'undefined') {
@@ -1990,7 +2062,7 @@ export class WebRTCMultiplayerLobby {
       const wg = new THREE.Group();
       wg.position.set(wx, wy, wz);
       wg.add(new THREE.Mesh(wheelGeo, darkMat));
-      group.add(wg);
+      fallbackGroup.add(wg);
       wheelGroups.push(wg);
     }
 

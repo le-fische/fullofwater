@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { PRESET_LIVERIES, VehicleModelAdapter, LiveryTheme } from './livery-system';
+import { clonePorscheModel, loadPorscheTemplate } from './porsche-model-cache';
 
 export class ShowroomStage {
   public readonly scene: THREE.Scene;
@@ -219,24 +218,16 @@ export class ShowroomStage {
   }
 
   /**
-   * Loads the authentic Porsche 911 GT3 RS 3D model with Draco decompression.
+   * Loads the authentic Porsche 911 GT3 RS 3D model via shared preloaded template cache.
    */
   private loadVehicleModel(): void {
-    const loader = new GLTFLoader();
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('/draco/');
-    loader.setDRACOLoader(dracoLoader);
-
-    loader.load(
-      '/assets/cars/porsche_992_rsr/model.glb',
-      (gltf) => {
-        const carModel = gltf.scene;
+    loadPorscheTemplate()
+      .then((template) => {
+        const carModel = clonePorscheModel(template);
+        if (!carModel) return;
         this.carModel = carModel;
 
-        // 1. Strip civilian license plates, helper dummies, and cameras
-        VehicleModelAdapter.sanitizeModel(carModel);
-
-        // 2. Apply active livery theme with user-selected car number
+        // 1. Apply active livery theme with user-selected car number
         VehicleModelAdapter.applyLivery(
           carModel,
           PRESET_LIVERIES[this.currentLiveryIndex],
@@ -247,10 +238,10 @@ export class ShowroomStage {
           this.selectedCarNumber
         );
 
-        // 3. Extract and attach 4 authentic 3D wheels to the turntable with 1:1 concentric hub mounting
+        // 2. Extract and attach 4 authentic 3D wheels to the turntable with 1:1 concentric hub mounting
         this.extractAndAttachWheels(carModel);
 
-        // 4. Position chassis on turntable: sits flush with podium surface at Y = 0.2144m, Z = 0.0m
+        // 3. Position chassis on turntable: sits flush with podium surface at Y = 0.2144m, Z = 0.0m
         carModel.position.set(0, 0.2144, 0);
         carModel.scale.set(1.0, 1.0, 1.0);
 
@@ -265,12 +256,10 @@ export class ShowroomStage {
         this.carPivot.add(carModel);
         this.isModelLoaded = true;
         console.log('✅ Showroom Stage: Porsche 911 RSR loaded onto 3D turntable platform.');
-      },
-      undefined,
-      (err) => {
+      })
+      .catch((err) => {
         console.warn('Showroom Stage: Failed to load 3D GLB model:', err);
-      }
-    );
+      });
   }
 
   /**

@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Paused (physics merged into Phase 5); Phase 4 Paused (moved to Phase 6); Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Private Multiplayer Planned; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
-**Last updated:** 2026-11-29 (Phase 5E Complete & Validated: Slow Roads Visual/FPS Wins, Smooth Interpolated Turning, Cookie Auth, 1-Click P2P & Obsidian Studio UI)
+**Last updated:** 2026-11-29 (Premium Porsche 911 GT3 RS GLB Shared Cache: Eliminated Proxy Box Flash, Real Porsche Wireframe Ghost & Peer Cars)
 
 ---
 
@@ -1690,6 +1690,11 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-11-29** - Shared Porsche 911 GT3 RS (`model.glb`) Cache Across Play, Wireframe Ghost & Multiplayer (`porsche-model-cache.ts`, `car-mesh.ts`, `showroom-stage.ts`, `ghost-car.ts`, `webrtc-lobby.ts`):
+  - **Root Cause Fixed:** `CarMeshRig` previously showed its blocky `BoxGeometry` `proxyGroup` while re-fetching/re-decoding `model.glb` from scratch on every session start, while `GhostCarManager` and `WebRTCMultiplayerLobby` rendered primitive `BoxGeometry` silhouettes instead of `model.glb`.
+  - **Shared Singleton Cache (`porsche-model-cache.ts`):** Preloads and sanitizes `/assets/cars/porsche_992_rsr/model.glb` once via `loadPorscheTemplate()`, providing instant `clonePorscheModel()` cloning (shared geometry buffers, isolated materials) and `buildPorscheWireframeGroup()` (`EdgesGeometry` `LineSegments` extracted directly from the real Porsche body/wing/wheels).
+  - **Consistent Real Model Everywhere:** `CarMeshRig` hides `proxyGroup` in browser sessions and mounts the cached clone immediately on frame 0; `GhostCarManager` upgrades `Ghost_Wireframe_Layer` to the real Porsche 911 silhouette; multiplayer peers mount cloned Porsche 911 models synced to their selected liveries. Verified with `npm run build` and extended `npm run test:phase5e`.
 
 - **2026-11-29** - Phase 5E Implemented & Validated (Visual/FPS Wins, Tear-Free Turning, Cookie Auth, 1-Click P2P & Studio Menu):
   - **Top Visual/FPS Wins (`atmospheric-fog.ts`, `forest-foliage.ts`, `terrain.ts`, `track-mesh-generator.ts`, `chunk-streamer.ts`):** Added a `1024×512` 4-variant conifer sprite atlas indexed per instance via `aTreeVariant` with darkened root AO, baked forest-floor AO darkening on trackside embankments and terrain, world-space Eifel terrain grain + steep slate cliff strata shader, and altitude-weighted + sun-scattered atmospheric fog.

@@ -1,6 +1,4 @@
 import * as THREE from 'three';
-import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { RaycastVehicle } from '../physics/raycast-vehicle';
 import { CockpitRig } from './cockpit/types';
 import { CockpitFactory } from './cockpit/cockpit-factory';
@@ -9,6 +7,7 @@ import {
   PRESET_LIVERIES,
   VehicleModelAdapter,
 } from './livery-system';
+import { clonePorscheModel, loadPorscheTemplate } from './porsche-model-cache';
 
 export class CarMeshRig {
   public rootGroup = new THREE.Group();
@@ -68,6 +67,10 @@ export class CarMeshRig {
 
     this.initStandardMaterials();
     this.buildProxyChassis();
+    if (typeof window !== 'undefined') {
+      // Never flash the blocky procedural proxy box in browser play while the Porsche GLB resolves
+      this.proxyGroup.visible = false;
+    }
     this.initContactShadow();
     this.initHeadlights();
     this.initGhostShield();
@@ -491,29 +494,32 @@ export class CarMeshRig {
   }
 
   /**
-   * Asynchronously loads authentic Porsche 911 GT3 RS GLB model with Draco compression.
+   * Mounts the authentic Porsche 911 GT3 RS GLB model synchronously from the shared cache
+   * when preloaded by ShowroomStage, or awaits the shared download otherwise.
    */
   private loadGlbModel(): void {
     if (typeof window === 'undefined') return;
-    const loader = new GLTFLoader();
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('/draco/');
-    loader.setDRACOLoader(dracoLoader);
 
-    loader.load(
-      '/assets/cars/porsche_992_rsr/model.glb',
-      (gltf: GLTF) => {
-        this.onModelLoaded(gltf);
-      },
-      undefined,
-      (err) => {
-        console.warn('Porsche 911 GT3 RS GLB failed to load; continuing with procedural proxy:', err);
-      }
-    );
+    const cachedClone = clonePorscheModel();
+    if (cachedClone) {
+      this.applyLoadedPorscheModel(cachedClone);
+      return;
+    }
+
+    loadPorscheTemplate()
+      .then((template) => {
+        const carModel = clonePorscheModel(template);
+        if (carModel) {
+          this.applyLoadedPorscheModel(carModel);
+        }
+      })
+      .catch((err) => {
+        console.warn('Porsche 911 GT3 RS GLB failed to load; falling back to procedural proxy:', err);
+        this.proxyGroup.visible = true;
+      });
   }
 
-  private onModelLoaded(gltf: GLTF): void {
-    const carModel = gltf.scene;
+  private applyLoadedPorscheModel(carModel: THREE.Object3D): void {
     this.carModelRoot = carModel;
 
     // 1. Sanitize model: strip all civilian license plates, helper dummies, and cameras

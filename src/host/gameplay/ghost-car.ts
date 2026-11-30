@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { lerp } from '../../common/math';
+import {
+  buildPorscheWireframeGroup,
+  getCachedPorscheTemplate,
+  loadPorscheTemplate,
+} from '../render/porsche-model-cache';
 
 export interface GhostKeyframe {
   timeMs: number;
@@ -34,6 +39,9 @@ export class GhostCarManager {
   private ghostGeometries: THREE.BufferGeometry[] = [];
   private wireframeGroup = new THREE.Group();
   private fillGroup = new THREE.Group();
+  private wireLineMaterial!: THREE.LineBasicMaterial;
+  private holoFillMaterial!: THREE.MeshStandardMaterial;
+  private hasPorscheSilhouette = false;
   private wireframeMode = true;
   private tempPos0 = new THREE.Vector3();
   private tempPos1 = new THREE.Vector3();
@@ -47,6 +55,7 @@ export class GhostCarManager {
     this.meshGroup.name = 'Local_Ghost_Car_Rig';
     this.meshGroup.visible = false;
     this.buildGhostCarMesh();
+    this.upgradeToPorscheWireframe();
     if (scene) {
       scene.add(this.meshGroup);
     }
@@ -92,6 +101,8 @@ export class GhostCarManager {
       depthWrite: false,
     });
 
+    this.wireLineMaterial = wireLineMat;
+    this.holoFillMaterial = holoBodyMat;
     this.ghostMaterials.push(holoBodyMat, holoAccentMat, holoWheelMat, wireLineMat);
 
     const addPart = (
@@ -165,6 +176,57 @@ export class GhostCarManager {
       this.wheelGroups.push(wg);
       this.meshGroup.add(wg);
     }
+  }
+
+  private upgradeToPorscheWireframe(): void {
+    const cached = getCachedPorscheTemplate();
+    if (cached) {
+      this.applyPorscheTemplateToGhost(cached);
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    loadPorscheTemplate()
+      .then((template) => {
+        this.applyPorscheTemplateToGhost(template);
+      })
+      .catch(() => {
+        // Keep primitive wireframe only if GLB fails to load
+      });
+  }
+
+  /**
+   * Replaces primitive box ghost parts with crisp LineSegments extracted from the real
+   * Porsche 911 GT3 RS (992) GLB geometry.
+   */
+  public applyPorscheTemplateToGhost(template: THREE.Group): void {
+    if (this.hasPorscheSilhouette) return;
+    const { wireframeGroup, fillGroup } = buildPorscheWireframeGroup(
+      template,
+      this.wireLineMaterial,
+      this.holoFillMaterial,
+      28
+    );
+    if (wireframeGroup.children.length === 0) return;
+
+    this.wireframeGroup.clear();
+    this.fillGroup.clear();
+    for (const wg of this.wheelGroups) {
+      wg.visible = false;
+    }
+
+    this.wireframeGroup.add(wireframeGroup);
+    this.fillGroup.add(fillGroup);
+
+    wireframeGroup.traverse((child) => {
+      if (child instanceof THREE.LineSegments && child.geometry) {
+        this.ghostGeometries.push(child.geometry);
+      }
+    });
+    this.hasPorscheSilhouette = true;
+  }
+
+  public hasPorscheWireframe(): boolean {
+    return this.hasPorscheSilhouette;
   }
 
   public setWireframeMode(enabled: boolean): void {

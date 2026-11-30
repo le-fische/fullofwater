@@ -599,7 +599,6 @@ export class MainMenu {
           <button id="paddock-back-home-btn" class="wizard-back-home-btn" type="button">&larr; LEAVE</button>
           <span class="menu-brand-sep"></span>
           <span class="menu-model-tag paddock-room-tag">ROOM ${escapeHtml(this.paddockRoomCode)}</span>
-          <button id="paddock-copy-link-btn" class="paddock-copy-btn" type="button">COPY INVITE LINK</button>
           <span class="paddock-role-badge ${this.paddockIsHost ? 'is-host' : 'is-client'}">${this.paddockIsHost ? 'HOST' : 'DRIVER'}</span>
           <span class="paddock-visibility-badge ${lobbyCfg.isPublic ? 'is-public' : ''}">${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}</span>
         </div>
@@ -612,6 +611,21 @@ export class MainMenu {
       <div class="game-stage-row">
         <aside class="studio-panel">
           <div class="studio-scroll">
+            <section class="studio-group paddock-invite-card">
+              <div class="studio-group-head">
+                <span>ROOM CODE</span>
+                <span class="paddock-invite-visibility ${lobbyCfg.isPublic ? 'is-public' : ''}">${lobbyCfg.isPublic ? 'PUBLIC ROOM' : 'PRIVATE ROOM'}</span>
+              </div>
+              <div class="paddock-room-code-row">
+                <strong id="paddock-room-code">${escapeHtml(this.paddockRoomCode)}</strong>
+                <div class="paddock-invite-actions">
+                  <button id="paddock-copy-code-btn" class="paddock-copy-btn" type="button">COPY CODE</button>
+                  <button id="paddock-copy-link-btn" class="paddock-copy-btn" type="button">COPY INVITE LINK</button>
+                </div>
+              </div>
+              <p class="paddock-invite-hint">Share this code with friends so they can join from the Multiplayer panel.</p>
+            </section>
+
             <section class="studio-group">
               <div class="studio-group-head">
                 <span>CALLSIGN</span>
@@ -815,6 +829,25 @@ export class MainMenu {
         .catch(() => {
           prompt('Share invite link:', url);
         });
+    });
+
+    const copyCodeBtn = this.rootElement.querySelector('#paddock-copy-code-btn') as HTMLButtonElement | null;
+    copyCodeBtn?.addEventListener('click', () => {
+      const code = this.paddockRoomCode;
+      const showCopied = () => {
+        if (!copyCodeBtn) return;
+        copyCodeBtn.textContent = 'CODE COPIED';
+        setTimeout(() => {
+          copyCodeBtn.textContent = 'COPY CODE';
+        }, 1800);
+      };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(code).then(showCopied).catch(() => {
+          prompt('Share room code:', code);
+        });
+      } else {
+        prompt('Share room code:', code);
+      }
     });
 
     const tagInput = this.rootElement.querySelector('#paddock-driver-tag-input') as HTMLInputElement | null;

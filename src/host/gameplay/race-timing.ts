@@ -124,7 +124,8 @@ export function buildRaceTimingSnapshot(
   mode: RaceTimingMode,
   totalLaps: number,
   isFinal: boolean,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  sessionElapsedMs = 0
 ): RaceTimingSnapshot {
   const standings: DriverRaceTiming[] = Array.from(entries, (entry) => ({
     ...entry,
@@ -177,6 +178,7 @@ export function buildRaceTimingSnapshot(
     mode,
     totalLaps: Math.max(1, Math.floor(totalLaps)),
     updatedAtMs: nowMs,
+    sessionElapsedMs: Math.max(0, Number.isFinite(sessionElapsedMs) ? sessionElapsedMs : 0),
     isFinal,
     standings,
     overallFastestLapMs,

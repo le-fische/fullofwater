@@ -6,15 +6,46 @@ import {
   QUALITY_PRESET_PROFILES,
 } from '../render/graphics-settings';
 
+export interface SettingsGameplayState {
+  manualTransmission: boolean;
+  absEnabled: boolean;
+  tcLevel: number;
+  cameraMode: string;
+}
+
+export interface SettingsSessionInfo {
+  title: string;
+  detail: string;
+  inRace: boolean;
+  isMultiplayer: boolean;
+}
+
 export interface SettingsModalOptions {
   audio: EngineAudioSynth;
   graphicsSettings?: GraphicsSettingsManager;
   onGraphicsChange?: (settings: GraphicsSettings) => void;
   onGraphicsPresetChange?: (preset: GraphicsQualityPreset) => void;
+  getGameplayState?: () => SettingsGameplayState;
+  onToggleManualTransmission?: () => void;
+  onSetAbsEnabled?: (enabled: boolean) => void;
+  onSetTcLevel?: (level: number) => void;
+  onCycleCamera?: () => void;
+  onRecenterCamera?: () => void;
+  getSessionInfo?: () => SettingsSessionInfo;
+  onRestartSession?: () => void;
+  onLeaveSession?: () => void;
   onClose?: () => void;
 }
 
+type SettingsPage = 'display' | 'audio' | 'controls';
+
 const PRESET_ORDER: readonly GraphicsQualityPreset[] = ['ultra', 'high', 'performance'];
+
+const SETTINGS_PAGES: Array<{ id: SettingsPage; label: string; hint: string }> = [
+  { id: 'display', label: 'DISPLAY', hint: 'Graphics & HUD' },
+  { id: 'audio', label: 'AUDIO', hint: 'Mixer & volume' },
+  { id: 'controls', label: 'CONTROLS', hint: 'Driving & assists' },
+];
 
 function getVolumeIconSvg(isMuted: boolean, masterPct: number): string {
   if (isMuted) {
@@ -26,6 +57,15 @@ function getVolumeIconSvg(isMuted: boolean, masterPct: number): string {
   return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
 }
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 export class SettingsModal {
   private container: HTMLElement;
   private modalEl: HTMLDialogElement;
@@ -33,8 +73,19 @@ export class SettingsModal {
   private graphicsSettings: GraphicsSettingsManager;
   private onGraphicsChange?: (settings: GraphicsSettings) => void;
   private onGraphicsPresetChange?: (preset: GraphicsQualityPreset) => void;
+  private getGameplayState?: () => SettingsGameplayState;
+  private onToggleManualTransmission?: () => void;
+  private onSetAbsEnabled?: (enabled: boolean) => void;
+  private onSetTcLevel?: (level: number) => void;
+  private onCycleCamera?: () => void;
+  private onRecenterCamera?: () => void;
+  private getSessionInfo?: () => SettingsSessionInfo;
+  private onRestartSession?: () => void;
+  private onLeaveSession?: () => void;
   private onClose?: () => void;
   private isModalOpen = false;
+  private activePage: SettingsPage = 'display';
+  private leaveConfirmArmed = false;
 
   constructor(container: HTMLElement, options: SettingsModalOptions) {
     this.container = container;
@@ -42,6 +93,15 @@ export class SettingsModal {
     this.graphicsSettings = options.graphicsSettings ?? new GraphicsSettingsManager();
     this.onGraphicsChange = options.onGraphicsChange;
     this.onGraphicsPresetChange = options.onGraphicsPresetChange;
+    this.getGameplayState = options.getGameplayState;
+    this.onToggleManualTransmission = options.onToggleManualTransmission;
+    this.onSetAbsEnabled = options.onSetAbsEnabled;
+    this.onSetTcLevel = options.onSetTcLevel;
+    this.onCycleCamera = options.onCycleCamera;
+    this.onRecenterCamera = options.onRecenterCamera;
+    this.getSessionInfo = options.getSessionInfo;
+    this.onRestartSession = options.onRestartSession;
+    this.onLeaveSession = options.onLeaveSession;
     this.onClose = options.onClose;
 
     this.modalEl = document.createElement('dialog') as HTMLDialogElement;
@@ -75,6 +135,7 @@ export class SettingsModal {
   public open(): void {
     if (this.isModalOpen) return;
     this.isModalOpen = true;
+    this.leaveConfirmArmed = false;
     this.render();
     this.bindContentEvents();
 
@@ -90,6 +151,7 @@ export class SettingsModal {
   public close(): void {
     if (!this.isModalOpen) return;
     this.isModalOpen = false;
+    this.leaveConfirmArmed = false;
 
     if (typeof this.modalEl.close === 'function' && this.modalEl.open) {
       this.modalEl.close();
@@ -112,14 +174,14 @@ export class SettingsModal {
       this.modalEl.returnValue = '';
       if (this.isModalOpen) {
         this.isModalOpen = false;
+        this.leaveConfirmArmed = false;
         this.onClose?.();
       }
     });
 
-    // Contain all keyboard events inside settings modal so driving/menu hotkeys never fire underneath
     this.modalEl.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.code === 'KeyV') {
+      if (e.code === 'Escape' || e.code === 'KeyV') {
         e.preventDefault();
         this.close();
       }
@@ -128,7 +190,6 @@ export class SettingsModal {
       e.stopPropagation();
     });
 
-    // Progressive fallback for browsers without native <dialog closedby="any"> (e.g. Safari)
     if (
       typeof HTMLDialogElement !== 'undefined' &&
       !('closedBy' in HTMLDialogElement.prototype)
@@ -161,6 +222,18 @@ export class SettingsModal {
     const gfx = this.graphicsSettings.getSettings();
     const activeProfile = QUALITY_PRESET_PROFILES[gfx.qualityPreset];
     const renderScalePct = Math.round((gfx.renderScale ?? 1.0) * 100);
+    const gameplay = this.getGameplayState?.() ?? {
+      manualTransmission: false,
+      absEnabled: true,
+      tcLevel: 6,
+      cameraMode: 'COCKPIT',
+    };
+    const session = this.getSessionInfo?.() ?? {
+      title: 'SHOWROOM',
+      detail: 'No active race session',
+      inRace: false,
+      isMultiplayer: false,
+    };
 
     const masterPct = Math.round(s.masterVolume * 100);
     const enginePct = Math.round(s.engineVolume * 100);
@@ -187,12 +260,25 @@ export class SettingsModal {
       `;
     }).join('');
 
+    const navHtml = SETTINGS_PAGES.map((page) => `
+      <button
+        id="settings-nav-${page.id}"
+        class="settings-nav-btn ${this.activePage === page.id ? 'is-active' : ''}"
+        type="button"
+        data-settings-page="${page.id}"
+        aria-current="${this.activePage === page.id ? 'page' : 'false'}"
+      >
+        <span>${page.label}</span>
+        <small>${page.hint}</small>
+      </button>
+    `).join('');
+
     this.modalEl.innerHTML = `
       <div class="settings-modal-window">
         <header class="settings-modal-header">
           <div class="settings-header-title-wrap">
-            <span class="settings-title-badge">GRAPHICS &amp; AUDIO ENGINE</span>
-            <h1 id="settings-title" class="settings-modal-title">SIMULATION SETTINGS</h1>
+            <span class="settings-title-badge">UNIVERSAL SETTINGS</span>
+            <h1 id="settings-title" class="settings-modal-title">SIMULATION MENU</h1>
           </div>
           <button class="settings-close-btn" id="settings-close-btn" aria-label="Close Settings" type="button">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
@@ -203,175 +289,318 @@ export class SettingsModal {
         </header>
 
         <div class="settings-modal-body">
-          <!-- Graphics Quality Preset Card -->
-          <section class="settings-card settings-card-graphics" aria-labelledby="settings-gfx-heading">
-            <div class="settings-card-header">
-              <div>
-                <span id="settings-gfx-heading" class="settings-card-title">GRAPHICS QUALITY PRESET</span>
-                <span class="settings-card-desc" id="settings-graphics-summary">${activeProfile.summary}</span>
-              </div>
-              <span class="settings-val-badge" id="settings-preset-badge">${activeProfile.label}</span>
-            </div>
-            <div class="settings-graphics-grid" role="radiogroup" aria-labelledby="settings-gfx-heading">
-              ${presetButtonsHtml}
-            </div>
-            <div class="settings-onboard-row">
-              <div>
-                <span class="settings-card-title">RENDER SCALE</span>
-                <span class="settings-card-desc">Resolution multiplier (lower for locked 120 FPS on heavy scenes)</span>
-              </div>
-              <div class="settings-val-actions">
-                <span class="settings-val-badge" id="settings-renderscale-val">${renderScalePct}%</span>
-                <input
-                  type="range"
-                  id="settings-renderscale-slider"
-                  class="sim-range-slider"
-                  style="width: 120px"
-                  min="70"
-                  max="100"
-                  step="5"
-                  value="${renderScalePct}"
-                  aria-label="Render Scale"
-                />
-              </div>
-            </div>
-            <div class="settings-onboard-row">
-              <div>
-                <span class="settings-card-title">NATIVE RETINA DPR</span>
-                <span class="settings-card-desc">Off caps DPR (1.0x–1.5x) for high FPS; toggle ON for native 2x HiDPI</span>
-              </div>
-              <button
-                id="settings-native-dpr-btn"
-                class="settings-toggle-btn ${gfx.useNativePixelRatio ? 'is-active' : ''}"
-                type="button"
-                aria-pressed="${gfx.useNativePixelRatio ? 'true' : 'false'}"
-              >${gfx.useNativePixelRatio ? 'NATIVE' : 'CAPPED'}</button>
-            </div>
-            <div class="settings-onboard-row">
-              <div>
-                <span class="settings-card-title">CLEAN ONBOARD MODE [F9]</span>
-                <span class="settings-card-desc">Hide 2D telemetry HUD while keeping 3D steering LCD &amp; rear-view mirror</span>
-              </div>
-              <button
-                id="settings-clean-onboard-btn"
-                class="settings-toggle-btn ${gfx.cleanOnboardMode ? 'is-active' : ''}"
-                type="button"
-                aria-pressed="${gfx.cleanOnboardMode ? 'true' : 'false'}"
-              >${gfx.cleanOnboardMode ? 'ON' : 'OFF'}</button>
-            </div>
-          </section>
+          <nav class="settings-nav" aria-label="Settings categories">
+            ${navHtml}
+          </nav>
 
-          <div class="settings-section-divider">
-            <span>AUDIO &amp; MIXER</span>
-          </div>
-
-          <!-- Master Volume Card -->
-          <div class="settings-card settings-card-master">
-            <div class="settings-card-header">
-              <div class="settings-label-wrap">
-                <span class="settings-card-icon ${s.isMuted ? 'is-muted' : ''}">${getVolumeIconSvg(s.isMuted, masterPct)}</span>
+          <div class="settings-content">
+            <section class="settings-page ${this.activePage === 'display' ? 'is-active' : ''}" data-settings-page-panel="display" aria-labelledby="settings-display-heading">
+              <div class="settings-page-heading">
                 <div>
-                  <span class="settings-card-title">MASTER VOLUME</span>
-                  <span class="settings-card-desc">Overall acoustic simulation output across all audio channels</span>
+                  <span class="settings-page-kicker">01 / DISPLAY</span>
+                  <h2 id="settings-display-heading">GRAPHICS &amp; HUD</h2>
                 </div>
+                <span class="settings-val-badge" id="settings-preset-badge">${activeProfile.label}</span>
               </div>
-              <div class="settings-val-actions">
-                <span class="settings-val-badge ${s.isMuted ? 'val-muted' : ''}" id="settings-master-val">
-                  ${s.isMuted ? 'MUTED' : `${masterPct}%`}
-                </span>
-                <button class="settings-mute-btn ${s.isMuted ? 'is-muted-active' : ''}" id="settings-mute-btn" type="button">
-                  ${s.isMuted ? 'UNMUTE' : 'MUTE'}
+
+              <section class="settings-card settings-card-graphics" aria-labelledby="settings-gfx-heading">
+                <div class="settings-card-header">
+                  <div>
+                    <span id="settings-gfx-heading" class="settings-card-title">GRAPHICS QUALITY PRESET</span>
+                    <span class="settings-card-desc" id="settings-graphics-summary">${activeProfile.summary}</span>
+                  </div>
+                </div>
+                <div class="settings-graphics-grid" role="radiogroup" aria-labelledby="settings-gfx-heading">
+                  ${presetButtonsHtml}
+                </div>
+                <div class="settings-onboard-row">
+                  <div>
+                    <span class="settings-card-title">RENDER SCALE</span>
+                    <span class="settings-card-desc">Resolution multiplier (lower for locked 120 FPS on heavy scenes)</span>
+                  </div>
+                  <div class="settings-val-actions">
+                    <span class="settings-val-badge" id="settings-renderscale-val">${renderScalePct}%</span>
+                    <input
+                      type="range"
+                      id="settings-renderscale-slider"
+                      class="sim-range-slider"
+                      style="width: 120px"
+                      min="70"
+                      max="100"
+                      step="5"
+                      value="${renderScalePct}"
+                      aria-label="Render Scale"
+                    />
+                  </div>
+                </div>
+                <div class="settings-onboard-row">
+                  <div>
+                    <span class="settings-card-title">NATIVE RETINA DPR</span>
+                    <span class="settings-card-desc">Off caps DPR (1.0x–1.5x) for high FPS; toggle ON for native 2x HiDPI</span>
+                  </div>
+                  <button
+                    id="settings-native-dpr-btn"
+                    class="settings-toggle-btn ${gfx.useNativePixelRatio ? 'is-active' : ''}"
+                    type="button"
+                    aria-pressed="${gfx.useNativePixelRatio ? 'true' : 'false'}"
+                  >${gfx.useNativePixelRatio ? 'NATIVE' : 'CAPPED'}</button>
+                </div>
+                <div class="settings-onboard-row">
+                  <div>
+                    <span class="settings-card-title">CLEAN ONBOARD MODE [F9]</span>
+                    <span class="settings-card-desc">Hide 2D telemetry HUD while keeping 3D steering LCD &amp; rear-view mirror</span>
+                  </div>
+                  <button
+                    id="settings-clean-onboard-btn"
+                    class="settings-toggle-btn ${gfx.cleanOnboardMode ? 'is-active' : ''}"
+                    type="button"
+                    aria-pressed="${gfx.cleanOnboardMode ? 'true' : 'false'}"
+                  >${gfx.cleanOnboardMode ? 'ON' : 'OFF'}</button>
+                </div>
+              </section>
+
+              <div class="settings-footer">
+                <span class="settings-tip">Settings auto-save to browser storage. Press <strong>[ESC]</strong> to return.</span>
+                <button id="settings-reset-defaults-btn" class="settings-btn-secondary" type="button">
+                  RESET TO DEFAULTS
                 </button>
               </div>
-            </div>
-            <div class="settings-slider-row">
-              <input
-                type="range"
-                id="settings-master-slider"
-                class="sim-range-slider settings-slider-main"
-                min="0"
-                max="100"
-                value="${masterPct}"
-                step="1"
-                aria-label="Master Volume"
-              />
-            </div>
-          </div>
+            </section>
 
-          <!-- Channel Sliders Grid -->
-          <div class="settings-grid">
-            <!-- 1. Engine Combustion -->
-            <div class="settings-card">
-              <div class="settings-card-header">
+            <section class="settings-page ${this.activePage === 'audio' ? 'is-active' : ''}" data-settings-page-panel="audio" aria-labelledby="settings-audio-heading">
+              <div class="settings-page-heading">
                 <div>
-                  <span class="settings-card-title">ENGINE COMBUSTION</span>
-                  <span class="settings-card-desc">Flat-six cylinder firing, revs, and exhaust rumble</span>
+                  <span class="settings-page-kicker">02 / AUDIO</span>
+                  <h2 id="settings-audio-heading">ENGINE &amp; MIXER</h2>
                 </div>
-                <span class="settings-val-badge" id="settings-engine-val">${enginePct}%</span>
               </div>
-              <input
-                type="range"
-                id="settings-engine-slider"
-                class="sim-range-slider"
-                min="0"
-                max="100"
-                value="${enginePct}"
-                step="1"
-                aria-label="Engine Volume"
-              />
-            </div>
 
-            <!-- 2. Transmission & Straight-Cut Gear Whine -->
-            <div class="settings-card">
-              <div class="settings-card-header">
+              <div class="settings-card settings-card-master">
+                <div class="settings-card-header">
+                  <div class="settings-label-wrap">
+                    <span class="settings-card-icon ${s.isMuted ? 'is-muted' : ''}">${getVolumeIconSvg(s.isMuted, masterPct)}</span>
+                    <div>
+                      <span class="settings-card-title">MASTER VOLUME</span>
+                      <span class="settings-card-desc">Overall acoustic simulation output across all audio channels</span>
+                    </div>
+                  </div>
+                  <div class="settings-val-actions">
+                    <span class="settings-val-badge ${s.isMuted ? 'val-muted' : ''}" id="settings-master-val">
+                      ${s.isMuted ? 'MUTED' : `${masterPct}%`}
+                    </span>
+                    <button class="settings-mute-btn ${s.isMuted ? 'is-muted-active' : ''}" id="settings-mute-btn" type="button">
+                      ${s.isMuted ? 'UNMUTE' : 'MUTE'}
+                    </button>
+                  </div>
+                </div>
+                <div class="settings-slider-row">
+                  <input
+                    type="range"
+                    id="settings-master-slider"
+                    class="sim-range-slider settings-slider-main"
+                    min="0"
+                    max="100"
+                    value="${masterPct}"
+                    step="1"
+                    aria-label="Master Volume"
+                  />
+                </div>
+              </div>
+
+              <div class="settings-grid">
+                <div class="settings-card">
+                  <div class="settings-card-header">
+                    <div>
+                      <span class="settings-card-title">ENGINE COMBUSTION</span>
+                      <span class="settings-card-desc">Flat-six cylinder firing, revs, and exhaust rumble</span>
+                    </div>
+                    <span class="settings-val-badge" id="settings-engine-val">${enginePct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    id="settings-engine-slider"
+                    class="sim-range-slider"
+                    min="0"
+                    max="100"
+                    value="${enginePct}"
+                    step="1"
+                    aria-label="Engine Volume"
+                  />
+                </div>
+
+                <div class="settings-card">
+                  <div class="settings-card-header">
+                    <div>
+                      <span class="settings-card-title">GEARBOX &amp; DIFF WHINE</span>
+                      <span class="settings-card-desc">Straight-cut spur gear meshing &amp; final drive whine</span>
+                    </div>
+                    <span class="settings-val-badge" id="settings-trans-val">${transPct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    id="settings-trans-slider"
+                    class="sim-range-slider"
+                    min="0"
+                    max="100"
+                    value="${transPct}"
+                    step="1"
+                    aria-label="Transmission Whine Volume"
+                  />
+                </div>
+
+                <div class="settings-card">
+                  <div class="settings-card-header">
+                    <div>
+                      <span class="settings-card-title">TIRES &amp; WIND EFFECTS</span>
+                      <span class="settings-card-desc">Tire scrub, lockup squeal, high-speed wind buffeting</span>
+                    </div>
+                    <span class="settings-val-badge" id="settings-effects-val">${fxPct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    id="settings-effects-slider"
+                    class="sim-range-slider"
+                    min="0"
+                    max="100"
+                    value="${fxPct}"
+                    step="1"
+                    aria-label="Tire & Wind Effects Volume"
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-page ${this.activePage === 'controls' ? 'is-active' : ''}" data-settings-page-panel="controls" aria-labelledby="settings-controls-heading">
+              <div class="settings-page-heading">
                 <div>
-                  <span class="settings-card-title">GEARBOX &amp; DIFF WHINE</span>
-                  <span class="settings-card-desc">Straight-cut spur gear meshing &amp; final drive whine</span>
+                  <span class="settings-page-kicker">03 / CONTROLS</span>
+                  <h2 id="settings-controls-heading">DRIVING &amp; ASSISTS</h2>
                 </div>
-                <span class="settings-val-badge" id="settings-trans-val">${transPct}%</span>
               </div>
-              <input
-                type="range"
-                id="settings-trans-slider"
-                class="sim-range-slider"
-                min="0"
-                max="100"
-                value="${transPct}"
-                step="1"
-                aria-label="Transmission Whine Volume"
-              />
-            </div>
 
-            <!-- 3. Tire Scrub & Aerodynamic Wind -->
-            <div class="settings-card">
-              <div class="settings-card-header">
-                <div>
-                  <span class="settings-card-title">TIRES &amp; WIND EFFECTS</span>
-                  <span class="settings-card-desc">Tire scrub, lockup squeal, high-speed wind buffeting</span>
+              <div class="settings-card">
+                <div class="settings-card-header">
+                  <div>
+                    <span class="settings-card-title">TRANSMISSION</span>
+                    <span class="settings-card-desc">Sequential keyboard gearbox with clutch, neutral, and standstill reverse</span>
+                  </div>
+                  <button
+                    id="settings-manual-btn"
+                    class="settings-toggle-btn ${gameplay.manualTransmission ? 'is-active' : ''}"
+                    type="button"
+                    aria-pressed="${gameplay.manualTransmission ? 'true' : 'false'}"
+                  >${gameplay.manualTransmission ? 'MANUAL' : 'AUTO'}</button>
                 </div>
-                <span class="settings-val-badge" id="settings-effects-val">${fxPct}%</span>
+                <div class="settings-control-inline">
+                  <span><kbd>Q</kbd> Downshift</span>
+                  <span><kbd>E</kbd> Upshift</span>
+                  <span><kbd>SHIFT</kbd> Clutch</span>
+                  <span><kbd>Z</kbd> Neutral</span>
+                  <span><kbd>R</kbd> Reverse / recover</span>
+                </div>
               </div>
-              <input
-                type="range"
-                id="settings-effects-slider"
-                class="sim-range-slider"
-                min="0"
-                max="100"
-                value="${fxPct}"
-                step="1"
-                aria-label="Tire & Wind Effects Volume"
-              />
-            </div>
-          </div>
 
-          <!-- Bottom Footer -->
-          <div class="settings-footer">
-            <span class="settings-tip">Settings auto-save to browser storage. Press <strong>[V]</strong> or <strong>[ESC]</strong> to close.</span>
-            <button id="settings-reset-defaults-btn" class="settings-btn-secondary" type="button">
-              RESET TO DEFAULTS
-            </button>
+              <div class="settings-card">
+                <div class="settings-card-header">
+                  <div>
+                    <span class="settings-card-title">DRIVER ASSISTS</span>
+                    <span class="settings-card-desc">Changes apply immediately to the active car</span>
+                  </div>
+                </div>
+                <div class="settings-onboard-row">
+                  <div>
+                    <span class="settings-card-title">ANTI-LOCK BRAKING</span>
+                    <span class="settings-card-desc">Prevent wheel lock under heavy braking</span>
+                  </div>
+                  <button
+                    id="settings-abs-btn"
+                    class="settings-toggle-btn ${gameplay.absEnabled ? 'is-active' : ''}"
+                    type="button"
+                    aria-pressed="${gameplay.absEnabled ? 'true' : 'false'}"
+                  >${gameplay.absEnabled ? 'ON' : 'OFF'}</button>
+                </div>
+                <div class="settings-onboard-row">
+                  <div>
+                    <span class="settings-card-title">TRACTION CONTROL</span>
+                    <span class="settings-card-desc">0 = off, 10 = maximum intervention</span>
+                  </div>
+                  <div class="settings-val-actions">
+                    <span class="settings-val-badge" id="settings-tc-val">${gameplay.tcLevel}</span>
+                    <input
+                      type="range"
+                      id="settings-tc-slider"
+                      class="sim-range-slider"
+                      style="width: 140px"
+                      min="0"
+                      max="10"
+                      step="1"
+                      value="${gameplay.tcLevel}"
+                      aria-label="Traction Control Level"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-card">
+                <div class="settings-card-header">
+                  <div>
+                    <span class="settings-card-title">CAMERA</span>
+                    <span class="settings-card-desc">Current view: <strong id="settings-camera-mode">${escapeHtml(gameplay.cameraMode)}</strong></span>
+                  </div>
+                  <div class="settings-val-actions">
+                    <button id="settings-camera-cycle-btn" class="settings-btn-secondary" type="button">CYCLE [C]</button>
+                    <button id="settings-camera-recenter-btn" class="settings-btn-secondary" type="button">RECENTER [X]</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-card">
+                <div class="settings-card-header">
+                  <div>
+                    <span class="settings-card-title">KEYBOARD REFERENCE</span>
+                    <span class="settings-card-desc">WASD driving, right-drag free look, and system shortcuts</span>
+                  </div>
+                </div>
+                <div class="settings-control-grid">
+                  <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</span>
+                  <span><kbd>SPACE</kbd> Handbrake</span>
+                  <span><kbd>RMB</kbd> Free look</span>
+                  <span><kbd>X</kbd> Recenter camera</span>
+                  <span><kbd>C</kbd> Cycle camera</span>
+                  <span><kbd>F2</kbd> Auto / manual</span>
+                  <span><kbd>N</kbd> Radar mode</span>
+                  <span><kbd>F4</kbd> Performance</span>
+                  <span><kbd>F9</kbd> Clean onboard</span>
+                  <span><kbd>ESC</kbd> Settings menu</span>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
+
+        <footer class="settings-session-dock">
+          <div class="settings-session-summary">
+            <span class="settings-session-state ${session.inRace ? '' : 'is-showroom'}">${session.inRace ? 'ACTIVE' : 'SHOWROOM'}</span>
+            <div class="settings-session-copy">
+              <strong>${escapeHtml(session.title)}</strong>
+              <span>${escapeHtml(session.detail)}</span>
+              <small>${session.isMultiplayer
+                ? 'Online session continues; driving input is suspended until you resume.'
+                : session.inRace
+                ? 'Session paused while this menu is open.'
+                : 'No active race session.'}</small>
+            </div>
+          </div>
+          <div class="settings-session-actions">
+            <button id="settings-resume-btn" class="settings-btn-primary" type="button">RESUME</button>
+            <button id="settings-restart-session-btn" class="settings-btn-secondary" type="button" ${session.inRace && !session.isMultiplayer && this.onRestartSession ? '' : 'disabled'}>
+              RESTART SESSION
+            </button>
+            <button id="settings-leave-session-btn" class="settings-btn-danger" type="button" ${session.inRace && this.onLeaveSession ? '' : 'disabled'}>
+              LEAVE SESSION
+            </button>
+          </div>
+        </footer>
       </div>
     `;
   }
@@ -380,7 +609,12 @@ export class SettingsModal {
     const closeBtn = this.modalEl.querySelector('#settings-close-btn');
     closeBtn?.addEventListener('click', () => this.close());
 
-    // Graphics quality radio buttons (query by ID so both real DOM and lightweight MockDomElement work)
+    for (const page of SETTINGS_PAGES) {
+      this.modalEl.querySelector(`#settings-nav-${page.id}`)?.addEventListener('click', () => {
+        this.setActivePage(page.id);
+      });
+    }
+
     for (const presetKey of PRESET_ORDER) {
       const btn = this.modalEl.querySelector(`#settings-gfx-${presetKey}`) as HTMLButtonElement | null;
       if (!btn) continue;
@@ -403,7 +637,6 @@ export class SettingsModal {
       });
     }
 
-    // Render Scale slider
     const renderScaleSlider = this.modalEl.querySelector('#settings-renderscale-slider') as HTMLInputElement | null;
     const renderScaleVal = this.modalEl.querySelector('#settings-renderscale-val') as HTMLElement | null;
     renderScaleSlider?.addEventListener('input', () => {
@@ -413,7 +646,6 @@ export class SettingsModal {
       this.onGraphicsChange?.(updated);
     });
 
-    // Native Retina DPR toggle
     const nativeDprBtn = this.modalEl.querySelector('#settings-native-dpr-btn') as HTMLButtonElement | null;
     nativeDprBtn?.addEventListener('click', () => {
       const nextNative = !this.graphicsSettings.getSettings().useNativePixelRatio;
@@ -422,7 +654,6 @@ export class SettingsModal {
       this.onGraphicsChange?.(updated);
     });
 
-    // Clean Onboard Mode toggle
     const cleanOnboardBtn = this.modalEl.querySelector('#settings-clean-onboard-btn') as HTMLButtonElement | null;
     cleanOnboardBtn?.addEventListener('click', () => {
       const nextEnabled = this.graphicsSettings.toggleCleanOnboardMode();
@@ -434,7 +665,6 @@ export class SettingsModal {
       }
     });
 
-    // Master Slider
     const masterSlider = this.modalEl.querySelector('#settings-master-slider') as HTMLInputElement;
     const masterVal = this.modalEl.querySelector('#settings-master-val') as HTMLElement;
     masterSlider?.addEventListener('input', () => {
@@ -444,14 +674,12 @@ export class SettingsModal {
       this.updateMuteButtonUI(false);
     });
 
-    // Mute Toggle Button
     const muteBtn = this.modalEl.querySelector('#settings-mute-btn') as HTMLButtonElement;
     muteBtn?.addEventListener('click', () => {
       const isMuted = this.audio.toggleMute();
       this.updateMuteButtonUI(isMuted);
     });
 
-    // Engine Slider
     const engineSlider = this.modalEl.querySelector('#settings-engine-slider') as HTMLInputElement;
     const engineVal = this.modalEl.querySelector('#settings-engine-val') as HTMLElement;
     engineSlider?.addEventListener('input', () => {
@@ -460,7 +688,6 @@ export class SettingsModal {
       this.audio.setSettings({ engineVolume: val / 100 });
     });
 
-    // Transmission Slider
     const transSlider = this.modalEl.querySelector('#settings-trans-slider') as HTMLInputElement;
     const transVal = this.modalEl.querySelector('#settings-trans-val') as HTMLElement;
     transSlider?.addEventListener('input', () => {
@@ -469,7 +696,6 @@ export class SettingsModal {
       this.audio.setSettings({ transmissionVolume: val / 100 });
     });
 
-    // Effects Slider
     const effectsSlider = this.modalEl.querySelector('#settings-effects-slider') as HTMLInputElement;
     const effectsVal = this.modalEl.querySelector('#settings-effects-val') as HTMLElement;
     effectsSlider?.addEventListener('input', () => {
@@ -478,7 +704,49 @@ export class SettingsModal {
       this.audio.setSettings({ effectsVolume: val / 100 });
     });
 
-    // Reset Defaults Button
+    const manualBtn = this.modalEl.querySelector('#settings-manual-btn') as HTMLButtonElement | null;
+    manualBtn?.addEventListener('click', () => {
+      this.onToggleManualTransmission?.();
+      this.updateGameplayUI();
+    });
+
+    const absBtn = this.modalEl.querySelector('#settings-abs-btn') as HTMLButtonElement | null;
+    absBtn?.addEventListener('click', () => {
+      const current = this.getGameplayState?.().absEnabled ?? true;
+      this.onSetAbsEnabled?.(!current);
+      this.updateGameplayUI();
+    });
+
+    const tcSlider = this.modalEl.querySelector('#settings-tc-slider') as HTMLInputElement | null;
+    const tcVal = this.modalEl.querySelector('#settings-tc-val') as HTMLElement | null;
+    tcSlider?.addEventListener('input', () => {
+      const level = parseInt(tcSlider.value, 10);
+      if (tcVal) tcVal.textContent = String(level);
+      this.onSetTcLevel?.(level);
+    });
+
+    this.modalEl.querySelector('#settings-camera-cycle-btn')?.addEventListener('click', () => {
+      this.onCycleCamera?.();
+      this.updateGameplayUI();
+    });
+    this.modalEl.querySelector('#settings-camera-recenter-btn')?.addEventListener('click', () => {
+      this.onRecenterCamera?.();
+    });
+
+    this.modalEl.querySelector('#settings-resume-btn')?.addEventListener('click', () => this.close());
+    this.modalEl.querySelector('#settings-restart-session-btn')?.addEventListener('click', () => {
+      this.onRestartSession?.();
+    });
+    this.modalEl.querySelector('#settings-leave-session-btn')?.addEventListener('click', () => {
+      const leaveBtn = this.modalEl.querySelector('#settings-leave-session-btn') as HTMLButtonElement | null;
+      if (!this.leaveConfirmArmed) {
+        this.leaveConfirmArmed = true;
+        if (leaveBtn) leaveBtn.textContent = 'CONFIRM LEAVE';
+        return;
+      }
+      this.onLeaveSession?.();
+    });
+
     const resetBtn = this.modalEl.querySelector('#settings-reset-defaults-btn') as HTMLButtonElement;
     resetBtn?.addEventListener('click', () => {
       this.audio.setSettings({
@@ -494,6 +762,19 @@ export class SettingsModal {
       this.render();
       this.bindContentEvents();
     });
+  }
+
+  private setActivePage(page: SettingsPage): void {
+    this.activePage = page;
+    this.leaveConfirmArmed = false;
+    for (const candidate of SETTINGS_PAGES) {
+      const isActive = candidate.id === page;
+      this.modalEl.querySelector(`#settings-nav-${candidate.id}`)?.classList.toggle('is-active', isActive);
+      this.modalEl.querySelector(`#settings-nav-${candidate.id}`)?.setAttribute('aria-current', isActive ? 'page' : 'false');
+      this.modalEl.querySelector(`[data-settings-page-panel="${candidate.id}"]`)?.classList.toggle('is-active', isActive);
+    }
+    const leaveBtn = this.modalEl.querySelector('#settings-leave-session-btn') as HTMLButtonElement | null;
+    if (leaveBtn) leaveBtn.textContent = 'LEAVE SESSION';
   }
 
   private updateGraphicsUI(): void {
@@ -512,7 +793,7 @@ export class SettingsModal {
     for (const presetKey of PRESET_ORDER) {
       const btn = this.modalEl.querySelector(`#settings-gfx-${presetKey}`) as HTMLButtonElement | null;
       if (!btn) continue;
-      const isActive = presetKey === gfx.qualityPreset;
+      const isActive = gfx.qualityPreset === presetKey;
       btn.classList.toggle('is-active', isActive);
       btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
       btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
@@ -535,6 +816,33 @@ export class SettingsModal {
     const scalePct = Math.round((gfx.renderScale ?? 1.0) * 100);
     if (renderScaleSlider) renderScaleSlider.value = String(scalePct);
     if (renderScaleVal) renderScaleVal.textContent = `${scalePct}%`;
+  }
+
+  private updateGameplayUI(): void {
+    const gameplay = this.getGameplayState?.();
+    if (!gameplay) return;
+
+    const manualBtn = this.modalEl.querySelector('#settings-manual-btn') as HTMLButtonElement | null;
+    if (manualBtn) {
+      manualBtn.textContent = gameplay.manualTransmission ? 'MANUAL' : 'AUTO';
+      manualBtn.classList.toggle('is-active', gameplay.manualTransmission);
+      manualBtn.setAttribute('aria-pressed', gameplay.manualTransmission ? 'true' : 'false');
+    }
+
+    const absBtn = this.modalEl.querySelector('#settings-abs-btn') as HTMLButtonElement | null;
+    if (absBtn) {
+      absBtn.textContent = gameplay.absEnabled ? 'ON' : 'OFF';
+      absBtn.classList.toggle('is-active', gameplay.absEnabled);
+      absBtn.setAttribute('aria-pressed', gameplay.absEnabled ? 'true' : 'false');
+    }
+
+    const tcSlider = this.modalEl.querySelector('#settings-tc-slider') as HTMLInputElement | null;
+    const tcVal = this.modalEl.querySelector('#settings-tc-val') as HTMLElement | null;
+    if (tcSlider) tcSlider.value = String(gameplay.tcLevel);
+    if (tcVal) tcVal.textContent = String(gameplay.tcLevel);
+
+    const cameraMode = this.modalEl.querySelector('#settings-camera-mode') as HTMLElement | null;
+    if (cameraMode) cameraMode.textContent = gameplay.cameraMode;
   }
 
   private updateMuteButtonUI(isMuted: boolean): void {

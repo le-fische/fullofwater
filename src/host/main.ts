@@ -242,6 +242,48 @@ class HostApplication {
       audio: this.audio,
       graphicsSettings: this.graphicsSettings,
       onGraphicsChange: (settings) => this.applyGraphicsSettings(settings),
+      getGameplayState: () => ({
+        manualTransmission: this.manualTransmission,
+        absEnabled: this.vehicle?.assists.getAbsEnabled() ?? true,
+        tcLevel: this.vehicle?.assists.getTcLevel() ?? 6,
+        cameraMode: this.cameraCtrl?.mode.toUpperCase() ?? 'COCKPIT',
+      }),
+      onToggleManualTransmission: () => this.toggleManualTransmission(),
+      onSetAbsEnabled: (enabled) => this.vehicle?.assists.setAbsEnabled(enabled),
+      onSetTcLevel: (level) => this.vehicle?.assists.setTcLevel(level),
+      onCycleCamera: () => this.cameraCtrl?.cycleView(),
+      onRecenterCamera: () => this.cameraCtrl?.recenterFreeLook(),
+      getSessionInfo: () => {
+        const inRace = this.appState === AppState.RACING;
+        const isMultiplayer = this.webrtcLobby?.isConnectedToRoom() ||
+          (this.webrtcLobby?.getPaddockRoster().length ?? 0) > 1;
+        return {
+          title: inRace ? this.getTrackDisplayName(this.currentTrack) : 'SHOWROOM',
+          detail: inRace
+            ? `${this.sessionMode.toUpperCase()} • ${this.sessionLapCount} LAP${this.sessionLapCount === 1 ? '' : 'S'}`
+            : 'No active race session',
+          inRace,
+          isMultiplayer,
+        };
+      },
+      onRestartSession: () => {
+        this.settingsModal.close();
+        const env = this.environmentManager.getState();
+        void this.startRace(
+          this.currentTrack,
+          this.selectedLiveryIndex,
+          this.selectedCarNumber,
+          env.weather,
+          env.timeOfDayHours,
+          this.sessionLapCount,
+          this.sessionMode,
+          this.lastGridOrder
+        );
+      },
+      onLeaveSession: () => {
+        this.settingsModal.close();
+        this.leaveRaceToMenu();
+      },
     });
 
     this.raceResultsModal = new RaceResultsModal(menuContainer, {
@@ -369,7 +411,6 @@ class HostApplication {
     if (!hudContainer) throw new Error('Missing #hud-root');
     this.hud = new HostHud(hudContainer);
     this.hud.setDriverManager(this.driverManager);
-    this.hud.onExitToMenu = () => this.leaveRaceToMenu();
     this.hud.onOpenSettings = () => this.settingsModal.open();
     this.hud.onPaintCycle = () => {
       if (this.carMesh) {
@@ -1059,19 +1100,22 @@ class HostApplication {
 
       const isAnyModalOpen = isSettingsOpen || isLeaderboardOpen || isProfileOpen || isLobbyOpen || isQrOpen || isRaceResultsOpen;
 
-      if (isAnyModalOpen) {
-        if (e.code === 'Escape') {
-          if (isSettingsOpen) this.settingsModal.close();
-          if (isLeaderboardOpen) this.leaderboardModal.close();
-          if (isProfileOpen) this.driverProfileModal.close();
-          if (isLobbyOpen) {
-            this.webrtcLobby.closeModal();
-            this.webrtcLobby.closeGridModal();
-          }
-          if (isQrOpen) this.mainMenu.closeQrModal();
-          return;
+      if (e.code === 'Escape' || e.key === 'Escape') {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (isSettingsOpen) this.settingsModal.close();
+        if (isLeaderboardOpen) this.leaderboardModal.close();
+        if (isProfileOpen) this.driverProfileModal.close();
+        if (isLobbyOpen) {
+          this.webrtcLobby.closeModal();
+          this.webrtcLobby.closeGridModal();
         }
+        if (isQrOpen) this.mainMenu.closeQrModal();
+        if (!isAnyModalOpen) this.settingsModal.open();
+        return;
+      }
 
+      if (isAnyModalOpen) {
         if (e.code === 'KeyI' && isProfileOpen) {
           this.driverProfileModal.close();
           return;
@@ -1119,7 +1163,6 @@ class HostApplication {
         return;
       }
 
-      // In Racing mode:
       this.audio.startIgnition();
 
       switch (e.code) {
@@ -1212,12 +1255,8 @@ class HostApplication {
         case 'KeyG':
           this.webrtcLobby.openGridStagingModal();
           break;
-        case 'Escape':
         case 'KeyM':
-          // Locked in-race: Must leave to main menu to change track or car!
-          if (this.appState === AppState.RACING) {
-            this.leaveRaceToMenu();
-          }
+          this.settingsModal.open();
           break;
         case 'Space':
           e.preventDefault();
@@ -1241,7 +1280,7 @@ class HostApplication {
           this.toggleCleanOnboardMode();
           break;
       }
-    });
+    }, { capture: true });
 
     window.addEventListener('keyup', (e) => {
       const target = e.target as HTMLElement | null;
@@ -1439,6 +1478,19 @@ class HostApplication {
     // 2. STATE: ACTIVE RACING ON TRACK
     if (!this.vehicle || !this.carMesh || !this.cameraCtrl) return;
 
+    const isSettingsOpen = this.settingsModal.isOpen();
+    const isMultiplayerSession = this.webrtcLobby.isConnectedToRoom() ||
+      this.webrtcLobby.getPaddockRoster().length > 1;
+    if (isSettingsOpen) {
+      this.clearDrivingInput();
+      this.clearFreeLookDrag();
+      this.physicsAccumulator = 0;
+      if (!isMultiplayerSession) {
+        this.stage.render();
+        return;
+      }
+    }
+
     // Fixed timestep accumulator for 240 Hz Rapier physics
     // Clamp frameDelta to max 50ms (prevents large delta spikes from queuing infinite physics steps)
     const clampedDelta = Math.min(frameDelta, 0.05);
@@ -1458,7 +1510,7 @@ class HostApplication {
       throttle: governed.throttle,
       brake: governed.brake,
     };
-    if (this.localRaceFinished || this.raceResultsModal.isModalOpen() || this.webrtcLobby.isModalOpen()) {
+    if (this.localRaceFinished || this.raceResultsModal.isModalOpen() || this.webrtcLobby.isModalOpen() || isSettingsOpen) {
       inputs.throttle = 0;
       inputs.brake = 1;
     }

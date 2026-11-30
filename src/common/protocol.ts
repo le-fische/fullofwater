@@ -52,6 +52,7 @@ export interface RaceTimingSnapshot {
   mode: RaceTimingMode;
   totalLaps: number;
   updatedAtMs: number;
+  sessionElapsedMs?: number;
   isFinal: boolean;
   standings: DriverRaceTiming[];
   overallFastestLapMs: number | null;

@@ -885,9 +885,9 @@ Phase 6 delivers private peer-to-peer multiplayer racing, format-specific race s
 ### 6.7 Multiplayer Gameplay, Results & Session UX Refinement
 - **Remote Vehicle Realism:** Remote rigs must animate steering, wheel rotation, and suspension/contact state from synchronized vehicle data rather than translating a static body mesh.
 - **Session Lifecycle:** Explicit leave, abrupt disconnect, stale-peer cleanup, and rejoin must remove ghost entries and preserve a healthy room. New drivers remain locked out during qualifying/race unless the host returns the room to the paddock.
-- **Private & Public Setup:** Hosts can create private invite-code sessions or public sessions discoverable by other players. The UI must clearly communicate host authority, room visibility, connection state, readiness, and launch controls.
+- **Private & Public Setup:** Hosts can create private invite-code sessions or public sessions discoverable by other players. The first paddock layer must prominently show the active room code with Copy Code and Copy Invite Link actions; Advanced P2P is optional connection detail only. The UI must clearly communicate host authority, room visibility, connection state, readiness, and launch controls.
 - **Qualifying & Race Flow:** Use a coherent F1-style state flow from paddock to qualifying, grid, standing start, race, and results, with host controls and synchronized state messages.
-- **Live Timing Tower:** Show live classification with position, driver, gap/interval, best/last lap, sector status, connection state, and final results.
+- **Live Timing Tower:** Use an F1/WEC broadcast-style classification with session mode, race lap counter or qualifying session label, session clock, race intervals or qualifying gaps, three-letter driver codes, car numbers, last-lap times, overall-fastest/personal-best colors, sector progress, connection/status chips, local-player emphasis, and a structured fastest-lap footer.
 - **Post-Race Classification:** Show every driver's total race time to thousandths, each driver's fastest lap, the overall fastest lap, and a simple podium featuring the top three cars.
 - **Loading Presentation:** A dedicated loading screen must cover scene, track, vehicle, and asset construction until the first complete frame is ready.
 - **Feasibility Concern — Public Discovery on Serverless Hosting:** Vercel serverless instances do not share reliable in-memory room lists. Public discovery must use the existing shared runtime cache/signaling store or another explicit shared-state mechanism; it must not depend on a single process-local map.
@@ -896,6 +896,13 @@ Phase 6 delivers private peer-to-peer multiplayer racing, format-specific race s
 - **User Directive:** No pit speed limiter may activate on any track.
 - **Implementation Constraint:** Remove pit-limiter enforcement, toggle UI, hotkeys, controller actions, and misleading status indicators across all circuits rather than setting an effectively unlimited value.
 - **Regression Gate:** Automated tests must assert that no track, input, or session configuration can enable a pit limiter.
+
+### 6.9 Universal ESC Settings & Session Dock
+- **Universal Entry Point:** `Escape` opens the universal settings menu from showroom and racing states, closes the active modal when one is already open, and never directly leaves a race. The keyboard handler must run in the capture phase so child UI cannot consume the shortcut.
+- **Category Pages:** Settings are organized into Display, Audio, and Controls pages with explicit navigation and persistent graphics/audio/control identifiers.
+- **Pinned Session Actions:** Resume, Restart Session (solo only), and Leave Session remain visible in a fixed bottom dock on every settings page. Leave requires a second confirmation click.
+- **Pause Semantics:** Singleplayer simulation pauses while settings is open. Multiplayer remains host-authoritative and continues running, but local driving input is suspended and the car brakes automatically until Resume.
+- **Room Code Visibility:** Creating or joining a lobby immediately presents the room code and sharing actions on the first paddock layer; Advanced P2P must not be required to retrieve the code.
 
 ---
 

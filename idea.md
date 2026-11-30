@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
-**Last updated:** 2026-11-29 (Multiplayer Refinement, Accounts, Track-Specific Sectors, Leaderboards, Premium Secondary UI, Pit-Limiter Removal, Free-Look Camera, Keyboard Manual Gearbox & Auth Hardening)
+**Last updated:** 2026-11-30 (F1/WEC Broadcast Timing Tower, Universal ESC Settings, Pinned Session Controls & First-Layer Room Code)
 
 ---
 
@@ -791,6 +791,15 @@ User request: *"for wasd controls and overall can we make so the cam is 'free' s
 - **Feedback:** The HUD shows Auto/Manual, clutch state, gear, and context-sensitive control hints; gearbox/differential audio fades with clutch disengagement.
 - **Validation:** `npm run test:driving-controls` covers shift bounds, seven-speed profiles, reverse lock, clutch torque/RPM coupling, neutral behavior, free-look position isolation, pitch clamps, chase horizon preservation, and recenter/reset. Browser validation covered `F2`, clutch hold/release, manual upshift, right-drag look, `X` recenter, context-menu suppression, and a clean console.
 - **Release Scope:** Implemented, validated, documented, and included in the final authorized push.
+
+### 3.27 Broadcast Timing Tower, Universal ESC Settings & First-Layer Room Code
+User directives: *"i want to impliment a more realistic timing towerr like f1 and wec"*, *"lets make esc the universal settings key so all setting live here and can have multiple pages/categories of settings with buttons to switch between"*, *"we don't need to click advanced p2p to see room code make it so you can see it in the first layer after creating mp lobby"*, and *"session settings like leave resume etc just permanently stay on the bottom of the menu and not as its own tab"*.
+
+- **Broadcast Timing Tower:** Replace the basic classification table with an F1/WEC-style live tower containing session mode, race lap counter or qualifying session label, session clock, race intervals or qualifying gaps, three-letter driver codes, car numbers, last-lap times, overall-fastest/personal-best colors, sector progress, connection/status chips, a local-driver highlight, and a structured fastest-lap footer.
+- **Universal ESC Settings:** `Escape` opens the universal settings menu from showroom or racing and closes the active modal when one is already open. It must never immediately leave a race. The menu uses Display, Audio, and Controls category pages.
+- **Pinned Session Dock:** Resume, Restart Session (solo only), and confirmed Leave Session remain permanently visible at the bottom of the settings window regardless of the active category. Leave requires a second confirmation click.
+- **Settings Pause Semantics:** Singleplayer simulation pauses while settings is open. Multiplayer sessions continue authoritatively while local driving input is suspended and the car automatically brakes until Resume.
+- **First-Layer Room Code:** The paddock's first settings column shows a prominent room code with Copy Code and Copy Invite Link actions immediately after creating or joining a lobby. Advanced P2P remains available only for optional connection details.
 
 ---
 
@@ -1759,10 +1768,17 @@ Answers to project design questions.
 | 2026-11-29 | Multiplayer Post-Race Classification & Podium | User directive: *"after a race like total time for each player down to thousandths and also each players fastest lap and also the overall fasteest lap... have a simple podium with the top 3 cars"*. Multiplayer results must show per-driver total time to 0.001s, per-driver fastest lap, overall fastest lap, and a top-three car podium; include this in the multiplayer commit. |
 | 2026-11-29 | Track-Specific Sectors, Leaderboard Modes & Admin | User directive: *"every track has different sectors... leaderboard should show all time, sector time and also usernames dates... similar to faceit ranking with first second place on like a podium... make sure you give me an admin account"*. Use per-circuit sector definitions and counts; provide all-time and sector leaderboards with usernames/dates and a top-three podium; provision a user admin account without committing credentials. |
 | 2026-11-29 | Free-Look Camera & Keyboard Manual Gearbox | User directive: *"for wasd controls and overall can we make so the cam is 'free' so their right hand can click, maybe right click and turn around and look around. How long owuld it take to get a manual system with clutch upshift and downshift on keyboard? can we do it? if yes impliment and add to things to push"*. Add non-conflicting right-drag free look for desktop/WASD and a keyboard clutch/manual gearbox with upshift/downshift, preserve automatic mode, validate both, and include them in the final push. |
+| 2026-11-30 | Broadcast Timing Tower, Universal ESC Settings & First-Layer Room Code | User directives: *"i want to impliment a more realistic timing towerr like f1 and wec"*, *"lets make esc the universal settings key so all setting live here and can have multiple pages/categories of settings with buttons to switch between"*, *"we don't need to click advanced p2p to see room code make it so you can see it in the first layer after creating mp lobby"*, and *"session settings like leave resume etc just permanently stay on the bottom of the menu and not as its own tab"*. Adopt an F1/WEC broadcast timing presentation; make ESC the universal settings entry point with Display/Audio/Controls pages; pin Resume/Restart/confirmed Leave in a permanent bottom session dock; pause solo simulation and suspend multiplayer local input while settings is open; and show a prominent copyable room code on the first paddock layer. |
 
 ---
 
 ## 11. Changelog
+
+- **2026-11-30** - Broadcast Timing Tower, Universal ESC Settings & First-Layer Room Code (Implemented):
+  - **Timing Tower:** Added session mode/lap/clock, race `INT` and qualifying `GAP`, three-letter driver codes, car numbers, last-lap fastest/personal-best colors, sector progress dots, DNF/finished/offline/invalid status chips, local-player emphasis, and a structured overall-fastest footer.
+  - **Universal Settings:** ESC now opens settings from showroom or racing through a capture-phase keyboard handler, closes the active modal without leaving the race, and ignores key repeat. Display, Audio, and Controls are category pages; Resume/Restart/confirmed Leave remain pinned in a permanent bottom session dock.
+  - **Session Safety:** Singleplayer pauses while settings is open; multiplayer continues with local driving input suspended and automatic braking. Restart is solo-only and Leave requires confirmation.
+  - **Room Discovery:** The first paddock layer now presents a large room code with Copy Code and Copy Invite Link actions; Advanced P2P is optional connection detail only.
 
 - **2026-11-29** - Authentication Secret & Credential Hardening (Implemented & Validated):
   - Removed the committed session-signing fallback and universal `777777` OTP bypass; production now requires `SESSION_SECRET` for stable cross-instance sessions and password login.

@@ -1382,6 +1382,12 @@ export class WebRTCMultiplayerLobby {
     return count;
   }
 
+  private getTimingElapsedMs(): number {
+    return this.timingStartedAtMs > 0
+      ? Math.max(0, performance.now() - this.timingStartedAtMs)
+      : 0;
+  }
+
   public beginTimingSession(mode: RaceTimingMode, sessionId?: string, totalLaps?: number): RaceTimingSnapshot {
     if (this.timingSessionId && this.timingSessionId === sessionId && this.timingMode === mode && this.timingSnapshot) {
       return this.timingSnapshot;
@@ -1407,7 +1413,8 @@ export class WebRTCMultiplayerLobby {
       this.timingMode,
       this.timingTotalLaps,
       false,
-      Date.now()
+      Date.now(),
+      this.getTimingElapsedMs()
     );
     this.onRaceTimingUpdate?.(this.timingSnapshot);
     return this.timingSnapshot;
@@ -1448,7 +1455,8 @@ export class WebRTCMultiplayerLobby {
       this.timingMode,
       this.timingTotalLaps,
       false,
-      Date.now()
+      Date.now(),
+      this.getTimingElapsedMs()
     );
     this.onRaceTimingUpdate?.(this.timingSnapshot);
     this.sendTimingUpdateToPeers(update);
@@ -1481,7 +1489,8 @@ export class WebRTCMultiplayerLobby {
       this.timingMode,
       this.timingTotalLaps,
       false,
-      Date.now()
+      Date.now(),
+      this.getTimingElapsedMs()
     );
     this.sendTimingSnapshotToPeers(this.timingSnapshot);
     this.onRaceTimingUpdate?.(this.timingSnapshot);
@@ -1495,7 +1504,8 @@ export class WebRTCMultiplayerLobby {
       this.timingMode,
       this.timingTotalLaps,
       true,
-      Date.now()
+      Date.now(),
+      this.getTimingElapsedMs()
     );
 
     if (this.timingMode === 'qualifying') {

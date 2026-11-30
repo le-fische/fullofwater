@@ -104,6 +104,11 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#039;');
 }
 
+function getDriverCode(driverTag: string): string {
+  const compact = driverTag.replace(/[^a-z0-9]/gi, '').toUpperCase();
+  return compact.slice(0, 3).padEnd(3, '·') || 'DRV';
+}
+
 export class HostHud {
   private container: HTMLElement;
   private speedDigits!: HTMLElement;
@@ -113,8 +118,6 @@ export class HostHud {
   private fpsDisplay!: HTMLElement;
   public rttDisplay!: HTMLElement;
   private phoneStatusBadge!: HTMLElement;
-  private exitMenuButton!: HTMLButtonElement;
-  public onExitToMenu?: () => void;
   private distLabel!: HTMLElement;
   private distanceDisplay!: HTMLElement;
   private landmarkRow!: HTMLElement;
@@ -164,7 +167,12 @@ export class HostHud {
   private timingTowerEl!: HTMLElement;
   private timingTowerRowsEl!: HTMLElement;
   private timingTowerModeEl!: HTMLElement;
+  private timingTowerLapEl!: HTMLElement;
+  private timingTowerClockEl!: HTMLElement;
+  private timingTowerGapLabelEl!: HTMLElement;
   private timingTowerFastestEl!: HTMLElement;
+  private timingTowerFastestTimeEl!: HTMLElement;
+  private timingTowerFastestDriverEl!: HTMLElement;
   private lastTimingSnapshot: RaceTimingSnapshot | null = null;
 
   // Minimap
@@ -214,8 +222,7 @@ export class HostHud {
             <span class="status-indicator" id="hud-phone-status">PHONE: WAITING</span>
             <span class="hud-tag" id="hud-cam-mode">CAM: COCKPIT</span>
             <span class="hud-tag" id="hud-drive-mode">AUTO</span>
-            <button class="hud-tag hud-tag-action" id="hud-settings-btn" type="button" title="Audio & Volume Mixer [V]">VOL [V]</button>
-            <button class="hud-tag hud-tag-danger" id="hud-exit-menu-btn" type="button">EXIT [ESC]</button>
+            <button class="hud-tag hud-tag-action" id="hud-settings-btn" type="button" title="Universal Settings [ESC]">SETTINGS [ESC]</button>
           </div>
           <div class="hud-meta-row">
             <span class="meta-label">FPS:</span>
@@ -282,14 +289,25 @@ export class HostHud {
 
         <div class="hud-timing-tower" id="hud-timing-tower" style="display: none;">
           <div class="hud-timing-header">
-            <span>LIVE TIMING</span>
-            <span id="hud-timing-mode">RACE</span>
+            <div class="hud-timing-title">
+              <span class="hud-timing-live-dot" aria-hidden="true"></span>
+              <span>LIVE TIMING</span>
+            </div>
+            <div class="hud-timing-session">
+              <span id="hud-timing-mode">RACE</span>
+              <span id="hud-timing-lap">LAP 1/1</span>
+              <span id="hud-timing-clock">00:00.000</span>
+            </div>
           </div>
           <div class="hud-timing-columns">
-            <span>POS</span><span>DRIVER</span><span>TOTAL</span><span>BEST</span>
+            <span>POS</span><span>DRIVER</span><span id="hud-timing-gap-label">INT</span><span>LAST</span>
           </div>
-          <div id="hud-timing-rows"></div>
-          <div class="hud-timing-fastest" id="hud-timing-fastest">FASTEST --:--.---</div>
+          <div id="hud-timing-rows" class="hud-timing-rows"></div>
+          <div class="hud-timing-fastest" id="hud-timing-fastest">
+            <span class="timing-fastest-label">FASTEST LAP</span>
+            <strong id="hud-timing-fastest-time">--:--.---</strong>
+            <span id="hud-timing-fastest-driver">--</span>
+          </div>
         </div>
 
         <!-- Bottom Left: Live Circuit Radar Minimap -->
@@ -319,8 +337,8 @@ export class HostHud {
           </div>
           <div class="hud-control-group hud-control-group-system">
             <span class="hud-control-group-title">SYSTEM</span>
-            <span><kbd>V</kbd> Audio</span>
             <span><kbd>N</kbd> Map</span>
+            <span><kbd>ESC</kbd> Settings</span>
             <span><kbd>[</kbd><kbd>]</kbd> Scene</span>
             <span><kbd>U</kbd> Weather</span>
             <span><kbd>C</kbd> Camera</span>
@@ -383,7 +401,6 @@ export class HostHud {
     this.rttDisplay = this.container.querySelector('#hud-rtt')!;
     this.phoneStatusBadge = this.container.querySelector('#hud-phone-status')!;
     this.paintButton = this.container.querySelector('#hud-paint-btn') as HTMLButtonElement | null;
-    this.exitMenuButton = this.container.querySelector('#hud-exit-menu-btn') as HTMLButtonElement;
     this.distLabel = this.container.querySelector('#hud-dist-label')!;
     this.distanceDisplay = this.container.querySelector('#hud-distance')!;
     this.landmarkRow = this.container.querySelector('#hud-landmark-row')!;
@@ -424,7 +441,12 @@ export class HostHud {
     this.timingTowerEl = this.container.querySelector('#hud-timing-tower')!;
     this.timingTowerRowsEl = this.container.querySelector('#hud-timing-rows')!;
     this.timingTowerModeEl = this.container.querySelector('#hud-timing-mode')!;
+    this.timingTowerLapEl = this.container.querySelector('#hud-timing-lap')!;
+    this.timingTowerClockEl = this.container.querySelector('#hud-timing-clock')!;
+    this.timingTowerGapLabelEl = this.container.querySelector('#hud-timing-gap-label')!;
     this.timingTowerFastestEl = this.container.querySelector('#hud-timing-fastest')!;
+    this.timingTowerFastestTimeEl = this.container.querySelector('#hud-timing-fastest-time')!;
+    this.timingTowerFastestDriverEl = this.container.querySelector('#hud-timing-fastest-driver')!;
     this.perfOverlayEl = this.container.querySelector('#hud-perf-overlay');
     this.perfStatsTextEl = this.container.querySelector('#hud-perf-stats');
 
@@ -439,10 +461,6 @@ export class HostHud {
         const name = this.onPaintCycle();
         this.setPaintName(name);
       }
-    });
-
-    this.exitMenuButton.addEventListener('click', () => {
-      this.onExitToMenu?.();
     });
 
     this.container.querySelector('#hud-settings-btn')?.addEventListener('click', () => {
@@ -496,9 +514,7 @@ export class HostHud {
       ) {
         return;
       }
-      if (e.code === 'Escape') {
-        this.onExitToMenu?.();
-      } else if (e.code === 'KeyN') {
+      if (e.code === 'KeyN') {
         this.toggleMinimapMode();
       }
     });
@@ -1526,23 +1542,79 @@ export class HostHud {
     if (snapshot === this.lastTimingSnapshot) return;
     this.lastTimingSnapshot = snapshot;
     this.timingTowerEl.style.display = 'block';
-    this.timingTowerModeEl.textContent = `${snapshot.mode === 'qualifying' ? 'QUALIFYING' : 'RACE'} • ${snapshot.totalLaps} LAP${snapshot.totalLaps === 1 ? '' : 'S'}`;
 
     const leader = snapshot.standings[0];
-    this.timingTowerRowsEl.innerHTML = snapshot.standings.slice(0, 10).map((entry, index) => {
+    const currentLap = Math.min(
+      snapshot.totalLaps,
+      Math.max(1, leader.completedLaps + 1)
+    );
+    this.timingTowerModeEl.textContent = snapshot.mode === 'qualifying' ? 'QUALIFYING' : 'RACE';
+    this.timingTowerLapEl.textContent = snapshot.mode === 'qualifying'
+      ? 'SESSION'
+      : `LAP ${currentLap}/${snapshot.totalLaps}`;
+    this.timingTowerClockEl.textContent = formatRaceTimeMs(snapshot.sessionElapsedMs ?? 0);
+    this.timingTowerGapLabelEl.textContent = snapshot.mode === 'qualifying' ? 'GAP' : 'INT';
+
+    const sectorCount = this.currentSectorDefinitions.length;
+    const localIndex = localPeerId
+      ? snapshot.standings.findIndex((entry) => entry.peerId === localPeerId)
+      : -1;
+    const rowLimit = 10;
+    const visibleEntries = snapshot.standings.slice(0, rowLimit);
+    if (localIndex >= rowLimit) {
+      visibleEntries.push(snapshot.standings[localIndex]);
+    }
+
+    this.timingTowerRowsEl.innerHTML = visibleEntries.map((entry) => {
+      const standingsIndex = snapshot.standings.indexOf(entry);
       const isLocal = entry.peerId === localPeerId;
+      const isLeader = standingsIndex === 0;
       let gap = '--';
-      if (index === 0) {
-        gap = entry.status === 'dnf' ? 'DNF' : 'LEADER';
+      if (entry.status === 'dnf' || entry.status === 'finished') {
+        gap = '--';
+      } else if (isLeader) {
+        gap = snapshot.mode === 'qualifying' ? 'POLE' : 'LEADER';
+      } else if (snapshot.mode === 'qualifying' && entry.gapToLeaderMs !== null) {
+        gap = `+${(entry.gapToLeaderMs / 1000).toFixed(3)}`;
+      } else if (entry.intervalMs !== null) {
+        gap = `+${(entry.intervalMs / 1000).toFixed(3)}`;
       } else if (entry.gapToLeaderMs !== null) {
         gap = `+${(entry.gapToLeaderMs / 1000).toFixed(3)}`;
       } else if (entry.completedLaps < leader.completedLaps) {
-        gap = `+${leader.completedLaps - entry.completedLaps} LAP`;
+        const lapsBehind = leader.completedLaps - entry.completedLaps;
+        gap = `+${lapsBehind} LAP${lapsBehind === 1 ? '' : 'S'}`;
       }
-      const total = entry.status === 'dnf' ? 'DNF' : formatRaceTimeMs(entry.totalRaceTimeMs);
-      const sector = entry.status === 'racing' && entry.currentSectorIndex !== null && entry.currentSectorIndex !== undefined
-        ? `S${entry.currentSectorIndex + 1}`
+
+      let lastLapClass = '';
+      if (
+        entry.lastLapTimeMs !== null &&
+        snapshot.overallFastestLapMs !== null &&
+        Math.abs(entry.lastLapTimeMs - snapshot.overallFastestLapMs) < 0.5
+      ) {
+        lastLapClass = 'is-fastest';
+      } else if (
+        entry.lastLapTimeMs !== null &&
+        entry.bestLapTimeMs !== null &&
+        Math.abs(entry.lastLapTimeMs - entry.bestLapTimeMs) < 0.5
+      ) {
+        lastLapClass = 'is-personal-best';
+      }
+
+      const currentSector = entry.currentSectorIndex;
+      const sectorDots = sectorCount > 0 &&
+        entry.status === 'racing' &&
+        currentSector !== null &&
+        currentSector !== undefined
+        ? `<span class="timing-sector-dots" aria-label="Sector ${currentSector + 1} of ${sectorCount}">${Array.from({ length: sectorCount }, (_, sectorIndex) => {
+            const stateClass = sectorIndex < currentSector
+              ? 'is-complete'
+              : sectorIndex === currentSector
+              ? 'is-current'
+              : '';
+            return `<i class="${stateClass}"></i>`;
+          }).join('')}</span>`
         : '';
+
       const status = entry.status === 'dnf'
         ? 'DNF'
         : entry.status === 'finished'
@@ -1552,18 +1624,41 @@ export class HostHud {
         : !entry.isLapValid
         ? 'INVALID LAP'
         : '';
+      const statusClass = entry.status === 'dnf'
+        ? 'is-dnf'
+        : entry.status === 'finished'
+        ? 'is-finished'
+        : !entry.isConnected
+        ? 'is-offline'
+        : 'is-invalid';
+
       return `
-        <div class="hud-timing-row ${isLocal ? 'timing-row-local' : ''}">
-          <span class="timing-pos">${entry.finishPosition ?? index + 1}</span>
-          <span class="timing-driver"><b>#${escapeHtml(entry.carNumber)}</b> ${escapeHtml(entry.driverTag)}${isLocal ? ' <em>YOU</em>' : ''}<small>${[gap, sector, status].filter(Boolean).join(' • ')}</small></span>
-          <span class="timing-total">${total}</span>
-          <span class="timing-best">${formatRaceTimeMs(entry.bestLapTimeMs)}</span>
+        <div class="hud-timing-row ${isLocal ? 'timing-row-local' : ''} ${isLeader ? 'timing-row-leader' : ''} ${entry.status === 'dnf' ? 'timing-row-dnf' : ''}">
+          <span class="timing-pos">${entry.finishPosition ?? standingsIndex + 1}</span>
+          <span class="timing-driver">
+            <span class="timing-driver-line">
+              <span class="timing-car-number">#${escapeHtml(entry.carNumber)}</span>
+              <b>${getDriverCode(entry.driverTag)}</b>
+              <span class="timing-driver-tag">${escapeHtml(entry.driverTag)}</span>
+              ${isLocal ? '<em>YOU</em>' : ''}
+            </span>
+            <span class="timing-driver-meta">
+              ${sectorDots}
+              ${status ? `<small class="timing-status-chip ${statusClass}">${status}</small>` : ''}
+            </span>
+          </span>
+          <span class="timing-gap ${isLeader ? 'is-leader' : ''}">${gap}</span>
+          <span class="timing-last ${lastLapClass}">${formatRaceTimeMs(entry.lastLapTimeMs)}</span>
         </div>
       `;
     }).join('');
 
     const fastest = snapshot.standings.find((entry) => entry.peerId === snapshot.overallFastestLapPeerId);
-    this.timingTowerFastestEl.textContent = `FASTEST ${formatRaceTimeMs(snapshot.overallFastestLapMs)}${fastest ? ` • #${fastest.carNumber} ${fastest.driverTag}` : ''}`;
+    this.timingTowerFastestEl.classList.toggle('is-empty', snapshot.overallFastestLapMs === null);
+    this.timingTowerFastestTimeEl.textContent = formatRaceTimeMs(snapshot.overallFastestLapMs);
+    this.timingTowerFastestDriverEl.textContent = fastest
+      ? `#${fastest.carNumber} ${getDriverCode(fastest.driverTag)}`
+      : '--';
   }
 
   public togglePerfOverlay(): boolean {

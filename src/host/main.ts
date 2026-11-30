@@ -28,7 +28,7 @@ import { TrackDryingLine } from './physics/drying-line';
 import { EnvironmentManager } from './render/environment-manager';
 import { GhostCarManager } from './gameplay/ghost-car';
 import { WebRTCMultiplayerLobby } from './net/webrtc-lobby';
-import { RaceProcedureDirector } from './gameplay/race-start';
+import { RaceProcedureDirector, usesFlyingLapStart } from './gameplay/race-start';
 import { DriverManager } from './auth/driver-manager';
 import { LeaderboardModal } from './ui/leaderboard-modal';
 import { DriverProfileModal } from './ui/driver-profile-modal';
@@ -740,9 +740,9 @@ class HostApplication {
       );
 
       // Spawn vehicle on circuit:
-      // If Qualifying: spawn one sector behind Start/Finish line with rolling momentum for realistic flying lap
-      // If Race / Time Attack: spawn in authentic 2x2 grid box with standing 5-light start
-      if (mode === 'qualifying') {
+      // Qualifying and Time Trial spawn before Start/Finish with rolling momentum for a flying lap.
+      // Races spawn in the standing grid with a 5-light start.
+      if (usesFlyingLapStart(mode)) {
         const distanceBehind = this.currentTrack === TrackMode.GP_STRECKE ? 450.0 : 800.0;
         const targetDistance = Math.max(0, this.centerline.totalLengthM - distanceBehind);
 

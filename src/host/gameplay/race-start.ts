@@ -3,6 +3,10 @@ import { TrackMode } from '../../common/types';
 
 export type StartFormat = 'standing_f1_5lights' | 'rolling_3lights';
 
+export function usesFlyingLapStart(mode?: string): boolean {
+  return mode === 'qualifying' || mode === 'time_attack' || mode === 'time_trial';
+}
+
 export interface RaceStartState {
   format: StartFormat;
   phase: string;

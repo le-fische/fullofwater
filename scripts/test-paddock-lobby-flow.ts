@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { globalDriverDatabase } from '../src/server/db/driver-database';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
 import { TrackMode } from '../src/common/types';
+import { usesFlyingLapStart } from '../src/host/gameplay/race-start';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -99,11 +100,16 @@ async function runTests() {
   assert(mainMenuSource.includes('button.disabled = !canLaunch'), 'Host launch controls wait for all connected drivers to ready up');
 
   // ---------------------------------------------------------
-  // 4. Flying Lap Qualifying Spawn Run-Up
+  // 4. Flying Lap Qualifying / Time Trial Spawn Run-Up
   // ---------------------------------------------------------
-  console.log('\n--- Step 4: Flying Lap Qualifying Run-Up Geometry ---');
+  console.log('\n--- Step 4: Flying Lap Hotlap Run-Up Geometry ---');
 
-  // Test Nordschleife qualifying geometry
+  assert(usesFlyingLapStart('qualifying'), 'Qualifying uses the flying-lap pre-line start');
+  assert(usesFlyingLapStart('time_attack'), 'Time Attack uses the same flying-lap pre-line start as qualifying');
+  assert(usesFlyingLapStart('time_trial'), 'Time Trial uses the same flying-lap pre-line start as qualifying');
+  assert(!usesFlyingLapStart('race') && !usesFlyingLapStart(undefined), 'Races retain the standing-grid start');
+
+  // Test Nordschleife qualifying/time-trial geometry
   const nordSpline = new NordschleifeCenterline(TrackMode.NORDSCHLEIFE);
   assert(nordSpline.totalLengthM > 20000, `Nordschleife total track length: ${Math.round(nordSpline.totalLengthM)}m`);
 

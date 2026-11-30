@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
-**Last updated:** 2026-11-30 (F1/WEC Broadcast Timing Tower, Universal ESC Settings, Pinned Session Controls & First-Layer Room Code)
+**Last updated:** 2026-11-30 (Time-Trial Flying-Lap Spawn Fix)
 
 ---
 
@@ -1102,8 +1102,14 @@ Race start procedures are tailored specifically to the chosen circuit and motors
   5. Light 5 turns RED at $T = 5.0\text{ s}$.
   6. **Random Hold Delay:** Variable pause between $0.4\text{ s}$ and $2.4\text{ s}$ with all 5 red lights lit (matching FIA Formula 1 sporting regulations).
   7. **LIGHTS OUT:** All 5 red lights extinguish simultaneously $\to$ Green flag condition, throttle unlock, race timer commences!
-- **Strict Rule:** **No rolling start**; rolling starts are completely retired.
+- **Strict Rule:** **No rolling start** for races; rolling starts are completely retired.
 - **Jump-Start Detection:** If vehicle forward movement exceeds $0.25\text{ m}$ before lights out, a jump-start violation is logged (triggering a 10-second post-race time penalty or pit drive-through notification).
+
+#### 6.2.2 Qualifying & Time-Trial Flying-Lap Run-Up
+- **User Directive:** *"time trial should be like qualifying so you spawn in before the line"*.
+- **Shared Hotlap Start:** Qualifying, Time Attack, and Time Trial use the same pre-line run-up rather than the standing race grid.
+- **Spawn Geometry:** $800\text{ m}$ behind Start/Finish on the Nordschleife and $450\text{ m}$ behind on the GP-Strecke, aligned with the track tangent.
+- **Rolling Momentum:** Cars launch at $40\text{ m/s}$ ($144\text{ km/h}$) in 4th gear at 6,500 RPM and cross Start/Finish to commence the timed hotlap.
 
 ### 6.3 Smart Near-Crash Track Recovery & Respawn
 User request: *"also now if i flip off track, I need to restart, can we make so we can spawn back on track near where we crashed etc."*
@@ -1770,9 +1776,15 @@ Answers to project design questions.
 | 2026-11-29 | Free-Look Camera & Keyboard Manual Gearbox | User directive: *"for wasd controls and overall can we make so the cam is 'free' so their right hand can click, maybe right click and turn around and look around. How long owuld it take to get a manual system with clutch upshift and downshift on keyboard? can we do it? if yes impliment and add to things to push"*. Add non-conflicting right-drag free look for desktop/WASD and a keyboard clutch/manual gearbox with upshift/downshift, preserve automatic mode, validate both, and include them in the final push. |
 | 2026-11-30 | Broadcast Timing Tower, Universal ESC Settings & First-Layer Room Code | User directives: *"i want to impliment a more realistic timing towerr like f1 and wec"*, *"lets make esc the universal settings key so all setting live here and can have multiple pages/categories of settings with buttons to switch between"*, *"we don't need to click advanced p2p to see room code make it so you can see it in the first layer after creating mp lobby"*, and *"session settings like leave resume etc just permanently stay on the bottom of the menu and not as its own tab"*. Adopt an F1/WEC broadcast timing presentation; make ESC the universal settings entry point with Display/Audio/Controls pages; pin Resume/Restart/confirmed Leave in a permanent bottom session dock; pause solo simulation and suspend multiplayer local input while settings is open; and show a prominent copyable room code on the first paddock layer. |
 
+| 2026-11-30 | Time-Trial Flying-Lap Spawn | User directive: *"time trial should be like qualifying so you spawn in before the line. do push this fix"*. Time Trial and Time Attack must share qualifying's pre-line run-up and rolling momentum; races retain standing starts. Commit and push only this fix, excluding the local-only social feature set. |
+
 ---
 
 ## 11. Changelog
+
+- **2026-11-30** - Time-Trial Flying-Lap Spawn Alignment (Implemented & Authorized to Push):
+  - Qualifying, Time Attack, and Time Trial now share the same pre-line spawn, tangent alignment, and 144 km/h rolling run-up; races retain standing-grid starts.
+  - Focused validation covers both hotlap mode aliases and the existing Nordschleife/GP-Strecke geometry; unrelated local-only social features remain excluded from the push.
 
 - **2026-11-30** - Broadcast Timing Tower, Universal ESC Settings & First-Layer Room Code (Implemented):
   - **Timing Tower:** Added session mode/lap/clock, race `INT` and qualifying `GAP`, three-letter driver codes, car numbers, last-lap fastest/personal-best colors, sector progress dots, DNF/finished/offline/invalid status chips, local-player emphasis, and a structured overall-fastest footer.

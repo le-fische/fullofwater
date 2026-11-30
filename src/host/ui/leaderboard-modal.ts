@@ -45,6 +45,10 @@ export class LeaderboardModal {
     this.modalEl.style.display = 'none';
   }
 
+  public isModalOpen(): boolean {
+    return this.isOpen;
+  }
+
   public toggle(circuitId?: string): void {
     if (this.isOpen) {
       this.close();
@@ -141,6 +145,17 @@ export class LeaderboardModal {
       if (e.target === this.modalEl) {
         this.close();
       }
+    });
+
+    // Contain keyboard events while leaderboard is open
+    this.modalEl.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        this.close();
+      }
+    });
+    this.modalEl.addEventListener('keyup', (e) => {
+      e.stopPropagation();
     });
 
     // Circuit pills

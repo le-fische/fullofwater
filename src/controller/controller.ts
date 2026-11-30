@@ -46,6 +46,11 @@ class MobileControllerApp {
     this.setupGate();
     this.setupVisibilityListener();
     this.connectWebSocket();
+
+    // Start 60 Hz transmission loop immediately so baseline packets flow to host as soon as connected
+    this.startTransmissionLoop();
+    // Start orientation manager immediately (auto-starts on Android and non-permission browsers)
+    this.orientationMgr.start();
   }
 
   private setupVisibilityListener(): void {
@@ -94,9 +99,73 @@ class MobileControllerApp {
   private setupGate(): void {
     const gate = document.getElementById('gate-overlay');
     const btnStart = document.getElementById('btn-start-drive');
+    const statusEl = document.getElementById('controller-pair-status');
+    const inputRow = document.getElementById('controller-pin-input-row');
+    const pinInput = document.getElementById('controller-pin-input') as HTMLInputElement | null;
+    const btnSubmitPin = document.getElementById('controller-pin-submit');
+
+    // Prevent interactions in the PIN entry area from triggering the engine start button
+    inputRow?.addEventListener('pointerdown', (e) => e.stopPropagation());
+    inputRow?.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: false });
+    inputRow?.addEventListener('touchend', (e) => e.stopPropagation(), { passive: false });
+    inputRow?.addEventListener('click', (e) => e.stopPropagation());
+
+    const updatePairUI = () => {
+      const urlParams = new URLSearchParams(window.location.search);
+      const token = urlParams.get('pairToken') || (typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_pair_token') : null) || '';
+      const tag = urlParams.get('driverTag') || (typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_driver_tag') : null) || '';
+
+      if (token) {
+        if (statusEl) {
+          statusEl.textContent = `LINKED: PIN ${token} • DRIVER: ${tag || 'RACER'}`;
+          statusEl.classList.remove('unpaired');
+        }
+        if (inputRow) inputRow.style.display = 'none';
+      } else {
+        if (statusEl) {
+          statusEl.textContent = `⚠️ NO PIN DETECTED • ENTER PIN FROM DESKTOP SCREEN:`;
+          statusEl.classList.add('unpaired');
+        }
+        if (inputRow) inputRow.style.display = 'flex';
+      }
+    };
+
+    updatePairUI();
+
+    const handlePinSubmit = (e?: Event) => {
+      e?.preventDefault();
+      e?.stopPropagation();
+      const enteredPin = pinInput?.value.trim().toUpperCase();
+      if (enteredPin && enteredPin.length >= 4) {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('fullofwater_pair_token', enteredPin);
+        }
+        updatePairUI();
+        if (this.ws) {
+          try { this.ws.close(); } catch (_e) {}
+          this.ws = null;
+        }
+        this.connectWebSocket();
+        void this.initWebRTCPairing(enteredPin);
+      }
+    };
+
+    btnSubmitPin?.addEventListener('click', handlePinSubmit);
+    btnSubmitPin?.addEventListener('touchend', (e) => {
+      e.stopPropagation();
+      handlePinSubmit(e);
+    }, { passive: false });
+    pinInput?.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.code === 'Enter') handlePinSubmit(e);
+    });
 
     let started = false;
     const handleStart = async (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.id === 'controller-pin-input' || target.id === 'controller-pin-submit' || target.closest('#controller-pin-input-row'))) {
+        return;
+      }
       if (started) return;
       started = true;
       e.preventDefault();
@@ -152,9 +221,11 @@ class MobileControllerApp {
       this.startTransmissionLoop();
     };
 
-    // Use click and touchend for iOS Safari permission activation window
+    // Use click and touchend on both the start button and full gate overlay
     btnStart?.addEventListener('click', handleStart);
     btnStart?.addEventListener('touchend', handleStart, { passive: false });
+    gate?.addEventListener('click', handleStart);
+    gate?.addEventListener('touchend', handleStart, { passive: false });
   }
 
   private connectWebSocket(): void {
@@ -347,9 +418,13 @@ class MobileControllerApp {
   }
 
   private tick(): void {
-    const steer = this.orientationMgr.getSteer();
+    const gyroSteer = this.orientationMgr.getSteer();
     const touch = this.touchZones.getState();
     const buttonActions = this.touchZones.consumeButtons();
+
+    // Touch steering takes priority when user touches or drags across center column;
+    // otherwise fallback smoothly to gyro orientation steering.
+    const steer = touch.hasTouchSteer ? touch.steer : gyroSteer;
 
     let buttonsBitfield = ControllerButtons.NONE;
     if (buttonActions.reset) buttonsBitfield |= ControllerButtons.RESET;
@@ -390,6 +465,10 @@ class MobileControllerApp {
 
     // Update Controller AMOLED Display
     const orientationData = this.orientationMgr.getTelemetry();
+    const activeSteerAngleDeg = touch.hasTouchSteer
+      ? touch.steer * this.orientationMgr.maxTiltAngleDeg
+      : orientationData.angleDeg;
+
     this.dashDisplay.update({
       rpmRatio: this.currentRpmRatio,
       gear: this.currentGear,
@@ -398,7 +477,7 @@ class MobileControllerApp {
       abs: this.currentAbs,
       tc: this.currentTc,
       rttMs: this.currentRttMs,
-      steerAngleDeg: orientationData.angleDeg,
+      steerAngleDeg: activeSteerAngleDeg,
       connected: this.isConnected || (this.rtcDc?.readyState === 'open') || (this.ws?.readyState === WebSocket.OPEN),
     });
   }

@@ -1,6 +1,14 @@
 import { clamp } from '../../common/math';
 import { AudioSampleManager, VehicleClassId } from './sample-manager';
 
+export interface AudioSettings {
+  masterVolume: number;        // 0.0 to 1.0 (default: 0.60)
+  engineVolume: number;        // 0.0 to 1.0 (default: 0.80)
+  transmissionVolume: number;  // 0.0 to 1.0 (default: 0.50)
+  effectsVolume: number;       // 0.0 to 1.0 (default: 0.70)
+  isMuted: boolean;            // true = fully muted (default: false)
+}
+
 export class EngineAudioSynth {
   private ctx: AudioContext | null = null;
   private isStarted = false;
@@ -8,6 +16,9 @@ export class EngineAudioSynth {
   private isStartingSequence = false;
   private ignitionEndTime = 0;
   private lastGear = 0;
+
+  // Audio Mixer & User Volume Settings
+  private settings: AudioSettings = this.loadSavedSettings();
 
   // Sample audio manager & class profiles
   private sampleMgr = new AudioSampleManager();
@@ -79,7 +90,7 @@ export class EngineAudioSynth {
     this.sampleMgr.setContext(this.ctx);
 
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = 0.75;
+    this.masterGain.gain.value = this.settings.isMuted ? 0.0 : this.settings.masterVolume;
 
     // Phase 5 Step 5.12: Master Output Dynamics Compressor / Brickwall Limiter
     // Prevents acoustic clipping, painful transient spikes, and ear damage during backfires or crashes
@@ -99,6 +110,66 @@ export class EngineAudioSynth {
     this.setupWindSound();
 
     this.isStarted = true;
+  }
+
+  private loadSavedSettings(): AudioSettings {
+    const defaults: AudioSettings = {
+      masterVolume: 0.60,
+      engineVolume: 0.80,
+      transmissionVolume: 0.50,
+      effectsVolume: 0.70,
+      isMuted: false,
+    };
+    if (typeof localStorage === 'undefined') return defaults;
+    try {
+      const raw = localStorage.getItem('fullofwater_audio_settings');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          masterVolume: typeof parsed.masterVolume === 'number' ? Math.max(0, Math.min(1, parsed.masterVolume)) : defaults.masterVolume,
+          engineVolume: typeof parsed.engineVolume === 'number' ? Math.max(0, Math.min(1, parsed.engineVolume)) : defaults.engineVolume,
+          transmissionVolume: typeof parsed.transmissionVolume === 'number' ? Math.max(0, Math.min(1, parsed.transmissionVolume)) : defaults.transmissionVolume,
+          effectsVolume: typeof parsed.effectsVolume === 'number' ? Math.max(0, Math.min(1, parsed.effectsVolume)) : defaults.effectsVolume,
+          isMuted: typeof parsed.isMuted === 'boolean' ? parsed.isMuted : defaults.isMuted,
+        };
+      }
+    } catch {}
+    return defaults;
+  }
+
+  public saveSettings(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem('fullofwater_audio_settings', JSON.stringify(this.settings));
+    } catch {}
+  }
+
+  public getSettings(): AudioSettings {
+    return { ...this.settings };
+  }
+
+  public setSettings(partial: Partial<AudioSettings>): void {
+    this.settings = { ...this.settings, ...partial };
+    this.saveSettings();
+
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    if (this.masterGain && (this.isIgnited || this.isStartingSequence)) {
+      const targetMaster = this.settings.isMuted ? 0.0 : this.settings.masterVolume;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(targetMaster, now, 0.02);
+    }
+  }
+
+  public setMasterVolume(vol: number): void {
+    this.setSettings({ masterVolume: Math.max(0, Math.min(1, vol)) });
+  }
+
+  public toggleMute(): boolean {
+    const isMuted = !this.settings.isMuted;
+    this.setSettings({ isMuted });
+    return isMuted;
   }
 
   public isRunning(): boolean {
@@ -168,8 +239,9 @@ export class EngineAudioSynth {
     const t0 = now + 0.02;
 
     // Restore master volume if previously muted in menus
+    const targetVol = this.settings.isMuted ? 0.0 : this.settings.masterVolume;
     this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setValueAtTime(0.75, now);
+    this.masterGain.gain.setValueAtTime(targetVol, now);
 
     // --- 1. Starter Motor Whine ---
     const starterOsc = this.ctx.createOscillator();
@@ -474,10 +546,11 @@ export class EngineAudioSynth {
     if (!this.ctx || !this.masterGain) return;
 
     const now = this.ctx.currentTime;
+    const fxScale = this.settings.effectsVolume;
 
     // Check if sample manager has a recorded one-shot sample loaded
     const sampleKey = isDownshift ? 'shiftDown' : 'shiftUp';
-    const playedSample = this.sampleMgr.playOneShot(sampleKey, this.masterGain, 0.45);
+    const playedSample = this.sampleMgr.playOneShot(sampleKey, this.masterGain, 0.45 * fxScale);
 
     // Procedural dog-ring mechanical strike & pneumatic blast
     // 1. Dog-ring metallic clash (pitch sweep 2,400 Hz -> 420 Hz in 35 ms)
@@ -493,7 +566,7 @@ export class EngineAudioSynth {
     clashFilter.frequency.setValueAtTime(1800, now);
     clashFilter.Q.setValueAtTime(4.0, now);
 
-    clashGain.gain.setValueAtTime(playedSample ? 0.12 : 0.32, now);
+    clashGain.gain.setValueAtTime((playedSample ? 0.12 : 0.32) * fxScale, now);
     clashGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
 
     clashOsc.connect(clashFilter);
@@ -511,7 +584,7 @@ export class EngineAudioSynth {
     thumpOsc.frequency.setValueAtTime(90, now);
     thumpOsc.frequency.exponentialRampToValueAtTime(40, now + 0.04);
 
-    thumpGain.gain.setValueAtTime(0.35, now);
+    thumpGain.gain.setValueAtTime(0.35 * fxScale, now);
     thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
 
     thumpOsc.connect(thumpGain);
@@ -531,7 +604,7 @@ export class EngineAudioSynth {
     airFilter.frequency.setValueAtTime(3400, now);
     airFilter.Q.setValueAtTime(2.5, now);
 
-    airGain.gain.setValueAtTime(0.20, now);
+    airGain.gain.setValueAtTime(0.20 * fxScale, now);
     airGain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
 
     airSource.connect(airFilter);
@@ -553,7 +626,7 @@ export class EngineAudioSynth {
       crackFilter.frequency.setValueAtTime(2600, now + 0.015);
 
       crackGain.gain.setValueAtTime(0.001, now);
-      crackGain.gain.setValueAtTime(0.36, now + 0.018);
+      crackGain.gain.setValueAtTime(0.36 * fxScale, now + 0.018);
       crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
 
       crackSource.connect(crackFilter);
@@ -609,6 +682,9 @@ export class EngineAudioSynth {
     }
 
     const soundConfig = this.sampleMgr.getConfig();
+    const engineScale = this.settings.engineVolume;
+    const transScale = this.settings.transmissionVolume;
+    const fxScale = this.settings.effectsVolume;
 
     // --- 1. Engine Combustion Frequency (f0 = RPM * (cylinders / 2) / 60) ---
     const cylinders = soundConfig.engineCylinders;
@@ -625,16 +701,16 @@ export class EngineAudioSynth {
     // Engine volume & shift dynamics
     if (isDownshiftBlip) {
       // Aggressive throttle blip bark during pneumatic rev-matching
-      this.engineGain?.gain.setTargetAtTime(0.40, now, 0.012);
-      this.subBassGain?.gain.setTargetAtTime(0.24, now, 0.012);
+      this.engineGain?.gain.setTargetAtTime(0.40 * engineScale, now, 0.012);
+      this.subBassGain?.gain.setTargetAtTime(0.24 * engineScale, now, 0.012);
     } else if (isShifting) {
       // 45ms ignition cut on upshift
-      this.engineGain?.gain.setTargetAtTime(0.04, now, 0.01);
-      this.subBassGain?.gain.setTargetAtTime(0.04, now, 0.01);
+      this.engineGain?.gain.setTargetAtTime(0.04 * engineScale, now, 0.01);
+      this.subBassGain?.gain.setTargetAtTime(0.04 * engineScale, now, 0.01);
     } else {
-      const loadVolume = 0.18 + throttle * 0.22;
+      const loadVolume = (0.18 + throttle * 0.22) * engineScale;
       this.engineGain?.gain.setTargetAtTime(loadVolume, now, 0.04);
-      const subVolume = (0.08 + throttle * 0.18) * (isCockpitView ? 1.0 : 0.7);
+      const subVolume = (0.08 + throttle * 0.18) * (isCockpitView ? 1.0 : 0.7) * engineScale;
       this.subBassGain?.gain.setTargetAtTime(subVolume, now, 0.04);
     }
 
@@ -697,8 +773,8 @@ export class EngineAudioSynth {
       diffVolume *= 0.65;
     }
 
-    this.gearMeshGain?.gain.setTargetAtTime(meshVolume, now, 0.03);
-    this.diffWhineGain?.gain.setTargetAtTime(diffVolume, now, 0.03);
+    this.gearMeshGain?.gain.setTargetAtTime(meshVolume * transScale, now, 0.03);
+    this.diffWhineGain?.gain.setTargetAtTime(diffVolume * transScale, now, 0.03);
 
     // --- 3. Tire Scrub & Squeal ---
     const slipDeg = (maxSlipAngleRad * 180) / Math.PI;
@@ -706,7 +782,7 @@ export class EngineAudioSynth {
     if (slipDeg > 4.5 && speedKmh > 12) {
       tireVolume = clamp((slipDeg - 4.5) / 8.0, 0, 0.45);
     }
-    this.tireGain?.gain.setTargetAtTime(tireVolume, now, 0.03);
+    this.tireGain?.gain.setTargetAtTime(tireVolume * fxScale, now, 0.03);
 
     // --- 4. Aerodynamic Wind Noise ---
     // User specification: "i shouldnt hear any wind in cockpit view, maybe in the other outside cams sure"
@@ -716,7 +792,7 @@ export class EngineAudioSynth {
     } else {
       // Active in exterior chase camera
       const vNorm = clamp(speedKmh / 260, 0, 1);
-      const windVolume = Math.pow(vNorm, 2.5) * 0.30;
+      const windVolume = Math.pow(vNorm, 2.5) * 0.30 * fxScale;
       this.windGain?.gain.setTargetAtTime(windVolume, now, 0.05);
     }
   }

@@ -451,7 +451,7 @@ export class TrackMeshGenerator {
         if (dist >= 14.0 && dist <= 195.0) {
           const gridSlotIdx = Math.floor((dist - 14.0) / 8.0);
           const slotDist = (dist - 14.0) % 8.0;
-          if (gridSlotIdx < 24 && slotDist < 0.38) {
+          if (gridSlotIdx < 24 && slotDist < 0.20) {
             if (gridSlotIdx % 2 === 0) {
               isGridLineLeft = true;
               if (gridSlotIdx === 0) isPoleMarker = true;
@@ -478,79 +478,75 @@ export class TrackMeshGenerator {
         const isKarussellSeam = isKarussell && ((dist % 4.0 + 4.0) % 4.0) < 0.20;
         const isConcreteSeam = isConcretePatch && ((dist % 4.0 + 4.0) % 4.0) < 0.18;
 
+        // Grounded matte paint & asphalt albedos (zero bloom bleed on dry road)
+        const cPaintMatte = [0.62, 0.64, 0.66];
+
         // Base Road Color
         let cRoad = (isStartFinishLine || isSectorLine)
-          ? [0.98, 0.98, 0.98]
+          ? cPaintMatte
           : isKarussell
-          ? (isKarussellSeam ? [0.28, 0.28, 0.26] : [0.68, 0.68, 0.65])
+          ? (isKarussellSeam ? [0.18, 0.18, 0.17] : [0.42, 0.42, 0.40])
           : isConcretePatch
-          ? (isConcreteSeam ? [0.24, 0.24, 0.24] : [0.60, 0.60, 0.57])
-          : [0.18, 0.18, 0.20]; // Clean dark asphalt
+          ? (isConcreteSeam ? [0.17, 0.17, 0.17] : [0.38, 0.38, 0.36])
+          : [0.10, 0.10, 0.11]; // Grounded dark weathered asphalt
 
         let cGroove = (isStartFinishLine || isSectorLine)
-          ? [0.98, 0.98, 0.98]
+          ? cPaintMatte
           : isKarussell
-          ? [0.65, 0.65, 0.62]
+          ? [0.39, 0.39, 0.37]
           : isConcretePatch
-          ? [0.55, 0.55, 0.52]
-          : [0.13, 0.13, 0.15]; // Dark rubbered racing line
+          ? [0.34, 0.34, 0.32]
+          : [0.075, 0.075, 0.085]; // Dark rubbered racing line
 
         // Procedural Fan Graffiti Markings on Asphalt
         const cGraffitiCenter = getGraffitiColor(dist, 0.0);
         const cGraffitiLeft = getGraffitiColor(dist, -0.5);
         const cGraffitiRight = getGraffitiColor(dist, 0.5);
 
-        let cRoadCenter = isSectorLine ? [0.98, 0.98, 0.98] : (cGraffitiCenter ?? cRoad);
-        let cGrooveLeft = isSectorLine ? [0.98, 0.98, 0.98] : (cGraffitiLeft ?? cGroove);
-        let cGrooveRight = isSectorLine ? [0.98, 0.98, 0.98] : (cGraffitiRight ?? cGroove);
-        let cRoadLeft = isSectorLine ? [0.98, 0.98, 0.98] : (cGraffitiLeft ? [0.35, 0.35, 0.38] : cRoad);
-        let cRoadRight = isSectorLine ? [0.98, 0.98, 0.98] : (cGraffitiRight ? [0.35, 0.35, 0.38] : cRoad);
+        let cRoadCenter = isSectorLine ? cPaintMatte : (cGraffitiCenter ?? cRoad);
+        let cGrooveLeft = isSectorLine ? cPaintMatte : (cGraffitiLeft ?? cGroove);
+        let cGrooveRight = isSectorLine ? cPaintMatte : (cGraffitiRight ?? cGroove);
+        let cRoadLeft = isSectorLine ? cPaintMatte : (cGraffitiLeft ? [0.24, 0.24, 0.26] : cRoad);
+        let cRoadRight = isSectorLine ? cPaintMatte : (cGraffitiRight ? [0.24, 0.24, 0.26] : cRoad);
 
-        // Apply Starting Grid Box Markings
+        // Apply crisp starting grid slot markers strictly within the groove band (prevents horizontal lane smears)
         if (isGridLineLeft) {
-          const gridColor = isPoleMarker ? [0.96, 0.82, 0.10] : [0.98, 0.98, 0.98];
-          cRoadLeft = gridColor;
-          cGrooveLeft = gridColor;
+          cGrooveLeft = isPoleMarker ? [0.72, 0.58, 0.10] : cPaintMatte;
         }
         if (isGridLineRight) {
-          cRoadRight = [0.98, 0.98, 0.98];
-          cGrooveRight = [0.98, 0.98, 0.98];
+          cGrooveRight = cPaintMatte;
         }
 
-        // Apply Pit Exit Blend Line (solid white line along right asphalt edge)
-        let cRoadEdgeR = isPitExitBlend ? [0.98, 0.98, 0.98] : cRoadRight;
+        // Apply Pit Exit Blend Line (solid matte line along right asphalt edge)
+        let cRoadEdgeR = isPitExitBlend ? cPaintMatte : cRoadRight;
 
-        const cWhiteLine = [0.98, 0.98, 0.98]; // Continuous reflective white boundary line
+        const cWhiteLine = cPaintMatte; // Matte weathered white track boundary line
 
-        // Alternating 2.0m Red/White FIA Kerbs (1.0m red, 1.0m white) with rumble groove seams
-        const stripePhase = (dist % 2.0 + 2.0) % 2.0;
-        const isRed = stripePhase < 1.0;
-        const isSeam = stripePhase < 0.08 || Math.abs(stripePhase - 1.0) < 0.08;
-
-        // Verges: Coarse gravel decelerator beds vs fresh grass lawn
-        const cGravelNear = [0.68, 0.62, 0.50]; // Coarse quarry gravel
-        const cGravelFar = [0.56, 0.50, 0.40];  // Deep gravel trap
-        const cGrassNear = [0.24, 0.48, 0.18];  // Fresh lawn
-        const cGrassFar = [0.17, 0.36, 0.13];   // Meadow verge
+        // Verges: Coarse gravel decelerator beds vs muted Eifel grass turf
+        const cGravelNear = [0.44, 0.40, 0.32]; // Coarse quarry gravel
+        const cGravelFar = [0.36, 0.32, 0.26];  // Deep gravel trap
+        const cGrassNear = [0.11, 0.19, 0.09];  // Muted Eifel turf
+        const cGrassFar = [0.08, 0.15, 0.07];   // Dark meadow verge
 
         const cVergeNearL = isGravelL ? cGravelNear : cGrassNear;
         const cVergeFarL = isGravelL ? cGravelFar : cGrassFar;
-        const cVergeNearR = isChevronBar ? [0.98, 0.98, 0.98] : (isGravelR ? cGravelNear : cGrassNear);
-        const cVergeFarR = isChevronBar ? [0.98, 0.98, 0.98] : (isGravelR ? cGravelFar : cGrassFar);
+        const cVergeNearR = isChevronBar ? cPaintMatte : (isGravelR ? cGravelNear : cGrassNear);
+        const cVergeFarR = isChevronBar ? cPaintMatte : (isGravelR ? cGravelFar : cGrassFar);
 
         const cKerb = isCornerApex
-          ? isSeam
-            ? [0.25, 0.06, 0.06] // Rumble groove seam shadow
-            : isRed
-            ? [0.92, 0.10, 0.10] // Vivid FIA red
-            : [0.98, 0.98, 0.98] // Brilliant white
-          : cGrassNear; // Clean verge on straights
+          ? [0.70, 0.70, 0.70] // Neutral matte tint; anti-aliased detailMap renders crisp crimson/white kerbs
+          : cGrassNear;        // Clean grass verge on straights
 
-        // 3-Tier Galvanized Armco Steel Crash Barriers
-        const cBarrierTop = [0.84, 0.86, 0.90];     // Top rail galvanized sheen
-        const cBarrierMid = [0.55, 0.58, 0.62];     // Corrugated trough shadow
-        const cBarrierLower = [0.74, 0.76, 0.80];   // Bottom rail
-        const cBarrierBaseColor = [0.48, 0.50, 0.54]; // Post mount base
+        const uKerbLeft = isCornerApex ? 0.26 : 0.22;
+        const uKerbInnerLeft = isCornerApex ? 0.29 : 0.23;
+        const uKerbInnerRight = isCornerApex ? 0.71 : 0.77;
+        const uKerbRight = isCornerApex ? 0.74 : 0.78;
+
+        // 3-Tier Weathered Galvanized Armco Steel Crash Barriers
+        const cBarrierTop = [0.34, 0.37, 0.40];       // Weathered top rail
+        const cBarrierMid = [0.20, 0.22, 0.25];       // Corrugated trough shadow
+        const cBarrierLower = [0.28, 0.30, 0.34];     // Bottom rail
+        const cBarrierBaseColor = [0.16, 0.18, 0.20]; // Post mount base
 
         const cBarrierTopL = hasBarrierL ? cBarrierTop : cVergeFarL;
         const cBarrierMidL = hasBarrierL ? cBarrierMid : cVergeFarL;
@@ -562,10 +558,12 @@ export class TrackMeshGenerator {
         const cBarrierLowerR = hasBarrierR ? cBarrierLower : cVergeFarR;
         const cBarrierBaseColorR = hasBarrierR ? cBarrierBaseColor : cVergeFarR;
 
-        // Embankments seamlessly matching Eifel mountain terrain colors
-        const cEmbankNear = [0.18, 0.40, 0.16];
-        const cEmbankMid = [0.16, 0.36, 0.14];
-        const cEmbankOuter = [0.14, 0.32, 0.12];
+        // Embankments matching muted Eifel mountain forest colors with baked canopy-edge AO behind Armco
+        const embAo = 0.72 + 0.14 * (0.5 + 0.5 * Math.sin(dist * 0.14));
+        const embMidAo = 0.64 + 0.14 * (0.5 + 0.5 * Math.cos(dist * 0.11));
+        const cEmbankNear = [0.09 * embAo, 0.16 * embAo, 0.07 * embAo];
+        const cEmbankMid = [0.08 * embMidAo, 0.14 * embMidAo, 0.06 * embMidAo];
+        const cEmbankOuter = [0.07 * embMidAo, 0.13 * embMidAo, 0.06 * embMidAo];
 
         // 32 Cross-Section Nodes strictly ordered Left-to-Right (-b to +b):
         const section = [
@@ -578,20 +576,20 @@ export class TrackMeshGenerator {
           { p: pBarrierLowerLeft, u: 0.16, c: cBarrierLowerL },
           { p: pGrassFarLeft, u: 0.19, c: cVergeFarL },
           { p: pGrassNearLeft, u: 0.23, c: cVergeNearL },
-          { p: pKerbOuterLeft, u: 0.26, c: cKerb },
-          { p: pKerbInnerLeft, u: 0.29, c: cKerb },
-          { p: pRoadLeft, u: 0.31, c: cWhiteLine }, // Left white line outer
-          { p: pWhiteLineInnerLeft, u: 0.33, c: cWhiteLine }, // Left white line inner
+          { p: pKerbOuterLeft, u: uKerbLeft, c: cKerb },
+          { p: pKerbInnerLeft, u: uKerbInnerLeft, c: cKerb },
+          { p: pRoadLeft, u: 0.308, c: cWhiteLine }, // Left white line outer
+          { p: pWhiteLineInnerLeft, u: 0.332, c: cWhiteLine }, // Left white line inner
           { p: pRoadEdgeLeft, u: 0.36, c: cRoadLeft }, // Left asphalt edge
           { p: pRoadGrooveLeft, u: 0.42, c: cGrooveLeft }, // Left rubber racing groove / graffiti
           { p: pRoadCenterLeft, u: 0.48, c: cRoadCenter }, // Center left asphalt / graffiti
           { p: pRoadCenterRight, u: 0.52, c: cRoadCenter }, // Center right asphalt / graffiti
           { p: pRoadGrooveRight, u: 0.58, c: cGrooveRight }, // Right rubber racing groove / graffiti
           { p: pRoadEdgeRight, u: 0.64, c: cRoadEdgeR }, // Right asphalt edge (with pit blend line)
-          { p: pWhiteLineInnerRight, u: 0.67, c: cWhiteLine }, // Right white line inner
-          { p: pRoadRight, u: 0.69, c: cWhiteLine }, // Right white line outer
-          { p: pKerbInnerRight, u: 0.71, c: cKerb },
-          { p: pKerbOuterRight, u: 0.74, c: cKerb },
+          { p: pWhiteLineInnerRight, u: 0.668, c: cWhiteLine }, // Right white line inner
+          { p: pRoadRight, u: 0.692, c: cWhiteLine }, // Right white line outer
+          { p: pKerbInnerRight, u: uKerbInnerRight, c: cKerb },
+          { p: pKerbOuterRight, u: uKerbRight, c: cKerb },
           { p: pGrassNearRight, u: 0.77, c: cVergeNearR },
           { p: pGrassFarRight, u: 0.81, c: cVergeFarR },
           { p: pBarrierLowerRight, u: 0.84, c: cBarrierLowerR },

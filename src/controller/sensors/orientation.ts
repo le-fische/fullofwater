@@ -34,44 +34,58 @@ export class DeviceOrientationManager {
   /**
    * Request permissions on iOS 13+ devices.
    * Prompts once for motion/orientation permission in the user gesture window.
+   * Crucial: requests BOTH DeviceMotionEvent and DeviceOrientationEvent without early return,
+   * guaranteeing WebKit authorizes both gyro stream and devicemotion accelerometer events.
    */
   async requestPermission(): Promise<boolean> {
-    // 1. DeviceOrientationEvent (primary motion API on iOS Safari)
-    const OrientTyped = window.DeviceOrientationEvent as unknown as {
-      requestPermission?: () => Promise<'granted' | 'denied' | 'default'>;
-    };
-    if (typeof OrientTyped?.requestPermission === 'function') {
-      try {
-        const response = await OrientTyped.requestPermission();
-        if (response === 'granted') return true;
-        if (response === 'denied') return false;
-      } catch (err) {
-        console.warn('DeviceOrientationEvent permission error:', err);
-      }
-    }
+    let motionGranted = false;
+    let orientGranted = false;
+    let hadPrompt = false;
 
-    // 2. DeviceMotionEvent fallback if orientation permission API was not present
-    const MotionTyped = window.DeviceMotionEvent as unknown as {
+    // 1. DeviceMotionEvent (accelerometer & gravity vector)
+    const MotionTyped = (typeof window !== 'undefined' ? window.DeviceMotionEvent : undefined) as unknown as {
       requestPermission?: () => Promise<'granted' | 'denied' | 'default'>;
     };
     if (typeof MotionTyped?.requestPermission === 'function') {
+      hadPrompt = true;
       try {
         const response = await MotionTyped.requestPermission();
-        return response === 'granted';
+        if (response === 'granted') motionGranted = true;
       } catch (err) {
         console.warn('DeviceMotionEvent permission error:', err);
       }
     }
 
-    return true;
+    // 2. DeviceOrientationEvent (gyroscope fusion)
+    const OrientTyped = (typeof window !== 'undefined' ? window.DeviceOrientationEvent : undefined) as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied' | 'default'>;
+    };
+    if (typeof OrientTyped?.requestPermission === 'function') {
+      hadPrompt = true;
+      try {
+        const response = await OrientTyped.requestPermission();
+        if (response === 'granted') orientGranted = true;
+      } catch (err) {
+        console.warn('DeviceOrientationEvent permission error:', err);
+      }
+    }
+
+    // On Android, desktop, or older iOS where requestPermission API does not exist, default to true
+    if (!hadPrompt) {
+      return true;
+    }
+
+    return motionGranted || orientGranted;
   }
 
   start(): void {
+    if (typeof window === 'undefined') return;
     window.addEventListener('devicemotion', this.handleMotion, { passive: false });
     window.addEventListener('deviceorientation', this.handleOrientation, { passive: true });
   }
 
   stop(): void {
+    if (typeof window === 'undefined') return;
     window.removeEventListener('devicemotion', this.handleMotion);
     window.removeEventListener('deviceorientation', this.handleOrientation);
     this.filter.reset();
@@ -94,46 +108,52 @@ export class DeviceOrientationManager {
     this.currentInPlaneG = inPlaneG;
 
     // Only process via devicemotion if there is sufficient in-plane gravity vector (>= 0.35 m/s^2)
-    // If phone is resting flat on a surface, let handleOrientation process orientation instead.
+    // If device is resting flat on a table, let handleOrientation process orientation instead.
     if (inPlaneG < 0.35) {
       return;
     }
 
     this.lastMotionTime = performance.now();
 
-    // 1. Determine Landscape Orientation Mode (Primary vs Secondary):
-    // Primary: USB-C port on right (front camera on left)
-    // Secondary: USB-C port on left (front camera on right)
-    let isLandscapeSecondary = false;
-
-    if (typeof window !== 'undefined' && typeof (window as unknown as { orientation?: number }).orientation === 'number') {
-      const winOrientation = (window as unknown as { orientation: number }).orientation;
-      if (winOrientation === -90 || winOrientation === 270) {
-        isLandscapeSecondary = true;
-      }
-    } else if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.type === 'string') {
-      if (screen.orientation.type.includes('secondary') || screen.orientation.angle === 270) {
-        isLandscapeSecondary = true;
-      }
+    // 1. Determine Screen Orientation Angle & Aspect Ratio:
+    let orientAngle = 90;
+    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
+      orientAngle = screen.orientation.angle;
+    } else if (typeof window !== 'undefined' && typeof (window as unknown as { orientation?: number }).orientation === 'number') {
+      orientAngle = (window as unknown as { orientation: number }).orientation;
     }
+    orientAngle = ((orientAngle % 360) + 360) % 360;
 
-    // Dynamic Gravity Confirmation (self-healing if OS rotation event lagged):
-    if (Math.abs(gx) > 2.5) {
-      isLandscapeSecondary = gx < -2.5;
-    }
+    const isLandscape = typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true;
 
-    // 2. Absolute Truth Neutral Steering Angle:
-    // In landscape mode, the long edge of the screen is the hardware Y-axis.
-    // When the horizontal landscape horizon is level (gy = 0), rawAngleRad is EXACTLY 0.0 rad.
-    // Clockwise tilt (Turn Right) produces positive angle (+deg, steer > 0).
-    // Counter-clockwise tilt (Turn Left) produces negative angle (-deg, steer < 0).
+    // 2. Compute Absolute Truth Steering Angle across Phone and iPad:
+    // - On Phone Landscape: physical long edge is Y-axis, gravity is along X-axis when level.
+    //   Primary (USB-C right, gx > 2.5): atan2(gy, gx) -> turn right yields +steer
+    //   Secondary (USB-C left, gx < -2.5): atan2(-gy, -gx) -> turn right yields +steer
+    // - On iPad / Tablet Native Landscape: physical long edge is X-axis, gravity is along Y-axis when level.
+    //   Primary (held normally, gy > 0): atan2(gx, gy) -> turn right yields +steer
+    //   Secondary (inverted, gy < 0): atan2(-gx, -gy) -> turn right yields +steer
     let rawAngleRad = 0;
-    if (isLandscapeSecondary) {
-      // Landscape-Secondary (USB-C on left, gx < 0)
-      rawAngleRad = Math.atan2(-gy, -gx);
+
+    if (isLandscape && typeof window !== 'undefined' && (orientAngle === 0 || orientAngle === 180)) {
+      // iPad / Tablet in native landscape orientation (innerWidth > innerHeight with 0/180 orientation angle)
+      rawAngleRad = gy > 0 ? Math.atan2(gx, gy) : Math.atan2(-gx, -gy);
     } else {
-      // Landscape-Primary (USB-C on right, gx > 0)
-      rawAngleRad = Math.atan2(gy, gx);
+      // Phone Landscape (or Node.js simulation test environment)
+      let isLandscapeSecondary = false;
+      if (orientAngle === 270) {
+        isLandscapeSecondary = true;
+      }
+      // Dynamic Gravity Confirmation (auto-heals if screen rotation lock is active)
+      if (Math.abs(gx) > 2.5) {
+        isLandscapeSecondary = gx < -2.5;
+      }
+
+      if (isLandscapeSecondary) {
+        rawAngleRad = Math.atan2(-gy, -gx);
+      } else {
+        rawAngleRad = Math.atan2(gy, gx);
+      }
     }
 
     this.processAngle(rawAngleRad);
@@ -142,6 +162,7 @@ export class DeviceOrientationManager {
   /**
    * Dual Fallback: processes DeviceOrientationEvent (gyro/compass/gravity fusion)
    * if devicemotion does not provide updates or if device is held flat.
+   * Synthesizes gravity vector from pitch (beta) and roll (gamma) to avoid pitch-lock.
    */
   private handleOrientation(event: DeviceOrientationEvent): void {
     // If devicemotion is actively processing high-confidence motion, prioritize devicemotion
@@ -151,25 +172,33 @@ export class DeviceOrientationManager {
     if (event.gamma === null && event.beta === null) return;
 
     let orientAngle = 90;
-    if (typeof window !== 'undefined' && typeof (window as unknown as { orientation?: number }).orientation === 'number') {
-      orientAngle = (window as unknown as { orientation: number }).orientation;
-    } else if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
+    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
       orientAngle = screen.orientation.angle;
+    } else if (typeof window !== 'undefined' && typeof (window as unknown as { orientation?: number }).orientation === 'number') {
+      orientAngle = (window as unknown as { orientation: number }).orientation;
     }
+    orientAngle = ((orientAngle % 360) + 360) % 360;
 
-    // In landscape mode:
-    // When orientAngle == 90 (USB-C right): tilting right tilts beta
-    // When orientAngle == -90 / 270 (USB-C left): inverted
-    let tiltDeg = 0;
-    if (orientAngle === 90) {
-      tiltDeg = -(event.beta ?? 0);
-    } else if (orientAngle === -90 || orientAngle === 270) {
-      tiltDeg = event.beta ?? 0;
+    const isLandscape = typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true;
+
+    // Synthesize physical device-frame gravity components from pitch (beta) and roll (gamma)
+    const betaRad = degToRad(event.beta ?? 0);
+    const gammaRad = degToRad(event.gamma ?? 0);
+    const gx = -Math.sin(gammaRad) * Math.cos(betaRad) * 9.81;
+    const gy = Math.sin(betaRad) * 9.81;
+
+    let rawAngleRad = 0;
+    if (isLandscape && typeof window !== 'undefined' && (orientAngle === 0 || orientAngle === 180)) {
+      // iPad / Tablet in native landscape
+      rawAngleRad = gy > 0 ? Math.atan2(gx, gy) : Math.atan2(-gx, -gy);
+    } else if (orientAngle === 270 || (Math.abs(gx) > 2.5 && gx < -2.5)) {
+      // Landscape-Secondary (USB-C on left)
+      rawAngleRad = Math.atan2(-gy, -gx);
     } else {
-      tiltDeg = event.gamma ?? 0;
+      // Landscape-Primary (USB-C on right)
+      rawAngleRad = Math.atan2(gy, gx);
     }
 
-    const rawAngleRad = degToRad(tiltDeg);
     this.processAngle(rawAngleRad);
   }
 

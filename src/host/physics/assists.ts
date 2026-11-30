@@ -100,19 +100,54 @@ export class DrivingAssists {
   }
 
   /**
-   * Calculate speed-sensitive maximum steering lock and slew rate,
-   * with automatic Counter-Steer Assist for slip recovery.
+   * Front slip angle (deg) where the front tire reaches ~98.5% of its peak lateral force.
+   * Steering past this point only scrubs the front tires, so the velocity-referenced
+   * steering assist caps the front slip angle here.
+   */
+  private computeFrontSlipLimitDeg(): number {
+    const { B, C, E } = this.profile.tires.front.pacejkaLat;
+    const curve = (deg: number) => {
+      const x = B * degToRad(deg);
+      return Math.sin(C * Math.atan(x - E * (x - Math.atan(x))));
+    };
+    let peak = 0;
+    for (let d = 0.1; d <= 25; d += 0.1) peak = Math.max(peak, curve(d));
+    for (let d = 0.1; d <= 25; d += 0.1) {
+      if (curve(d) >= 0.985 * peak) return clamp(d, 3.0, 10.0);
+    }
+    return 7.0;
+  }
+
+  private frontSlipLimitDeg: number | null = null;
+
+  /**
+   * Calculate speed-sensitive maximum steering lock and slew rate.
+   *
+   * Above ~35 km/h the steering is referenced to the direction the front axle is actually
+   * travelling (velocity-referenced steering, as used by Forza "Normal" steering, Gran Turismo
+   * countersteer assistance and Vehicle Physics Pro steering aids):
+   * - Released keys align the front wheels with the direction of travel, so a sliding car
+   *   automatically gets the right amount of opposite lock instead of staying pointed into the slide.
+   * - Driver input becomes a front slip-angle request, capped at the tire's peak slip angle,
+   *   so extra lock never just scrubs the fronts while the car crabs sideways.
+   *
+   * @param chassisSideslipRad Body sideslip angle (kept for API compatibility / telemetry).
+   * @param frontAxleVelAngleRad Angle of the front axle velocity in the chassis frame, in the
+   *   same sign convention as the returned steer angle. Null disables the velocity reference.
    */
   processSteering(
     dt: number,
     normalizedInputSteer: number,
     speedKmh: number,
-    chassisSideslipRad = 0
+    chassisSideslipRad = 0,
+    frontAxleVelAngleRad: number | null = null
   ): number {
+    void chassisSideslipRad;
     const { maxWheelAngleDeg, maxRateDegPerS, speedSensitivityStartKmh } =
       this.profile.steering;
     const highSpeedLockFraction = this.highSpeedLockOverride ?? this.profile.steering.highSpeedLockFraction;
     const counterSteerCoeff = this.counterSteerOverride ?? (this.profile.assists.counterSteer ?? 0.30);
+    if (this.frontSlipLimitDeg === null) this.frontSlipLimitDeg = this.computeFrontSlipLimitDeg();
 
     const absSpeed = Math.abs(speedKmh);
 
@@ -128,24 +163,28 @@ export class DrivingAssists {
     // normalizedInputSteer < 0 (Key A / Left Arrow / Tilt Left) steers vehicle LEFT (towards +X in world space)
     const baseTargetAngleDeg = -normalizedInputSteer * maxWheelAngleDeg * speedFactor;
 
-    // Counter-steer assist: only assists when driver is NOT actively turning into the corner,
-    // or when the vehicle is in a true oversteer fishtail / slide recovery.
-    // Never fights intentional cornering steering input.
-    let counterSteerDeg = 0;
-    if (absSpeed > 10.0 && Math.abs(normalizedInputSteer) < 0.15) {
-      counterSteerDeg = radToDeg(chassisSideslipRad * counterSteerCoeff);
-      // Clamp counter-steer assist authority to +/- 6 degrees
-      counterSteerDeg = clamp(counterSteerDeg, -6.0, 6.0);
+    // Velocity-referenced steering (replaces the old sideslip counter-steer term, which had the
+    // wrong sign and steered INTO slides once the keys were released).
+    // Strength follows the counter-steer assist setting (default 0.30 => full strength; 0 => off).
+    let targetAngleDeg = baseTargetAngleDeg;
+    const assistStrength = clamp(counterSteerCoeff / 0.30, 0, 1);
+    if (frontAxleVelAngleRad !== null && speedKmh > 0 && assistStrength > 0.01) {
+      // Fade in between 35 and 75 km/h so hairpins and pit maneuvers keep plain geometric steering
+      const w = clamp((absSpeed - 35.0) / 40.0, 0, 1) * assistStrength;
+      if (w > 0) {
+        const thetaDeg = clamp(radToDeg(frontAxleVelAngleRad), -maxWheelAngleDeg, maxWheelAngleDeg);
+        const slipLimitDeg = lerp(maxWheelAngleDeg * 2.0, this.frontSlipLimitDeg, w);
+        const desiredDeg = w * thetaDeg + baseTargetAngleDeg;
+        const slipReqDeg = clamp(desiredDeg - thetaDeg, -slipLimitDeg, slipLimitDeg);
+        targetAngleDeg = thetaDeg + slipReqDeg;
+      }
     }
 
-    const targetAngleDeg = clamp(
-      baseTargetAngleDeg + counterSteerDeg,
-      -maxWheelAngleDeg,
-      maxWheelAngleDeg
-    );
+    targetAngleDeg = clamp(targetAngleDeg, -maxWheelAngleDeg, maxWheelAngleDeg);
 
-    // Slew rate limiting (maxRateDegPerS = 320 deg/s)
-    const maxDelta = maxRateDegPerS * dt;
+    // Slew rate limiting (effective rack rate >= 480 deg/s for instant slide corrections & unwinding)
+    const effectiveMaxRateDegPerS = Math.max(480.0, maxRateDegPerS);
+    const maxDelta = effectiveMaxRateDegPerS * dt;
     const delta = targetAngleDeg - this.currentSteerAngleDeg;
     this.currentSteerAngleDeg += clamp(delta, -maxDelta, maxDelta);
 
@@ -177,15 +216,29 @@ export class DrivingAssists {
       (forwardSpeedMs * Math.tan(steerAngleRad)) /
       (wheelbase * (1.0 + 0.00015 * forwardSpeedMs * forwardSpeedMs));
 
-    const yawError = actualYawRateRadPerS - targetYawRate;
+    // Clamp kinematic target yaw rate to what the tires and aerodynamic downforce can physically generate
+    // Mechanical grip (mu ~ 1.85) + aerodynamic downforce (ClA * 0.5 * rho * v^2 / m)
+    const aeroGripMs2 = (this.profile.aero?.downforceClA ?? 3.42) * 0.5 * 1.225 * forwardSpeedMs * forwardSpeedMs / (this.profile.chassis.massKg || 1245);
+    const maxPhysicalAy = 9.81 * 1.85 + aeroGripMs2;
+    const maxPhysicalYawRate = maxPhysicalAy / Math.max(4.0, Math.abs(forwardSpeedMs));
+    const clampedTargetYawRate = clamp(targetYawRate, -maxPhysicalYawRate, maxPhysicalYawRate);
+
+    const yawError = actualYawRateRadPerS - clampedTargetYawRate;
     const deadband = 0.08; // rad/s allowance for natural slip
 
-    if (Math.abs(yawError) > deadband) {
+    // Oversteer only: the car rotates faster than (or against) what the steering asks for, so the
+    // error points the same way as the actual rotation. In understeer the error points the other
+    // way; injecting yaw torque there only spins the body while the car keeps travelling straight
+    // (pointing into the corner but sliding sideways), so ESP stays out of it.
+    const isOversteer = Math.sign(yawError) === Math.sign(actualYawRateRadPerS);
+
+    if (isOversteer && Math.abs(yawError) > deadband) {
       this.isEspActive = true;
       const activeError = yawError > 0 ? (yawError - deadband) : (yawError + deadband);
       // Stabilizing torque scaled with yaw inertia (1850 kg*m^2)
+      // Multiplier 14.0 delivers 2,000–6,000 Nm counter-torque to immediately arrest high-speed drifts/spins
       const yawInertia = this.profile.chassis.inertiaTensor[2] || 1850;
-      const stabilizingTorque = -activeStabilityGain * activeError * yawInertia * 3.5;
+      const stabilizingTorque = -activeStabilityGain * activeError * yawInertia * 14.0;
       return clamp(stabilizingTorque, -6000, 6000);
     }
 

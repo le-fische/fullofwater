@@ -42,6 +42,8 @@ export class PacejkaTireModel {
    * @param coefLong Longitudinal Pacejka coefficients
    * @param coefLat Lateral Pacejka coefficients
    * @param frictionMultiplier Surface friction multiplier (1.0 = asphalt, 0.35 = grass, etc.)
+   * @param applyCombinedSlip Apply the friction ellipse here. Pass false when the caller clamps
+   *   fx afterwards and applies {@link applyFrictionEllipse} itself.
    */
   static computeForces(
     vx: number,
@@ -51,7 +53,8 @@ export class PacejkaTireModel {
     normalLoad: number,
     coefLong: PacejkaCoefficients,
     coefLat: PacejkaCoefficients,
-    frictionMultiplier: number = 1.0
+    frictionMultiplier: number = 1.0,
+    applyCombinedSlip: boolean = true
   ): TireForces {
     if (normalLoad <= 1.0) {
       return { fx: 0, fy: 0, slipRatio: 0, slipAngle: 0 };
@@ -72,21 +75,10 @@ export class PacejkaTireModel {
     let fx = this.evaluatePacejka(slipRatio, normalLoad, coefLong, frictionMultiplier);
     let fy = this.evaluatePacejka(slipAngle, normalLoad, coefLat, frictionMultiplier);
 
-    // Peak limits for friction ellipse
-    const fxMax = coefLong.D * normalLoad * frictionMultiplier;
-    const fyMax = coefLat.D * normalLoad * frictionMultiplier;
-
-    // Combined slip friction ellipse
-    // (fx / fxMax)^2 + (fy / fyMax)^2 <= 1.0
-    if (fxMax > 0 && fyMax > 0) {
-      const qx = fx / fxMax;
-      const qy = fy / fyMax;
-      const combined = Math.sqrt(qx * qx + qy * qy);
-
-      if (combined > 1.0) {
-        fx /= combined;
-        fy /= combined;
-      }
+    if (applyCombinedSlip) {
+      const combined = this.applyFrictionEllipse(fx, fy, normalLoad, coefLong, coefLat, frictionMultiplier);
+      fx = combined.fx;
+      fy = combined.fy;
     }
 
     return {
@@ -95,5 +87,31 @@ export class PacejkaTireModel {
       slipRatio,
       slipAngle,
     };
+  }
+
+  /**
+   * Combined-slip friction ellipse: (fx / fxMax)^2 + (fy / fyMax)^2 <= 1.
+   * Call this with the longitudinal force the tire actually transmits (after drive-torque and
+   * brake-caliper limits), otherwise lateral grip is cut for traction that never reaches the road.
+   */
+  static applyFrictionEllipse(
+    fx: number,
+    fy: number,
+    normalLoad: number,
+    coefLong: PacejkaCoefficients,
+    coefLat: PacejkaCoefficients,
+    frictionMultiplier: number = 1.0
+  ): { fx: number; fy: number } {
+    const fxMax = coefLong.D * normalLoad * frictionMultiplier;
+    const fyMax = coefLat.D * normalLoad * frictionMultiplier;
+    if (fxMax > 0 && fyMax > 0) {
+      const qx = fx / fxMax;
+      const qy = fy / fyMax;
+      const combined = Math.sqrt(qx * qx + qy * qy);
+      if (combined > 1.0) {
+        return { fx: fx / combined, fy: fy / combined };
+      }
+    }
+    return { fx, fy };
   }
 }

@@ -36,6 +36,20 @@ export class TracksideAssetsManager {
   private materials: THREE.Material[] = [];
   private colliders: RAPIER.Collider[] = [];
 
+  // Phase 5B Step 5B.5: Night Gantry Floodlight Pool & Emissive Lamp Bars
+  private floodlightBarMaterial!: THREE.MeshStandardMaterial;
+  private gantryFloodPositions: Array<{
+    position: THREE.Vector3;
+    forward: THREE.Vector3;
+    heightClearanceM: number;
+    distanceM: number;
+  }> = [];
+  private readonly maxPooledFloodlights = 3;
+  private floodlightPool: THREE.SpotLight[] = [];
+  private activeFloodlightCount = 0;
+  private toGantryScratch = new THREE.Vector3();
+  private fwdNormScratch = new THREE.Vector3();
+
   // Dedicated Pit Lane State
   public pitBoxes: PitBox[] = [];
   public pitEntryDistanceM = 20420;
@@ -94,10 +108,33 @@ export class TracksideAssetsManager {
 
     this.scene.add(this.group);
 
+    this.initFloodlightPool();
+
     if (samples && samples.length > 0) {
       this.buildSponsorBridges(samples);
       // Catch fences and tire barriers removed per user directive (clean basic Armco guardrails only)
       this.buildDedicatedPitLane(samples);
+    }
+  }
+
+  private initFloodlightPool(): void {
+    this.floodlightBarMaterial = new THREE.MeshStandardMaterial({
+      color: 0xfff8e7,
+      emissive: 0xfff4d6,
+      emissiveIntensity: 0.0,
+      roughness: 0.15,
+      metalness: 0.1,
+      name: 'Gantry_Floodlight_LED_Bar',
+    });
+    this.materials.push(this.floodlightBarMaterial);
+
+    for (let i = 0; i < this.maxPooledFloodlights; i++) {
+      const spot = new THREE.SpotLight(0xfff6e0, 0, 58.0, Math.PI / 2.6, 0.72, 1.4);
+      spot.castShadow = false;
+      spot.visible = false;
+      this.group.add(spot);
+      this.group.add(spot.target);
+      this.floodlightPool.push(spot);
     }
   }
 
@@ -196,6 +233,34 @@ export class TracksideAssetsManager {
       const rearFascia = new THREE.Mesh(fasciaGeo, bannerMat);
       rearFascia.position.set(0, hClear + trussH * 0.5, 0.72);
       bridgeGroup.add(rearFascia);
+
+      // 4. Overhead Floodlight Housings & HDR Emissive LED Lamp Bars
+      const housingMat = new THREE.MeshStandardMaterial({
+        color: 0x18181b,
+        roughness: 0.5,
+        metalness: 0.7,
+      });
+      this.materials.push(housingMat);
+
+      const barGeo = new THREE.BoxGeometry(4.2, 0.14, 0.28);
+      const housingGeo = new THREE.BoxGeometry(4.35, 0.12, 0.36);
+      for (const side of [-1, 1] as const) {
+        const lampX = side * spanW * 0.24;
+        const housing = new THREE.Mesh(housingGeo, housingMat);
+        housing.position.set(lampX, hClear - 0.02, 0);
+        bridgeGroup.add(housing);
+
+        const lampBar = new THREE.Mesh(barGeo, this.floodlightBarMaterial);
+        lampBar.position.set(lampX, hClear - 0.09, 0);
+        bridgeGroup.add(lampBar);
+      }
+
+      this.gantryFloodPositions.push({
+        position: sp.position.clone(),
+        forward: fwd.clone(),
+        heightClearanceM: hClear,
+        distanceM: def.distanceM,
+      });
 
       this.group.add(bridgeGroup);
     }
@@ -581,6 +646,94 @@ export class TracksideAssetsManager {
       pitStatusLabel: label,
       triggerServiceComplete,
     };
+  }
+
+  /**
+   * Updates HDR emissive gantry floodlight bars and activates at most 2–3 pooled spotlights
+   * on the nearest overhead gantries ahead of the vehicle when headlights are active.
+   */
+  public updateNightFloodlights(
+    carPos: THREE.Vector3,
+    carForward: THREE.Vector3,
+    headlightsOn: boolean,
+    maxActiveLights = this.maxPooledFloodlights
+  ): number {
+    if (!headlightsOn) {
+      this.floodlightBarMaterial.emissiveIntensity = 0.0;
+      for (const spot of this.floodlightPool) {
+        spot.intensity = 0;
+        spot.visible = false;
+      }
+      this.activeFloodlightCount = 0;
+      return 0;
+    }
+
+    this.floodlightBarMaterial.emissiveIntensity = 4.0;
+
+    if (carForward.lengthSq() > 0.0001) {
+      this.fwdNormScratch.copy(carForward).normalize();
+    } else {
+      this.fwdNormScratch.set(0, 0, 1);
+    }
+
+    const candidates: Array<{
+      idx: number;
+      dist: number;
+    }> = [];
+
+    for (let i = 0; i < this.gantryFloodPositions.length; i++) {
+      const g = this.gantryFloodPositions[i];
+      this.toGantryScratch.subVectors(g.position, carPos);
+      const dist = this.toGantryScratch.length();
+      if (dist > 320.0) continue;
+
+      const dotAhead = dist > 0.5 ? this.toGantryScratch.dot(this.fwdNormScratch) / dist : 1.0;
+      if (dotAhead > -0.25) {
+        candidates.push({ idx: i, dist });
+      }
+    }
+
+    candidates.sort((a, b) => a.dist - b.dist);
+
+    const limit = Math.min(this.maxPooledFloodlights, Math.max(0, Math.floor(maxActiveLights)));
+    const activeCount = Math.min(limit, candidates.length);
+
+    for (let slot = 0; slot < this.floodlightPool.length; slot++) {
+      const spot = this.floodlightPool[slot];
+      if (slot < activeCount) {
+        const cand = candidates[slot];
+        const g = this.gantryFloodPositions[cand.idx];
+        const fade = cand.dist <= 240.0 ? 1.0 : Math.max(0.0, 1.0 - (cand.dist - 240.0) / 80.0);
+
+        spot.position.set(
+          g.position.x,
+          g.position.y + g.heightClearanceM - 0.15,
+          g.position.z
+        );
+        spot.target.position.set(
+          g.position.x + g.forward.x * 4.0,
+          g.position.y,
+          g.position.z + g.forward.z * 4.0
+        );
+        spot.target.updateMatrixWorld();
+        spot.intensity = 42.0 * fade;
+        spot.visible = fade > 0.01;
+      } else {
+        spot.intensity = 0;
+        spot.visible = false;
+      }
+    }
+
+    this.activeFloodlightCount = activeCount;
+    return activeCount;
+  }
+
+  public getActiveFloodlightCount(): number {
+    return this.activeFloodlightCount;
+  }
+
+  public getFloodlightEmissiveIntensity(): number {
+    return this.floodlightBarMaterial?.emissiveIntensity ?? 0.0;
   }
 
   private sampleSplineAtDistance(samples: SplinePoint[], targetDist: number): SplinePoint | null {

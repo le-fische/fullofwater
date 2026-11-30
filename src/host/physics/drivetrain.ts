@@ -325,4 +325,9 @@ export class Drivetrain {
     this.targetBlipRpm = this.profile.engine.idleRpm;
     this.reverseHoldTimer = 0;
   }
+
+  setGearAndRpm(gear: number, rpm: number): void {
+    this.currentGear = gear;
+    this.currentRpm = Math.min(this.profile.engine.limiterRpm, Math.max(this.profile.engine.idleRpm, rpm));
+  }
 }

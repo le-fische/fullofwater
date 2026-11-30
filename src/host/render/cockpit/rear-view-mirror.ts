@@ -7,18 +7,42 @@ export class RearViewMirrorRenderer {
   private targetMesh: THREE.Mesh | null = null;
   private isEnabled = true;
   private frameCount = 0;
+  private readonly width = 1024;
+  private readonly height = 512;
+  private msaaUpgraded = false;
+  private activeSamples = 0;
+  private readonly scratchRearOffset = new THREE.Vector3();
+  private readonly scratchCamPos = new THREE.Vector3();
+  private readonly scratchLookDir = new THREE.Vector3();
+  private readonly scratchLookTarget = new THREE.Vector3();
 
   constructor() {
-    // 512x256 2:1 widescreen aspect ratio for crisp digital mirror
-    this.renderTarget = new THREE.WebGLRenderTarget(512, 256, {
+    // 1024x512 2:1 widescreen aspect ratio for sharp, crisp digital rear-view mirror
+    this.renderTarget = this.createTarget(0);
+    // Rear camera facing backward out the rear window (tight 220m frustum skips distant terrain)
+    this.rearCamera = new THREE.PerspectiveCamera(65, this.width / this.height, 0.2, 220);
+  }
+
+  private createTarget(samples: number): THREE.WebGLRenderTarget {
+    const rt = new THREE.WebGLRenderTarget(this.width, this.height, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
       generateMipmaps: false,
+      samples,
     });
+    rt.texture.anisotropy = 8;
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+    this.activeSamples = samples;
+    return rt;
+  }
 
-    // Rear camera facing backward out the rear window (tight 200m frustum skips distant terrain & trees)
-    this.rearCamera = new THREE.PerspectiveCamera(65, 512 / 256, 0.2, 200);
+  public getResolution(): { width: number; height: number; samples: number } {
+    return {
+      width: this.width,
+      height: this.height,
+      samples: this.activeSamples,
+    };
   }
 
   /**
@@ -50,21 +74,30 @@ export class RearViewMirrorRenderer {
   ): void {
     if (!this.isEnabled || !this.targetMesh) return;
 
+    // Lazy upgrade to 4x WebGL2 MSAA so mirror barrier/kerb edges are smooth
+    if (!this.msaaUpgraded && renderer.capabilities?.isWebGL2) {
+      this.msaaUpgraded = true;
+      const oldRT = this.renderTarget;
+      this.renderTarget = this.createTarget(4);
+      if (this.screenMaterial) {
+        this.screenMaterial.map = this.renderTarget.texture;
+        this.screenMaterial.needsUpdate = true;
+      }
+      oldRT.dispose();
+    }
+
     // Alternate frame updates: 30-60 Hz mirror update rate saves 50% GPU/CPU geometry passes
     this.frameCount++;
     if (this.frameCount % 2 !== 0) return;
 
-    // Position rear camera at the rear exterior of the car (above rear bumper / spoiler base at Z = -2.25m, Y = 1.05m)
-    // Mounted outside the vehicle looking backward -Z, completely clear of interior cabin, seats, and roll cage
-    const rearCamOffset = new THREE.Vector3(0, 1.05, -2.25).applyQuaternion(carQuat);
-    const camPos = carPos.clone().add(rearCamOffset);
-    this.rearCamera.position.copy(camPos);
+    this.scratchRearOffset.set(0, 1.05, -2.25).applyQuaternion(carQuat);
+    this.scratchCamPos.copy(carPos).add(this.scratchRearOffset);
+    this.rearCamera.position.copy(this.scratchCamPos);
 
-    // Look backward (-Z direction) down the track
-    const lookDir = new THREE.Vector3(0, -0.04, -50).applyQuaternion(carQuat);
-    this.rearCamera.lookAt(camPos.clone().add(lookDir));
+    this.scratchLookDir.set(0, -0.04, -50).applyQuaternion(carQuat);
+    this.scratchLookTarget.copy(this.scratchCamPos).add(this.scratchLookDir);
+    this.rearCamera.lookAt(this.scratchLookTarget);
 
-    // Temporarily hide the car body so the camera doesn't see inside its own roof panel
     if (carRootGroup) {
       carRootGroup.visible = false;
     }

@@ -16,7 +16,6 @@ export class DynamicCameraController {
   private cockpit: CockpitRig | null = null;
 
   // Driver eye offset in chassis coordinate space (left-hand drive Porsche cockpit: +X is Left)
-  // Positioned naturally at driver head position with commanding road sightlines
   private driverEyeOffset = new THREE.Vector3(0.35, 0.72, -0.28);
 
   // Chase camera parameters
@@ -24,11 +23,26 @@ export class DynamicCameraController {
   private chaseLookAhead = new THREE.Vector3(0, 0.8, 4.0);
 
   // Phase 5 Step 5.10: Biomechanical Vestibulo-Ocular Reflex (VOR) Horizon Lock
-  // Heavily filters pitch and roll against world horizontal plane so driver sightlines
-  // onto apexes remain smooth and stable, eliminating simulator motion sickness.
   public readonly vorHorizonLockFactor = 0.88; // 88% horizon lock
   private currentCameraPos = new THREE.Vector3();
   private currentCameraLookAt = new THREE.Vector3();
+  private smoothedSlipYaw = 0;
+
+  // Reusable scratch vectors (zero heap allocations per frame)
+  private scratchFwd = new THREE.Vector3();
+  private scratchRight = new THREE.Vector3();
+  private scratchSlipQuat = new THREE.Quaternion();
+  private scratchUpAxis = new THREE.Vector3(0, 1, 0);
+  private scratchCarPos = new THREE.Vector3();
+  private scratchCarQuat = new THREE.Quaternion();
+  private scratchEyeWorld = new THREE.Vector3();
+  private scratchCarUp = new THREE.Vector3();
+  private scratchRearMount = new THREE.Vector3();
+  private scratchRearLook = new THREE.Vector3();
+  private scratchChaseOffset = new THREE.Vector3();
+  private scratchChaseLook = new THREE.Vector3();
+  private scratchTargetPos = new THREE.Vector3();
+  private scratchTargetLook = new THREE.Vector3();
 
   constructor(camera: THREE.PerspectiveCamera, vehicle: RaycastVehicle, cockpit?: CockpitRig) {
     this.camera = camera;
@@ -36,6 +50,11 @@ export class DynamicCameraController {
     if (cockpit) {
       this.setCockpit(cockpit);
     }
+  }
+
+  public getChaseDynamicFov(speedKmh: number): number {
+    const t = Math.max(0, Math.min(1, Math.abs(speedKmh) / 280.0));
+    return 60.0 + t * 12.0;
   }
 
   setCockpit(cockpit: CockpitRig): void {
@@ -54,6 +73,7 @@ export class DynamicCameraController {
   reset(): void {
     this.currentCameraPos.set(0, 0, 0);
     this.currentCameraLookAt.set(0, 0, 0);
+    this.smoothedSlipYaw = 0;
   }
 
   cycleView(): void {
@@ -62,25 +82,33 @@ export class DynamicCameraController {
         ? CameraViewMode.CHASE
         : CameraViewMode.COCKPIT;
 
-    // Adjust camera FOV for view mode: wide immersive FOV for cockpit, standard 60 for chase
     this.camera.fov =
       this.mode === CameraViewMode.COCKPIT ? (this.cockpit?.verticalFov ?? 82) : 60;
     this.camera.updateProjectionMatrix();
   }
 
-  update(dt: number): void {
-    const chassisPos = this.vehicle.chassisBody.translation();
-    const chassisRot = this.vehicle.chassisBody.rotation();
-    const carPos = new THREE.Vector3(chassisPos.x, chassisPos.y, chassisPos.z);
-    const carQuat = new THREE.Quaternion(chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w);
+  update(
+    dt: number,
+    overridePos?: THREE.Vector3,
+    overrideQuat?: THREE.Quaternion
+  ): void {
+    if (overridePos && overrideQuat) {
+      this.scratchCarPos.copy(overridePos);
+      this.scratchCarQuat.copy(overrideQuat);
+    } else {
+      const chassisPos = this.vehicle.chassisBody.translation();
+      const chassisRot = this.vehicle.chassisBody.rotation();
+      this.scratchCarPos.set(chassisPos.x, chassisPos.y, chassisPos.z);
+      this.scratchCarQuat.set(chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w);
+    }
 
     const telemetry = this.vehicle.getTelemetry();
     const speedKmh = Math.abs(telemetry.speedKmh);
 
     if (this.mode === CameraViewMode.COCKPIT) {
-      this.updateCockpitView(dt, carPos, carQuat, telemetry.longitudinalG, speedKmh);
+      this.updateCockpitView(dt, this.scratchCarPos, this.scratchCarQuat, telemetry.longitudinalG, speedKmh);
     } else {
-      this.updateChaseView(dt, carPos, carQuat);
+      this.updateChaseView(dt, this.scratchCarPos, this.scratchCarQuat, speedKmh);
     }
   }
 
@@ -91,71 +119,96 @@ export class DynamicCameraController {
     _longG: number,
     _speedKmh: number
   ): void {
-    // 1. World position of driver eye inside cockpit
-    const eyeLocal = this.driverEyeOffset.clone().applyQuaternion(carQuat);
-    const eyeWorld = carPos.clone().add(eyeLocal);
+    const cockpitFov = this.cockpit?.verticalFov ?? 82;
+    if (Math.abs(this.camera.fov - cockpitFov) > 0.05) {
+      this.camera.fov = cockpitFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.scratchEyeWorld.copy(this.driverEyeOffset).applyQuaternion(carQuat).add(carPos);
+    this.scratchCarUp.set(0, 1, 0).applyQuaternion(carQuat);
 
     if (this.isRearViewActive) {
-      // Rear exterior camera mode looking backward -Z
-      const rearMountOffset = new THREE.Vector3(0, 1.15, -2.35).applyQuaternion(carQuat);
-      const rearCamPos = carPos.clone().add(rearMountOffset);
-      this.camera.position.copy(rearCamPos);
+      this.scratchRearMount.set(0, 1.15, -2.35).applyQuaternion(carQuat).add(carPos);
+      this.camera.position.copy(this.scratchRearMount);
+      this.camera.up.copy(this.scratchCarUp);
 
-      const carUp = new THREE.Vector3(0, 1, 0).applyQuaternion(carQuat);
-      this.camera.up.copy(carUp);
-
-      const rearLookVec = new THREE.Vector3(0, -0.05, -50).applyQuaternion(carQuat);
-      const targetLookAt = rearCamPos.clone().add(rearLookVec);
-      this.camera.lookAt(targetLookAt);
+      this.scratchRearLook.set(0, -0.05, -50).applyQuaternion(carQuat).add(this.scratchRearMount);
+      this.camera.lookAt(this.scratchRearLook);
     } else {
       // Direct rigid chassis lock: zero lag, zero lerp, zero relative displacement.
-      // Cockpit interior (steering wheel, dashboard, frame) is 100% rock-solid on screen.
-      this.currentCameraPos.copy(eyeWorld);
+      this.currentCameraPos.copy(this.scratchEyeWorld);
       this.camera.position.copy(this.currentCameraPos);
+      this.camera.up.copy(this.scratchCarUp);
 
-      const carUp = new THREE.Vector3(0, 1, 0).applyQuaternion(carQuat);
-      this.camera.up.copy(carUp);
+      this.scratchFwd.set(0, 0, 1).applyQuaternion(carQuat);
+      this.currentCameraLookAt
+        .copy(this.scratchEyeWorld)
+        .addScaledVector(this.scratchFwd, 40.0)
+        .addScaledVector(this.scratchCarUp, -1.5);
 
-      const carFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(carQuat);
-      const forwardTarget = eyeWorld.clone()
-        .addScaledVector(carFwd, 40.0)
-        .addScaledVector(carUp, -1.5);
-
-      this.currentCameraLookAt.copy(forwardTarget);
       this.camera.lookAt(this.currentCameraLookAt);
     }
   }
 
-  private updateChaseView(dt: number, carPos: THREE.Vector3, carQuat: THREE.Quaternion): void {
+  private updateChaseView(
+    dt: number,
+    carPos: THREE.Vector3,
+    carQuat: THREE.Quaternion,
+    speedKmh: number
+  ): void {
     const isRear = this.isRearViewActive;
-    // In chase mode, if looking rear, place camera in front looking backward at vehicle
-    const activeChaseOffset = isRear
-      ? new THREE.Vector3(0, 1.8, 5.5)
-      : this.chaseOffset;
-    const activeChaseLook = isRear
-      ? new THREE.Vector3(0, 0.8, -4.0)
-      : this.chaseLookAhead;
+    const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
 
-    // Target position
-    const offset = activeChaseOffset.clone().applyQuaternion(carQuat);
-    const targetPos = carPos.clone().add(offset);
-
-    // Target look-at
-    const lookOffset = activeChaseLook.clone().applyQuaternion(carQuat);
-    const targetLook = carPos.clone().add(lookOffset);
-
-    // Snap immediately on first frame or after reset
-    if (this.currentCameraPos.lengthSq() === 0) {
-      this.currentCameraPos.copy(targetPos);
-      this.currentCameraLookAt.copy(targetLook);
-    } else {
-      // Snappy camera damping: eliminates loose bobbing and wobble
-      this.currentCameraPos.lerp(targetPos, 1 - Math.exp(-18 * Math.min(dt, 0.05)));
-      this.currentCameraLookAt.lerp(targetLook, 1 - Math.exp(-20 * Math.min(dt, 0.05)));
+    // Speed-coupled chase vertical FoV widening (60 deg @ 0 km/h -> 72 deg @ 280 km/h)
+    const targetFov = isRear ? 60.0 : this.getChaseDynamicFov(speedKmh);
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
     }
 
-    const carUp = new THREE.Vector3(0, 1, 0).applyQuaternion(carQuat);
-    this.camera.up.copy(carUp);
+    // Spring-damped lateral slip swing so oversteer slides read clearly in chase view
+    const linvel = this.vehicle.chassisBody.linvel();
+    this.scratchFwd.set(0, 0, 1).applyQuaternion(carQuat);
+    this.scratchRight.set(1, 0, 0).applyQuaternion(carQuat);
+    const fwdSpeed = linvel.x * this.scratchFwd.x + linvel.z * this.scratchFwd.z;
+    const latSpeed = linvel.x * this.scratchRight.x + linvel.z * this.scratchRight.z;
+    const rawSlipAngle =
+      !isRear && fwdSpeed > 4.0
+        ? THREE.MathUtils.clamp(-Math.atan2(latSpeed, fwdSpeed) * 0.48, -0.34, 0.34)
+        : 0.0;
+    this.smoothedSlipYaw = THREE.MathUtils.lerp(
+      this.smoothedSlipYaw,
+      rawSlipAngle,
+      1 - Math.exp(-7.5 * clampedDt)
+    );
+
+    if (isRear) {
+      this.scratchChaseOffset.set(0, 1.8, 5.5);
+      this.scratchChaseLook.set(0, 0.8, -4.0);
+    } else {
+      this.scratchChaseOffset.copy(this.chaseOffset);
+      this.scratchChaseLook.copy(this.chaseLookAhead);
+    }
+
+    this.scratchSlipQuat.setFromAxisAngle(this.scratchUpAxis, this.smoothedSlipYaw);
+    this.scratchChaseOffset.applyQuaternion(this.scratchSlipQuat).applyQuaternion(carQuat);
+    this.scratchTargetPos.copy(carPos).add(this.scratchChaseOffset);
+
+    this.scratchChaseLook.applyQuaternion(carQuat);
+    this.scratchTargetLook.copy(carPos).add(this.scratchChaseLook);
+
+    if (this.currentCameraPos.lengthSq() === 0) {
+      this.currentCameraPos.copy(this.scratchTargetPos);
+      this.currentCameraLookAt.copy(this.scratchTargetLook);
+    } else {
+      // Smooth spring-damped chase camera follow
+      this.currentCameraPos.lerp(this.scratchTargetPos, 1 - Math.exp(-13.5 * clampedDt));
+      this.currentCameraLookAt.lerp(this.scratchTargetLook, 1 - Math.exp(-16.5 * clampedDt));
+    }
+
+    // Keep Chase horizon locked to world-up (0, 1, 0) for tear-free horizontal pans on turns
+    this.camera.up.set(0, 1, 0);
     this.camera.position.copy(this.currentCameraPos);
     this.camera.lookAt(this.currentCameraLookAt);
   }

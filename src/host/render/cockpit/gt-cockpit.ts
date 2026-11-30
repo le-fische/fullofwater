@@ -4,6 +4,116 @@ import { VehicleTelemetry } from '../../../common/types';
 import { MicroRadarDisplay } from './micro-radar-display';
 import { PorscheRsrSteeringWheel } from './rsr-steering-wheel';
 
+function hash2D(x: number, y: number): number {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+/**
+ * Generates procedural fine-grain Alcantara suede bump & roughness DataTextures
+ * (DOM-free for headless tests).
+ */
+function createAlcantaraTextures(): {
+  bumpMap: THREE.DataTexture;
+  roughnessMap: THREE.DataTexture;
+} {
+  const size = 128;
+  const bumpData = new Uint8Array(size * size * 4);
+  const roughData = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const micro = hash2D(x, y);
+      const nap = Math.sin(x * 0.45 + y * 0.25) * 0.5 + 0.5;
+      const bumpVal = Math.round(115 + micro * 85 + nap * 25);
+      const roughVal = Math.round(232 + micro * 20);
+
+      bumpData[idx] = bumpVal;
+      bumpData[idx + 1] = bumpVal;
+      bumpData[idx + 2] = bumpVal;
+      bumpData[idx + 3] = 255;
+
+      roughData[idx] = roughVal;
+      roughData[idx + 1] = roughVal;
+      roughData[idx + 2] = roughVal;
+      roughData[idx + 3] = 255;
+    }
+  }
+
+  const configure = (tex: THREE.DataTexture): THREE.DataTexture => {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(10, 6);
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  return {
+    bumpMap: configure(new THREE.DataTexture(bumpData, size, size, THREE.RGBAFormat)),
+    roughnessMap: configure(new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat)),
+  };
+}
+
+/**
+ * Generates procedural 2x2 diagonal twill carbon-fiber weave normal & roughness DataTextures.
+ */
+function createCarbonWeaveTextures(): {
+  normalMap: THREE.DataTexture;
+  roughnessMap: THREE.DataTexture;
+} {
+  const size = 64;
+  const normData = new Uint8Array(size * size * 4);
+  const roughData = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      // 2x2 diagonal twill pattern (4-texel tow period)
+      const cellX = Math.floor(x / 4);
+      const cellY = Math.floor(y / 4);
+      const twillPhase = (cellX + cellY) % 4;
+      const isWarp = twillPhase < 2;
+      const localU = ((x % 4) / 3) * 2 - 1;
+      const localV = ((y % 4) / 3) * 2 - 1;
+
+      const nx = isWarp ? localU * 0.28 : 0.08;
+      const ny = isWarp ? 0.08 : localV * 0.28;
+      const nz = Math.sqrt(Math.max(0.01, 1.0 - nx * nx - ny * ny));
+
+      normData[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      normData[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normData[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normData[idx + 3] = 255;
+
+      const towRough = isWarp ? 192 : 238;
+      roughData[idx] = towRough;
+      roughData[idx + 1] = towRough;
+      roughData[idx + 2] = towRough;
+      roughData[idx + 3] = 255;
+    }
+  }
+
+  const configure = (tex: THREE.DataTexture): THREE.DataTexture => {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(14, 14);
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  return {
+    normalMap: configure(new THREE.DataTexture(normData, size, size, THREE.RGBAFormat)),
+    roughnessMap: configure(new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat)),
+  };
+}
+
 export class GtCockpit implements CockpitRig {
   readonly type: CockpitType = 'gt';
   readonly group = new THREE.Group();
@@ -15,9 +125,13 @@ export class GtCockpit implements CockpitRig {
   // Expansive sim-racing sightlines showing full wheel, rotary dials, dash screen, mirror, and apexes
   readonly verticalFov = 78;
 
+  public dashMaterial!: THREE.MeshStandardMaterial;
+  public carbonMaterial!: THREE.MeshPhysicalMaterial;
+
   private rearViewScreenMesh: THREE.Mesh | null = null;
   private microRadar: MicroRadarDisplay | null = null;
   private rsrWheel!: PorscheRsrSteeringWheel;
+  private proceduralTextures: THREE.Texture[] = [];
 
   constructor() {
     // Prototype roll cages and exterior banner removed; authentic 3D GLB car models now supply factory cabin geometry
@@ -38,17 +152,38 @@ export class GtCockpit implements CockpitRig {
    * Builds the sculpted dashboard, center console, AC vent, and the digital rear-view monitor.
    */
   private buildDashboardAndConsole(): void {
-    const dashMat = new THREE.MeshStandardMaterial({
-      color: 0x121216,
-      roughness: 0.85,
-      metalness: 0.1,
-    });
+    const alcantara = createAlcantaraTextures();
+    const carbonWeave = createCarbonWeaveTextures();
+    this.proceduralTextures.push(
+      alcantara.bumpMap,
+      alcantara.roughnessMap,
+      carbonWeave.normalMap,
+      carbonWeave.roughnessMap
+    );
 
-    const carbonMat = new THREE.MeshStandardMaterial({
-      color: 0x18181b,
-      roughness: 0.45,
-      metalness: 0.6,
+    const dashMat = new THREE.MeshStandardMaterial({
+      color: 0x111115,
+      roughness: 0.94,
+      metalness: 0.02,
+      bumpMap: alcantara.bumpMap,
+      bumpScale: 0.003,
+      roughnessMap: alcantara.roughnessMap,
+      envMapIntensity: 0.35,
     });
+    this.dashMaterial = dashMat;
+
+    const carbonMat = new THREE.MeshPhysicalMaterial({
+      color: 0x16161a,
+      roughness: 0.32,
+      metalness: 0.35,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.22,
+      normalMap: carbonWeave.normalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: carbonWeave.roughnessMap,
+      envMapIntensity: 1.2,
+    });
+    this.carbonMaterial = carbonMat;
 
     // Main dashboard cowl extending across width (lowered and recessed forward to prevent burying the steering wheel)
     const dashGeo = new THREE.BoxGeometry(1.42, 0.16, 0.38);
@@ -181,5 +316,11 @@ export class GtCockpit implements CockpitRig {
   dispose(): void {
     this.rsrWheel.dispose();
     this.microRadar?.dispose();
+    this.dashMaterial?.dispose();
+    this.carbonMaterial?.dispose();
+    for (const tex of this.proceduralTextures) {
+      tex.dispose();
+    }
+    this.proceduralTextures = [];
   }
 }

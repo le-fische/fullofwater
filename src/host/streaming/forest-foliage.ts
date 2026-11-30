@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SplinePoint } from './centerline';
 import demData from '../../../tracks/nordschleife/dem.json';
+import { applyEifelAtmosphericFog } from '../render/atmospheric-fog';
 
 /**
  * Samples the 3D SRTM DEM terrain elevation at any (x, z) world coordinate.
@@ -27,121 +28,235 @@ function getTerrainElevation(x: number, z: number): number {
   return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
 }
 
-/**
- * Procedural Evergreen Pine / Spruce Tree Geometry.
- * Builds a multi-tiered coniferous tree featuring a dark woody bark trunk and
- * 3 overlapping evergreen needle foliage cones.
- * Merged into a single BufferGeometry with vertex colors for single-draw-call instancing.
- */
-function buildTreeGeometry(): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-
-  let vertexOffset = 0;
-
-  function appendGeometry(
-    geom: THREE.BufferGeometry,
-    r: number,
-    g: number,
-    b: number,
-    offsetY: number,
-    scaleY = 1.0,
-    scaleXZ = 1.0
-  ) {
-    const pos = geom.getAttribute('position');
-    const norm = geom.getAttribute('normal');
-    const idx = geom.getIndex();
-
-    for (let i = 0; i < pos.count; i++) {
-      positions.push(
-        pos.getX(i) * scaleXZ,
-        pos.getY(i) * scaleY + offsetY,
-        pos.getZ(i) * scaleXZ
-      );
-      normals.push(norm.getX(i), norm.getY(i), norm.getZ(i));
-      // Subtle organic needle variation
-      const noise = (Math.sin(i * 1.7) + Math.cos(i * 2.3)) * 0.02;
-      colors.push(
-        Math.max(0.02, Math.min(0.9, r + noise)),
-        Math.max(0.04, Math.min(0.9, g + noise * 1.3)),
-        Math.max(0.02, Math.min(0.9, b + noise * 0.8))
-      );
-    }
-
-    if (idx) {
-      for (let i = 0; i < idx.count; i++) {
-        indices.push(idx.getX(i) + vertexOffset);
-      }
-    }
-    vertexOffset += pos.count;
-  }
-
-  // 1. Trunk: 7-sided tapered dark bark cylinder with deep 5.0m subterranean root
-  // Prevents trunk bottoms from ever showing an air gap on steep Eifel embankments
-  const trunkGeom = new THREE.CylinderGeometry(0.35, 0.70, 14.0, 7);
-  appendGeometry(trunkGeom, 0.20, 0.13, 0.07, 2.0); // Spans Y = -5.0m to +9.0m
-  trunkGeom.dispose();
-
-  // 2. Foliage Tier 1 (Bottom expansive canopy)
-  const cone1 = new THREE.ConeGeometry(5.0, 7.5, 8);
-  appendGeometry(cone1, 0.05, 0.17, 0.07, 8.5);
-  cone1.dispose();
-
-  // 3. Foliage Tier 2 (Middle canopy)
-  const cone2 = new THREE.ConeGeometry(4.0, 7.0, 8);
-  appendGeometry(cone2, 0.07, 0.22, 0.08, 13.0);
-  cone2.dispose();
-
-  // 4. Foliage Tier 3 (Upper crown)
-  const cone3 = new THREE.ConeGeometry(2.8, 6.0, 8);
-  appendGeometry(cone3, 0.09, 0.26, 0.10, 17.5);
-  cone3.dispose();
-
-  // 5. Foliage Tier 4 (Spire apex)
-  const cone4 = new THREE.ConeGeometry(1.6, 4.5, 7);
-  appendGeometry(cone4, 0.11, 0.30, 0.12, 21.0);
-  cone4.dispose();
-
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  merged.setIndex(indices);
-  merged.computeVertexNormals();
-
-  return merged;
+function hash2f(x: number, y: number): number {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
 }
 
 /**
- * Shared tree base geometry and material reused across all chunk instanced meshes.
+ * Generates a deterministic 1024x512 4-variant RGBA DataTexture atlas (DOM-free) of slender,
+ * lightweight Eifel conifer silhouettes (4 columns of 256x512):
+ *   0: Classic Norway spruce
+ *   1: Tall narrow alpine spire
+ *   2: Broad mature Eifel fir
+ *   3: Windswept asymmetric pine
+ * Lower 20% of every card carries baked canopy-base AO darkening for natural ground contact.
  */
+export function createSpruceAtlasTexture(): THREE.DataTexture {
+  const width = 1024;
+  const height = 512;
+  const colWidth = 256;
+  const data = new Uint8Array(width * height * 4);
+
+  for (let variant = 0; variant < 4; variant++) {
+    for (let py = 0; py < height; py++) {
+      const v = py / (height - 1); // 0 = root base, 1 = spire apex
+      // Baked canopy base AO (lower 20% darkened smoothly so trees anchor to turf)
+      const baseAoT = Math.min(1.0, Math.max(0.0, v / 0.20));
+      const baseAo = 0.52 + 0.48 * (baseAoT * baseAoT * (3.0 - 2.0 * baseAoT));
+
+      for (let localX = 0; localX < colWidth; localX++) {
+        const px = variant * colWidth + localX;
+        const uRaw = (localX / (colWidth - 1)) * 2.0 - 1.0; // -1 .. +1
+        // Asymmetric wind sway on variant 3
+        const swayOffset = variant === 3 ? 0.08 * Math.sin(v * 4.5 + 0.4) : 0.0;
+        const u = uRaw - swayOffset;
+        const distX = Math.abs(u);
+        const idx = (py * width + px) * 4;
+
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let alpha = 0;
+
+        // 1. Slender dark timber trunk up to 36% height
+        const trunkWidthScale = variant === 2 ? 1.18 : variant === 1 ? 0.85 : 1.0;
+        const trunkHalfW = 0.046 * trunkWidthScale * (1.0 - v * 0.72);
+        if (v < 0.36 && distX <= trunkHalfW) {
+          const barkGrain = (0.72 + 0.28 * hash2f(localX * 0.7 + variant * 13.0, py * 0.18)) * baseAo;
+          r = Math.round(58 * barkGrain);
+          g = Math.round(40 * barkGrain);
+          b = Math.round(26 * barkGrain);
+          alpha = 255;
+        }
+
+        // 2. Variant-specific conifer silhouette & downward-sweeping bough tiers
+        const canopyStart = variant === 3 ? 0.18 : 0.13;
+        if (v >= canopyStart && v <= 0.992) {
+          const canopyT = (v - canopyStart) / (0.992 - canopyStart);
+          const tiers = variant === 1 ? 11.5 : variant === 2 ? 7.5 : variant === 3 ? 8.2 : 9.5;
+          const widthEnv = variant === 1 ? 0.66 : variant === 2 ? 0.96 : variant === 3 ? 0.78 : 0.86;
+          const taperExp = variant === 1 ? 0.95 : variant === 2 ? 0.72 : 0.85;
+          const baseEnvelope = Math.pow(1.0 - canopyT, taperExp) * widthEnv;
+
+          const tierPhase = (canopyT * tiers) % 1.0;
+          const boughFlare = (variant === 2 ? 0.50 : 0.56) + (variant === 2 ? 0.50 : 0.44) * (1.0 - tierPhase);
+          const twigWave =
+            0.10 * Math.sin(u * 28.0 + Math.floor(canopyT * tiers) * 2.1 + variant * 1.7) +
+            0.06 * Math.cos(u * 54.0 - py * 0.18 + variant * 3.1);
+          const edgeJitter = (hash2f(Math.floor(localX / 2) + variant * 97, Math.floor(py / 2)) - 0.5) * 0.14;
+          const gapWindow = variant === 3 ? (hash2f(Math.floor(canopyT * tiers), variant * 31) > 0.78 ? 0.76 : 1.0) : 1.0;
+
+          const droopY = distX * 0.045;
+          const effectiveEnv = (baseEnvelope * boughFlare * gapWindow + twigWave + edgeJitter) * (1.0 - droopY);
+
+          if (distX <= effectiveEnv && effectiveEnv > 0.015) {
+            const innerCore = 1.0 - Math.min(1.0, distX / Math.max(0.02, effectiveEnv));
+            const needleNoise = hash2f(localX * 1.13 + variant * 41.0, py * 0.91);
+            const edgeTrim = distX / Math.max(0.02, effectiveEnv);
+            const solidThreshold = edgeTrim > 0.72 ? 0.40 * ((edgeTrim - 0.72) / 0.28) : 0.0;
+
+            if (needleNoise > solidThreshold) {
+              const tierShade = 0.54 + 0.46 * tierPhase;
+              const heightSun = 0.72 + 0.34 * canopyT;
+              const shade = (0.45 + 0.55 * (1.0 - innerCore * 0.65)) * tierShade * heightSun * baseAo;
+
+              const needleVar = 0.84 + 0.32 * needleNoise;
+              const rTone = variant === 3 ? 38 : variant === 2 ? 29 : 33;
+              const gTone = variant === 2 ? 56 : variant === 1 ? 64 : 61;
+              const bTone = variant === 1 ? 34 : 30;
+              r = Math.min(255, Math.round(rTone * shade * needleVar));
+              g = Math.min(255, Math.round(gTone * shade * needleVar));
+              b = Math.min(255, Math.round(bTone * shade * needleVar));
+              alpha = 255;
+            }
+          }
+        }
+
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = alpha;
+      }
+    }
+  }
+
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = 16;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+export const createSpruceNeedleTexture = createSpruceAtlasTexture;
+
+/**
+ * Light Driftmas-style 3-plane crossed conifer card geometry (6 triangles total per tree).
+ * Uses slender realistic Eifel spruce proportions (radius 3.5m, height 17.8m, -2.2m subterranean root).
+ */
+export function buildSpruceCardGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const halfW = 3.5;
+  const bottomY = -2.2;
+  const topY = 17.8;
+  const planeAngles = [0, Math.PI / 3, (2 * Math.PI) / 3];
+
+  let vOff = 0;
+  for (const angle of planeAngles) {
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    const dx = cosA * halfW;
+    const dz = sinA * halfW;
+
+    const nSideX = sinA * 0.45;
+    const nSideZ = -cosA * 0.45;
+
+    positions.push(
+      -dx, bottomY, -dz,
+      dx, bottomY, dz,
+      dx, topY, dz,
+      -dx, topY, -dz
+    );
+    normals.push(
+      nSideX, 0.85, nSideZ,
+      -nSideX, 0.85, -nSideZ,
+      -nSideX * 0.4, 0.94, -nSideZ * 0.4,
+      nSideX * 0.4, 0.94, nSideZ * 0.4
+    );
+    uvs.push(
+      0, 0,
+      1, 0,
+      1, 1,
+      0, 1
+    );
+    indices.push(vOff, vOff + 1, vOff + 2, vOff, vOff + 2, vOff + 3);
+    vOff += 4;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 let sharedTreeGeometry: THREE.BufferGeometry | null = null;
 let sharedTreeMaterial: THREE.MeshStandardMaterial | null = null;
+let sharedTreeTexture: THREE.DataTexture | null = null;
 
-function getSharedTreeResources(): {
+export function getSharedSpruceResources(): {
   geometry: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
+  texture: THREE.DataTexture;
 } {
   if (!sharedTreeGeometry) {
-    sharedTreeGeometry = buildTreeGeometry();
+    sharedTreeGeometry = buildSpruceCardGeometry();
+    sharedTreeGeometry.setAttribute(
+      'aTreeVariant',
+      new THREE.InstancedBufferAttribute(new Float32Array([0]), 1)
+    );
+  }
+  if (!sharedTreeTexture) {
+    sharedTreeTexture = createSpruceAtlasTexture();
   }
   if (!sharedTreeMaterial) {
     sharedTreeMaterial = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.05,
-      flatShading: false,
-      side: THREE.FrontSide,
+      map: sharedTreeTexture,
+      alphaTest: 0.45,
+      side: THREE.DoubleSide,
+      roughness: 0.92,
+      metalness: 0.0,
     });
+    applyEifelAtmosphericFog(
+      sharedTreeMaterial,
+      (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <uv_pars_vertex>',
+            `#include <uv_pars_vertex>
+#ifdef USE_INSTANCING
+attribute float aTreeVariant;
+#endif`
+          )
+          .replace(
+            '#include <uv_vertex>',
+            `#include <uv_vertex>
+#if defined( USE_MAP ) && defined( USE_INSTANCING )
+  vMapUv.x = ( clamp( vMapUv.x, 0.015, 0.985 ) + clamp( floor( aTreeVariant + 0.5 ), 0.0, 3.0 ) ) * 0.25;
+#endif`
+          );
+      },
+      'eifel_spruce_atlas_v1'
+    );
   }
-  return { geometry: sharedTreeGeometry, material: sharedTreeMaterial };
+  return {
+    geometry: sharedTreeGeometry,
+    material: sharedTreeMaterial,
+    texture: sharedTreeTexture,
+  };
 }
 
-/**
- * Simple deterministic pseudo-random number generator for chunk foliage seeding.
- */
 function seededRandom(seed: number): () => number {
   let s = seed % 2147483647;
   if (s <= 0) s += 2147483646;
@@ -151,10 +266,17 @@ function seededRandom(seed: number): () => number {
   };
 }
 
+const SPRUCE_INSTANCE_TINTS: readonly THREE.Color[] = [
+  new THREE.Color(0.84, 0.90, 0.84),
+  new THREE.Color(0.72, 0.80, 0.72),
+  new THREE.Color(0.92, 0.96, 0.88),
+  new THREE.Color(0.66, 0.74, 0.68),
+  new THREE.Color(0.96, 0.95, 0.86),
+];
+
 /**
-2D Spatial Clearance Grid for Trackside Obstacles.
-Guarantees zero vegetation encroaches within the safety runoff corridor of ANY track segment.
-*/
+ * 2D Spatial Clearance Grid enforcing track and canopy-radius clearance across all track legs.
+ */
 class TrackSpatialGrid {
   private cellSize = 35;
   private grid = new Map<string, number[]>();
@@ -178,12 +300,7 @@ class TrackSpatialGrid {
     }
   }
 
-  /**
-   * Checks whether a 2D world coordinate (x, z) falls within trackWidth/2 + margin
-   * of ANY track centerline segment across the entire circuit, OR crosses the Voronoi
-   * midpoint into another non-adjacent track segment's corridor.
-   */
-  public isNearAnyTrackSegment(x: number, z: number, margin = 5.2, ownerIdx = -1): boolean {
+  public isNearAnyTrackSegment(x: number, z: number, margin = 7.5, ownerIdx = -1): boolean {
     const cx = Math.floor(x / this.cellSize);
     const cz = Math.floor(z / this.cellSize);
     const indices = this.grid.get(`${cx},${cz}`);
@@ -203,12 +320,11 @@ class TrackSpatialGrid {
       const dx = x - sp.position.x;
       const dz = z - sp.position.z;
       const dSq = dx * dx + dz * dz;
-      const threshold = (sp.trackWidth / 2) + margin;
+      const threshold = sp.trackWidth * 0.5 + margin;
       if (dSq < threshold * threshold) {
         return true;
       }
 
-      // Voronoi corridor ownership check: reject trees that cross closer to a non-adjacent track segment
       if (ownerIdx >= 0) {
         const idxDiff = Math.min(Math.abs(idx - ownerIdx), total - Math.abs(idx - ownerIdx));
         if (idxDiff >= 32 && dSq < ownerDistSq * 0.75) {
@@ -221,8 +337,8 @@ class TrackSpatialGrid {
 }
 
 /**
- * Generates dense 3D Eifel mountain forest foliage for a track chunk using THREE.InstancedMesh.
- * Renders hundreds of multi-tiered pine/spruce trees in a single GPU draw call.
+ * Generates lightweight crossed-card Eifel conifer foliage for a chunk with zero track/pit overhang
+ * and uniform chunk-end coverage across Nordschleife, 24h, and GP-Strecke.
  */
 export class ForestFoliage {
   private static cachedGrid: TrackSpatialGrid | null = null;
@@ -242,124 +358,132 @@ export class ForestFoliage {
     endIndex: number,
     chunkIndex: number
   ): THREE.InstancedMesh {
-    const { geometry, material } = getSharedTreeResources();
+    const { geometry, material } = getSharedSpruceResources();
     const grid = this.getSpatialGrid(samples);
 
     const sampleCount = endIndex - startIndex;
     const totalSamples = samples.length;
+    const totalLengthM = samples[totalSamples - 1]?.distance || 20832.0;
 
-    // Phase 5 Step 5.2: Multi-Layer Dense Forest Immersion ("The Green Hell")
-    // 3-Tier Vegetation Hierarchy:
-    // Tier 1: Roadside canopy immediately behind Armco (20m - 28m tall)
-    // Tier 2: Mature towering canopy pines & spruce (24m - 36m tall)
-    // Tier 3: Deep mountain ridge forest giants (28m - 44m tall)
-    // Supports 1,500–2,200 towering trees per 2 km chunk within a single GPU draw call
-    const MAX_TREES = sampleCount * 4 + 400;
-    const instancedMesh = new THREE.InstancedMesh(geometry, material, MAX_TREES);
+    // Scale buffer capacity proportionally to chunk length so 24h/Nordschleife chunks never truncate early
+    const maxTrees = Math.max(920, Math.ceil(sampleCount * 2.6));
+    const chunkGeometry = geometry.clone();
+    const variantArray = new Float32Array(maxTrees);
+    const variantAttr = new THREE.InstancedBufferAttribute(variantArray, 1);
+    chunkGeometry.setAttribute('aTreeVariant', variantAttr);
+
+    const instancedMesh = new THREE.InstancedMesh(chunkGeometry, material, maxTrees);
     instancedMesh.name = `foliage_chunk_${chunkIndex}`;
     instancedMesh.receiveShadow = true;
-    instancedMesh.castShadow = false; // Disable tree shadows to maximize 120 FPS performance
+    instancedMesh.castShadow = false;
+    instancedMesh.frustumCulled = true;
 
     const rng = seededRandom(chunkIndex * 7919 + 43);
+    const step = sampleCount < 180 ? 1 : 2;
 
     const dummy = new THREE.Object3D();
+    const hRight = new THREE.Vector3();
+    const treePos = new THREE.Vector3();
     let instanceIdx = 0;
 
-    // Sample along chunk with 5m steps
-    for (let i = 0; i < sampleCount; i++) {
+    for (let i = 0; i < sampleCount; i += step) {
+      if (instanceIdx >= maxTrees) break;
+
       const idx = ((startIndex + i) % totalSamples + totalSamples) % totalSamples;
       const sp = samples[idx];
-
       const pos = sp.position;
-      // Use horizontal lateral vector (y = 0) so trees do not float in the sky on banked corners
-      const hRight = new THREE.Vector3(sp.tangent.z, 0, -sp.tangent.x).normalize();
+      hRight.set(sp.tangent.z, 0, -sp.tangent.x).normalize();
 
-      // Only suppress trees directly over the modern GP pit building and concrete paddock
-      const onGpPaddockBuilding = pos.x > -1400 && pos.x < -1050 && pos.z > 3100 && pos.z < 3550;
-      if (onGpPaddockBuilding) {
-        continue;
-      }
+      const onGpPaddockRight = pos.x > -1310 && pos.x < -1130 && pos.z > 3200 && pos.z < 3440;
+      const inPitZoneRight = sp.distance >= totalLengthM - 300.0 || sp.distance <= 320.0;
+      const baseBarrierOffset = sp.trackWidth * 0.5 + 5.0;
 
-      const barrierOffset = sp.trackWidth * 0.5 + 5.0; // edge of Armco guardrail
-
-      // Helper to compute ground elevation on the embankment so trees are NEVER buried in trenches
       const getGroundY = (tx: number, tz: number, latDist: number) => {
         const latMag = Math.abs(latDist);
-        const embT = Math.min(1.0, Math.max(0.0, (latMag - barrierOffset) / 35.0));
+        const embT = Math.min(1.0, Math.max(0.0, (latMag - baseBarrierOffset) / 35.0));
         const demY = getTerrainElevation(tx, tz);
         const embSurfaceY = THREE.MathUtils.lerp(pos.y, demY, embT * 0.75);
         return Math.max(demY, embSurfaceY);
       };
 
-      // Populate both flanks with 3-tier dense towering vegetation
+      const placeTree = (lateralDist: number, longJitter: number, scaleH: number, widthScale: number) => {
+        if (instanceIdx >= maxTrees) return;
+        const canopyRadius = 3.5 * widthScale;
+        const minClearance = 6.5 + canopyRadius;
+
+        treePos
+          .copy(pos)
+          .addScaledVector(hRight, lateralDist)
+          .addScaledVector(sp.tangent, longJitter);
+        treePos.y = getGroundY(treePos.x, treePos.z, lateralDist);
+
+        if (!grid.isNearAnyTrackSegment(treePos.x, treePos.z, minClearance, idx)) {
+          dummy.position.copy(treePos);
+          dummy.rotation.set((rng() - 0.5) * 0.08, rng() * Math.PI * 2, (rng() - 0.5) * 0.08);
+          dummy.scale.set(widthScale, scaleH, widthScale);
+          dummy.updateMatrix();
+          instancedMesh.setMatrixAt(instanceIdx, dummy.matrix);
+          const tint = SPRUCE_INSTANCE_TINTS[Math.floor(rng() * SPRUCE_INSTANCE_TINTS.length)];
+          instancedMesh.setColorAt(instanceIdx, tint);
+          variantArray[instanceIdx] = Math.floor(rng() * 4);
+          instanceIdx++;
+        }
+      };
+
       for (const side of [-1, 1] as const) {
-        if (instanceIdx >= MAX_TREES) break;
+        if (instanceIdx >= maxTrees) break;
+        if (side === 1 && onGpPaddockRight) continue;
 
-        // Tier 1: Roadside canopy immediately behind Armco (1.5m - 5.5m behind guardrail)
-        if (rng() > 0.15) {
-          const lateralDist = side * (barrierOffset + 1.5 + rng() * 4.0);
-          const longJitter = (rng() - 0.5) * 4.0;
-          const scale = 0.85 + rng() * 0.35; // 20m to 28m tall roadside trees
-          const treePos = new THREE.Vector3(pos.x, pos.y, pos.z)
-            .addScaledVector(hRight, lateralDist)
-            .addScaledVector(sp.tangent, longJitter);
-          treePos.y = getGroundY(treePos.x, treePos.z, lateralDist);
+        // Keep right-flank foliage well outside the drivable Start-Ziel pit apron (11.5m + 7.5m = 19m)
+        const barrierOffset =
+          side === 1 && inPitZoneRight ? Math.max(baseBarrierOffset, 22.5) : baseBarrierOffset;
 
-          if (!grid.isNearAnyTrackSegment(treePos.x, treePos.z, 5.2, idx)) {
-            dummy.position.copy(treePos);
-            dummy.rotation.set((rng() - 0.5) * 0.06, rng() * Math.PI * 2, (rng() - 0.5) * 0.06);
-            dummy.scale.set(scale, scale, scale);
-            dummy.updateMatrix();
-            instancedMesh.setMatrixAt(instanceIdx++, dummy.matrix);
-          }
+        // Tier 1: Roadside spruce safely behind Armco outer branch margin
+        if (rng() > 0.22) {
+          const scaleH = 0.85 + rng() * 0.35;
+          const widthScale = scaleH * (0.88 + rng() * 0.22);
+          const canopyR = 3.5 * widthScale;
+          placeTree(
+            side * (barrierOffset + canopyR + 2.0 + rng() * 4.5),
+            (rng() - 0.5) * 8.0,
+            scaleH,
+            widthScale
+          );
         }
 
-        // Tier 2: Mature towering canopy pines & spruce (6.0m - 20.0m behind guardrail)
-        const numTier2 = rng() > 0.30 ? 2 : 1;
-        for (let k = 0; k < numTier2; k++) {
-          if (instanceIdx >= MAX_TREES) break;
-          const lateralDist = side * (barrierOffset + 6.0 + rng() * 15.0);
-          const longJitter = (rng() - 0.5) * 5.0;
-          const scale = 1.05 + rng() * 0.50; // 24m to 36m tall mature canopy
-
-          const treePos = new THREE.Vector3(pos.x, pos.y, pos.z)
-            .addScaledVector(hRight, lateralDist)
-            .addScaledVector(sp.tangent, longJitter);
-          treePos.y = getGroundY(treePos.x, treePos.z, lateralDist);
-
-          if (!grid.isNearAnyTrackSegment(treePos.x, treePos.z, 5.5, idx)) {
-            dummy.position.copy(treePos);
-            dummy.rotation.set((rng() - 0.5) * 0.06, rng() * Math.PI * 2, (rng() - 0.5) * 0.06);
-            dummy.scale.set(scale, scale, scale);
-            dummy.updateMatrix();
-            instancedMesh.setMatrixAt(instanceIdx++, dummy.matrix);
-          }
+        // Tier 2: Mid canopy spruce
+        if (rng() > 0.18) {
+          const scaleH = 1.00 + rng() * 0.45;
+          const widthScale = scaleH * (0.88 + rng() * 0.22);
+          placeTree(
+            side * (barrierOffset + 10.5 + rng() * 14.5),
+            (rng() - 0.5) * 9.0,
+            scaleH,
+            widthScale
+          );
         }
 
-        // Tier 3: Deep mountain ridge forest giants (20.0m - 55.0m behind guardrail)
-        if (rng() > 0.15) {
-          const lateralDist = side * (barrierOffset + 20.0 + rng() * 35.0);
-          const longJitter = (rng() - 0.5) * 6.0;
-          const scale = 1.20 + rng() * 0.65; // 28m to 43m tall forest giants
-
-          const treePos = new THREE.Vector3(pos.x, pos.y, pos.z)
-            .addScaledVector(hRight, lateralDist)
-            .addScaledVector(sp.tangent, longJitter);
-          treePos.y = getGroundY(treePos.x, treePos.z, lateralDist);
-
-          if (!grid.isNearAnyTrackSegment(treePos.x, treePos.z, 5.8, idx)) {
-            dummy.position.copy(treePos);
-            dummy.rotation.set((rng() - 0.5) * 0.06, rng() * Math.PI * 2, (rng() - 0.5) * 0.06);
-            dummy.scale.set(scale, scale, scale);
-            dummy.updateMatrix();
-            instancedMesh.setMatrixAt(instanceIdx++, dummy.matrix);
-          }
+        // Tier 3: Outer ridge spruce
+        if (rng() > 0.44) {
+          const scaleH = 1.15 + rng() * 0.52;
+          const widthScale = scaleH * (0.88 + rng() * 0.22);
+          placeTree(
+            side * (barrierOffset + 25.5 + rng() * 26.5),
+            (rng() - 0.5) * 10.0,
+            scaleH,
+            widthScale
+          );
         }
       }
     }
 
     instancedMesh.count = instanceIdx;
     instancedMesh.instanceMatrix.needsUpdate = true;
+    variantAttr.needsUpdate = true;
+    if (instancedMesh.instanceColor) {
+      instancedMesh.instanceColor.needsUpdate = true;
+    }
+    instancedMesh.computeBoundingSphere();
 
     return instancedMesh;
   }

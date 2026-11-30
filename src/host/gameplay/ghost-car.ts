@@ -31,6 +31,10 @@ export class GhostCarManager {
   private currentTrackId = 'nordschleife';
 
   private ghostMaterials: THREE.Material[] = [];
+  private ghostGeometries: THREE.BufferGeometry[] = [];
+  private wireframeGroup = new THREE.Group();
+  private fillGroup = new THREE.Group();
+  private wireframeMode = true;
   private tempPos0 = new THREE.Vector3();
   private tempPos1 = new THREE.Vector3();
   private tempQuat0 = new THREE.Quaternion();
@@ -50,60 +54,96 @@ export class GhostCarManager {
   }
 
   private buildGhostCarMesh(): void {
+    // Wireframe silhouette overlay (non-occluding, Driftmas-style) + ultra-faint optional fill
+    this.wireframeGroup.name = 'Ghost_Wireframe_Layer';
+    this.fillGroup.name = 'Ghost_Fill_Layer';
+    this.fillGroup.visible = false;
+    this.meshGroup.add(this.fillGroup);
+    this.meshGroup.add(this.wireframeGroup);
+
     const holoBodyMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.55,
+      emissiveIntensity: 0.45,
       roughness: 0.15,
       metalness: 0.6,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.24,
       depthWrite: false,
     });
     const holoAccentMat = new THREE.MeshBasicMaterial({
       color: 0x7dd3fc,
       transparent: true,
-      opacity: 0.50,
-      wireframe: false,
+      opacity: 0.35,
       depthWrite: false,
     });
     const holoWheelMat = new THREE.MeshStandardMaterial({
       color: 0x0ea5e9,
       emissive: 0x0369a1,
-      emissiveIntensity: 0.4,
+      emissiveIntensity: 0.35,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    const wireLineMat = new THREE.LineBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.72,
       depthWrite: false,
     });
 
-    this.ghostMaterials.push(holoBodyMat, holoAccentMat, holoWheelMat);
+    this.ghostMaterials.push(holoBodyMat, holoAccentMat, holoWheelMat, wireLineMat);
+
+    const addPart = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      px: number,
+      py: number,
+      pz: number,
+      targetWheelGroup?: THREE.Group
+    ) => {
+      this.ghostGeometries.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      const edgeGeo = new THREE.EdgesGeometry(geo, 18);
+      this.ghostGeometries.push(edgeGeo);
+      const lines = new THREE.LineSegments(edgeGeo, wireLineMat);
+
+      if (targetWheelGroup) {
+        mesh.position.set(px, py, pz);
+        lines.position.set(px, py, pz);
+        targetWheelGroup.add(lines);
+      } else {
+        mesh.position.set(px, py, pz);
+        lines.position.set(px, py, pz);
+        this.fillGroup.add(mesh);
+        this.wireframeGroup.add(lines);
+      }
+    };
 
     // Lower chassis tub
-    const tub = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.36, 4.46), holoBodyMat);
-    tub.position.set(0, 0.22, 0);
-    this.meshGroup.add(tub);
-
+    addPart(new THREE.BoxGeometry(1.92, 0.36, 4.46), holoBodyMat, 0, 0.22, 0);
     // Sculpted GT cabin greenhouse
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.44, 1.95), holoBodyMat);
-    cabin.position.set(0, 0.62, -0.18);
-    this.meshGroup.add(cabin);
-
+    addPart(new THREE.BoxGeometry(1.38, 0.44, 1.95), holoBodyMat, 0, 0.62, -0.18);
     // Front splitter
-    const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.04, 0.45), holoAccentMat);
-    splitter.position.set(0, 0.06, 2.15);
-    this.meshGroup.add(splitter);
-
+    addPart(new THREE.BoxGeometry(1.96, 0.04, 0.45), holoAccentMat, 0, 0.06, 2.15);
     // Iconic RSR Swan-Neck Rear Wing
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.04, 0.38), holoAccentMat);
-    wing.position.set(0, 1.12, -2.05);
-    this.meshGroup.add(wing);
+    addPart(new THREE.BoxGeometry(1.90, 0.04, 0.38), holoAccentMat, 0, 1.12, -2.05);
 
     const endplateGeo = new THREE.BoxGeometry(0.03, 0.32, 0.46);
+    this.ghostGeometries.push(endplateGeo);
     const leftPlate = new THREE.Mesh(endplateGeo, holoAccentMat);
     leftPlate.position.set(-0.95, 1.08, -2.05);
     const rightPlate = new THREE.Mesh(endplateGeo, holoAccentMat);
     rightPlate.position.set(0.95, 1.08, -2.05);
-    this.meshGroup.add(leftPlate, rightPlate);
+    this.fillGroup.add(leftPlate, rightPlate);
+
+    const plateEdgeGeo = new THREE.EdgesGeometry(endplateGeo, 18);
+    this.ghostGeometries.push(plateEdgeGeo);
+    const leftEdge = new THREE.LineSegments(plateEdgeGeo, wireLineMat);
+    leftEdge.position.set(-0.95, 1.08, -2.05);
+    const rightEdge = new THREE.LineSegments(plateEdgeGeo, wireLineMat);
+    rightEdge.position.set(0.95, 1.08, -2.05);
+    this.wireframeGroup.add(leftEdge, rightEdge);
 
     // 4 Ghost Wheels
     const wheelOffsets: [number, number, number][] = [
@@ -112,17 +152,29 @@ export class GhostCarManager {
       [-0.84, 0.0, -1.08],
       [0.84, 0.0, -1.08],
     ];
-    const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.30, 16);
+    const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.30, 12);
     wheelGeo.rotateZ(Math.PI / 2);
+    const wheelEdgeGeo = new THREE.EdgesGeometry(wheelGeo, 24);
+    this.ghostGeometries.push(wheelGeo, wheelEdgeGeo);
 
     for (const [wx, wy, wz] of wheelOffsets) {
       const wg = new THREE.Group();
       wg.position.set(wx, wy, wz);
-      const wm = new THREE.Mesh(wheelGeo, holoWheelMat);
-      wg.add(wm);
+      const wl = new THREE.LineSegments(wheelEdgeGeo, wireLineMat);
+      wg.add(wl);
       this.wheelGroups.push(wg);
       this.meshGroup.add(wg);
     }
+  }
+
+  public setWireframeMode(enabled: boolean): void {
+    this.wireframeMode = enabled;
+    this.wireframeGroup.visible = true;
+    this.fillGroup.visible = !enabled;
+  }
+
+  public isWireframeMode(): boolean {
+    return this.wireframeMode;
   }
 
   public setTrackId(trackId: string): void {
@@ -427,6 +479,10 @@ export class GhostCarManager {
     if (this.meshGroup.parent) {
       this.meshGroup.parent.remove(this.meshGroup);
     }
+    for (const geo of this.ghostGeometries) {
+      geo.dispose();
+    }
+    this.ghostGeometries = [];
     for (const mat of this.ghostMaterials) {
       mat.dispose();
     }

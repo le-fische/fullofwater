@@ -25,7 +25,7 @@ export class CarMeshRig {
   private carModelRoot: THREE.Object3D | null = null;
 
   // Standardized PBR Materials
-  private paintMaterial!: THREE.MeshStandardMaterial;
+  private paintMaterial!: THREE.MeshPhysicalMaterial;
   private caliperMaterial!: THREE.MeshStandardMaterial;
   private rimMaterial!: THREE.MeshStandardMaterial;
   private wingEndplateMaterial!: THREE.MeshStandardMaterial;
@@ -68,6 +68,7 @@ export class CarMeshRig {
 
     this.initStandardMaterials();
     this.buildProxyChassis();
+    this.initContactShadow();
     this.initHeadlights();
     this.initGhostShield();
     this.setupCockpit();
@@ -75,14 +76,59 @@ export class CarMeshRig {
     this.loadGlbModel();
   }
 
+  /**
+   * Soft elliptical contact shadow under chassis so car feels visually grounded on any surface.
+   */
+  private initContactShadow(): void {
+    const size = 64;
+    const data = new Uint8Array(size * size * 4);
+    const half = (size - 1) * 0.5;
+    for (let y = 0; y < size; y++) {
+      const dy = (y - half) / half;
+      for (let x = 0; x < size; x++) {
+        const dx = (x - half) / half;
+        const r2 = dx * dx * 1.15 + dy * dy * 1.05;
+        const falloff = Math.exp(-r2 * 2.6) * Math.max(0, 1.0 - r2 * 0.92);
+        const alpha = Math.min(255, Math.max(0, Math.round(falloff * 215)));
+        const idx = (y * size + x) * 4;
+        data[idx] = 8;
+        data[idx + 1] = 10;
+        data[idx + 2] = 14;
+        data[idx + 3] = alpha;
+      }
+    }
+    const shadowTex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    shadowTex.generateMipmaps = true;
+    shadowTex.minFilter = THREE.LinearMipmapLinearFilter;
+    shadowTex.magFilter = THREE.LinearFilter;
+    shadowTex.needsUpdate = true;
+
+    const shadowGeo = new THREE.PlaneGeometry(2.35, 4.95);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+    shadowMesh.name = 'Car_Ground_Contact_Shadow';
+    shadowMesh.position.set(0, -0.34, 0.14);
+    shadowMesh.renderOrder = 2;
+    this.chassisGroup.add(shadowMesh);
+  }
+
   private initStandardMaterials(): void {
     const livery = PRESET_LIVERIES[this.currentLiveryIndex];
 
-    this.paintMaterial = new THREE.MeshStandardMaterial({
+    this.paintMaterial = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(livery.primaryColor),
-      roughness: 0.18,
-      metalness: 0.25,
-      envMapIntensity: 1.5,
+      roughness: 0.22,
+      metalness: 0.28,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.055,
+      envMapIntensity: 1.8,
     });
 
     this.caliperMaterial = new THREE.MeshStandardMaterial({
@@ -106,7 +152,7 @@ export class CarMeshRig {
     this.headlightLensMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xfef08a,
-      emissiveIntensity: 1.2,
+      emissiveIntensity: 0.8,
       roughness: 0.08,
       metalness: 0.1,
     });
@@ -114,7 +160,7 @@ export class CarMeshRig {
     this.taillightMaterial = new THREE.MeshStandardMaterial({
       color: 0xdc2626,
       emissive: 0xff1e1e,
-      emissiveIntensity: 0.85,
+      emissiveIntensity: 1.6,
       roughness: 0.15,
       metalness: 0.1,
     });
@@ -122,7 +168,7 @@ export class CarMeshRig {
     this.brakeLightMaterial = new THREE.MeshStandardMaterial({
       color: 0x991b1b,
       emissive: 0xff0000,
-      emissiveIntensity: 0.25,
+      emissiveIntensity: 0.35,
       roughness: 0.12,
       metalness: 0.1,
     });
@@ -165,13 +211,13 @@ export class CarMeshRig {
     // Recessed Rear Brake & Taillight Directional SpotLight Beams (cast red light strictly rearward)
     // Positioned at rear taillight buckets (Z = -2.02m) and aimed backward (-Z).
     // Eliminates omnidirectional spill so ZERO red light ever shines forward into the cockpit cabin.
-    this.leftBrakeLight = new THREE.SpotLight(0xff1e1e, 0, 24.0, Math.PI / 2.6, 0.75, 0.85);
+    this.leftBrakeLight = new THREE.SpotLight(0xff1e1e, 0, 16.0, Math.PI / 3.0, 0.78, 1.2);
     this.leftBrakeLight.position.set(0.64, 0.42, -2.02);
     this.leftBrakeLight.target.position.set(0.40, 0.15, -14.0);
     this.headlightsGroup.add(this.leftBrakeLight);
     this.headlightsGroup.add(this.leftBrakeLight.target);
 
-    this.rightBrakeLight = new THREE.SpotLight(0xff1e1e, 0, 24.0, Math.PI / 2.6, 0.75, 0.85);
+    this.rightBrakeLight = new THREE.SpotLight(0xff1e1e, 0, 16.0, Math.PI / 3.0, 0.78, 1.2);
     this.rightBrakeLight.position.set(-0.64, 0.42, -2.02);
     this.rightBrakeLight.target.position.set(-0.40, 0.15, -14.0);
     this.headlightsGroup.add(this.rightBrakeLight);
@@ -185,7 +231,7 @@ export class CarMeshRig {
     this.leftHeadlightSpot.intensity = mainBeamIntensity;
     this.rightHeadlightSpot.intensity = mainBeamIntensity;
     this.apronFloodSpot.intensity = floodIntensity;
-    this.headlightLensMaterial.emissiveIntensity = enabled ? 6.5 : 0.8;
+    this.headlightLensMaterial.emissiveIntensity = enabled ? 3.5 : 0.8;
   }
 
   public getHeadlightsEnabled(): boolean {
@@ -511,7 +557,7 @@ export class CarMeshRig {
     const isRexy = livery?.decalType === 'rexy';
     this.headlightLensMaterial.color.set(isRexy ? 0xfef08a : 0xffffff);
     this.headlightLensMaterial.emissive.set(isRexy ? 0xfbbf24 : 0xe0f2fe);
-    this.headlightLensMaterial.emissiveIntensity = this.headlightsEnabled ? 6.5 : 1.1;
+    this.headlightLensMaterial.emissiveIntensity = this.headlightsEnabled ? 3.5 : 0.8;
 
     carModel.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
@@ -614,11 +660,18 @@ export class CarMeshRig {
   /**
    * Sync visual meshes and modular cockpit with Rapier physics states every frame.
    */
-  update(dt: number = 0.016): void {
-    const chassisPos = this.vehicle.chassisBody.translation();
-    const chassisRot = this.vehicle.chassisBody.rotation();
+  private readonly scratchWheelLocal = new THREE.Vector3();
+  private readonly scratchUpAxis = new THREE.Vector3(0, 1, 0);
 
-    // 1. Strictly align chassis group with Rapier physics rigid body (zero artificial displacement shake)
+  update(
+    dt: number = 0.016,
+    overridePos?: THREE.Vector3,
+    overrideQuat?: THREE.Quaternion
+  ): void {
+    const chassisPos = overridePos ?? this.vehicle.chassisBody.translation();
+    const chassisRot = overrideQuat ?? this.vehicle.chassisBody.rotation();
+
+    // 1. Strictly align chassis group with interpolated physics rigid body pose
     this.chassisGroup.position.set(chassisPos.x, chassisPos.y, chassisPos.z);
     this.chassisGroup.quaternion.set(chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w);
 
@@ -627,25 +680,21 @@ export class CarMeshRig {
     const steerDeg = this.vehicle.assists.getSteerAngleDeg();
     this.cockpit.update(telemetry, steerDeg, dt);
 
-    // 2b. Phase 5 Step 5.8: Diffuse, Realistic Rear Taillights & Brake Lights
-    // Calibrated to realistic automotive luminance (emissiveIntensity = 1.8) with localized ground bounce
+    // 2b. Phase 5B Step 5B.4: HDR Rear Taillights & Brake Lights
+    // Taillight bar stays >= 1.6 (crosses 0.95 HDR bloom) and <= 2.0 (diffuse balance); brake lights spike to 3.8
     const isBraking = (telemetry.brake ?? 0) > 0.04;
     if (this.taillightMaterial) {
-      this.taillightMaterial.emissiveIntensity = isBraking
-        ? 1.8
-        : this.headlightsEnabled
-          ? 0.55
-          : 0.25;
+      this.taillightMaterial.emissiveIntensity = isBraking ? 1.95 : 1.6;
     }
     if (this.brakeLightMaterial) {
       this.brakeLightMaterial.emissiveIntensity = isBraking
-        ? 1.8
+        ? 3.8
         : this.headlightsEnabled
-          ? 0.35
-          : 0.08;
+          ? 0.65
+          : 0.25;
     }
     if (this.leftBrakeLight && this.rightBrakeLight) {
-      const rearGlow = isBraking ? 2.8 : this.headlightsEnabled ? 0.45 : 0.05;
+      const rearGlow = isBraking ? 2.8 : this.headlightsEnabled ? 0.55 : 0.0;
       this.leftBrakeLight.intensity = rearGlow;
       this.rightBrakeLight.intensity = rearGlow;
     }
@@ -678,12 +727,12 @@ export class CarMeshRig {
         );
       } else {
         const hp = w.hardpoint;
-        const localPos = new THREE.Vector3(hp[0], hp[1] - 0.35, hp[2]);
-        localPos.applyQuaternion(this.chassisGroup.quaternion);
+        this.scratchWheelLocal.set(hp[0], hp[1] - 0.35, hp[2]);
+        this.scratchWheelLocal.applyQuaternion(this.chassisGroup.quaternion);
         wheelGroup.position.set(
-          chassisPos.x + localPos.x,
-          chassisPos.y + localPos.y,
-          chassisPos.z + localPos.z
+          chassisPos.x + this.scratchWheelLocal.x,
+          chassisPos.y + this.scratchWheelLocal.y,
+          chassisPos.z + this.scratchWheelLocal.z
         );
       }
 
@@ -693,7 +742,7 @@ export class CarMeshRig {
       // Steering angle on front wheels
       if (w.isSteered) {
         steerGroup.quaternion.setFromAxisAngle(
-          new THREE.Vector3(0, 1, 0),
+          this.scratchUpAxis,
           w.steerAngleRad
         );
       } else {
@@ -748,6 +797,7 @@ export class CarMeshRig {
     if (this.paintMaterial) {
       this.paintMaterial.transparent = active;
       this.paintMaterial.opacity = targetOpacity;
+      this.paintMaterial.needsUpdate = true;
     }
 
     if (this.carModelRoot) {

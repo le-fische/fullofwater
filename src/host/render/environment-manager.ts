@@ -1,5 +1,89 @@
 import * as THREE from 'three';
 import { EnvironmentState, WeatherCondition } from '../../common/types';
+import { SkyIblManager, evaluateSkyAmbientLuminance } from './sky-ibl';
+import { updateEifelFogUniforms } from './atmospheric-fog';
+
+export interface EifelScenePreset {
+  id: string;
+  name: string;
+  timeOfDayHours: number;
+  weather: WeatherCondition;
+  fogDensity: number;
+  cloudCoverage: number;
+  overcastDim?: number;
+  fogTintHex?: number;
+}
+
+export const EIFEL_SCENE_PRESETS: readonly EifelScenePreset[] = [
+  {
+    id: 'golden_sunset',
+    name: 'Golden Hour Sunset',
+    timeOfDayHours: 19.25,
+    weather: 'clear',
+    fogDensity: 0.00038,
+    cloudCoverage: 0.42,
+  },
+  {
+    id: 'pink_dusk',
+    name: 'Pink / Violet Dusk',
+    timeOfDayHours: 19.75,
+    weather: 'clear',
+    fogDensity: 0.00050,
+    cloudCoverage: 0.52,
+    fogTintHex: 0x8b4c6f,
+  },
+  {
+    id: 'storm_dusk',
+    name: 'Stormy Rain Dusk',
+    timeOfDayHours: 18.8,
+    weather: 'drizzle',
+    fogDensity: 0.00095,
+    cloudCoverage: 0.85,
+  },
+  {
+    id: 'clear_night',
+    name: 'Clear Starry Night',
+    timeOfDayHours: 23.5,
+    weather: 'clear',
+    fogDensity: 0.00034,
+    cloudCoverage: 0.16,
+  },
+  {
+    id: 'heavy_rain_night',
+    name: 'Heavy Rain Night',
+    timeOfDayHours: 23.5,
+    weather: 'heavy_rain',
+    fogDensity: 0.0011,
+    cloudCoverage: 0.90,
+  },
+  {
+    id: 'clear_day',
+    name: 'Clear Alpine Day',
+    timeOfDayHours: 12.0,
+    weather: 'clear',
+    fogDensity: 0.00028,
+    cloudCoverage: 0.35,
+  },
+  {
+    id: 'crisp_overcast',
+    name: 'Crisp Overcast',
+    timeOfDayHours: 13.5,
+    weather: 'clear',
+    fogDensity: 0.00068,
+    cloudCoverage: 0.82,
+    overcastDim: 0.35,
+  },
+  {
+    id: 'highland_fog',
+    name: 'Eifel Highland Fog',
+    timeOfDayHours: 8.25,
+    weather: 'clear',
+    fogDensity: 0.0019,
+    cloudCoverage: 0.78,
+    overcastDim: 0.28,
+    fogTintHex: 0x6f8fa0,
+  },
+];
 
 /**
  * Custom GLSL vertex & fragment shaders for the Windshield Droplet Distortion & Wiper Sweep effect.
@@ -21,6 +105,9 @@ const WINDSHIELD_DROPLET_FRAGMENT_SHADER = /* glsl */ `
   uniform float uSpeedKmh;
   uniform float uWiperAngle;
   uniform float uCockpitFactor;
+  uniform float uSunFacing;
+  uniform float uSunElevation;
+  uniform vec3 uSunColor;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -66,32 +153,66 @@ const WINDSHIELD_DROPLET_FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
-    if (uRainIntensity <= 0.01 || uCockpitFactor <= 0.5) {
+    if (uCockpitFactor <= 0.5) {
       discard;
     }
 
     // Keep the lower cockpit (steering wheel, dashboard, center console: vUv.y < 0.50)
-    // and the central road sightline 100% clear so rain never obscures driving visibility
+    // and the central road sightline 100% clear so rain & glare never obscure driving visibility
     if (vUv.y < 0.50) {
       discard;
     }
     vec2 sightCenter = vec2(0.5, 0.66);
     float distFromSight = length((vUv - sightCenter) * vec2(1.1, 1.6));
     float peripheralMask = smoothstep(0.32, 0.68, distFromSight);
-    if (peripheralMask <= 0.01) {
+
+    vec3 outColor = vec3(0.0);
+    float outAlpha = 0.0;
+
+    // Wet-weather droplet streaks (peripheral only)
+    if (uRainIntensity > 0.01 && peripheralMask > 0.01) {
+      vec3 layer1 = dropletLayer(vUv, uTime * 1.15, 14.0);
+      vec3 layer2 = dropletLayer(vUv + vec2(0.37, 0.61), uTime * 1.55, 22.0);
+      vec2 normal = layer1.xy + layer2.xy * 0.7;
+      float mask = clamp(layer1.z + layer2.z * 0.75, 0.0, 1.0) * uRainIntensity * peripheralMask;
+
+      float fresnel = clamp(length(normal) * 1.6, 0.0, 1.0);
+      vec3 dropColor = mix(vec3(0.76, 0.86, 0.96), vec3(0.95, 0.98, 1.0), fresnel);
+      float rainAlpha = clamp(mask * 0.12, 0.0, 0.14);
+      outColor += dropColor * rainAlpha;
+      outAlpha += rainAlpha;
+    }
+
+    // Dry-weather windshield upper-edge sky sheen & sunlit micro-dust speckles
+    if (uSunElevation > -0.15) {
+      float dryFactor = 1.0 - clamp(uRainIntensity, 0.0, 1.0) * 0.55;
+      float facing = clamp(uSunFacing, 0.0, 1.0);
+      float dayGate = smoothstep(-0.15, 0.10, uSunElevation);
+
+      // Subtle upper-edge sky specular sheen strictly above vUv.y = 0.76
+      float upperBand = smoothstep(0.76, 0.99, vUv.y);
+      float horizCurve = 1.0 - 0.35 * abs(vUv.x - 0.5) * 2.0;
+      float sheenAlpha = upperBand * horizCurve * mix(0.35, 1.0, facing * facing) * dayGate * dryFactor * 0.11;
+      vec3 sheenTint = mix(vec3(0.75, 0.85, 0.98), uSunColor, facing * 0.65);
+
+      // Faint backlit micro-dust pinpricks in peripheral glass when facing low sun
+      float lowSunGlare = pow(facing, 3.0) * smoothstep(-0.12, 0.08, uSunElevation) * (1.0 - smoothstep(0.28, 0.68, uSunElevation));
+      float dustA = step(0.986, hash21(floor(vUv * vec2(190.0, 110.0))));
+      float dustB = step(0.990, hash21(floor(vUv * vec2(320.0, 185.0)) + 17.3));
+      float dustMask = (dustA * 0.65 + dustB * 0.9) * peripheralMask * smoothstep(0.54, 0.88, vUv.y);
+      float dustAlpha = dustMask * lowSunGlare * dryFactor * 0.14;
+
+      float glareAlpha = clamp(sheenAlpha + dustAlpha, 0.0, 0.16);
+      vec3 glareColor = sheenTint * sheenAlpha + (uSunColor * 1.15) * dustAlpha;
+      outColor += glareColor;
+      outAlpha += glareAlpha;
+    }
+
+    if (outAlpha <= 0.002) {
       discard;
     }
 
-    vec3 layer1 = dropletLayer(vUv, uTime * 1.15, 14.0);
-    vec3 layer2 = dropletLayer(vUv + vec2(0.37, 0.61), uTime * 1.55, 22.0);
-    vec2 normal = layer1.xy + layer2.xy * 0.7;
-    float mask = clamp(layer1.z + layer2.z * 0.75, 0.0, 1.0) * uRainIntensity * peripheralMask;
-
-    float fresnel = clamp(length(normal) * 1.6, 0.0, 1.0);
-    vec3 dropColor = mix(vec3(0.76, 0.86, 0.96), vec3(0.95, 0.98, 1.0), fresnel);
-    float alpha = clamp(mask * 0.12, 0.0, 0.14);
-
-    gl_FragColor = vec4(dropColor, alpha);
+    gl_FragColor = vec4(outColor / max(outAlpha, 0.0001), clamp(outAlpha, 0.0, 0.22));
   }
 `;
 
@@ -120,6 +241,9 @@ export class EnvironmentManager {
   private autoCycleTime = false;
   private manualHeadlightOverride: boolean | null = null;
   private elapsedShaderTime = 0;
+  private activeScenePresetIndex = 0;
+  private activeSceneOverride: EifelScenePreset | null = null;
+  private fogTintScratch = new THREE.Color();
 
   // Procedural 3D Rain Particle Emitter (LineSegments around camera)
   private rainCount = 1600;
@@ -136,25 +260,45 @@ export class EnvironmentManager {
   private skyColor = new THREE.Color();
   private sunColor = new THREE.Color();
   private groundColor = new THREE.Color();
+  private sunDirection = new THREE.Vector3(0.5, 0.8, 0.3).normalize();
+  private shadowLightDirection = new THREE.Vector3(-0.5, -0.8, -0.3).normalize();
+  private camFwdScratch = new THREE.Vector3();
+  private skyDirectionFocus = new THREE.Vector3();
+  private skyIbl: SkyIblManager | null = null;
 
   constructor(
     scene: THREE.Scene,
     dirLight: THREE.DirectionalLight,
-    hemiLight: THREE.HemisphereLight
+    hemiLight: THREE.HemisphereLight,
+    skyIbl?: SkyIblManager
   ) {
     this.scene = scene;
     this.dirLight = dirLight;
     this.hemiLight = hemiLight;
+    this.skyIbl = skyIbl ?? null;
 
     if (scene.fog instanceof THREE.FogExp2) {
       this.fog = scene.fog;
     } else {
-      this.fog = new THREE.FogExp2(0x94a3b8, 0.00055);
+      this.fog = new THREE.FogExp2(0x94a3b8, 0.00038);
       this.scene.fog = this.fog;
     }
 
     this.initRainEmitter();
     this.initWindshieldShader();
+    this.applyLightingForState(new THREE.Vector3(0, 0, 0));
+    this.skyIbl?.update(
+      0,
+      new THREE.Vector3(0, 0, 0),
+      this.sunDirection,
+      this.getSolarElevationFactor(),
+      this.state.weather,
+      this.state.rainIntensity
+    );
+  }
+
+  public setSkyIbl(skyIbl: SkyIblManager | null): void {
+    this.skyIbl = skyIbl;
     this.applyLightingForState(new THREE.Vector3(0, 0, 0));
   }
 
@@ -219,6 +363,9 @@ export class EnvironmentManager {
         uSpeedKmh: { value: 0.0 },
         uWiperAngle: { value: 0.0 },
         uCockpitFactor: { value: 1.0 },
+        uSunFacing: { value: 0.0 },
+        uSunElevation: { value: 0.5 },
+        uSunColor: { value: new THREE.Color(0xfffbeb) },
       },
     });
 
@@ -239,6 +386,11 @@ export class EnvironmentManager {
    * Sets the weather condition ('clear' | 'drizzle' | 'heavy_rain') and updates rain intensity.
    */
   public setWeather(weather: WeatherCondition): EnvironmentState {
+    this.activeSceneOverride = null;
+    return this.applyWeatherInternal(weather);
+  }
+
+  private applyWeatherInternal(weather: WeatherCondition): EnvironmentState {
     this.state.weather = weather;
     if (weather === 'clear') {
       this.state.rainIntensity = 0.0;
@@ -247,6 +399,7 @@ export class EnvironmentManager {
     } else {
       this.state.rainIntensity = 1.0;
     }
+    this.applyLightingForState(this.skyDirectionFocus);
     return this.getState();
   }
 
@@ -263,8 +416,37 @@ export class EnvironmentManager {
    * Sets the time of day in hours [0, 24).
    */
   public setTimeOfDay(hours: number): EnvironmentState {
+    this.activeSceneOverride = null;
     this.state.timeOfDayHours = ((hours % 24) + 24) % 24;
+    this.applyLightingForState(this.skyDirectionFocus);
     return this.getState();
+  }
+
+  /**
+   * Instantly switches across all 8 Eifel atmospheric presets (Q = -1 prev, E = +1 next) in one frame.
+   */
+  public cycleScenePreset(delta: 1 | -1): { presetName: string; state: EnvironmentState } {
+    this.activeScenePresetIndex =
+      (this.activeScenePresetIndex + delta + EIFEL_SCENE_PRESETS.length) %
+      EIFEL_SCENE_PRESETS.length;
+    const preset = EIFEL_SCENE_PRESETS[this.activeScenePresetIndex];
+    this.activeSceneOverride = preset;
+    this.state.timeOfDayHours = preset.timeOfDayHours;
+    this.applyWeatherInternal(preset.weather);
+    this.skyIbl?.update(
+      0,
+      this.skyDirectionFocus,
+      this.sunDirection,
+      this.getSolarElevationFactor(),
+      this.state.weather,
+      this.state.rainIntensity,
+      preset.cloudCoverage
+    );
+    return { presetName: preset.name, state: this.getState() };
+  }
+
+  public getActiveScenePresetName(): string {
+    return this.activeSceneOverride?.name ?? EIFEL_SCENE_PRESETS[this.activeScenePresetIndex].name;
   }
 
   /**
@@ -298,16 +480,33 @@ export class EnvironmentManager {
   }
 
   /**
-   * Computes solar elevation sine [-1, 1] for a given hour of day [0, 24).
-   * Peak noon at 12:00 (+1), midnight at 00:00 (-1), sunrise at 06:00 (0), sunset at 18:00 (0).
+   * Computes solar elevation sine [-1, 1] for a given hour of day [0, 24)
+   * calibrated to an Eifel summer arc (dawn ~06:30, solar noon ~13:00, sunset ~19:15–19:30).
    */
   public getSolarElevationFactor(): number {
-    const angle = ((this.state.timeOfDayHours - 6.0) / 12.0) * Math.PI;
-    return Math.sin(angle);
+    const angle = ((this.state.timeOfDayHours - 6.85) / 12.0) * Math.PI;
+    const s = Math.sin(angle);
+    return THREE.MathUtils.clamp(s >= 0 ? s * 0.88 + 0.12 : s * 0.96 + 0.12, -1, 1);
+  }
+
+  public getSunDirection(target = new THREE.Vector3()): THREE.Vector3 {
+    return target.copy(this.sunDirection);
+  }
+
+  public getShadowLightDirection(target = new THREE.Vector3()): THREE.Vector3 {
+    return target.copy(this.shadowLightDirection);
+  }
+
+  public getSunColor(target = new THREE.Color()): THREE.Color {
+    return target.copy(this.sunColor);
+  }
+
+  public getWindshieldUniforms(): Record<string, THREE.IUniform> {
+    return this.windshieldMaterial.uniforms;
   }
 
   /**
-   * Steps time of day, directional sun progression, rain emitter, and windshield droplet shader.
+   * Steps time of day, directional sun progression, physical sky/IBL, rain emitter, and windshield droplet/glare shader.
    */
   public update(
     dt: number,
@@ -315,7 +514,8 @@ export class EnvironmentManager {
     carVelocityWorld: THREE.Vector3,
     speedKmh: number,
     isCockpitOrHoodView: boolean,
-    ambientTrackWetness: number
+    ambientTrackWetness: number,
+    cameraForward?: THREE.Vector3
   ): EnvironmentState {
     this.state.ambientTrackWetness = ambientTrackWetness;
 
@@ -326,8 +526,17 @@ export class EnvironmentManager {
 
     this.elapsedShaderTime += dt;
 
-    // 1. Update directional sun progression & sky/fog lighting
+    // 1. Update directional sun progression, sky/fog lighting & cached PMREM IBL
     this.applyLightingForState(cameraPos);
+    this.skyIbl?.update(
+      dt,
+      cameraPos,
+      this.sunDirection,
+      this.getSolarElevationFactor(),
+      this.state.weather,
+      this.state.rainIntensity,
+      this.activeSceneOverride?.cloudCoverage
+    );
 
     // 2. Step procedural rain particle emitter strictly outside the cabin
     if (this.state.rainIntensity > 0.01) {
@@ -338,78 +547,176 @@ export class EnvironmentManager {
       this.rainSegments.visible = false;
     }
 
-    // 3. Step windshield droplet distortion & wiper shader
+    // 3. Step windshield droplet distortion, wiper sweep & dry sunset specular glare
+    const sunElev = this.getSolarElevationFactor();
+    let sunFacing = 0.0;
+    if (cameraForward && cameraForward.lengthSq() > 0.0001) {
+      this.camFwdScratch.copy(cameraForward).normalize();
+      sunFacing = Math.max(0, this.camFwdScratch.dot(this.sunDirection));
+    } else if (carVelocityWorld.lengthSq() > 0.01) {
+      this.camFwdScratch.copy(carVelocityWorld).normalize();
+      sunFacing = Math.max(0, this.camFwdScratch.dot(this.sunDirection));
+    }
+
+    const showWindshield =
+      this.state.rainIntensity > 0.01 || (isCockpitOrHoodView && sunElev > -0.15);
+
+    this.windshieldQuad.visible = showWindshield;
+    this.windshieldMaterial.uniforms.uTime.value = this.elapsedShaderTime;
+    this.windshieldMaterial.uniforms.uRainIntensity.value = this.state.rainIntensity;
+    this.windshieldMaterial.uniforms.uSpeedKmh.value = speedKmh;
+    this.windshieldMaterial.uniforms.uCockpitFactor.value = isCockpitOrHoodView ? 1.0 : 0.0;
+    this.windshieldMaterial.uniforms.uSunFacing.value = sunFacing;
+    this.windshieldMaterial.uniforms.uSunElevation.value = sunElev;
+    (this.windshieldMaterial.uniforms.uSunColor.value as THREE.Color).copy(this.sunColor);
+
     if (this.state.rainIntensity > 0.01) {
-      this.windshieldQuad.visible = true;
-      this.windshieldMaterial.uniforms.uTime.value = this.elapsedShaderTime;
-      this.windshieldMaterial.uniforms.uRainIntensity.value = this.state.rainIntensity;
-      this.windshieldMaterial.uniforms.uSpeedKmh.value = speedKmh;
-      this.windshieldMaterial.uniforms.uCockpitFactor.value = isCockpitOrHoodView ? 1.0 : 0.45;
-      // Wiper sweeps back and forth between -0.75 rad and +0.75 rad
+      // Wiper sweeps back and forth between -0.72 rad and +0.72 rad
       const wiperFreq = 1.6 + 1.4 * this.state.rainIntensity;
       this.windshieldMaterial.uniforms.uWiperAngle.value =
         Math.sin(this.elapsedShaderTime * wiperFreq) * 0.72;
     } else {
-      this.windshieldQuad.visible = false;
+      this.windshieldMaterial.uniforms.uWiperAngle.value = 0.0;
     }
 
     return this.state;
   }
 
   private applyLightingForState(focusPos: THREE.Vector3): void {
+    this.skyDirectionFocus.copy(focusPos);
     const sunElev = this.getSolarElevationFactor(); // [-1, 1]
-    const azimuth = ((this.state.timeOfDayHours - 6.0) / 12.0) * Math.PI;
+    const azimuth = ((this.state.timeOfDayHours - 6.85) / 12.0) * Math.PI;
+    const horiz = Math.sqrt(Math.max(0.0001, 1.0 - sunElev * sunElev));
 
-    // Position DirectionalLight on an orbital hemisphere around the vehicle/camera
-    const radius = 160.0;
-    const sunY = Math.max(12.0, Math.abs(sunElev) * radius + 16.0);
-    const sunX = Math.cos(azimuth) * radius;
-    const sunZ = Math.sin(azimuth) * radius * 0.75;
+    // True solar direction vector (toward sun) used by Preetham Sky, backlit clouds & windshield glare
+    this.sunDirection
+      .set(Math.cos(azimuth) * horiz, sunElev, Math.sin(azimuth) * horiz * 0.78)
+      .normalize();
 
-    this.dirLight.position.set(focusPos.x + sunX, focusPos.y + sunY, focusPos.z + sunZ);
-    this.dirLight.target.position.copy(focusPos);
+    // Shadow-casting light direction (from light toward ground, y < 0)
+    if (sunElev > -0.18) {
+      const shadowSunY = Math.max(0.16, sunElev);
+      const shadowHoriz = Math.sqrt(Math.max(0.0001, 1.0 - shadowSunY * shadowSunY));
+      this.shadowLightDirection
+        .set(
+          -Math.cos(azimuth) * shadowHoriz,
+          -shadowSunY,
+          -Math.sin(azimuth) * shadowHoriz * 0.78
+        )
+        .normalize();
+    } else {
+      // Cool high moonlight arc at night so silhouettes stay crisp without horizontal acne
+      const moonY = Math.max(0.38, Math.abs(sunElev) * 0.65);
+      const moonHoriz = Math.sqrt(Math.max(0.0001, 1.0 - moonY * moonY));
+      this.shadowLightDirection
+        .set(
+          Math.cos(azimuth) * moonHoriz,
+          -moonY,
+          Math.sin(azimuth) * moonHoriz * 0.78
+        )
+        .normalize();
+    }
+
+    // Snap DirectionalLight shadow target in the light's orthonormal basis to exact shadow texel increments
+    // to eliminate shadow-edge shimmer on roll cage, bodywork, and apex kerbs at high speed.
+    const cam = this.dirLight.shadow.camera;
+    const shadowSpan = Math.abs(cam.right - cam.left) || 110.0;
+    const mapSize = this.dirLight.shadow.mapSize.width || 1024;
+    const texelSize = shadowSpan / Math.max(1, mapSize);
+
+    const lz = this.shadowLightDirection;
+    const worldUpX = Math.abs(lz.y) > 0.95 ? 1 : 0;
+    const worldUpY = Math.abs(lz.y) > 0.95 ? 0 : 1;
+    // right = normalize(cross(worldUp, lz))
+    let rx = worldUpY * lz.z;
+    let ry = -worldUpX * lz.z;
+    let rz = worldUpX * lz.y - worldUpY * lz.x;
+    const rLen = Math.hypot(rx, ry, rz) || 1.0;
+    rx /= rLen;
+    ry /= rLen;
+    rz /= rLen;
+    // up = cross(lz, right)
+    const ux = lz.y * rz - lz.z * ry;
+    const uy = lz.z * rx - lz.x * rz;
+    const uz = lz.x * ry - lz.y * rx;
+
+    const projR = Math.round((focusPos.x * rx + focusPos.y * ry + focusPos.z * rz) / texelSize) * texelSize;
+    const projU = Math.round((focusPos.x * ux + focusPos.y * uy + focusPos.z * uz) / texelSize) * texelSize;
+    const projL = focusPos.x * lz.x + focusPos.y * lz.y + focusPos.z * lz.z;
+
+    const snappedX = rx * projR + ux * projU + lz.x * projL;
+    const snappedY = ry * projR + uy * projU + lz.y * projL;
+    const snappedZ = rz * projR + uz * projU + lz.z * projL;
+
+    const radius = 120.0;
+    this.dirLight.position.set(
+      snappedX - lz.x * radius,
+      snappedY - lz.y * radius,
+      snappedZ - lz.z * radius
+    );
+    this.dirLight.target.position.set(snappedX, snappedY, snappedZ);
     this.dirLight.target.updateMatrixWorld();
 
-    // Cloud cover attenuation during drizzle/heavy rain (kept moderate so track remains clear)
-    const cloudDimming = 1.0 - this.state.rainIntensity * 0.25;
+    const overcastDim = this.activeSceneOverride?.overcastDim ?? 0.0;
+    const cloudDimming = 1.0 - Math.max(this.state.rainIntensity, overcastDim) * 0.22;
 
     if (sunElev > 0.22) {
-      // Daylight
+      // Daylight: crisp sunlight vs tightly controlled ambient fill for deep cockpit & pine contrast
       const dayT = Math.min(1.0, (sunElev - 0.22) / 0.78);
-      this.skyColor.setHex(0x87ceeb).lerp(new THREE.Color(0x475569), this.state.rainIntensity * 0.7);
-      this.sunColor.setHex(0xfffbeb).lerp(new THREE.Color(0xcbd5e1), this.state.rainIntensity * 0.5);
-      this.groundColor.setHex(0x1e293b);
+      this.skyColor.setHex(0x88b4dc).lerp(new THREE.Color(0x475569), Math.max(this.state.rainIntensity, overcastDim) * 0.7);
+      this.sunColor.setHex(0xfff6e5).lerp(new THREE.Color(0xcbd5e1), Math.max(this.state.rainIntensity, overcastDim) * 0.45);
+      this.groundColor.setHex(0x0c1117);
 
-      this.dirLight.intensity = (1.6 + 1.2 * dayT) * cloudDimming;
-      this.hemiLight.intensity = (0.80 + 0.35 * dayT) * cloudDimming;
+      this.dirLight.intensity = (1.75 + 0.55 * dayT) * cloudDimming;
+      this.hemiLight.intensity = (0.14 + 0.08 * dayT) * cloudDimming;
     } else if (sunElev > -0.18) {
       // Golden Hour Dawn / Sunset transition [-0.18, 0.22]
       const twilightT = (sunElev + 0.18) / 0.4; // 0 at night edge, 1 at day edge
       this.skyColor
-        .setHex(0x0b1120)
-        .lerp(new THREE.Color(0xf97316), Math.sin(twilightT * Math.PI) * 0.65)
-        .lerp(new THREE.Color(0x64748b), twilightT * 0.5);
-      this.sunColor.setHex(0xfb923c).lerp(new THREE.Color(0xfef08a), twilightT);
-      this.groundColor.setHex(0x0f172a);
+        .setHex(0x12192b)
+        .lerp(new THREE.Color(0xea7a3a), Math.sin(twilightT * Math.PI) * 0.72)
+        .lerp(new THREE.Color(0x64748b), twilightT * 0.35);
+      this.sunColor.setHex(0xff8c42).lerp(new THREE.Color(0xffe29a), twilightT);
+      this.groundColor.setHex(0x06090f);
 
-      this.dirLight.intensity = (0.45 + 1.35 * twilightT) * cloudDimming;
-      this.hemiLight.intensity = (0.35 + 0.45 * twilightT) * cloudDimming;
+      this.dirLight.intensity = (1.25 + 0.65 * twilightT) * cloudDimming;
+      this.hemiLight.intensity = (0.10 + 0.06 * twilightT) * cloudDimming;
     } else {
-      // Nighttime endurance conditions
-      this.skyColor.setHex(0x060b16);
-      this.sunColor.setHex(0x60a5fa); // Crisp moonlight rim so terrain & track silhouette remain readable
-      this.groundColor.setHex(0x090d16);
+      // Nighttime endurance conditions: crushed ambient outside headlights and floodlights
+      this.skyColor.setHex(0x040712);
+      this.sunColor.setHex(0x7aa7e8);
+      this.groundColor.setHex(0x020308);
 
-      this.dirLight.intensity = 0.28 * cloudDimming;
-      this.hemiLight.intensity = 0.26;
+      this.dirLight.intensity = 0.14 * (1.0 - this.state.rainIntensity * 0.18);
+      this.hemiLight.intensity = 0.06;
+    }
+
+    // Horizon-synced atmospheric fog (eliminates distant treeline pop-in like Driftmas)
+    const skyLumReport = evaluateSkyAmbientLuminance(sunElev, this.state.weather);
+    this.fog.color.setHex(skyLumReport.horizonColorHex);
+    if (this.activeSceneOverride?.fogTintHex !== undefined) {
+      this.fogTintScratch.setHex(this.activeSceneOverride.fogTintHex);
+      this.fog.color.lerp(this.fogTintScratch, 0.65);
     }
 
     this.dirLight.color.copy(this.sunColor);
     this.hemiLight.color.copy(this.skyColor);
     this.hemiLight.groundColor.copy(this.groundColor);
-    this.scene.background = this.skyColor.clone();
-    this.fog.color.copy(this.skyColor);
-    this.fog.density = 0.00038 + this.state.rainIntensity * 0.00042;
+    if (this.skyIbl) {
+      this.scene.background = null;
+    } else {
+      this.scene.background = this.skyColor.clone();
+    }
+    this.fog.density =
+      this.activeSceneOverride?.fogDensity ?? (0.00032 + this.state.rainIntensity * 0.00045);
+
+    updateEifelFogUniforms(
+      this.sunDirection,
+      this.sunColor,
+      this.fog.color,
+      sunElev,
+      this.state.rainIntensity
+    );
 
     // Auto-headlight control unless manually overridden
     if (this.manualHeadlightOverride === null) {

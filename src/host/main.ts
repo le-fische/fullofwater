@@ -12,7 +12,6 @@ import { HostNetworkBridge } from './net/host-server';
 import { CarProfile, TrackMode, WeatherCondition } from '../common/types';
 import { VehicleRegistry } from '../common/vehicle-registry';
 import { ControllerButtons } from '../common/protocol';
-import { lerp } from '../common/math';
 import { NordschleifeCenterline } from './streaming/centerline';
 import { NordschleifeChunkStreamer } from './streaming/chunk-streamer';
 import { NordschleifeLapTimer, LapTelemetry } from './streaming/lap-timer';
@@ -32,7 +31,11 @@ import { RaceProcedureDirector } from './gameplay/race-start';
 import { DriverManager } from './auth/driver-manager';
 import { LeaderboardModal } from './ui/leaderboard-modal';
 import { DriverProfileModal } from './ui/driver-profile-modal';
+import { SettingsModal } from './ui/settings-modal';
+import { KeyboardSteeringFilter } from './physics/keyboard-steering';
 import { InputCategory } from '../common/auth/driver-types';
+import { GraphicsSettings, GraphicsSettingsManager } from './render/graphics-settings';
+import { TireDustPlumeSystem } from './render/dust-plumes';
 import demData from '../../tracks/nordschleife/dem.json';
 
 function getTerrainElevationAt(x: number, z: number): number {
@@ -111,8 +114,30 @@ class HostApplication {
   public driverManager = new DriverManager();
   public leaderboardModal!: LeaderboardModal;
   public driverProfileModal!: DriverProfileModal;
+  public settingsModal!: SettingsModal;
+  public graphicsSettings = new GraphicsSettingsManager();
+  public dustPlumes?: TireDustPlumeSystem;
   private rolloverTimer = 0;
   private offTrackStuckTimer = 0;
+
+  // Reusable per-frame scratch vectors (zero heap allocations in render loop)
+  private camForwardScratch = new THREE.Vector3();
+  private sunDirScratch = new THREE.Vector3();
+  private shadowDirScratch = new THREE.Vector3();
+  private sunColorScratch = new THREE.Color();
+  private carForwardScratch = new THREE.Vector3();
+  private carPosScratch = new THREE.Vector3();
+  private carQuatScratch = new THREE.Quaternion();
+  private carVelScratch = new THREE.Vector3();
+  private carUpScratch = new THREE.Vector3();
+  private peerPosScratch = new THREE.Vector3();
+  private prevChassisPos = new THREE.Vector3();
+  private prevChassisQuat = new THREE.Quaternion();
+  private currChassisPos = new THREE.Vector3();
+  private currChassisQuat = new THREE.Quaternion();
+  private renderChassisPos = new THREE.Vector3();
+  private renderChassisQuat = new THREE.Quaternion();
+  private hasPrevChassisPose = false;
 
   // Keyboard fallback state
   private keyState = {
@@ -121,8 +146,10 @@ class HostApplication {
     left: false,
     right: false,
     rearView: false,
+    handbrake: false,
   };
   private keyboardSteer = 0;
+  private keyboardSteeringFilter = new KeyboardSteeringFilter();
 
   // Frame timing & FPS
   private lastFrameTime = performance.now();
@@ -189,8 +216,38 @@ class HostApplication {
       driverManager: this.driverManager,
     });
 
+    this.settingsModal = new SettingsModal(menuContainer, {
+      audio: this.audio,
+      graphicsSettings: this.graphicsSettings,
+      onGraphicsChange: (settings) => this.applyGraphicsSettings(settings),
+    });
+
+    // 6b. Host Network Bridge (WebSocket & WebRTC DataChannel)
+    // Instantiated prior to driverManager pairing callbacks to ensure immediate listener availability
+    this.netBridge = new HostNetworkBridge({
+      onControllerStatusChange: (connected) => {
+        console.log(`Phone controller connected status: ${connected}`);
+        this.mainMenu?.setPhoneConnected(connected);
+      },
+      onButtonPress: (buttons) => {
+        if (this.appState !== AppState.RACING) return;
+        if ((buttons & ControllerButtons.RESET) !== 0) {
+          this.respawnCarNearCrash(true);
+        }
+        if ((buttons & ControllerButtons.CYCLE_CAMERA) !== 0 && this.cameraCtrl) {
+          this.cameraCtrl.cycleView();
+        }
+        if ((buttons & ControllerButtons.START_ENGINE) !== 0) {
+          this.audio.startIgnition();
+        }
+      },
+    });
+
     this.driverManager.onAuthChange = () => {
       this.mainMenu.updateDriverUI();
+      if (this.webrtcLobby) {
+        this.webrtcLobby.setDriverTag(this.driverManager.getDriverTag());
+      }
     };
 
     this.driverManager.onPairTokenCreated = (pairToken) => {
@@ -202,6 +259,11 @@ class HostApplication {
       this.netBridge.listenForPairingWebRTC(pairToken);
       this.hud.showNotification(`PHONE CONTROLLER LINKED VIA SESSION TOKEN`);
     };
+
+    const initialPairToken = this.driverManager.getActivePairToken();
+    if (initialPairToken) {
+      this.netBridge.listenForPairingWebRTC(initialPairToken);
+    }
 
     this.mainMenu = new MainMenu(menuContainer, {
       onStartRace: (trackId, liveryIdx, carNumber, weather, timeOfDay, lapCount, mode) =>
@@ -219,20 +281,52 @@ class HostApplication {
       onOpenMultiplayer: () => {
         this.webrtcLobby.openModal();
       },
+      onCreateMultiplayerRoom: () => {
+        this.webrtcLobby.createAndJoinNewRoom();
+      },
+      onJoinMultiplayerRoom: (roomCode: string) => {
+        this.webrtcLobby.setIsHost(false);
+        this.webrtcLobby.joinSignalingRoom(roomCode);
+      },
+      onUpdateLobbyConfig: (patch) => {
+        this.webrtcLobby.updateLobbyConfig(patch);
+      },
+      getLobbyConfig: () => this.webrtcLobby.lobbyConfig,
       onOpenLeaderboard: () => {
         this.leaderboardModal.open(this.currentTrack);
       },
       onOpenDriverProfile: () => {
         this.driverProfileModal.open();
       },
+      onOpenSettings: () => {
+        this.settingsModal.open();
+      },
       driverManager: this.driverManager,
+      onLeavePaddock: () => {
+        void this.webrtcLobby.leaveRoom();
+      },
+      onPaddockReadyToggle: () => this.webrtcLobby.toggleLocalReady(),
+      onPaddockStartQuali: () => this.webrtcLobby.launchHostQualifying(),
+      onPaddockStartRace: () => this.webrtcLobby.launchHostRace(),
+      onPaddockCustomization: (cust) => {
+        this.selectedLiveryIndex = cust.liveryIndex;
+        this.selectedCarNumber = cust.carNumber;
+        this.showroomStage.setLivery(cust.liveryIndex);
+        this.showroomStage.setCarNumber(cust.carNumber);
+        this.webrtcLobby.broadcastCustomization(cust);
+      },
+      onOpenLobbySettings: () => {
+        this.webrtcLobby.openModal();
+      },
     });
 
     // 7. HUD with Minimap Radar (Hidden during Showroom mode)
     const hudContainer = document.getElementById('hud-root');
     if (!hudContainer) throw new Error('Missing #hud-root');
     this.hud = new HostHud(hudContainer);
+    this.hud.setDriverManager(this.driverManager);
     this.hud.onExitToMenu = () => this.leaveRaceToMenu();
+    this.hud.onOpenSettings = () => this.settingsModal.open();
     this.hud.onPaintCycle = () => {
       if (this.carMesh) {
         const name = this.carMesh.cyclePaintColor();
@@ -263,41 +357,49 @@ class HostApplication {
     };
     this.hud.hide();
 
-    // 7b. Initialize Phase 3 Subsystems (Environment, Ghost Car, WebRTC P2P)
+    // 7b. Initialize Phase 3 & Phase 5B Subsystems (Environment, Dust Plumes, Ghost Car, WebRTC P2P)
+    this.dustPlumes = new TireDustPlumeSystem(this.stage.scene, 180);
+    this.applyGraphicsSettings(this.graphicsSettings.getSettings());
     this.environmentManager = new EnvironmentManager(
       this.stage.scene,
       this.stage.sunLight,
-      this.stage.hemiLight
+      this.stage.hemiLight,
+      this.stage.skyIbl
     );
     this.ghostCarManager = new GhostCarManager(this.stage.scene, this.currentTrack);
     this.webrtcLobby = new WebRTCMultiplayerLobby(this.stage.scene);
     this.webrtcLobby.setPhysicsWorld(this.physicsWorld.world, this.physicsWorld.rapier);
+    this.webrtcLobby.setDriverTag(this.driverManager.getDriverTag());
     this.webrtcLobby.onStartQualifying = (cfg) => {
       this.startRace(cfg.circuit, this.selectedLiveryIndex, this.selectedCarNumber, undefined, undefined, 1, 'qualifying');
     };
     this.webrtcLobby.onStartRace = (cfg, gridOrder) => {
       this.startRace(cfg.circuit, this.selectedLiveryIndex, this.selectedCarNumber, undefined, undefined, cfg.lapCount, 'race', gridOrder);
     };
+    this.webrtcLobby.onEnterPaddock = (roomCode, isHost) => {
+      this.mainMenu.enterPaddock(roomCode, isHost);
+    };
+    this.webrtcLobby.onPaddockRosterUpdate = (roster) => {
+      this.mainMenu.updatePaddockRoster(roster);
+    };
+    this.webrtcLobby.onPaddockReturn = () => {
+      if (this.appState === AppState.RACING) {
+        this.leaveRaceToMenu();
+      }
+      this.mainMenu.enterPaddock(this.webrtcLobby.lobbyConfig.roomCode, this.webrtcLobby.getIsHost());
+    };
 
-    // 8. Host Network Bridge (WebSocket)
-    this.netBridge = new HostNetworkBridge({
-      onControllerStatusChange: (connected) => {
-        console.log(`Phone controller connected status: ${connected}`);
-        this.mainMenu.setPhoneConnected(connected);
-      },
-      onButtonPress: (buttons) => {
-        if (this.appState !== AppState.RACING) return;
-        if ((buttons & ControllerButtons.RESET) !== 0) {
-          this.respawnCarNearCrash(true);
-        }
-        if ((buttons & ControllerButtons.CYCLE_CAMERA) !== 0 && this.cameraCtrl) {
-          this.cameraCtrl.cycleView();
-        }
-        if ((buttons & ControllerButtons.START_ENGINE) !== 0) {
-          this.audio.startIgnition();
-        }
-      },
-    });
+    // Instant auto-join if user opened an invite URL (?room=XXXX)
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams(window.location.search);
+      const roomParam = urlParams.get('room');
+      if (roomParam && /^[a-zA-Z0-9_-]{4,8}$/.test(roomParam.trim())) {
+        this.webrtcLobby.setIsHost(false);
+        this.webrtcLobby.joinSignalingRoom(roomParam.trim());
+      }
+    }
+
+    // 8. Connect Menu Phone Status Indicator
     this.mainMenu.setPhoneConnected(this.netBridge.isPhoneConnected());
 
     // 9. Bind Keyboard & Gesture Events
@@ -317,6 +419,25 @@ class HostApplication {
 
   public getSessionMode(): string {
     return this.sessionMode;
+  }
+
+  /**
+   * Synchronizes Stage (preset + renderScale + native DPR), Dust Plume cap, and HUD Clean Onboard state.
+   */
+  public applyGraphicsSettings(settings: GraphicsSettings): void {
+    this.stage?.applyGraphicsSettings(settings);
+    const profile = this.graphicsSettings.getActiveProfile();
+    this.dustPlumes?.setMaxActiveParticles(profile.maxDustParticles);
+    this.hud?.setCleanOnboardMode(settings.cleanOnboardMode);
+  }
+
+  /**
+   * Toggles Clean Onboard / No-HUD Mode ([F9]), hiding 2D overlays while preserving 3D cockpit LCD & mirror.
+   */
+  public toggleCleanOnboardMode(): boolean {
+    const enabled = this.graphicsSettings.toggleCleanOnboardMode();
+    this.applyGraphicsSettings(this.graphicsSettings.getSettings());
+    return enabled;
   }
 
   /**
@@ -340,6 +461,7 @@ class HostApplication {
     }
 
     // 1. Transition UI and Showroom stage
+    this.hasPrevChassisPose = false;
     this.showroomStage.setEnabled(false);
     this.mainMenu.hide();
     this.hud.show();
@@ -400,33 +522,75 @@ class HostApplication {
         this.centerline.samples
       );
 
-      // Standing start: spawn in authentic 2x2 grid box behind Start/Finish line (sample 0)
-      const spawnYaw = Math.atan2(sp0.tangent.x, sp0.tangent.z);
-      this.streamer.update(0);
-      this.lastSampleIndex = 0;
+      // Spawn vehicle on circuit:
+      // If Qualifying: spawn one sector behind Start/Finish line with rolling momentum for realistic flying lap
+      // If Race / Time Attack: spawn in authentic 2x2 grid box with standing 5-light start
+      if (mode === 'qualifying') {
+        const distanceBehind = this.currentTrack === TrackMode.GP_STRECKE ? 450.0 : 800.0;
+        const targetDistance = Math.max(0, this.centerline.totalLengthM - distanceBehind);
 
-      let gridSlot = 0;
-      if (gridOrder && gridOrder.length > 0) {
-        const idx = gridOrder.indexOf(this.webrtcLobby.getLocalPeerId());
-        if (idx !== -1) gridSlot = idx;
+        let bestIdx = 0;
+        let minDiff = Infinity;
+        for (let i = 0; i < this.centerline.samples.length; i++) {
+          const diff = Math.abs(this.centerline.samples[i].distance - targetDistance);
+          if (diff < minDiff) {
+            minDiff = diff;
+            bestIdx = i;
+          }
+        }
+
+        const spawnSample = this.centerline.samples[bestIdx];
+        const spawnYaw = Math.atan2(spawnSample.tangent.x, spawnSample.tangent.z);
+        const spawnPos = spawnSample.position.clone().add(new THREE.Vector3(0, 0.6, 0));
+
+        this.vehicle = new RaycastVehicle(
+          this.physicsWorld.world,
+          this.physicsWorld.rapier,
+          this.carProfile,
+          { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
+          spawnYaw
+        );
+        this.vehicle.setReverseLock(true);
+
+        // Rolling out-lap momentum (~144 km/h = 40 m/s in 4th gear at 6,500 RPM)
+        const initialSpeedMs = 40.0;
+        const rollVel = spawnSample.tangent.clone().multiplyScalar(initialSpeedMs);
+        this.vehicle.setRollingVelocity(rollVel, 4, 6500);
+
+        this.streamer.update(targetDistance);
+        this.lastSampleIndex = bestIdx;
+
+        this.raceDirector.setImmediateRacing();
+        this.hud.showNotification('⚡ FLYING LAP OUT-LAP: ACCELERATE THROUGH S/F LINE TO COMMENCE TIMED HOTLAP');
+      } else {
+        // Standing start: spawn in authentic 2x2 grid box behind Start/Finish line (sample 0)
+        const spawnYaw = Math.atan2(sp0.tangent.x, sp0.tangent.z);
+        this.streamer.update(0);
+        this.lastSampleIndex = 0;
+
+        let gridSlot = 0;
+        if (gridOrder && gridOrder.length > 0) {
+          const idx = gridOrder.indexOf(this.webrtcLobby.getLocalPeerId());
+          if (idx !== -1) gridSlot = idx;
+        }
+
+        // Staggered 2x2 grid slots behind Start/Finish line
+        const slotDistanceBehindLine = 6.0 + gridSlot * 8.0;
+        const fwdOffset = sp0.tangent.clone().multiplyScalar(-slotDistanceBehindLine);
+        const latSign = gridSlot % 2 === 0 ? -1 : 1;
+        const latOffset = new THREE.Vector3(-sp0.tangent.z, 0, sp0.tangent.x).normalize().multiplyScalar(latSign * 1.8);
+        const spawnPos = sp0.position.clone().add(fwdOffset).add(latOffset);
+
+        this.vehicle = new RaycastVehicle(
+          this.physicsWorld.world,
+          this.physicsWorld.rapier,
+          this.carProfile,
+          { x: spawnPos.x, y: spawnPos.y + 0.6, z: spawnPos.z },
+          spawnYaw
+        );
+        this.vehicle.setReverseLock(true);
+        this.raceDirector.startProcedure(new THREE.Vector3(spawnPos.x, spawnPos.y + 0.6, spawnPos.z));
       }
-
-      // Staggered 2x2 grid slots behind Start/Finish line
-      const slotDistanceBehindLine = 6.0 + gridSlot * 8.0;
-      const fwdOffset = sp0.tangent.clone().multiplyScalar(-slotDistanceBehindLine);
-      const latSign = gridSlot % 2 === 0 ? -1 : 1;
-      const latOffset = new THREE.Vector3(-sp0.tangent.z, 0, sp0.tangent.x).normalize().multiplyScalar(latSign * 1.8);
-      const spawnPos = sp0.position.clone().add(fwdOffset).add(latOffset);
-
-      this.vehicle = new RaycastVehicle(
-        this.physicsWorld.world,
-        this.physicsWorld.rapier,
-        this.carProfile,
-        { x: spawnPos.x, y: spawnPos.y + 0.6, z: spawnPos.z },
-        spawnYaw
-      );
-      this.vehicle.setReverseLock(true);
-      this.raceDirector.startProcedure(new THREE.Vector3(spawnPos.x, spawnPos.y + 0.6, spawnPos.z));
     } else {
       this.terrain?.setEnabled(false);
       this.arena.setEnabled(true);
@@ -471,8 +635,10 @@ class HostApplication {
 
     // 6. Ignite audio engine
     this.audio.startIgnition();
+    this.dustPlumes?.reset();
 
     // 7. Lock state to RACING
+    this.keyboardSteeringFilter.reset();
     this.appState = AppState.RACING;
   }
 
@@ -485,6 +651,8 @@ class HostApplication {
 
     // 1. Mute and stop audio synthesis completely in menus
     this.audio.stopEngine();
+    this.keyboardSteeringFilter.reset();
+    this.dustPlumes?.reset();
 
     // 2. Dispose track streamer and colliders
     this.streamer?.dispose();
@@ -543,6 +711,12 @@ class HostApplication {
 
     // 6. Set State to SHOWROOM
     this.appState = AppState.SHOWROOM;
+
+    // If multiplayer was active, return to Paddock Staging
+    if (this.webrtcLobby.isConnectedToRoom() || this.webrtcLobby.getPaddockRoster().length > 1) {
+      void this.webrtcLobby.returnToPaddock();
+      this.mainMenu.enterPaddock(this.webrtcLobby.lobbyConfig.roomCode, this.webrtcLobby.isHost);
+    }
   }
 
   private async loadCarProfile(): Promise<CarProfile> {
@@ -560,13 +734,81 @@ class HostApplication {
 
   private bindKeyboardEvents(): void {
     window.addEventListener('keydown', (e) => {
-      // Phase I Global Modals: [J] Leaderboards, [I] Driver Identity
+      // 1. Guard all active editable elements (input, textarea, select, contentEditable)
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (isEditable) {
+        e.stopPropagation();
+        if (e.code === 'Escape') {
+          target.blur();
+        }
+        return;
+      }
+
+      // 2. Guard open modals: prevent hotkeys or leaving race when a modal is open
+      const isSettingsOpen = this.settingsModal?.isOpen?.() ?? false;
+      const isLeaderboardOpen = this.leaderboardModal?.isModalOpen?.() ?? false;
+      const isProfileOpen = this.driverProfileModal?.isModalOpen?.() ?? false;
+      const isLobbyOpen = this.webrtcLobby?.isModalOpen?.() ?? false;
+      const isQrOpen = this.mainMenu?.isQrModalActive?.() ?? false;
+
+      const isAnyModalOpen = isSettingsOpen || isLeaderboardOpen || isProfileOpen || isLobbyOpen || isQrOpen;
+
+      if (isAnyModalOpen) {
+        if (e.code === 'Escape') {
+          if (isSettingsOpen) this.settingsModal.close();
+          if (isLeaderboardOpen) this.leaderboardModal.close();
+          if (isProfileOpen) this.driverProfileModal.close();
+          if (isLobbyOpen) {
+            this.webrtcLobby.closeModal();
+            this.webrtcLobby.closeGridModal();
+          }
+          if (isQrOpen) this.mainMenu.closeQrModal();
+          return;
+        }
+
+        if (e.code === 'KeyI' && isProfileOpen) {
+          this.driverProfileModal.close();
+          return;
+        }
+        if (e.code === 'KeyJ' && isLeaderboardOpen) {
+          this.leaderboardModal.close();
+          return;
+        }
+        if (e.code === 'KeyV' && isSettingsOpen) {
+          this.settingsModal.close();
+          return;
+        }
+        if (e.code === 'KeyO' && isLobbyOpen) {
+          this.webrtcLobby.closeModal();
+          return;
+        }
+
+        // Suppress vehicle controls, race ignition, and leaving race while any modal is open
+        return;
+      }
+
+      // Phase I Global Modals: [J] Leaderboards, [I] Driver Identity, [V] Volume Settings, [O] Multiplayer
       if (e.code === 'KeyJ') {
         this.leaderboardModal.toggle(this.currentTrack);
         return;
       }
       if (e.code === 'KeyI') {
         this.driverProfileModal.toggle();
+        return;
+      }
+      if (e.code === 'KeyV') {
+        this.settingsModal.toggle();
+        return;
+      }
+      if (e.code === 'KeyO') {
+        this.webrtcLobby.toggleModal();
         return;
       }
 
@@ -610,7 +852,6 @@ class HostApplication {
           break;
         }
         case 'KeyB':
-        case 'KeyV':
           this.keyState.rearView = true;
           break;
         case 'KeyF':
@@ -619,6 +860,18 @@ class HostApplication {
         case 'KeyU': {
           const env = this.environmentManager.cycleWeather();
           this.dryingLine.setRainIntensity(env.rainIntensity);
+          break;
+        }
+        case 'KeyQ':
+        case 'KeyE': {
+          if (this.sessionMode === 'time_attack') {
+            this.hud.showNotification('⏱️ Time Trial locked to 12:00 Sunny Noon');
+          } else {
+            const delta = e.code === 'KeyE' ? 1 : -1;
+            const res = this.environmentManager.cycleScenePreset(delta);
+            this.dryingLine.setRainIntensity(res.state.rainIntensity);
+            this.hud.showNotification(`🌦️ Scene: ${res.presetName}`);
+          }
           break;
         }
         case 'KeyT':
@@ -651,15 +904,40 @@ class HostApplication {
         case 'Escape':
         case 'KeyM':
           // Locked in-race: Must leave to main menu to change track or car!
-          this.leaveRaceToMenu();
+          if (this.appState === AppState.RACING) {
+            this.leaveRaceToMenu();
+          }
+          break;
+        case 'Space':
+          e.preventDefault();
+          this.keyState.handbrake = true;
           break;
         case 'KeyR':
           this.respawnCarNearCrash(true);
+          break;
+        case 'F4':
+          e.preventDefault();
+          this.hud.togglePerfOverlay();
+          break;
+        case 'F9':
+          e.preventDefault();
+          this.toggleCleanOnboardMode();
           break;
       }
     });
 
     window.addEventListener('keyup', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
       if (this.appState !== AppState.RACING) return;
       switch (e.code) {
         case 'KeyW':
@@ -679,8 +957,10 @@ class HostApplication {
           this.keyState.right = false;
           break;
         case 'KeyB':
-        case 'KeyV':
           this.keyState.rearView = false;
+          break;
+        case 'Space':
+          this.keyState.handbrake = false;
           break;
       }
     });
@@ -747,12 +1027,15 @@ class HostApplication {
     }
 
     // Invalidate current lap on recovery respawn
+    this.hasPrevChassisPose = false;
     this.lapTimer?.invalidateCurrentLap();
 
     // 3.0s Translucent Ghost Invulnerability with cyan shield aura
     this.ghostInvulnerableTimer = 3.0;
     this.carMesh?.setGhostMode(true);
     this.webrtcLobby.setLocalGhostInvulnerable(true);
+    this.keyboardSteeringFilter.reset();
+    this.dustPlumes?.reset();
 
     this.cameraCtrl?.reset();
     const triggerLabel = isManual ? 'RESPAWNED NEAR TRACK (-8M)' : 'ROLLOVER RECOVERY (-8M)';
@@ -762,12 +1045,15 @@ class HostApplication {
   private getCompositeInputs(dt: number): { steer: number; throttle: number; brake: number } {
     const phoneConnected = this.netBridge.isPhoneConnected();
     const phoneInput = this.netBridge.getLatestInput();
+    const currentSpeedKmh = Math.abs(this.vehicle?.getTelemetry().speedKmh ?? 0);
 
-    // Keyboard steering smoothing
-    let targetKeySteer = 0;
-    if (this.keyState.left) targetKeySteer -= 1.0;
-    if (this.keyState.right) targetKeySteer += 1.0;
-    this.keyboardSteer = lerp(this.keyboardSteer, targetKeySteer, 1 - Math.exp(-15 * dt));
+    // Progressive, speed-sensitive gradual keyboard steering filter with anti-spin damping
+    this.keyboardSteer = this.keyboardSteeringFilter.step(
+      dt,
+      this.keyState.left,
+      this.keyState.right,
+      currentSpeedKmh
+    );
 
     const keyThrottle = this.keyState.up ? 1.0 : 0.0;
     const keyBrake = this.keyState.down ? 1.0 : 0.0;
@@ -841,7 +1127,19 @@ class HostApplication {
     const maxSubSteps = 6;
     let subSteps = 0;
     while (this.physicsAccumulator >= this.fixedDt && subSteps < maxSubSteps) {
-      this.vehicle.step(this.fixedDt, inputs.steer, inputs.throttle, inputs.brake);
+      const prevT = this.vehicle.chassisBody.translation();
+      const prevR = this.vehicle.chassisBody.rotation();
+      this.prevChassisPos.set(prevT.x, prevT.y, prevT.z);
+      this.prevChassisQuat.set(prevR.x, prevR.y, prevR.z, prevR.w);
+      this.hasPrevChassisPose = true;
+
+      this.vehicle.step(
+        this.fixedDt,
+        inputs.steer,
+        inputs.throttle,
+        inputs.brake,
+        this.keyState.handbrake
+      );
       this.physicsWorld.step();
       this.physicsAccumulator -= this.fixedDt;
       subSteps++;
@@ -856,6 +1154,18 @@ class HostApplication {
     const speed = Math.abs(telemetry.speedKmh);
     const chassisPos = this.vehicle.chassisBody.translation();
     const chassisRot = this.vehicle.chassisBody.rotation();
+    this.currChassisPos.set(chassisPos.x, chassisPos.y, chassisPos.z);
+    this.currChassisQuat.set(chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w);
+
+    const interpAlpha = this.hasPrevChassisPose
+      ? THREE.MathUtils.clamp(this.physicsAccumulator / this.fixedDt, 0, 1)
+      : 1.0;
+    this.renderChassisPos.lerpVectors(this.prevChassisPos, this.currChassisPos, interpAlpha);
+    this.renderChassisQuat.slerpQuaternions(this.prevChassisQuat, this.currChassisQuat, interpAlpha);
+    if (!this.hasPrevChassisPose) {
+      this.renderChassisPos.copy(this.currChassisPos);
+      this.renderChassisQuat.copy(this.currChassisQuat);
+    }
 
     // Max session speed
     if (speed > this.sessionMaxSpeed) {
@@ -868,12 +1178,12 @@ class HostApplication {
     this.driverManager.accumulateSessionStep(stepDistanceM, speed, isAirborne, frameDelta);
 
     if (this.currentTrack !== TrackMode.PROVING_GROUND && this.centerline && this.streamer && this.lapTimer) {
-      const carPos = new THREE.Vector3(chassisPos.x, chassisPos.y, chassisPos.z);
-      const proj = this.centerline.projectPosition(carPos, this.lastSampleIndex);
+      this.carPosScratch.set(chassisPos.x, chassisPos.y, chassisPos.z);
+      const proj = this.centerline.projectPosition(this.carPosScratch, this.lastSampleIndex);
       this.lastSampleIndex = Math.floor(proj.distanceMeters / this.centerline.sampleSpacingM);
       const latSign =
-        proj.tangent.z * (carPos.x - proj.projectedPosition.x) -
-          proj.tangent.x * (carPos.z - proj.projectedPosition.z) >=
+        proj.tangent.z * (this.carPosScratch.x - proj.projectedPosition.x) -
+          proj.tangent.x * (this.carPosScratch.z - proj.projectedPosition.z) >=
         0
           ? 1
           : -1;
@@ -881,11 +1191,11 @@ class HostApplication {
       this.vehicle.currentLateralOffsetM = proj.distanceFromCenterlineMeters * latSign;
 
       // Instant Safety Catch: If vehicle breached barrier/terrain or fell below road/terrain level
-      const terrainY = getTerrainElevationAt(carPos.x, carPos.z);
+      const terrainY = getTerrainElevationAt(this.carPosScratch.x, this.carPosScratch.z);
       const isBreached =
-        carPos.y < terrainY - 0.25 ||
-        carPos.y < proj.projectedPosition.y - 3.2 ||
-        carPos.y < 285.0 ||
+        this.carPosScratch.y < terrainY - 0.25 ||
+        this.carPosScratch.y < proj.projectedPosition.y - 3.2 ||
+        this.carPosScratch.y < 285.0 ||
         Math.abs(this.vehicle.currentLateralOffsetM) > 28.0;
       if (isBreached) {
         this.respawnCarNearCrash(false);
@@ -897,6 +1207,11 @@ class HostApplication {
       // Start/finish & 9-Sector lap timing with live delta splits
       this.latestLapTelemetry = this.lapTimer.update(proj.distanceMeters, proj.isOffTrack, now);
       this.currentLandmarkName = proj.landmarkName;
+
+      // Phase 4 Qualifying: Crossing S/F line commences the official timed hotlap
+      if (this.sessionMode === 'qualifying' && this.lastLapCountForGhost === 0 && this.latestLapTelemetry.lapCount === 1) {
+        this.hud.showNotification('🟢 TIMED HOTLAP COMMENCED! PUSH FOR POLE POSITION!');
+      }
 
       // Ghost car recording & playback
       if (this.latestLapTelemetry.lapCount > this.lastLapCountForGhost) {
@@ -1020,28 +1335,61 @@ class HostApplication {
       );
     }
 
-    // Update 3D car mesh
-    this.carMesh.update(frameDelta);
+    // Update 3D car mesh with accumulator-interpolated render pose
+    this.carMesh.update(frameDelta, this.renderChassisPos, this.renderChassisQuat);
 
     // Update Rear-View mirror look-behind state from phone controller or keyboard
     const phoneInput = this.netBridge.getLatestInput();
     const phoneRearView = (phoneInput.buttons & ControllerButtons.REAR_VIEW) !== 0;
     this.cameraCtrl.setRearView(phoneRearView || this.keyState.rearView);
 
-    // Update dynamic camera rig
-    this.cameraCtrl.update(frameDelta);
+    // Update dynamic camera rig with accumulator-interpolated render pose
+    this.cameraCtrl.update(frameDelta, this.renderChassisPos, this.renderChassisQuat);
 
-    // Step Phase 3.3 Dynamic Environment (Day/Night sun cycle, exterior-only rain particles)
+    // Step Phase 3.3 & Phase 5B Dynamic Environment (Day/Night sun cycle, exterior rain, dry windshield glare)
     const linVel = this.vehicle.chassisBody.linvel();
+    this.carVelScratch.set(linVel.x, linVel.y, linVel.z);
+    this.stage.camera.getWorldDirection(this.camForwardScratch);
     const envState = this.environmentManager.update(
       frameDelta,
       this.stage.camera.position,
-      new THREE.Vector3(linVel.x, linVel.y, linVel.z),
+      this.carVelScratch,
       speed,
       this.cameraCtrl.mode === CameraViewMode.COCKPIT,
-      this.dryingLine.getAmbientWetness()
+      this.dryingLine.getAmbientWetness(),
+      this.camForwardScratch
     );
     this.carMesh.setHeadlightsEnabled(envState.headlightsOn);
+
+    // Phase 5B Step 5B.5: Specular asphalt wetness, night gantry floodlights & backlit rear-tire dust plumes
+    const ambientWetness = envState.ambientTrackWetness ?? 0.0;
+    this.streamer?.setTrackWetness(ambientWetness);
+    this.carPosScratch.set(chassisPos.x, chassisPos.y, chassisPos.z);
+    this.carQuatScratch.set(chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w);
+    if (this.tracksideAssets) {
+      this.carForwardScratch.set(0, 0, 1).applyQuaternion(this.carQuatScratch);
+      this.tracksideAssets.updateNightFloodlights(
+        this.carPosScratch,
+        this.carForwardScratch,
+        envState.headlightsOn,
+        this.graphicsSettings.getActiveProfile().maxFloodlights
+      );
+    }
+    this.dustPlumes?.update({
+      dt: frameDelta,
+      wheels: this.vehicle.wheels,
+      carVelocityWorld: this.carVelScratch,
+      speedKmh: speed,
+      isOffTrack:
+        Boolean(this.latestLapTelemetry && !this.latestLapTelemetry.isLapValid) ||
+        Math.abs(this.vehicle.currentLateralOffsetM) > 6.5,
+      ambientTrackWetness: ambientWetness,
+      cameraQuaternion: this.stage.camera.quaternion,
+      cameraForward: this.camForwardScratch,
+      sunDirection: this.environmentManager.getSunDirection(this.sunDirScratch),
+      sunElevation: this.environmentManager.getSolarElevationFactor(),
+      sunColor: this.environmentManager.getSunColor(this.sunColorScratch),
+    });
 
     // Step Phase 3.4C & Phase II-A WebRTC DataChannel P2P Multiplayer (56-Byte with velocity)
     this.webrtcLobby.update(
@@ -1056,7 +1404,7 @@ class HostApplication {
 
     // Step Phase 4 Race Start Sequence & 3D World Gantry
     if (this.raceDirector) {
-      const carPos = new THREE.Vector3(chassisPos.x, chassisPos.y, chassisPos.z);
+      this.carPosScratch.set(chassisPos.x, chassisPos.y, chassisPos.z);
       let distToLine = 0;
       if (this.centerline) {
         const total = this.centerline.totalLengthM;
@@ -1068,7 +1416,7 @@ class HostApplication {
         distToLine = chassisPos.z;
       }
 
-      const raceStartState = this.raceDirector.update(frameDelta, carPos, speed, distToLine);
+      const raceStartState = this.raceDirector.update(frameDelta, this.carPosScratch, speed, distToLine);
       this.hud.updateRaceStart(raceStartState);
     }
 
@@ -1083,10 +1431,8 @@ class HostApplication {
     }
 
     // Step Phase 4.5 Rollover Detection (>78° tilt for >2.5s)
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(
-      new THREE.Quaternion(chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w)
-    );
-    if (up.y < 0.20) {
+    this.carUpScratch.set(0, 1, 0).applyQuaternion(this.currChassisQuat);
+    if (this.carUpScratch.y < 0.20) {
       this.rolloverTimer += frameDelta;
       if (this.rolloverTimer >= 2.5) {
         this.rolloverTimer = 0;
@@ -1115,13 +1461,11 @@ class HostApplication {
 
     // Render live in-cockpit digital rear-view mirror & micro radar if in cockpit view
     if (this.cameraCtrl.mode === CameraViewMode.COCKPIT) {
-      const carPos = new THREE.Vector3(chassisPos.x, chassisPos.y, chassisPos.z);
-      const carQuat = new THREE.Quaternion(chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w);
       this.rearViewMirror.render(
         this.stage.renderer,
         this.stage.scene,
-        carPos,
-        carQuat,
+        this.renderChassisPos,
+        this.renderChassisQuat,
         this.carMesh.rootGroup
       );
 
@@ -1131,7 +1475,7 @@ class HostApplication {
         const nearbyCars: any[] = [];
         if (this.ghostCarManager.hasBestGhost()) {
           const gPos = this.ghostCarManager.getCurrentPosition();
-          if (gPos && gPos.distanceTo(carPos) < 45.0) {
+          if (gPos && gPos.distanceTo(this.renderChassisPos) < 45.0) {
             nearbyCars.push({
               id: 'pb_ghost',
               number: 'PB',
@@ -1143,21 +1487,21 @@ class HostApplication {
           }
         }
         for (const peer of this.webrtcLobby.getRemotePeers()) {
-          const pPos = new THREE.Vector3(peer.pos[0], peer.pos[1], peer.pos[2]);
-          if (pPos.distanceTo(carPos) < 45.0) {
+          this.peerPosScratch.set(peer.pos[0], peer.pos[1], peer.pos[2]);
+          if (this.peerPosScratch.distanceTo(this.renderChassisPos) < 45.0) {
             nearbyCars.push({
               id: peer.peerId,
               number: peer.peerId,
               color: '#e11d48',
-              worldPos: pPos,
+              worldPos: this.peerPosScratch.clone(),
               headingRad: 0,
               speedKmh: peer.speedKmh,
             });
           }
         }
         microRadar.update(
-          carPos,
-          carQuat,
+          this.renderChassisPos,
+          this.renderChassisQuat,
           this.centerline.samples,
           this.lastSampleIndex,
           nearbyCars,
@@ -1169,10 +1513,9 @@ class HostApplication {
     // Phase 5 Step 5.5: Update Dedicated Pit Lane Manager & Limiter State
     let pitStatusLabel: string | undefined;
     if (this.tracksideAssets) {
-      const carPosVec = new THREE.Vector3(chassisPos.x, chassisPos.y, chassisPos.z);
       const pitInfo = this.tracksideAssets.update(
         frameDelta,
-        carPosVec,
+        this.renderChassisPos,
         speed,
         telemetry.distanceM ?? 0
       );
@@ -1249,8 +1592,30 @@ class HostApplication {
       radarDots
     );
 
+    // Update shadow frustum & speed-coupled HDR post-processing uniforms
+    this.stage.updateFramePostFX(
+      speed,
+      this.environmentManager.getShadowLightDirection(this.shadowDirScratch),
+      this.environmentManager.getSolarElevationFactor(),
+      envState.rainIntensity
+    );
+
     // Render Three.js frame
     this.stage.render();
+
+    // Update optional F4 Live Performance Telemetry Overlay
+    if (this.hud.isPerfOverlayEnabled()) {
+      const renderInfo = this.stage.renderer.info.render;
+      this.hud.updatePerfStats({
+        fps: this.currentFps,
+        frameMs: frameDelta * 1000,
+        drawCalls: renderInfo.calls,
+        triangles: renderInfo.triangles,
+        dpr: this.stage.renderer.getPixelRatio(),
+        preset: this.graphicsSettings.getSettings().qualityPreset,
+        sceneName: this.environmentManager.getActiveScenePresetName(),
+      });
+    }
   }
 }
 

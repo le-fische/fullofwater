@@ -17,6 +17,38 @@ import {
 
 const STORAGE_KEY_TOKEN = 'fullofwater_driver_token';
 const STORAGE_KEY_GUEST_TAG = 'fullofwater_guest_tag';
+const STORAGE_KEY_CACHED_ACCOUNT = 'fullofwater_cached_account';
+export const COOKIE_NAME_SESSION = 'fullofwater_session';
+export const COOKIE_NAME_IDENTITY = 'fullofwater_last_identity';
+
+export function getClientCookie(name: string): string | null {
+  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
+  const match = document.cookie.match(
+    new RegExp('(?:^|; )' + name.replace(/([\.$?*|{}\(\)\[\]\\\/\+^])/g, '\\$1') + '=([^;]*)')
+  );
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function setClientCookie(name: string, value: string, days: number = 30): void {
+  if (typeof document === 'undefined') return;
+  const expires = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toUTCString();
+  const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : '';
+  try {
+    document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax${secure}`;
+  } catch {
+    // ignore in environments without cookie support
+  }
+}
+
+export function clearClientCookie(name: string): void {
+  if (typeof document === 'undefined') return;
+  const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : '';
+  try {
+    document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; SameSite=Lax${secure}`;
+  } catch {
+    // ignore in environments without cookie support
+  }
+}
 
 export class DriverManager {
   private currentAccount: UserAccount | null = null;
@@ -48,28 +80,72 @@ export class DriverManager {
   private async initSession(): Promise<void> {
     if (typeof localStorage === 'undefined') return;
 
-    const savedToken = localStorage.getItem(STORAGE_KEY_TOKEN);
+    // Check persistent cookie first, then localStorage
+    const cookieToken = getClientCookie(COOKIE_NAME_SESSION);
+    const localToken = localStorage.getItem(STORAGE_KEY_TOKEN);
+    const savedToken = cookieToken || localToken;
+
+    // Always try /api/auth/profile first (sends HttpOnly/browser session cookie via credentials: 'same-origin')
+    try {
+      const profileUrl = savedToken
+        ? `/api/auth/profile?token=${encodeURIComponent(savedToken)}`
+        : '/api/auth/profile';
+      const res = await fetch(profileUrl, {
+        credentials: 'same-origin',
+      });
+      if (res.ok) {
+        const data: AuthResponse = await res.json();
+        if (data.success && data.account) {
+          this.currentAccount = data.account;
+          this.currentProfile = data.profile || null;
+          this.currentStats = data.stats || null;
+          this.currentRecords = data.personalRecords || [];
+          this.sessionToken = data.sessionToken || savedToken || null;
+          if (this.sessionToken) {
+            setClientCookie(COOKIE_NAME_SESSION, this.sessionToken, 30);
+            localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+          }
+          if (!data.account.isGuest) {
+            setClientCookie(COOKIE_NAME_IDENTITY, data.account.email || data.account.driverTag, 30);
+          }
+          localStorage.setItem(STORAGE_KEY_CACHED_ACCOUNT, JSON.stringify(data.account));
+          this.notifyAuthChange();
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('[DriverManager] Network error verifying session token:', err);
+    }
+
     if (savedToken) {
-      try {
-        const res = await fetch(`/api/auth/profile?token=${encodeURIComponent(savedToken)}`);
-        if (res.ok) {
-          const data: AuthResponse = await res.json();
-          if (data.success && data.account) {
-            this.currentAccount = data.account;
-            this.currentProfile = data.profile || null;
-            this.currentStats = data.stats || null;
-            this.currentRecords = data.personalRecords || [];
+      // If server is offline or temporarily restarted, check cached authenticated account
+      const cachedAccountRaw = localStorage.getItem(STORAGE_KEY_CACHED_ACCOUNT);
+      if (cachedAccountRaw) {
+        try {
+          const cached = JSON.parse(cachedAccountRaw);
+          if (cached && cached.driverTag && !cached.isGuest) {
+            this.currentAccount = cached;
+            this.currentProfile = {
+              userId: cached.id,
+              driverTag: cached.driverTag,
+              displayName: cached.displayName || cached.driverTag,
+              countryCode: cached.countryCode || 'GLOBAL',
+              avatarColor: cached.avatarColor || '#38bdf8',
+              preferredUnits: cached.preferredUnits || 'km/h',
+              isDeveloper: cached.isDeveloper,
+              joinedDate: cached.createdAt || Date.now(),
+            };
             this.sessionToken = savedToken;
             this.notifyAuthChange();
             return;
           }
+        } catch {
+          // ignore cache parse error
         }
-      } catch {
-        // Fallback to local guest if network/api is down or offline
       }
     }
 
-    // Initialize or restore guest identity
+    // Initialize or restore guest identity ONLY when no valid user account exists
     let guestTag = localStorage.getItem(STORAGE_KEY_GUEST_TAG);
     if (!guestTag) {
       guestTag = `GUEST_${Math.floor(1000 + Math.random() * 9000)}`;
@@ -80,6 +156,7 @@ export class DriverManager {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           driverTag: guestTag,
           email: `${guestTag.toLowerCase()}@guest.local`,
@@ -96,6 +173,7 @@ export class DriverManager {
           this.sessionToken = data.sessionToken || null;
           if (this.sessionToken) {
             localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+            setClientCookie(COOKIE_NAME_SESSION, this.sessionToken, 30);
           }
           this.notifyAuthChange();
           return;
@@ -165,11 +243,83 @@ export class DriverManager {
   }
 
   public getDriverTag(): string {
-    return this.currentAccount ? this.currentAccount.driverTag : 'GUEST';
+    return this.currentAccount?.driverTag || (typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY_GUEST_TAG) : null) || 'GUEST';
+  }
+
+  public getDisplayName(): string {
+    return this.currentAccount?.displayName || this.currentProfile?.displayName || this.getDriverTag();
   }
 
   public getSessionToken(): string | null {
     return this.sessionToken;
+  }
+
+  public getRememberedIdentity(): string {
+    return getClientCookie(COOKIE_NAME_IDENTITY) || '';
+  }
+
+  /**
+   * Instantly updates guest identity (callsign/tag, display name, country) without requiring email.
+   */
+  public updateGuestIdentity(tag: string, displayName?: string, countryCode?: string): void {
+    const cleanTag = tag.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
+    if (!cleanTag || cleanTag.length < 2) return;
+
+    if (!this.currentAccount) {
+      this.currentAccount = {
+        id: `usr_${cleanTag}`,
+        driverTag: cleanTag,
+        email: `${cleanTag.toLowerCase()}@guest.local`,
+        displayName: displayName?.trim() || cleanTag,
+        countryCode: countryCode ? countryCode.toUpperCase() : 'GLOBAL',
+        avatarColor: '#38bdf8',
+        preferredUnits: 'km/h',
+        isGuest: true,
+        createdAt: Date.now(),
+      };
+      this.currentProfile = {
+        userId: this.currentAccount.id,
+        driverTag: cleanTag,
+        displayName: displayName?.trim() || cleanTag,
+        countryCode: this.currentAccount.countryCode,
+        avatarColor: '#38bdf8',
+        preferredUnits: 'km/h',
+        joinedDate: Date.now(),
+      };
+      this.currentStats = {
+        userId: this.currentAccount.id,
+        driverTag: cleanTag,
+        totalDistanceKm: 0,
+        totalLapsCompleted: 0,
+        cleanLapsCompleted: 0,
+        cleanLapRatio: 100,
+        favoriteVehicle: 'Porsche 911 RSR-19 (992)',
+        favoriteLivery: 'Rexy Green #80',
+        totalFlightTimeSeconds: 0,
+        maxTopSpeedKmh: 0,
+        lastActive: Date.now(),
+        vehiclesDriven: {},
+        liveriesUsed: {},
+      };
+    } else {
+      this.currentAccount.driverTag = cleanTag;
+      if (displayName) this.currentAccount.displayName = displayName.trim();
+      if (countryCode) this.currentAccount.countryCode = countryCode.toUpperCase();
+
+      if (this.currentProfile) {
+        this.currentProfile.driverTag = cleanTag;
+        if (displayName) this.currentProfile.displayName = displayName.trim();
+        if (countryCode) this.currentProfile.countryCode = countryCode.toUpperCase();
+      }
+      if (this.currentStats) {
+        this.currentStats.driverTag = cleanTag;
+      }
+    }
+
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_GUEST_TAG, cleanTag);
+    }
+    this.notifyAuthChange();
   }
 
   private notifyAuthChange(): void {
@@ -187,6 +337,7 @@ export class DriverManager {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify(payload),
       });
       const data: AuthResponse = await res.json();
@@ -196,8 +347,13 @@ export class DriverManager {
         this.currentStats = data.stats || null;
         this.currentRecords = data.personalRecords || [];
         this.sessionToken = data.sessionToken || null;
-        if (this.sessionToken && typeof localStorage !== 'undefined') {
-          localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+        if (this.sessionToken) {
+          setClientCookie(COOKIE_NAME_SESSION, this.sessionToken, 30);
+          setClientCookie(COOKIE_NAME_IDENTITY, data.account.email || data.account.driverTag, 30);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+            localStorage.setItem(STORAGE_KEY_CACHED_ACCOUNT, JSON.stringify(data.account));
+          }
         }
         this.notifyAuthChange();
       }
@@ -212,6 +368,7 @@ export class DriverManager {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify(payload),
       });
       const data: AuthResponse = await res.json();
@@ -221,8 +378,13 @@ export class DriverManager {
         this.currentStats = data.stats || null;
         this.currentRecords = data.personalRecords || [];
         this.sessionToken = data.sessionToken || null;
-        if (this.sessionToken && typeof localStorage !== 'undefined') {
-          localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+        if (this.sessionToken) {
+          setClientCookie(COOKIE_NAME_SESSION, this.sessionToken, 30);
+          setClientCookie(COOKIE_NAME_IDENTITY, data.account.email || data.account.driverTag, 30);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+            localStorage.setItem(STORAGE_KEY_CACHED_ACCOUNT, JSON.stringify(data.account));
+          }
         }
         this.notifyAuthChange();
       }
@@ -237,6 +399,7 @@ export class DriverManager {
       const res = await fetch('/api/auth/claim-guest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify(payload),
       });
       const data: AuthResponse = await res.json();
@@ -246,8 +409,13 @@ export class DriverManager {
         this.currentStats = data.stats || null;
         this.currentRecords = data.personalRecords || [];
         this.sessionToken = data.sessionToken || null;
-        if (this.sessionToken && typeof localStorage !== 'undefined') {
-          localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+        if (this.sessionToken) {
+          setClientCookie(COOKIE_NAME_SESSION, this.sessionToken, 30);
+          setClientCookie(COOKIE_NAME_IDENTITY, data.account.email || data.account.driverTag, 30);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+            localStorage.setItem(STORAGE_KEY_CACHED_ACCOUNT, JSON.stringify(data.account));
+          }
         }
         this.notifyAuthChange();
       }
@@ -262,6 +430,7 @@ export class DriverManager {
       const res = await fetch('/api/auth/send-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ email }),
       });
       return await res.json();
@@ -275,6 +444,7 @@ export class DriverManager {
       const res = await fetch('/api/auth/verify-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ email, code }),
       });
       return await res.json();
@@ -283,9 +453,19 @@ export class DriverManager {
     }
   }
 
-  public logout(): void {
+  public async logout(): Promise<void> {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+    } catch {
+      // offline logout
+    }
+    clearClientCookie(COOKIE_NAME_SESSION);
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(STORAGE_KEY_TOKEN);
+      localStorage.removeItem(STORAGE_KEY_CACHED_ACCOUNT);
     }
     this.sessionToken = null;
     this.currentAccount = null;

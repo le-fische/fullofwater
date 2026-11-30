@@ -145,6 +145,14 @@ export class RaceProcedureDirector {
     this.gantryGroup.rotation.set(0, yaw, 0);
   }
 
+  public setImmediateRacing(): void {
+    this.isStarted = true;
+    this.isFinished = true;
+    this.standingPhase = 'RACING';
+    this.rollingPhase = 'RACING';
+    this.setAllLights(0, 0x000000, 0);
+  }
+
   /**
    * Begins the race start procedure at car's current position.
    */

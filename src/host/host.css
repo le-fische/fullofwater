@@ -3557,4 +3557,1319 @@ html, body {
   margin-top: 2px;
 }
 
+/* ==========================================================================
+   Phase 5B Graphics & Audio Simulation Settings Modal (<dialog>)
+   ========================================================================== */
+dialog.settings-modal-dialog {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  width: min(680px, 94vw);
+  max-width: 94vw;
+  max-height: 90vh;
+  overflow: visible;
+  color: #f1f5f9;
+  z-index: 130;
+}
+
+dialog.settings-modal-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.settings-modal-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.settings-modal-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.settings-modal-window {
+  width: 100%;
+  max-height: 90vh;
+  background: #090a0f;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+  color: #f1f5f9;
+}
+
+.settings-modal-header {
+  padding: 16px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: #0d0f17;
+}
+
+.settings-title-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  color: #38bdf8;
+  display: block;
+  margin-bottom: 2px;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+}
+
+.settings-modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #fff;
+}
+
+.settings-close-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.settings-close-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+dialog.settings-modal-dialog button:focus-visible,
+dialog.settings-modal-dialog input:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.settings-modal-body {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+}
+
+.settings-card-graphics {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.11);
+}
+
+.settings-graphics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings-preset-btn {
+  position: relative;
+  text-align: left;
+  padding: 12px 12px 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 18, 28, 0.72);
+  color: #cbd5e1;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.settings-preset-btn:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.settings-preset-btn.is-active {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(56, 189, 248, 0.10);
+  color: #ffffff;
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
+
+.settings-preset-name {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+}
+
+.settings-preset-sub {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #94a3b8;
+}
+
+.settings-preset-btn.is-active .settings-preset-sub {
+  color: #cbd5e1;
+}
+
+.settings-onboard-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.settings-toggle-btn {
+  min-width: 64px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.settings-toggle-btn:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+}
+
+.settings-toggle-btn.is-active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+.settings-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.settings-section-divider span {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.settings-section-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 540px) {
+  .settings-graphics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.settings-card {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.15s ease;
+}
+
+.settings-card:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.settings-card-master {
+  background: rgba(56, 189, 248, 0.04);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+
+.settings-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.settings-label-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+
+.settings-card-icon.is-muted {
+  color: #f87171;
+}
+
+.settings-card-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #f8fafc;
+  display: block;
+}
+
+.settings-card-desc {
+  font-size: 11px;
+  color: #94a3b8;
+  display: block;
+  margin-top: 2px;
+}
+
+.settings-val-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-val-badge {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  min-width: 48px;
+  text-align: center;
+}
+
+.settings-val-badge.val-muted {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+}
+
+.settings-mute-btn {
+  padding: 4px 10px;
+  font-size: 10px;
+  font-weight: 800;
+  font-family: 'SF Mono', monospace;
+  letter-spacing: 0.5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: transparent;
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.settings-mute-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.settings-mute-btn.is-muted-active {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+.settings-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-slider-row {
+  width: 100%;
+}
+
+.settings-slider-main {
+  accent-color: #38bdf8 !important;
+}
+
+.settings-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin-top: 2px;
+}
+
+.settings-tip {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.settings-tip strong {
+  color: #94a3b8;
+}
+
+.settings-btn-secondary {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: 'SF Mono', monospace;
+  letter-spacing: 0.5px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.05);
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.settings-btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f1f5f9;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.settings-clean-onboard-row,
+.settings-onboard-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-top: 10px;
+  margin-top: 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.settings-toggle-btn {
+  min-width: 68px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.7);
+  color: #94a3b8;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.settings-toggle-btn.is-active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+/* ================= 3D SHOWROOM MULTIPLAYER PADDOCK STAGING UI ================= */
+
+.paddock-room-tag {
+  background: rgba(56, 189, 248, 0.15) !important;
+  border-color: #38bdf8 !important;
+  color: #38bdf8 !important;
+  font-family: 'SF Mono', Monaco, monospace;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.paddock-role-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.paddock-role-badge.is-host {
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid #f59e0b;
+  color: #fbbf24;
+}
+
+.paddock-role-badge.is-client {
+  background: rgba(148, 163, 184, 0.15);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+}
+
+.paddock-callsign-section {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.paddock-callsign-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.paddock-tag-field {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #f8fafc;
+  font-family: 'SF Mono', Monaco, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+.paddock-tag-field:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+}
+
+.paddock-tag-btn {
+  background: #0284c7;
+  color: #ffffff;
+  border: none;
+  font-family: 'SF Mono', Monaco, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  padding: 8px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.paddock-tag-btn:hover {
+  background: #38bdf8;
+  transform: translateY(-1px);
+}
+
+.paddock-feedback-text {
+  font-size: 11px;
+  font-family: 'SF Mono', monospace;
+  margin-top: 6px;
+  min-height: 14px;
+}
+
+/* Top-Right Live Driver Roster Panel */
+.paddock-roster-panel {
+  position: absolute;
+  top: 76px;
+  right: 28px;
+  width: 320px;
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+  z-index: 100;
+}
+
+.paddock-roster-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 10px;
+}
+
+.roster-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.roster-eyebrow {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  color: #94a3b8;
+}
+
+.roster-count {
+  font-size: 12px;
+  font-weight: 800;
+  color: #38bdf8;
+  font-family: 'SF Mono', monospace;
+}
+
+.roster-room-pill {
+  font-size: 11px;
+  font-weight: 800;
+  font-family: 'SF Mono', monospace;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+
+.paddock-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.paddock-roster-empty {
+  font-size: 11px;
+  color: #64748b;
+  text-align: center;
+  padding: 16px 8px;
+  line-height: 1.5;
+}
+
+.paddock-driver-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  padding: 8px 10px;
+  transition: all 0.2s ease;
+}
+
+.paddock-driver-card.driver-card-ready {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.driver-card-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.driver-livery-pip {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.6);
+  flex-shrink: 0;
+}
+
+.driver-num-badge {
+  font-size: 11px;
+  font-weight: 800;
+  font-family: 'SF Mono', monospace;
+  color: #f1f5f9;
+}
+
+.driver-name-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  font-family: 'SF Mono', monospace;
+  letter-spacing: 0.5px;
+}
+
+.driver-crown-tag {
+  font-size: 11px;
+}
+
+.driver-card-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.driver-ping-pill {
+  font-size: 9px;
+  font-family: 'SF Mono', monospace;
+  color: #64748b;
+}
+
+.driver-ready-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-family: 'SF Mono', monospace;
+}
+
+.driver-ready-pill.ready-true {
+  background: rgba(34, 197, 94, 0.2);
+  border: 1px solid #22c55e;
+  color: #4ade80;
+}
+
+.driver-ready-pill.ready-false {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
+}
+
+/* Bottom-Right Action Cluster */
+.paddock-action-cluster {
+  position: absolute;
+  bottom: 28px;
+  right: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 100;
+  align-items: flex-end;
+}
+
+.paddock-ready-status-banner {
+  font-family: 'SF Mono', monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #38bdf8;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  padding: 6px 14px;
+  border-radius: 6px;
+  backdrop-filter: blur(10px);
+}
+
+.paddock-action-buttons {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.paddock-ready-btn {
+  background: #10b981;
+  color: #ffffff;
+  border: none;
+  font-family: 'SF Mono', monospace;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  padding: 14px 28px;
+  border-radius: 8px;
+  cursor: pointer;
+  box-shadow: 0 4px 20px rgba(16, 185, 129, 0.4);
+  transition: all 0.2s ease;
+}
+
+.paddock-ready-btn:hover {
+  background: #34d399;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 25px rgba(16, 185, 129, 0.6);
+}
+
+.paddock-ready-btn.is-ready {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1.5px solid #10b981;
+  color: #34d399;
+  box-shadow: 0 0 15px rgba(16, 185, 129, 0.3);
+}
+
+.paddock-launch-btn {
+  border: none;
+  font-family: 'SF Mono', monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  padding: 14px 22px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.paddock-launch-btn.btn-quali {
+  background: #f59e0b;
+  color: #0f172a;
+  box-shadow: 0 4px 18px rgba(245, 158, 11, 0.35);
+}
+
+.paddock-launch-btn.btn-quali:hover {
+  background: #fbbf24;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 24px rgba(245, 158, 11, 0.55);
+}
+
+.paddock-launch-btn.btn-race {
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 4px 18px rgba(220, 38, 38, 0.35);
+}
+
+.paddock-launch-btn.btn-race:hover {
+  background: #ef4444;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 24px rgba(220, 38, 38, 0.55);
+}
+
+.paddock-launch-btn.ready-pulse {
+  animation: paddock-glow-pulse 1.4s infinite alternate;
+}
+
+@keyframes paddock-glow-pulse {
+  0% { box-shadow: 0 0 10px rgba(56, 189, 248, 0.4); }
+  100% { box-shadow: 0 0 28px rgba(56, 189, 248, 0.9); }
+}
+
+.paddock-settings-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #cbd5e1;
+  font-family: 'SF Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 14px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.paddock-settings-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* ==========================================================================
+   Phase 5E: Streamlined Obsidian Studio Menu & Paddock Controls
+   ========================================================================== */
+
+.menu-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: rgba(12, 12, 12, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e4e4e7;
+  cursor: pointer;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.menu-icon-btn:hover {
+  background: rgba(39, 39, 42, 0.92);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.menu-pill {
+  cursor: pointer;
+  background: rgba(12, 12, 12, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e4e4e7;
+}
+
+.menu-pill:focus-visible,
+.menu-icon-btn:focus-visible,
+.game-nav-btn:focus-visible,
+.studio-tile:focus-visible,
+.studio-pill:focus-visible,
+.studio-drive-btn:focus-visible,
+.mp-create-btn:focus-visible,
+.mp-join-btn:focus-visible,
+.paddock-copy-btn:focus-visible {
+  outline: 2px solid #dc2626;
+  outline-offset: 2px;
+}
+
+.game-stage-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  pointer-events: none;
+  min-height: 0;
+  padding: 18px 0;
+}
+
+.game-rail {
+  width: 304px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  pointer-events: auto;
+}
+
+.game-title-block {
+  padding-left: 2px;
+}
+
+.game-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: #dc2626;
+  margin-bottom: 4px;
+}
+
+.game-hero-title {
+  font-size: 40px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 0.96;
+  color: #fafafa;
+  text-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+}
+
+.game-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.game-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 13px 16px;
+  border-radius: 8px;
+  background: rgba(12, 12, 12, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #fafafa;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  cursor: pointer;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.game-nav-btn:hover,
+.game-nav-btn.is-open {
+  background: rgba(24, 24, 27, 0.94);
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: translateX(3px);
+}
+
+.game-nav-btn.game-nav-primary {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 10px 28px rgba(220, 38, 38, 0.35);
+}
+
+.game-nav-btn.game-nav-primary:hover {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.game-nav-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.game-nav-meta {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  color: rgba(250, 250, 250, 0.65);
+  letter-spacing: 0.8px;
+}
+
+.mp-inline-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(12, 12, 12, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.mp-create-btn {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: none;
+  background: #dc2626;
+  color: #fafafa;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.mp-create-btn:hover {
+  background: #ef4444;
+}
+
+.mp-join-row {
+  display: flex;
+  gap: 6px;
+}
+
+.mp-join-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #09090b;
+  color: #fafafa;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  user-select: text;
+}
+
+.mp-join-btn {
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #18181b;
+  color: #fafafa;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
+.mp-join-btn:hover {
+  background: #27272a;
+}
+
+.mp-advanced-link {
+  background: none;
+  border: none;
+  color: #a1a1aa;
+  font-size: 10px;
+  letter-spacing: 0.9px;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0 0;
+}
+
+.mp-advanced-link:hover {
+  color: #fafafa;
+}
+
+.game-car-spec-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 7px 12px;
+  border-radius: 6px;
+  background: rgba(12, 12, 12, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(16px);
+  font-size: 11px;
+  color: #d4d4d8;
+}
+
+.spec-livery-pip {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.spec-num {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  color: #a1a1aa;
+}
+
+.studio-panel {
+  width: 392px;
+  max-height: calc(100vh - 124px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 12, 12, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+.studio-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.studio-group.is-locked {
+  opacity: 0.65;
+}
+
+.studio-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  color: #a1a1aa;
+  margin-bottom: 8px;
+}
+
+.studio-lock-note,
+.studio-livery-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: #e4e4e7;
+}
+
+.studio-circuit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.studio-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(24, 24, 27, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e4e4e7;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.studio-tile:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.studio-tile.is-active {
+  background: rgba(220, 38, 38, 0.16);
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.studio-tile-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.studio-tile-meta {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  color: #a1a1aa;
+}
+
+.studio-pill-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.studio-pill {
+  flex: 1;
+  min-width: 64px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(24, 24, 27, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #d4d4d8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.studio-pill:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.studio-pill.is-active {
+  background: #fafafa;
+  border-color: #fafafa;
+  color: #09090b;
+}
+
+.studio-pill:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.studio-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: #fafafa;
+}
+
+.stepper-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #18181b;
+  color: #fafafa;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.stepper-btn:hover {
+  background: #27272a;
+}
+
+.studio-livery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.studio-swatches {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.studio-swatches .livery-swatch-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.studio-swatches .livery-swatch-btn.livery-swatch-active {
+  border-color: #ffffff;
+  transform: scale(1.12);
+  box-shadow: 0 0 0 2px #dc2626;
+}
+
+.studio-number-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #09090b;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #a1a1aa;
+}
+
+.studio-number-box input {
+  width: 34px;
+  border: none;
+  background: transparent;
+  color: #fafafa;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+  user-select: text;
+}
+
+.studio-number-box input:focus {
+  outline: none;
+}
+
+.studio-footer {
+  padding: 14px 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(9, 9, 11, 0.9);
+}
+
+.studio-drive-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 18px;
+  border-radius: 8px;
+  border: none;
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+  color: #fafafa;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(220, 38, 38, 0.4);
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+
+.studio-drive-btn:hover {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  transform: translateY(-1px);
+}
+
+.drive-kbd {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.28);
+  letter-spacing: 1px;
+}
+
+.paddock-copy-btn {
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #18181b;
+  color: #fafafa;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+}
+
+.paddock-copy-btn:hover {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.paddock-select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #18181b;
+  color: #fafafa;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.paddock-readonly-meta {
+  font-size: 12px;
+  color: #d4d4d8;
+  font-weight: 600;
+}
+
 

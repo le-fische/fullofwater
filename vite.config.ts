@@ -53,15 +53,17 @@ function webSocketBridgePlugin(): Plugin {
       const redirectPlainHttp = (_err: any, socket: any) => {
         const raw = socket?._parent || socket;
         if (raw && !raw.destroyed && raw.writable) {
+          const ip = getLocalIpAddress();
+          const targetUrl = `https://${ip}:5173/`;
           raw.end(
             'HTTP/1.1 302 Found\r\n' +
-            'Location: https://localhost:5173/\r\n' +
+            `Location: ${targetUrl}\r\n` +
             'Content-Type: text/html\r\n' +
             'Connection: close\r\n\r\n' +
-            '<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=https://localhost:5173/"></head>' +
+            `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=${targetUrl}"></head>` +
             '<body style="background:#07080b;color:#38bdf8;font-family:sans-serif;padding:40px;text-align:center;">' +
-            '<h2>🏎️ Redirecting to Secure Connection...</h2>' +
-            '<p><a href="https://localhost:5173/" style="color:#38bdf8;">Click here if not redirected automatically: https://localhost:5173/</a></p>' +
+            '<h2>🏎️ Redirecting to Secure Mobile Connection...</h2>' +
+            `<p><a href="${targetUrl}" style="color:#38bdf8;">Click here to open mobile controller: ${targetUrl}</a></p>` +
             '</body></html>'
           );
         }
@@ -116,10 +118,12 @@ function webSocketBridgePlugin(): Plugin {
       });
 
       const wss = new WebSocketServer({ noServer: true });
-      const hostSockets = new Set<WebSocket>();
-      const controllerSockets = new Set<WebSocket>();
+      // Per-device isolated pairing sets: pairToken -> Set<WebSocket>
+      const hostsByToken = new Map<string, Set<WebSocket>>();
+      const controllersByToken = new Map<string, Set<WebSocket>>();
       // WebRTC P2P Signaling rooms: roomId -> Map<peerId, WebSocket>
       const peerRooms = new Map<string, Map<string, WebSocket>>();
+      const roomStages = new Map<string, string>();
 
       server.httpServer.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
         const url = new URL(req.url || '', `http://${req.headers.host}`);
@@ -135,69 +139,125 @@ function webSocketBridgePlugin(): Plugin {
         const role = url.searchParams.get('role');
 
         if (role === 'host') {
-          hostSockets.add(ws);
-          console.log(`[WebSocket Bridge] Host connected (${hostSockets.size} active)`);
+          const pairToken = (url.searchParams.get('pairToken') || 'default').trim();
+          let tokenHosts = hostsByToken.get(pairToken);
+          if (!tokenHosts) {
+            tokenHosts = new Set();
+            hostsByToken.set(pairToken, tokenHosts);
+          }
+          tokenHosts.add(ws);
+          console.log(`[WebSocket Bridge] Host connected for token "${pairToken}" (${tokenHosts.size} active)`);
 
-          // Inform host if controller is already present
-          if (controllerSockets.size > 0) {
+          // Inform this host if its specific paired controller is already linked
+          const tokenControllers = controllersByToken.get(pairToken);
+          if (tokenControllers && tokenControllers.size > 0) {
             ws.send(JSON.stringify({ type: 'controller_connected' }));
           }
 
           ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
-            // Forward host telemetry directly to all active controllers
-            for (const ctrl of controllerSockets) {
-              if (ctrl.readyState === WebSocket.OPEN) {
-                ctrl.send(data, { binary: isBinary });
-              }
-            }
-          });
-
-          ws.on('close', () => {
-            hostSockets.delete(ws);
-            console.log(`[WebSocket Bridge] Host disconnected (${hostSockets.size} remaining)`);
-          });
-        } else if (role === 'controller') {
-          const pairToken = url.searchParams.get('pairToken');
-          const driverTag = url.searchParams.get('driverTag');
-          if (pairToken) {
-            globalDriverDatabase.verifyPairingSession(pairToken, driverTag || undefined);
-            console.log(`[WebSocket Bridge] Controller paired via session token: ${pairToken} (Driver: ${driverTag || 'unknown'})`);
-          }
-
-          controllerSockets.add(ws);
-          console.log(`[WebSocket Bridge] Controller connected (${controllerSockets.size} active)`);
-
-          // Notify all hosts that controller is linked
-          for (const h of hostSockets) {
-            if (h.readyState === WebSocket.OPEN) {
-              h.send(JSON.stringify({ type: 'controller_connected' }));
-            }
-          }
-
-          ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
-            // Forward controller inputs directly to all active hosts
-            for (const h of hostSockets) {
-              if (h.readyState === WebSocket.OPEN) {
-                h.send(data, { binary: isBinary });
-              }
-            }
-          });
-
-          ws.on('close', () => {
-            controllerSockets.delete(ws);
-            console.log(`[WebSocket Bridge] Controller disconnected (${controllerSockets.size} remaining)`);
-
-            if (controllerSockets.size === 0) {
-              for (const h of hostSockets) {
-                if (h.readyState === WebSocket.OPEN) {
-                  h.send(JSON.stringify({ type: 'controller_disconnected' }));
+            // Forward host telemetry ONLY to its specifically paired controllers
+            const targets = controllersByToken.get(pairToken);
+            if (targets) {
+              for (const ctrl of targets) {
+                if (ctrl.readyState === WebSocket.OPEN) {
+                  ctrl.send(data, { binary: isBinary });
                 }
               }
             }
           });
+
+          ws.on('close', () => {
+            const tokenHosts = hostsByToken.get(pairToken);
+            if (tokenHosts) {
+              tokenHosts.delete(ws);
+              if (tokenHosts.size === 0) hostsByToken.delete(pairToken);
+            }
+            console.log(`[WebSocket Bridge] Host disconnected for token "${pairToken}"`);
+          });
+        } else if (role === 'controller') {
+          let pairToken = (url.searchParams.get('pairToken') || 'default').trim();
+          // Smart fallback: If controller connected without specific token or as 'default', but exactly one host is active, link to that host
+          if ((!pairToken || pairToken === 'default') && hostsByToken.size === 1) {
+            const soleHostToken = hostsByToken.keys().next().value;
+            if (soleHostToken) {
+              pairToken = soleHostToken;
+              console.log(`[WebSocket Bridge] Auto-associated unpinned controller to active host token: "${pairToken}"`);
+            }
+          }
+          const driverTag = url.searchParams.get('driverTag');
+          if (pairToken && pairToken !== 'default') {
+            globalDriverDatabase.verifyPairingSession(pairToken, driverTag || undefined);
+            console.log(`[WebSocket Bridge] Controller paired via session token: ${pairToken} (Driver: ${driverTag || 'unknown'})`);
+          }
+
+          let tokenControllers = controllersByToken.get(pairToken);
+          if (!tokenControllers) {
+            tokenControllers = new Set();
+            controllersByToken.set(pairToken, tokenControllers);
+          }
+          tokenControllers.add(ws);
+          console.log(`[WebSocket Bridge] Controller connected for token "${pairToken}" (${tokenControllers.size} active)`);
+
+          // Notify ONLY the matching host for this pairToken that its controller is linked
+          const tokenHosts = hostsByToken.get(pairToken);
+          if (tokenHosts) {
+            for (const h of tokenHosts) {
+              if (h.readyState === WebSocket.OPEN) {
+                h.send(JSON.stringify({ type: 'controller_connected' }));
+              }
+            }
+          }
+
+          ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
+            // Forward controller inputs ONLY to the matching host for this pairToken
+            const targets = hostsByToken.get(pairToken);
+            if (targets) {
+              for (const h of targets) {
+                if (h.readyState === WebSocket.OPEN) {
+                  h.send(data, { binary: isBinary });
+                }
+              }
+            }
+          });
+
+          ws.on('close', () => {
+            const tokenControllers = controllersByToken.get(pairToken);
+            if (tokenControllers) {
+              tokenControllers.delete(ws);
+              if (tokenControllers.size === 0) {
+                controllersByToken.delete(pairToken);
+                const targets = hostsByToken.get(pairToken);
+                if (targets) {
+                  for (const h of targets) {
+                    if (h.readyState === WebSocket.OPEN) {
+                      h.send(JSON.stringify({ type: 'controller_disconnected' }));
+                    }
+                  }
+                }
+              }
+            }
+            console.log(`[WebSocket Bridge] Controller disconnected for token "${pairToken}"`);
+          });
         } else if (role === 'peer') {
           const roomId = (url.searchParams.get('room') || 'NORDSCHLEIFE-1').toUpperCase();
           const peerId = url.searchParams.get('peerId') || `peer-${Math.random().toString(36).slice(2, 8)}`;
+
+          // Check if room session is in progress (lock joining mid-race)
+          const currentStage = roomStages.get(roomId) || 'lobby';
+          if (currentStage !== 'lobby') {
+            ws.send(
+              JSON.stringify({
+                type: 'join_rejected',
+                reason: 'in_progress',
+                sessionStage: currentStage,
+                message: `Session is currently in progress (${currentStage.toUpperCase()}). Please wait for the host to restart.`,
+              })
+            );
+            setTimeout(() => {
+              try { ws.close(); } catch {}
+            }, 500);
+            return;
+          }
 
           let roomMap = peerRooms.get(roomId);
           if (!roomMap) {
@@ -246,8 +306,18 @@ function webSocketBridgePlugin(): Plugin {
                   }
                 }
                 if (!code) code = String(Math.floor(1000 + Math.random() * 9000));
+                roomStages.set(code, 'lobby');
                 ws.send(JSON.stringify({ type: 'room_created', roomCode: code }));
                 return;
+              }
+
+              // Update session stage
+              if (msg.type === 'race_start_qualifying') {
+                roomStages.set(roomId, 'qualifying');
+              } else if (msg.type === 'race_start_launch') {
+                roomStages.set(roomId, 'race');
+              } else if (msg.type === 'lobby_stage_reset') {
+                roomStages.set(roomId, 'lobby');
               }
 
               const targetPeerId = msg.to as string | undefined;
@@ -288,6 +358,7 @@ function webSocketBridgePlugin(): Plugin {
             }
             if (activeRoom.size === 0) {
               peerRooms.delete(roomId);
+              roomStages.delete(roomId);
             }
           });
         }

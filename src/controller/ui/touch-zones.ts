@@ -1,6 +1,10 @@
+import { clamp } from '../../common/math';
+
 export interface TouchState {
   throttle: number; // 0 or 1
   brake: number;    // 0 or 1
+  steer: number;    // -1.0 to 1.0 (touch/drag steering fallback)
+  hasTouchSteer: boolean;
   rearView: boolean;
   resetTriggered: boolean;
   cameraTriggered: boolean;
@@ -27,7 +31,7 @@ export class TouchZones {
   }
 
   private setupRearViewButton(): void {
-    const btn = document.getElementById('btn-rear-view');
+    const btn = typeof document !== 'undefined' ? document.getElementById('btn-rear-view') : null;
     if (!btn) return;
 
     const startHold = (e: Event) => {
@@ -63,16 +67,13 @@ export class TouchZones {
     el.addEventListener('touchend', this.handleTouchEnd, { passive: false });
     el.addEventListener('touchcancel', this.handleTouchEnd, { passive: false });
 
-    // Desktop mouse click testing
+    // Desktop mouse click & drag testing
     el.addEventListener('mousedown', (e) => {
       const target = e.target as HTMLElement | null;
       if (target && target.closest('button, .ctrl-btn, .rear-view-btn')) return;
 
       const rect = el.getBoundingClientRect();
-      const relX = e.clientX - rect.left;
-      let zone: 'brake' | 'center' | 'throttle' = 'center';
-      if (relX < rect.width / 3) zone = 'brake';
-      else if (relX > (rect.width * 2) / 3) zone = 'throttle';
+      const zone = this.classifyZone(e.clientX, rect);
 
       this.activeTouches.set(999, {
         x: e.clientX,
@@ -82,12 +83,23 @@ export class TouchZones {
       this.emitState();
     });
 
-    window.addEventListener('mouseup', () => {
-      if (this.activeTouches.has(999)) {
-        this.activeTouches.delete(999);
-        this.emitState();
-      }
-    });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('mousemove', (e) => {
+        const record = this.activeTouches.get(999);
+        if (record) {
+          record.x = e.clientX;
+          record.y = e.clientY;
+          this.emitState();
+        }
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (this.activeTouches.has(999)) {
+          this.activeTouches.delete(999);
+          this.emitState();
+        }
+      });
+    }
   }
 
   private classifyZone(clientX: number, rect: DOMRect): 'brake' | 'center' | 'throttle' {
@@ -123,15 +135,13 @@ export class TouchZones {
 
   private handleTouchMove(e: TouchEvent): void {
     e.preventDefault();
-    const rect = this.element.getBoundingClientRect();
-
     for (let i = 0; i < e.changedTouches.length; i++) {
       const touch = e.changedTouches[i];
       const record = this.activeTouches.get(touch.identifier);
       if (record) {
         record.x = touch.clientX;
         record.y = touch.clientY;
-        record.zone = this.classifyZone(touch.clientX, rect);
+        // Keep initial zone assignment so sliding thumb across boundaries doesn't accidentally trigger wrong pedals
       }
     }
 
@@ -167,10 +177,27 @@ export class TouchZones {
   getState(): TouchState {
     let hasBrake = false;
     let hasThrottle = false;
+    let hasTouchSteer = false;
+    let touchSteer = 0;
+
+    let rect: DOMRect | null = null;
+    if (typeof this.element?.getBoundingClientRect === 'function') {
+      rect = this.element.getBoundingClientRect();
+    }
+    const width = rect?.width || (typeof window !== 'undefined' ? window.innerWidth : 800);
+    const left = rect?.left || 0;
+    const centerX = left + width / 2;
+    // Steering active zone half-span across the center column (approx 22% of total screen width)
+    const steerHalfSpan = Math.max(80, (width / 3) * 0.75);
 
     for (const touch of this.activeTouches.values()) {
       if (touch.zone === 'brake') hasBrake = true;
       if (touch.zone === 'throttle') hasThrottle = true;
+      if (touch.zone === 'center') {
+        hasTouchSteer = true;
+        const dx = touch.x - centerX;
+        touchSteer = clamp(dx / steerHalfSpan, -1.0, 1.0);
+      }
     }
 
     let throttle = 0;
@@ -186,6 +213,8 @@ export class TouchZones {
     return {
       throttle,
       brake,
+      steer: touchSteer,
+      hasTouchSteer,
       rearView: this.rearViewHeld,
       resetTriggered: this.resetPendingTicks > 0,
       cameraTriggered: this.cameraPendingTicks > 0,

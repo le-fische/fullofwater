@@ -1,5 +1,6 @@
 import { SectorSplit, VehicleTelemetry } from '../../common/types';
 import { RaceStartState } from '../gameplay/race-start';
+import { DriverManager } from '../auth/driver-manager';
 import QRCode from 'qrcode';
 
 export interface HudData {
@@ -128,6 +129,7 @@ export class HostHud {
   public onToggleHeadlights?: () => void;
   public onToggleGhost?: () => void;
   public onOpenMultiplayerLobby?: () => void;
+  public onOpenSettings?: () => void;
 
   // Phase 4 Race Start & Smart Recovery Notification Elements
   private startOverlayEl!: HTMLElement;
@@ -154,6 +156,14 @@ export class HostHud {
   private qrDismissed = false;
   private currentTrackId = 'nordschleife';
   private onSelectTrackCallback?: (trackId: string) => void;
+  public driverManager?: DriverManager;
+
+  // Phase 5B Step 5B.6: Clean Onboard / No-HUD Mode + Phase 5D F4 Perf Overlay
+  private isVisible = false;
+  private cleanOnboardMode = false;
+  private perfOverlayEl: HTMLElement | null = null;
+  private perfStatsTextEl: HTMLElement | null = null;
+  private isPerfOverlayVisible = false;
 
   constructor(container: HTMLElement, onSelectTrack?: (trackId: string) => void) {
     this.container = container;
@@ -161,6 +171,11 @@ export class HostHud {
     this.buildDOM();
     this.generateQRCode();
     this.bindEvents();
+  }
+
+  public setDriverManager(dm: DriverManager): void {
+    this.driverManager = dm;
+    void this.generateQRCode();
   }
 
   private buildDOM(): void {
@@ -171,6 +186,7 @@ export class HostHud {
           <div class="hud-badge-row">
             <span class="status-indicator" id="hud-phone-status">PHONE: WAITING</span>
             <span class="hud-tag" id="hud-cam-mode">CAM: COCKPIT</span>
+            <button class="hud-tag" id="hud-settings-btn" style="cursor: pointer; pointer-events: auto; border: 1px solid rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-weight: 700; padding: 2px 10px; border-radius: 4px;" title="Audio & Volume Mixer [V]">VOL [V]</button>
             <button class="hud-tag" id="hud-exit-menu-btn" style="cursor: pointer; pointer-events: auto; border: 1px solid rgba(239, 68, 68, 0.6); background: rgba(220, 38, 38, 0.25); color: #fca5a5; font-weight: 700; padding: 2px 10px; border-radius: 4px;">EXIT TO MENU [ESC]</button>
           </div>
           <div class="hud-meta-row">
@@ -260,20 +276,34 @@ export class HostHud {
           <span>[W / UP] Gas</span>
           <span>[S / DOWN] Brake</span>
           <span>[A / D] Steer</span>
+          <span>[Space] Drift</span>
+          <span>[Q / E] Weather</span>
           <span>[N] GPS Map</span>
           <span>[ESC / M] Main Menu</span>
-          <span>[B / V] Rear View</span>
+          <span>[B] Rear View</span>
+          <span>[V] Settings</span>
           <span>[C] Camera</span>
-          <span>[P] Livery</span>
+          <span>[F4] Perf</span>
           <span>[R] Respawn</span>
+        </div>
+
+        <!-- Phase 5D: F4 Live Performance Telemetry Overlay (hidden by default) -->
+        <div
+          id="hud-perf-overlay"
+          style="display: none; position: fixed; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(10, 14, 22, 0.82); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 6px 12px; font-family: monospace; font-size: 11px; color: #e2e8f0; z-index: 40; pointer-events: none; white-space: nowrap; backdrop-filter: blur(8px);"
+        >
+          <span id="hud-perf-stats">FPS: -- | CALLS: -- | TRIS: -- | DPR: --</span>
         </div>
 
         <!-- QR Code Connection Box (Dismissible) -->
         <div class="hud-qr-box" id="hud-qr-box">
-          <div class="qr-title">CONNECT IPHONE CONTROLLER</div>
+          <div class="qr-title">CONNECT PHONE CONTROLLER</div>
           <canvas id="qr-canvas"></canvas>
-          <div class="qr-url" id="qr-url-text">Loading IP...</div>
-          <div class="qr-sub">Scan with iPhone Camera on same Wi-Fi</div>
+          <div class="qr-pin-line" style="margin-top: 4px; font-size: 11px; color: #94a3b8; text-align: center;">
+            PIN: <strong id="qr-pin-code" style="color: #38bdf8; font-family: monospace; font-size: 14px; letter-spacing: 2px;">------</strong>
+          </div>
+          <div class="qr-url" id="qr-url-text" style="font-size: 10px; margin-top: 4px; word-break: break-all;">Loading link...</div>
+          <div class="qr-sub" style="font-size: 9px; color: #64748b; margin-top: 2px; text-align: center;">Scan with Camera or enter PIN on phone</div>
         </div>
 
         <!-- Phase 4 Race Start Gantry Overlay (Top Center) -->
@@ -347,6 +377,8 @@ export class HostHud {
     // Phase 5 Elements
     this.pitRow = this.container.querySelector('#hud-pit-row')!;
     this.pitStatusDisplay = this.container.querySelector('#hud-pit-status')!;
+    this.perfOverlayEl = this.container.querySelector('#hud-perf-overlay');
+    this.perfStatsTextEl = this.container.querySelector('#hud-perf-stats');
 
     // Modal
     this.trackModalBackdrop = this.container.querySelector('#track-menu-backdrop')!;
@@ -363,6 +395,10 @@ export class HostHud {
 
     this.exitMenuButton.addEventListener('click', () => {
       this.onExitToMenu?.();
+    });
+
+    this.container.querySelector('#hud-settings-btn')?.addEventListener('click', () => {
+      this.onOpenSettings?.();
     });
 
     this.container.querySelector('#hud-btn-weather')?.addEventListener('click', () => {
@@ -398,6 +434,20 @@ export class HostHud {
     });
 
     window.addEventListener('keydown', (e) => {
+      // Only process HUD hotkeys when HUD is actively displayed
+      if (this.container.style.display === 'none') {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (e.code === 'Escape') {
         this.onExitToMenu?.();
       } else if (e.code === 'KeyN') {
@@ -406,12 +456,34 @@ export class HostHud {
     });
   }
 
+  private syncVisibility(): void {
+    const showDom = this.isVisible && !this.cleanOnboardMode;
+    this.container.style.display = showDom ? 'block' : 'none';
+    this.container.classList?.toggle?.('hud-clean-onboard', this.cleanOnboardMode);
+  }
+
   public show(): void {
-    this.container.style.display = 'block';
+    this.isVisible = true;
+    this.syncVisibility();
   }
 
   public hide(): void {
-    this.container.style.display = 'none';
+    this.isVisible = false;
+    this.syncVisibility();
+  }
+
+  public setCleanOnboardMode(enabled: boolean): void {
+    this.cleanOnboardMode = Boolean(enabled);
+    this.syncVisibility();
+  }
+
+  public isCleanOnboardMode(): boolean {
+    return this.cleanOnboardMode;
+  }
+
+  public toggleCleanOnboardMode(): boolean {
+    this.setCleanOnboardMode(!this.cleanOnboardMode);
+    return this.cleanOnboardMode;
   }
 
   /**
@@ -1169,12 +1241,14 @@ export class HostHud {
     ctx.fillText(flagText, cw - 68, 19);
   }
 
-  private async generateQRCode(): Promise<void> {
+  public async generateQRCode(): Promise<void> {
     const canvas = this.container.querySelector('#qr-canvas') as HTMLCanvasElement;
     const urlText = this.container.querySelector('#qr-url-text') as HTMLElement;
+    const pinEl = this.container.querySelector('#qr-pin-code') as HTMLElement;
     if (!canvas) return;
 
     let controllerUrl = `${window.location.origin}/controller.html`;
+    let hostIp = window.location.hostname;
 
     if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
       try {
@@ -1184,20 +1258,37 @@ export class HostHud {
           if (info.controllerUrl) {
             controllerUrl = info.controllerUrl;
           }
+          if (info.ip) {
+            hostIp = info.ip;
+          }
         }
       } catch (e) {
         console.warn('Failed to fetch network info for QR code', e);
       }
     }
 
-    urlText.innerText = controllerUrl;
+    let token = this.driverManager?.getActivePairToken() || null;
+    if (!token && this.driverManager) {
+      token = await this.driverManager.startPairingSession(hostIp);
+    }
+    const tag = this.driverManager?.getDriverTag() || 'RACER';
+
+    if (token) {
+      if (pinEl) pinEl.textContent = token;
+      const sep = controllerUrl.includes('?') ? '&' : '?';
+      controllerUrl += `${sep}pairToken=${token}&driverTag=${encodeURIComponent(tag)}`;
+    }
+
+    if (urlText) {
+      urlText.innerHTML = `<a href="${controllerUrl}" target="_blank" rel="noopener" style="color: #38bdf8; text-decoration: underline; font-family: monospace; font-size: 10px; word-break: break-all;">${controllerUrl}</a>`;
+    }
 
     try {
       await QRCode.toCanvas(canvas, controllerUrl, {
         width: 140,
         margin: 1,
         color: {
-          dark: '#000000',
+          dark: '#0f172a',
           light: '#ffffff',
         },
       });
@@ -1356,6 +1447,32 @@ export class HostHud {
     } else {
       this.pitRow.style.display = 'none';
     }
+  }
+
+  public togglePerfOverlay(): boolean {
+    this.isPerfOverlayVisible = !this.isPerfOverlayVisible;
+    if (this.perfOverlayEl) {
+      this.perfOverlayEl.style.display = this.isPerfOverlayVisible ? 'block' : 'none';
+    }
+    return this.isPerfOverlayVisible;
+  }
+
+  public isPerfOverlayEnabled(): boolean {
+    return this.isPerfOverlayVisible;
+  }
+
+  public updatePerfStats(stats: {
+    fps: number;
+    frameMs: number;
+    drawCalls: number;
+    triangles: number;
+    dpr: number;
+    preset: string;
+    sceneName: string;
+  }): void {
+    if (!this.isPerfOverlayVisible || !this.perfStatsTextEl) return;
+    this.perfStatsTextEl.textContent =
+      `FPS: ${Math.round(stats.fps)} (${stats.frameMs.toFixed(1)}ms) | CALLS: ${stats.drawCalls} | TRIS: ${(stats.triangles / 1000).toFixed(0)}k | DPR: ${stats.dpr.toFixed(2)} | ${stats.preset.toUpperCase()} | ${stats.sceneName}`;
   }
 
   public setPaintName(name: string): void {

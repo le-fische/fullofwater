@@ -72,7 +72,7 @@ export const PORSCHE_992_RSR: VehicleCatalogEntry = {
   },
   steering: {
     maxWheelAngleDeg: 34.0,
-    maxRateDegPerS: 340.0,
+    maxRateDegPerS: 480.0,
     highSpeedLockFraction: 0.42,
     speedSensitivityStartKmh: 85.0,
   },

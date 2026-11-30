@@ -1016,8 +1016,13 @@ export class VehicleModelAdapter {
     const liveryTexture = LiveryGenerator.generateTexture(livery, customCarNumber);
     paintMaterial.color.set(0xffffff); // Use pure white multiplier so texture colors render 1:1 true-to-life
     paintMaterial.map = liveryTexture;
-    paintMaterial.roughness = livery.carbonFinish === 'matte' ? 0.35 : 0.18;
-    paintMaterial.metalness = 0.25;
+    paintMaterial.roughness = livery.carbonFinish === 'matte' ? 0.35 : 0.22;
+    paintMaterial.metalness = 0.28;
+    if (paintMaterial instanceof THREE.MeshPhysicalMaterial) {
+      paintMaterial.clearcoat = 1.0;
+      paintMaterial.clearcoatRoughness = livery.carbonFinish === 'matte' ? 0.12 : 0.055;
+      paintMaterial.envMapIntensity = 1.8;
+    }
     paintMaterial.needsUpdate = true;
 
     // 3. Update brake caliper color

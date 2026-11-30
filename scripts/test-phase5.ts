@@ -374,8 +374,10 @@ async function runPhase5ValidationSuite(): Promise<void> {
     // Verify suspension raycasting incorporates procedural multi-band micro-undulations
     vehicle.step(1.0 / 240.0, 0, 0.5, 0);
     const compression = vehicle.wheels[0].suspensionCompression;
+    // Bound by the profile's configured suspension travel (physics clamps compression to it)
+    const frontTravelM = profile.suspension.front.travelM;
     assert(
-      compression >= 0 && compression <= 0.065,
+      compression >= 0 && compression <= frontTravelM,
       `Multi-band surface undulations smoothly excite 240 Hz suspension dampers (Compression: ${(compression * 1000).toFixed(1)} mm)`
     );
   }

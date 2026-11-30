@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
 import {
   UserAccount,
   DriverProfile,
@@ -90,9 +93,182 @@ export class DriverDatabase {
 
   // Authorized short tags (2 or 3 letters) approved by developer
   private authorizedShortTags = new Set<string>(['le']);
+  private revokedTokens = new Set<string>();
+  private readonly sessionSecret =
+    process.env.SESSION_SECRET || 'fullofwater_eifel_stateless_passport_v1';
 
-  constructor() {
-    // Zero placeholder entries: clean slate. Leaderboards start blank until verified player hotlaps are recorded.
+  private createSignedSessionToken(account: UserAccount): string {
+    const rand = Math.random().toString(36).substring(2, 10);
+    const payload = Buffer.from(
+      JSON.stringify({
+        id: account.id,
+        driverTag: account.driverTag,
+        displayName: account.displayName,
+        email: account.email,
+        countryCode: account.countryCode,
+        avatarColor: account.avatarColor,
+        preferredUnits: account.preferredUnits,
+        isGuest: account.isGuest,
+        isDeveloper: Boolean(account.isDeveloper),
+        createdAt: account.createdAt,
+      }),
+      'utf-8'
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.sessionSecret)
+      .update(payload)
+      .digest('base64url')
+      .slice(0, 22);
+    return `tok_${account.id}_${rand}.${payload}.${sig}`;
+  }
+
+  private verifyAndExtractTokenAccount(token: string): UserAccount | null {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [, payload, sig] = parts;
+    if (!payload || !sig) return null;
+    const expectedSig = crypto
+      .createHmac('sha256', this.sessionSecret)
+      .update(payload)
+      .digest('base64url')
+      .slice(0, 22);
+    if (sig.length !== expectedSig.length) return null;
+    try {
+      const match = crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig));
+      if (!match) return null;
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+      if (!parsed || !parsed.id || !parsed.driverTag) return null;
+      return parsed as UserAccount;
+    } catch {
+      return null;
+    }
+  }
+
+  private persistPath: string | null = null;
+  private enablePersistence: boolean = false;
+
+  constructor(options?: { persistPath?: string; enablePersistence?: boolean }) {
+    if (options && options.enablePersistence === true) {
+      this.enablePersistence = true;
+      if (options.persistPath) {
+        this.persistPath = options.persistPath;
+      } else {
+        const rootDir = typeof process !== 'undefined' && process.cwd ? process.cwd() : '.';
+        this.persistPath = path.resolve(rootDir, 'data/driver-database.json');
+      }
+      this.loadFromDisk();
+    } else {
+      this.enablePersistence = false;
+    }
+  }
+
+  public saveToDisk(): void {
+    if (!this.enablePersistence || !this.persistPath) return;
+    try {
+      const data = {
+        version: 1,
+        users: Array.from(this.users.entries()),
+        passwords: Array.from(this.passwords.entries()),
+        sessions: Array.from(this.sessions.entries()),
+        profiles: Array.from(this.profiles.entries()),
+        stats: Array.from(this.stats.entries()),
+        personalRecords: Array.from(this.personalRecords.entries()),
+        leaderboards: Array.from(this.leaderboards.entries()),
+        authorizedShortTags: Array.from(this.authorizedShortTags),
+      };
+      const dir = path.dirname(this.persistPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(this.persistPath, JSON.stringify(data, null, 2), 'utf-8');
+    } catch (err) {
+      if (this.persistPath !== '/tmp/fullofwater-driver-database.json') {
+        try {
+          this.persistPath = '/tmp/fullofwater-driver-database.json';
+          const data = {
+            version: 1,
+            users: Array.from(this.users.entries()),
+            passwords: Array.from(this.passwords.entries()),
+            sessions: Array.from(this.sessions.entries()),
+            profiles: Array.from(this.profiles.entries()),
+            stats: Array.from(this.stats.entries()),
+            personalRecords: Array.from(this.personalRecords.entries()),
+            leaderboards: Array.from(this.leaderboards.entries()),
+            authorizedShortTags: Array.from(this.authorizedShortTags),
+          };
+          fs.writeFileSync(this.persistPath, JSON.stringify(data, null, 2), 'utf-8');
+        } catch {
+          // Ignore fallback failure
+        }
+      }
+    }
+  }
+
+  public loadFromDisk(): void {
+    if (!this.enablePersistence || !this.persistPath) return;
+    try {
+      let targetPath = this.persistPath;
+      if (!fs.existsSync(targetPath)) {
+        const tmpPath = '/tmp/fullofwater-driver-database.json';
+        if (fs.existsSync(tmpPath)) {
+          targetPath = tmpPath;
+        } else {
+          return;
+        }
+      }
+      const raw = fs.readFileSync(targetPath, 'utf-8');
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (Array.isArray(data.users)) {
+        this.users = new Map(data.users);
+        this.tagToUserId.clear();
+        this.emailToUserId.clear();
+        for (const [id, user] of this.users.entries()) {
+          if (user.driverTag) {
+            this.tagToUserId.set(user.driverTag.trim().toLowerCase(), id);
+          }
+          if (user.email && !user.isGuest) {
+            this.emailToUserId.set(user.email.trim().toLowerCase(), id);
+          }
+        }
+      }
+      if (Array.isArray(data.passwords)) {
+        this.passwords = new Map(data.passwords);
+      }
+      if (Array.isArray(data.sessions)) {
+        this.sessions = new Map(data.sessions);
+      }
+      if (Array.isArray(data.profiles)) {
+        this.profiles = new Map(data.profiles);
+      }
+      if (Array.isArray(data.stats)) {
+        this.stats = new Map(data.stats);
+      }
+      if (Array.isArray(data.personalRecords)) {
+        this.personalRecords = new Map(data.personalRecords);
+      }
+      if (Array.isArray(data.leaderboards)) {
+        this.leaderboards = new Map(data.leaderboards);
+      }
+      if (Array.isArray(data.authorizedShortTags)) {
+        for (const tag of data.authorizedShortTags) {
+          this.authorizedShortTags.add(tag.trim().toLowerCase());
+        }
+      }
+    } catch (err) {
+      console.warn('[DriverDatabase] Error reading persisted state:', err);
+    }
+  }
+
+  public deleteSession(token: string): boolean {
+    const cleanToken = (token || '').trim();
+    if (!cleanToken) return false;
+    this.revokedTokens.add(cleanToken);
+    const removed = this.sessions.delete(cleanToken);
+    if (removed) {
+      this.saveToDisk();
+    }
+    return removed;
   }
 
   /**
@@ -112,6 +288,7 @@ export class DriverDatabase {
       return { success: false, message: 'Tag must be 2 or 3 characters long to grant short tag access.' };
     }
     this.authorizedShortTags.add(cleanTag);
+    this.saveToDisk();
     return { success: true, message: `Short tag "${cleanTag.toUpperCase()}" granted authorization.` };
   }
 
@@ -240,15 +417,16 @@ export class DriverDatabase {
       this.emailToUserId.set(emailKey, userId);
     }
     if (payload.password) {
-      this.passwords.set(userId, payload.password);
+      this.passwords.set(userId, payload.password.trim());
     }
 
     this.profiles.set(userId, profile);
     this.stats.set(userId, initialStats);
     this.personalRecords.set(userId, []);
 
-    const sessionToken = `tok_${userId}_${Math.random().toString(36).substring(2, 10)}`;
+    const sessionToken = this.createSignedSessionToken(account);
     this.sessions.set(sessionToken, userId);
+    this.saveToDisk();
 
     return {
       success: true,
@@ -261,8 +439,22 @@ export class DriverDatabase {
   }
 
   public login(payload: LoginPayload): AuthResponse {
-    const key = payload.driverTagOrEmail.trim().toLowerCase();
-    const userId = this.tagToUserId.get(key) || this.emailToUserId.get(key);
+    const rawKey = (payload.driverTagOrEmail || '').trim();
+    const key = rawKey.toLowerCase();
+    let userId = this.tagToUserId.get(key) || this.emailToUserId.get(key);
+
+    if (!userId) {
+      // Direct lookup fallback across users in case of formatting or tag variations
+      for (const user of this.users.values()) {
+        if (
+          user.driverTag.trim().toLowerCase() === key ||
+          (user.email && user.email.trim().toLowerCase() === key)
+        ) {
+          userId = user.id;
+          break;
+        }
+      }
+    }
 
     if (!userId) {
       return { success: false, message: 'Driver tag or email not found.' };
@@ -284,16 +476,24 @@ export class DriverDatabase {
       account.emailVerified = true;
     } else if (storedPassword) {
       // If user set a password, verify it
-      if (!payload.password || storedPassword !== payload.password) {
+      const inputPassword = (payload.password || '').trim();
+      const stored = storedPassword.trim();
+      if (!inputPassword || (stored !== payload.password && stored !== inputPassword)) {
         return {
           success: false,
           message: 'Invalid password. (Or log in with a 6-digit email verification code)',
         };
       }
+    } else if (payload.password && !storedPassword) {
+      return {
+        success: false,
+        message: 'This account was claimed without a password. Please sign in using an email verification code.',
+      };
     }
 
-    const sessionToken = `tok_${userId}_${Math.random().toString(36).substring(2, 10)}`;
+    const sessionToken = this.createSignedSessionToken(account);
     this.sessions.set(sessionToken, userId);
+    this.saveToDisk();
 
     return {
       success: true,
@@ -306,7 +506,53 @@ export class DriverDatabase {
   }
 
   public getAccountBySession(token: string): AuthResponse {
-    const userId = this.sessions.get(token);
+    if (!token || this.revokedTokens.has(token)) {
+      return { success: false, message: 'Invalid or expired session token.' };
+    }
+    let userId = this.sessions.get(token);
+
+    // Stateless HMAC rehydration across Vercel serverless cold starts
+    if (!userId) {
+      const restored = this.verifyAndExtractTokenAccount(token);
+      if (restored) {
+        userId = restored.id;
+        if (!this.users.has(userId)) {
+          this.users.set(userId, restored);
+          this.tagToUserId.set(restored.driverTag.trim().toLowerCase(), userId);
+          if (!restored.isGuest && restored.email) {
+            this.emailToUserId.set(restored.email.trim().toLowerCase(), userId);
+          }
+          this.profiles.set(userId, {
+            userId,
+            driverTag: restored.driverTag,
+            displayName: restored.displayName,
+            countryCode: restored.countryCode,
+            avatarColor: restored.avatarColor,
+            preferredUnits: restored.preferredUnits,
+            isDeveloper: restored.isDeveloper,
+            joinedDate: restored.createdAt,
+          });
+          this.stats.set(userId, {
+            userId,
+            driverTag: restored.driverTag,
+            totalDistanceKm: 0,
+            totalLapsCompleted: 0,
+            cleanLapsCompleted: 0,
+            cleanLapRatio: 100,
+            favoriteVehicle: 'Porsche 911 RSR-19 (992)',
+            favoriteLivery: 'Rexy Green #80',
+            totalFlightTimeSeconds: 0,
+            maxTopSpeedKmh: 0,
+            lastActive: Date.now(),
+            vehiclesDriven: {},
+            liveriesUsed: {},
+          });
+          this.personalRecords.set(userId, []);
+        }
+        this.sessions.set(token, userId);
+      }
+    }
+
     if (!userId) {
       return { success: false, message: 'Invalid or expired session token.' };
     }
@@ -417,7 +663,7 @@ export class DriverDatabase {
     this.tagToUserId.set(newTagKey, userId);
     this.emailToUserId.set(emailKey, userId);
     if (payload.password) {
-      this.passwords.set(userId, payload.password);
+      this.passwords.set(userId, payload.password.trim());
     }
 
     this.profiles.set(userId, profile);
@@ -441,8 +687,9 @@ export class DriverDatabase {
       }
     }
 
-    const sessionToken = `tok_${userId}_${Math.random().toString(36).substring(2, 10)}`;
+    const sessionToken = this.createSignedSessionToken(account);
     this.sessions.set(sessionToken, userId);
+    this.saveToDisk();
 
     return {
       success: true,
@@ -519,6 +766,7 @@ export class DriverDatabase {
 
     stats.lastActive = Date.now();
     this.stats.set(userId, stats);
+    this.saveToDisk();
     return stats;
   }
 
@@ -747,6 +995,8 @@ export class DriverDatabase {
       this.wrGhosts.set(wrKey, submission.ghostTrajectory);
     }
 
+    this.saveToDisk();
+
     return {
       accepted: true,
       newPersonalBest,
@@ -927,6 +1177,8 @@ export class DriverDatabase {
     isHost = false
   ): {
     success: boolean;
+    inProgress?: boolean;
+    message?: string;
     roomCode: string;
     peerId: string;
     isHost: boolean;
@@ -957,9 +1209,26 @@ export class DriverDatabase {
 
     room.lastActivity = now;
 
-    // Purge peers inactive for > 60 seconds (except the calling peer)
+    // Reject joining a session in progress (anti-disruption policy)
+    if (room.sessionStage && room.sessionStage !== 'lobby' && !room.peers.has(peerId)) {
+      return {
+        success: false,
+        inProgress: true,
+        message: `Session is currently in progress (${room.sessionStage.toUpperCase()}). Please wait for the host to restart or finish the race.`,
+        roomCode: code,
+        peerId,
+        isHost: false,
+        activePeers: Array.from(room.peers.keys()),
+        circuit: room.circuit,
+        sessionStage: room.sessionStage,
+        lapCount: room.lapCount,
+        collisionEnabled: room.collisionEnabled,
+      };
+    }
+
+    // Purge ghost peers inactive for > 3.5 seconds (except the calling peer)
     for (const [id, peer] of room.peers.entries()) {
-      if (id !== peerId && now - peer.lastSeen > 60000) {
+      if (id !== peerId && now - peer.lastSeen > 3500) {
         room.peers.delete(id);
         room.peerInboxes.delete(id);
       }
@@ -1050,6 +1319,8 @@ export class DriverDatabase {
       room.sessionStage = 'qualifying';
     } else if (type === 'race_start_launch') {
       room.sessionStage = 'race';
+    } else if (type === 'lobby_stage_reset') {
+      room.sessionStage = 'lobby';
     }
 
     const msg: ServerlessSignalMessage = {
@@ -1082,6 +1353,38 @@ export class DriverDatabase {
     }
 
     return { success: true, deliveredTo: count };
+  }
+
+  public leaveSignalRoom(roomCode: string, peerId: string): { success: boolean; remainingPeers: number } {
+    const code = (roomCode || '').trim().toUpperCase();
+    const room = this.signalRooms.get(code);
+    if (!room) return { success: true, remainingPeers: 0 };
+
+    room.peers.delete(peerId);
+    room.peerInboxes.delete(peerId);
+
+    const now = Date.now();
+    room.lastActivity = now;
+
+    // Broadcast departure notice to all remaining peers
+    for (const [otherId, inbox] of room.peerInboxes.entries()) {
+      inbox.push({
+        id: `msg_${now}_${Math.random().toString(36).substring(2, 7)}`,
+        roomCode: code,
+        from: peerId,
+        to: otherId,
+        type: 'webrtc_peer_left',
+        payload: { peerId },
+        timestamp: now,
+      });
+    }
+
+    if (room.peers.size === 0) {
+      this.signalRooms.delete(code);
+      return { success: true, remainingPeers: 0 };
+    }
+
+    return { success: true, remainingPeers: room.peers.size };
   }
 
   public pollSignalMessages(
@@ -1122,6 +1425,26 @@ export class DriverDatabase {
     } else {
       peer = { peerId, driverTag: peerId, isHost: false, lastSeen: now };
       room.peers.set(peerId, peer);
+    }
+
+    // Prune stale ghost peers who have not polled within 8000ms
+    for (const [pid, p] of room.peers.entries()) {
+      if (pid !== peerId && now - p.lastSeen > 8000) {
+        room.peers.delete(pid);
+        room.peerInboxes.delete(pid);
+        // Broadcast departure notice to remaining peers
+        for (const [otherId, otherInbox] of room.peerInboxes.entries()) {
+          otherInbox.push({
+            id: `msg_${now}_${Math.random().toString(36).substring(2, 7)}`,
+            roomCode: code,
+            from: pid,
+            to: otherId,
+            type: 'webrtc_peer_left',
+            payload: { peerId: pid },
+            timestamp: now,
+          });
+        }
+      }
     }
 
     let inbox = room.peerInboxes.get(peerId);
@@ -1199,5 +1522,5 @@ export class DriverDatabase {
 
 }
 
-// Global singleton instance for the server runtime
-export const globalDriverDatabase = new DriverDatabase();
+// Global singleton instance for the server runtime with disk persistence enabled
+export const globalDriverDatabase = new DriverDatabase({ enablePersistence: true });

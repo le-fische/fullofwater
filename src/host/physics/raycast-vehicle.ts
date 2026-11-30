@@ -415,9 +415,15 @@ export class RaycastVehicle {
   }
 
   /**
-   * Fixed-timestep physics update at 240 Hz.
+   * Fixed-timestep physics update at 240 Hz (supports optional handbrake for catchable oversteer).
    */
-  step(dt: number, rawSteerInput: number, rawThrottleInput: number, rawBrakeInput: number): void {
+  step(
+    dt: number,
+    rawSteerInput: number,
+    rawThrottleInput: number,
+    rawBrakeInput: number,
+    handbrake = false
+  ): void {
     // Reset forces & torques from previous tick before applying new tick forces
     this.chassisBody.resetForces(true);
     this.chassisBody.resetTorques(true);
@@ -478,20 +484,35 @@ export class RaycastVehicle {
       throttle = Math.max(0, throttle - overspeedKmh * 0.35);
     }
     this.lastBrakeInput = brake;
+
+    // Front axle velocity direction in the chassis frame (same convention as the steer angle:
+    // wheel forward = fwd*cos(δ) + right*sin(δ)). Front slip angle α = δ - θ_front.
+    const fRx = fwdX * this.frontZ, fRy = fwdY * this.frontZ, fRz = fwdZ * this.frontZ;
+    const vFrontX = chassisLinvel.x + (chassisAngvel.y * fRz - chassisAngvel.z * fRy);
+    const vFrontY = chassisLinvel.y + (chassisAngvel.z * fRx - chassisAngvel.x * fRz);
+    const vFrontZ = chassisLinvel.z + (chassisAngvel.x * fRy - chassisAngvel.y * fRx);
+    const vFrontFwd = vFrontX * fwdX + vFrontY * fwdY + vFrontZ * fwdZ;
+    const vFrontRight = vFrontX * rightX + vFrontY * rightY + vFrontZ * rightZ;
+    const frontAxleVelAngleRad = vFrontFwd > 2.0 ? Math.atan2(vFrontRight, vFrontFwd) : null;
+
     const steerAngleRad = this.assists.processSteering(
       dt,
       rawSteerInput,
       this.currentSpeedKmh,
-      chassisSideslipRad
+      chassisSideslipRad,
+      frontAxleVelAngleRad
     );
 
-    // 2. Active Stability Control (ESP): Apply yaw damping moment to eliminate spins
+    // 2. Active Stability Control (ESP): Apply yaw damping moment (relaxed during handbrake initiation)
     const chassisYawRateRadPerS = chassisAngvel.x * upX + chassisAngvel.y * upY + chassisAngvel.z * upZ;
-    const espStabilizingTorque = this.assists.processStabilityControl(
-      this.currentForwardSpeedMs,
-      steerAngleRad,
-      chassisYawRateRadPerS
-    );
+    const isHandbraking = handbrake && Math.abs(this.currentSpeedKmh) > 12.0;
+    const espMult = isHandbraking ? 0.35 : 1.0;
+    const espStabilizingTorque =
+      this.assists.processStabilityControl(
+        this.currentForwardSpeedMs,
+        steerAngleRad,
+        chassisYawRateRadPerS
+      ) * espMult;
 
     if (Math.abs(espStabilizingTorque) > 0.1) {
       this.chassisBody.addTorque(
@@ -694,12 +715,16 @@ export class RaycastVehicle {
         const isDrivingThrottle = inReverse ? (brake > 0.01) : (throttle > 0.01);
 
         const rawBrakeTorque = this.brakes.computeWheelBrakeTorque(i, effectiveBrakePedal);
+        const handbrakeTorque = !isFront && isHandbraking ? 3600.0 : 0.0;
         // Apply ABS assist with steer-aware trail-braking pressure modulation
-        const effectiveBrakeTorque = this.assists.processAbs(
-          w.slipRatio,
-          rawBrakeTorque,
-          w.isSteered,
-          Math.abs(w.steerAngleRad)
+        const effectiveBrakeTorque = Math.max(
+          this.assists.processAbs(
+            w.slipRatio,
+            rawBrakeTorque,
+            w.isSteered,
+            Math.abs(w.steerAngleRad)
+          ),
+          handbrakeTorque
         );
         wheelBrakeTorques[i] = effectiveBrakeTorque;
 
@@ -707,7 +732,7 @@ export class RaycastVehicle {
         if (!w.isDriven && effectiveBrakePedal <= 0.01) {
           // Free-rolling undriven front wheels match road velocity (zero parasitic drag)
           w.angularVelocity = vx / w.radius;
-        } else if (w.isDriven && effectiveBrakePedal <= 0.01 && isDrivingThrottle) {
+        } else if (w.isDriven && !isHandbraking && effectiveBrakePedal <= 0.01 && isDrivingThrottle) {
           // Driven rear wheels under driving throttle maintain optimal traction slip (~8-10% slip ratio)
           const baseRoadSpin = vx / w.radius;
           const launchBonus = Math.abs(vx) < 10.0 ? Math.sign(vx || 1) * 14.0 * (1.0 - Math.abs(vx) / 10.0) : 0;
@@ -736,7 +761,8 @@ export class RaycastVehicle {
         }
 
         const tireWearGripMult = this.getEffectiveWheelGripMultiplier(i);
-        const totalFrictionMultiplier = surfaceFriction * tireWearGripMult;
+        const handbrakeGripMult = !isFront && isHandbraking ? 0.64 : 1.0;
+        const totalFrictionMultiplier = surfaceFriction * tireWearGripMult * handbrakeGripMult;
 
         // Compute tire forces via Pacejka Magic Formula modulated by surface friction & tire wear
         const tireForces = PacejkaTireModel.computeForces(
@@ -747,7 +773,8 @@ export class RaycastVehicle {
           suspForce,
           tireConfig.pacejkaLong,
           tireConfig.pacejkaLat,
-          totalFrictionMultiplier
+          totalFrictionMultiplier,
+          false // friction ellipse applied below, after drive/brake clamps
         );
 
         // Phase 3.2: Slip energy wear accumulation E_slip = integral |F_tire * v_slip| dt
@@ -784,7 +811,7 @@ export class RaycastVehicle {
         // A vehicle's brake system cannot exert more retarding force on the road than the mechanical
         // torque clamp of its calipers (F_clamp = tau_brake / r_wheel).
         // This ensures stopping distance scales faithfully with car mass, momentum, and brake properties.
-        if (effectiveBrakePedal > 0.01) {
+        if (effectiveBrakePedal > 0.01 || handbrakeTorque > 0.01) {
           const maxRetardingForce = effectiveBrakeTorque / w.radius;
           if (Math.abs(vx) < 1.2) {
             // Low-speed brake clamping: direct mechanical caliper retarding force opposing road motion.
@@ -805,6 +832,21 @@ export class RaycastVehicle {
           const maxPropulsiveForce = driveTorqueOnWheel / w.radius;
           tireForces.fx = Math.min(tireForces.fx, maxPropulsiveForce);
         }
+
+        // Combined slip with the longitudinal force the tire really transmits. The driven rear
+        // wheels are held at ~9% slip under throttle, which on its own reads as ~93% of peak
+        // longitudinal grip; applying the ellipse before the drive-torque clamp threw away ~27%
+        // of rear lateral grip at high speed even though the engine was only using a fraction of it.
+        const combinedForces = PacejkaTireModel.applyFrictionEllipse(
+          tireForces.fx,
+          tireForces.fy,
+          suspForce,
+          tireConfig.pacejkaLong,
+          tireConfig.pacejkaLat,
+          totalFrictionMultiplier
+        );
+        tireForces.fx = combinedForces.fx;
+        tireForces.fy = combinedForces.fy;
 
         w.slipRatio = tireForces.slipRatio;
         w.slipAngleRad = tireForces.slipAngle;
@@ -1045,6 +1087,20 @@ export class RaycastVehicle {
 
   public setReverseLock(locked: boolean): void {
     this.drivetrain.setReverseLock(locked);
+  }
+
+  public setRollingVelocity(vel: { x: number; y: number; z: number }, gear = 4, rpm = 6500): void {
+    this.chassisBody.setLinvel(vel, true);
+    const speedMs = Math.hypot(vel.x, vel.z);
+    this.currentForwardSpeedMs = speedMs;
+    this.currentSpeedKmh = speedMs * 3.6;
+    this.drivetrain.setGearAndRpm(gear, rpm);
+    this.lastDrivetrainInfo.gear = gear;
+    this.lastDrivetrainInfo.rpm = rpm;
+    this.lastDrivetrainInfo.rpmRatio = (rpm - this.profile.engine.idleRpm) / (this.profile.engine.limiterRpm - this.profile.engine.idleRpm);
+    for (const w of this.wheels) {
+      w.angularVelocity = speedMs / Math.max(0.1, w.radius);
+    }
   }
 
   public dispose(): void {

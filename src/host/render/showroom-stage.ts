@@ -497,8 +497,11 @@ export class ShowroomStage {
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(focalCenter);
 
-    // Render showroom frame
+    // Render showroom frame (preserve studio exposure independent of racing Sky exposure)
+    const prevExposure = renderer.toneMappingExposure;
+    renderer.toneMappingExposure = 1.05;
     renderer.render(this.scene, this.camera);
+    renderer.toneMappingExposure = prevExposure;
   }
 
   public dispose(): void {

@@ -568,6 +568,80 @@ html, body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 16px;
+}
+
+.controller-pin-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 1010;
+  pointer-events: auto;
+  max-width: 320px;
+  width: 90%;
+}
+
+.controller-pair-status {
+  font-family: 'SF Mono', Monaco, monospace;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  padding: 6px 14px;
+  border-radius: 6px;
+  text-align: center;
+}
+
+.controller-pair-status.unpaired {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.controller-pin-input-row {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+
+.controller-pin-input-row input {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #f8fafc;
+  font-family: 'SF Mono', monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-align: center;
+  padding: 8px 10px;
+  border-radius: 6px;
+  outline: none;
+}
+
+.controller-pin-input-row input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+}
+
+.controller-pin-input-row button {
+  background: #0284c7;
+  color: #ffffff;
+  border: none;
+  font-family: 'SF Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.controller-pin-input-row button:hover {
+  background: #38bdf8;
 }
 
 .engine-start-btn {

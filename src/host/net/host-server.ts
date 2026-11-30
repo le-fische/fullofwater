@@ -59,7 +59,10 @@ export class HostNetworkBridge {
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws?role=host`;
+    let wsUrl = `${protocol}//${window.location.host}/ws?role=host`;
+    if (this.pairToken) {
+      wsUrl += `&pairToken=${encodeURIComponent(this.pairToken)}`;
+    }
 
     console.log(`Host connecting to ${wsUrl}...`);
     this.ws = new WebSocket(wsUrl);
@@ -134,7 +137,16 @@ export class HostNetworkBridge {
 
   public listenForPairingWebRTC(pairToken: string): void {
     if (!pairToken) return;
-    this.pairToken = pairToken.trim();
+    const cleanToken = pairToken.trim();
+    const tokenChanged = this.pairToken !== cleanToken;
+    this.pairToken = cleanToken;
+
+    // If host WebSocket was connected without token or with previous token, reconnect with isolated pairToken
+    if (tokenChanged && this.ws && typeof WebSocket !== 'undefined' && this.ws.readyState === WebSocket.OPEN) {
+      try { this.ws.close(); } catch {}
+      this.ws = null;
+      this.connect();
+    }
 
     if (this.pairPollTimer) {
       clearInterval(this.pairPollTimer);
@@ -312,6 +324,17 @@ export class HostNetworkBridge {
   }
 
   getLatestInput(): ControllerInput {
+    // If packet stream has stalled for >1500ms, fall back to neutral inputs to prevent runaway vehicle
+    if (this.lastInput.seq > 0 && performance.now() - this.lastInput.timestamp > 1500) {
+      return {
+        seq: this.lastInput.seq,
+        steer: 0,
+        throttle: 0,
+        brake: 0,
+        buttons: 0,
+        timestamp: performance.now(),
+      };
+    }
     return this.lastInput;
   }
 

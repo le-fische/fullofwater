@@ -30,12 +30,58 @@ async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
   });
 }
 
-function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const list: Record<string, string> = {};
+  if (!cookieHeader) return list;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx < 0) continue;
+    const key = pair.substring(0, idx).trim();
+    const val = pair.substring(idx + 1).trim();
+    try {
+      list[key] = decodeURIComponent(val);
+    } catch {
+      list[key] = val;
+    }
+  }
+  return list;
+}
+
+function buildSessionCookieHeader(token: string, maxAgeSeconds: number = 30 * 24 * 60 * 60, isSecure: boolean = false): string {
+  const parts = [
+    `fullofwater_session=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+    'SameSite=Lax',
+  ];
+  if (isSecure) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+function sendJson(
+  res: ServerResponse,
+  statusCode: number,
+  data: unknown,
+  extraHeaders?: Record<string, string | string[]>,
+  originHeader?: string
+): void {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Origin', originHeader || '*');
+  if (originHeader) {
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Cookie');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      res.setHeader(k, v);
+    }
+  }
   res.end(JSON.stringify(data));
 }
 
@@ -46,10 +92,15 @@ export async function handleApiRequest(
 ): Promise<boolean> {
   const url = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
+  const isSecure =
+    req.headers['x-forwarded-proto'] === 'https' ||
+    Boolean((req.socket as any)?.encrypted);
+  const cookies = parseCookies(req.headers.cookie);
 
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
-    sendJson(res, 204, null);
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    sendJson(res, 204, null, undefined, originHeader);
     return true;
   }
 
@@ -61,7 +112,11 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.register(body, !!body.isGuest);
-    sendJson(res, result.success ? 200 : 400, result);
+    const headers: Record<string, string> = {};
+    if (result.success && result.sessionToken) {
+      headers['Set-Cookie'] = buildSessionCookieHeader(result.sessionToken, 30 * 24 * 60 * 60, isSecure);
+    }
+    sendJson(res, result.success ? 200 : 400, result, headers);
     return true;
   }
 
@@ -73,11 +128,31 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.login(body);
-    sendJson(res, result.success ? 200 : 401, result);
+    const headers: Record<string, string> = {};
+    if (result.success && result.sessionToken) {
+      headers['Set-Cookie'] = buildSessionCookieHeader(result.sessionToken, 30 * 24 * 60 * 60, isSecure);
+    }
+    sendJson(res, result.success ? 200 : 401, result, headers);
     return true;
   }
 
-  // 2b. POST /api/auth/send-code
+  // 2b. POST /api/auth/logout
+  if (pathname === '/api/auth/logout' && req.method === 'POST') {
+    const token =
+      (req.headers.authorization || '').replace(/^Bearer\s+/, '') ||
+      cookies['fullofwater_session'] ||
+      cookies['session_token'] ||
+      url.searchParams.get('token') ||
+      '';
+    if (token) {
+      db.deleteSession(token);
+    }
+    const clearCookie = `fullofwater_session=; Path=/; Max-Age=0; SameSite=Lax${isSecure ? '; Secure' : ''}`;
+    sendJson(res, 200, { success: true, message: 'Logged out successfully.' }, { 'Set-Cookie': clearCookie });
+    return true;
+  }
+
+  // 2c. POST /api/auth/send-code
   if (pathname === '/api/auth/send-code' && req.method === 'POST') {
     const body = await readJsonBody<{ email: string }>(req);
     if (!body || !body.email) {
@@ -89,7 +164,7 @@ export async function handleApiRequest(
     return true;
   }
 
-  // 2c. POST /api/auth/verify-code
+  // 2d. POST /api/auth/verify-code
   if (pathname === '/api/auth/verify-code' && req.method === 'POST') {
     const body = await readJsonBody<{ email: string; code: string }>(req);
     if (!body || !body.email || !body.code) {
@@ -106,13 +181,27 @@ export async function handleApiRequest(
 
   // 3. GET /api/auth/profile
   if (pathname === '/api/auth/profile' && req.method === 'GET') {
-    const token = (req.headers.authorization || '').replace(/^Bearer\s+/, '') || url.searchParams.get('token') || '';
+    const token =
+      (req.headers.authorization || '').replace(/^Bearer\s+/, '') ||
+      url.searchParams.get('token') ||
+      cookies['fullofwater_session'] ||
+      cookies['session_token'] ||
+      '';
     const driverTag = url.searchParams.get('tag') || '';
 
     if (token) {
       const result = db.getAccountBySession(token);
-      sendJson(res, result.success ? 200 : 404, result);
-      return true;
+      if (result.success) {
+        const headers: Record<string, string> = {
+          'Set-Cookie': buildSessionCookieHeader(token, 30 * 24 * 60 * 60, isSecure),
+        };
+        sendJson(res, 200, result, headers);
+        return true;
+      }
+      if (!driverTag) {
+        sendJson(res, 404, result);
+        return true;
+      }
     }
 
     if (driverTag) {
@@ -125,7 +214,7 @@ export async function handleApiRequest(
       return true;
     }
 
-    sendJson(res, 400, { success: false, message: 'Missing token or tag query parameter.' });
+    sendJson(res, 400, { success: false, message: 'Missing token, session cookie, or tag query parameter.' });
     return true;
   }
 
@@ -137,7 +226,11 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.claimGuestAccount(body);
-    sendJson(res, result.success ? 200 : 400, result);
+    const headers: Record<string, string> = {};
+    if (result.success && result.sessionToken) {
+      headers['Set-Cookie'] = buildSessionCookieHeader(result.sessionToken, 30 * 24 * 60 * 60, isSecure);
+    }
+    sendJson(res, result.success ? 200 : 400, result, headers);
     return true;
   }
 
@@ -270,6 +363,23 @@ export async function handleApiRequest(
     }
 
     const result = db.joinSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost);
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  // 12b. POST /api/signal/leave (Emergency Phase II-A: Leave Signaling Room)
+  if (pathname === '/api/signal/leave' && req.method === 'POST') {
+    const body = await readJsonBody<{
+      roomCode: string;
+      peerId: string;
+    }>(req);
+
+    if (!body || !body.roomCode || !body.peerId) {
+      sendJson(res, 400, { success: false, message: 'Missing roomCode or peerId.' });
+      return true;
+    }
+
+    const result = db.leaveSignalRoom(body.roomCode, body.peerId);
     sendJson(res, 200, result);
     return true;
   }

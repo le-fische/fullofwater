@@ -25,8 +25,18 @@ export interface LobbyConfig {
   maxDrivers: number;        // 2 to 10
   collisionEnabled: boolean; // false = Ghost Mode, true = Kinematic Impulse
   startFormat: 'standing_f1_5lights';
-  sessionStage?: 'lobby' | 'qualifying' | 'grid_staging' | 'race';
+  sessionStage?: 'lobby' | 'paddock' | 'qualifying' | 'grid_staging' | 'race';
   isRandomGrid?: boolean;
+}
+
+export interface PaddockRosterEntry {
+  peerId: string;
+  driverTag: string;
+  carNumber: string;
+  liveryIndex: number;
+  isReady: boolean;
+  isHost: boolean;
+  rttMs: number;
 }
 
 /**
@@ -320,6 +330,9 @@ export class HermiteTrajectoryInterpolator {
 
 interface RemotePeerSession {
   peerId: string;
+  driverTag?: string;
+  liveryIndex?: number;
+  rttMs?: number;
   carNumber: string;
   isReady: boolean;
   isHost: boolean;
@@ -351,7 +364,7 @@ export class WebRTCMultiplayerLobby {
   private scene: THREE.Scene;
   private localPeerId: string;
   private roomId = '4821';
-  private isHost = true;
+  public isHost = true;
   private isLocalReady = false;
   private signalingWs: WebSocket | null = null;
   private signalPollTimer: number | null = null;
@@ -373,9 +386,16 @@ export class WebRTCMultiplayerLobby {
     startFormat: 'standing_f1_5lights',
   };
 
-  // Callbacks for 2-Stage Multiplayer Flow
+  // Callbacks for 2-Stage Multiplayer Flow & Paddock
   public onStartQualifying?: (config: LobbyConfig) => void;
   public onStartRace?: (config: LobbyConfig, gridOrder?: string[]) => void;
+  public onEnterPaddock?: (roomCode: string, isHost: boolean) => void;
+  public onPaddockRosterUpdate?: (roster: PaddockRosterEntry[]) => void;
+  public onPaddockReturn?: () => void;
+  public onSessionLocked?: (message: string) => void;
+
+  public localLiveryIndex = 0;
+  public localCarNumber = '80';
   public qualiResults: Map<string, { carNumber: string; bestLapMs: number }> = new Map();
   public isGridReady: boolean = false;
   private gridDialogEl: HTMLDialogElement | null = null;
@@ -405,6 +425,9 @@ export class WebRTCMultiplayerLobby {
   private circuitSelectEl: HTMLSelectElement | null = null;
   private lapInputEl: HTMLInputElement | null = null;
   private maxDriversInputEl: HTMLInputElement | null = null;
+  private driverTag: string | null = null;
+  private isLobbyOpen = false;
+  private isGridOpen = false;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -425,6 +448,17 @@ export class WebRTCMultiplayerLobby {
       }
 
       this.buildDialogUI();
+
+      // Reliable unload beacon: Ensure leaving room immediately cleans up peer from server without leaving ghost sessions
+      const beaconCleanup = () => {
+        if (this.roomId && this.localPeerId && navigator?.sendBeacon) {
+          const payload = JSON.stringify({ roomCode: this.roomId, peerId: this.localPeerId });
+          const blob = new Blob([payload], { type: 'application/json' });
+          navigator.sendBeacon('/api/signal/leave', blob);
+        }
+      };
+      window.addEventListener('beforeunload', beaconCleanup);
+      window.addEventListener('unload', beaconCleanup);
     }
   }
 
@@ -447,19 +481,19 @@ export class WebRTCMultiplayerLobby {
       <div class="webrtc-modal-inner">
         <header class="webrtc-modal-header">
           <div>
-            <span class="webrtc-eyebrow">PHASE 4 PRIVATE P2P MOTORSPORT</span>
-            <h2 class="webrtc-title">PRIVATE 4-DIGIT MULTIPLAYER PADDOCK</h2>
+            <span class="webrtc-eyebrow">PRIVATE P2P PADDOCK</span>
+            <h2 class="webrtc-title">MULTIPLAYER ROOM</h2>
           </div>
           <div class="webrtc-header-right">
             <span id="webrtc-status-badge" class="webrtc-badge">ROOM ${this.roomId} • ${this.localPeerId}</span>
-            <button type="button" id="webrtc-close-btn" class="webrtc-close-btn" aria-label="Close Multiplayer Lobby">✕</button>
+            <button type="button" id="webrtc-close-btn" class="webrtc-close-btn" aria-label="Close Multiplayer Lobby">×</button>
           </div>
         </header>
 
         <div class="webrtc-modal-body">
           <!-- 4-Digit Room Allocation & Join Bar -->
           <div class="webrtc-section">
-            <label for="webrtc-room-input" class="webrtc-label">PRIVATE 4-DIGIT ROOM CODE</label>
+            <label for="webrtc-room-input" class="webrtc-label">ROOM CODE</label>
             <div class="webrtc-room-row">
               <input
                 type="text"
@@ -473,7 +507,7 @@ export class WebRTCMultiplayerLobby {
                 JOIN LOBBY
               </button>
               <button type="button" id="webrtc-create-room-btn" class="webrtc-btn webrtc-btn-secondary">
-                NEW 4-DIGIT PIN
+                NEW CODE
               </button>
               <button type="button" id="webrtc-copy-link-btn" class="webrtc-btn webrtc-btn-secondary">
                 COPY LINK
@@ -584,6 +618,22 @@ export class WebRTCMultiplayerLobby {
       if (e.target === this.dialogEl) this.closeModal();
     });
 
+    // Contain all keyboard events inside the dialog
+    this.dialogEl.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        const target = e.target as HTMLElement | null;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+          target.blur();
+        } else {
+          this.closeModal();
+        }
+      }
+    });
+    this.dialogEl.addEventListener('keyup', (e) => {
+      e.stopPropagation();
+    });
+
     const joinBtn = this.dialogEl.querySelector('#webrtc-join-btn') as HTMLButtonElement;
     joinBtn.addEventListener('click', () => {
       const code = (this.roomInputEl?.value || '4821').trim().toUpperCase();
@@ -635,8 +685,8 @@ export class WebRTCMultiplayerLobby {
       this.isLocalReady = !this.isLocalReady;
       if (this.readyBtnEl) {
         this.readyBtnEl.textContent = this.isLocalReady
-          ? 'TOGGLE READY: ✅ READY'
-          : 'TOGGLE READY: NOT READY';
+          ? 'READY'
+          : 'NOT READY';
         this.readyBtnEl.classList.toggle('ready-active', this.isLocalReady);
       }
       this.broadcastReadyState();
@@ -707,6 +757,7 @@ export class WebRTCMultiplayerLobby {
 
   public openModal(): void {
     if (!this.dialogEl) return;
+    this.isLobbyOpen = true;
     if (!this.dialogEl.open) {
       this.dialogEl.showModal();
     }
@@ -714,21 +765,192 @@ export class WebRTCMultiplayerLobby {
   }
 
   public closeModal(): void {
+    this.isLobbyOpen = false;
     if (this.dialogEl && this.dialogEl.open) {
       this.dialogEl.close();
     }
   }
 
   public toggleModal(): void {
-    if (this.dialogEl?.open) {
+    if (this.isLobbyOpen || this.dialogEl?.open) {
       this.closeModal();
     } else {
       this.openModal();
     }
   }
 
+  public isModalOpen(): boolean {
+    return this.isLobbyOpen || this.isGridOpen || !!(this.dialogEl?.open || this.gridDialogEl?.open);
+  }
+
+  public setDriverTag(tag: string): void {
+    this.driverTag = tag;
+    if (this.statusBadgeEl) {
+      this.statusBadgeEl.textContent = `ROOM ${this.roomId} • ${this.driverTag || this.localPeerId}`;
+    }
+    this.broadcastCustomization({
+      liveryIndex: this.localLiveryIndex,
+      carNumber: this.localCarNumber,
+      driverTag: tag,
+    });
+  }
+
+  public setLocalCustomization(liveryIndex: number, carNumber: string, tag?: string): void {
+    this.localLiveryIndex = liveryIndex;
+    this.localCarNumber = carNumber;
+    if (tag) this.driverTag = tag;
+    this.broadcastCustomization({
+      liveryIndex: this.localLiveryIndex,
+      carNumber: this.localCarNumber,
+      driverTag: this.driverTag || this.localPeerId,
+    });
+  }
+
+  public getPaddockRoster(): PaddockRosterEntry[] {
+    const list: PaddockRosterEntry[] = [];
+    list.push({
+      peerId: this.localPeerId,
+      driverTag: this.driverTag || this.localPeerId,
+      carNumber: this.localCarNumber,
+      liveryIndex: this.localLiveryIndex,
+      isReady: this.isLocalReady,
+      isHost: this.isHost,
+      rttMs: 0,
+    });
+    for (const session of this.peers.values()) {
+      list.push({
+        peerId: session.peerId,
+        driverTag: session.driverTag || session.peerId,
+        carNumber: session.carNumber || '80',
+        liveryIndex: session.liveryIndex ?? 0,
+        isReady: session.isReady,
+        isHost: session.isHost,
+        rttMs: session.rttMs ?? 20,
+      });
+    }
+    return list;
+  }
+
+  public toggleLocalReady(): boolean {
+    this.isLocalReady = !this.isLocalReady;
+    this.broadcastReadyState();
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+    this.refreshLobbyUI();
+    return this.isLocalReady;
+  }
+
+  public broadcastCustomization(cust: { liveryIndex: number; carNumber: string; driverTag: string }): void {
+    if (cust.driverTag) this.driverTag = cust.driverTag;
+    if (typeof cust.liveryIndex === 'number') this.localLiveryIndex = cust.liveryIndex;
+    if (cust.carNumber) this.localCarNumber = cust.carNumber;
+    void this.sendSignalBrokerMessage('peer_customization', cust);
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+  }
+
+  public async leaveRoom(): Promise<void> {
+    console.log(`[WebRTC Lobby] Leaving signaling room ${this.roomId}...`);
+    try {
+      if (typeof fetch !== 'undefined') {
+        await fetch('/api/signal/leave', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode: this.roomId,
+            peerId: this.localPeerId,
+          }),
+        });
+      }
+    } catch (_err) {}
+
+    void this.sendSignalBrokerMessage('webrtc_peer_left', { peerId: this.localPeerId });
+
+    for (const [_pid, session] of this.peers) {
+      try {
+        session.dc?.close();
+        session.pc.close();
+      } catch (_e) {}
+      if (session.meshGroup) {
+        this.scene.remove(session.meshGroup);
+      }
+      if (session.kinematicCollider && this.physicsWorld) {
+        try { this.physicsWorld.removeCollider(session.kinematicCollider, true); } catch (_e) {}
+      }
+      if (session.kinematicBody && this.physicsWorld) {
+        try { this.physicsWorld.removeRigidBody(session.kinematicBody); } catch (_e) {}
+      }
+    }
+    this.peers.clear();
+
+    if (this.signalingWs) {
+      try { this.signalingWs.close(); } catch (_e) {}
+      this.signalingWs = null;
+    }
+    if (this.signalPollTimer) {
+      clearInterval(this.signalPollTimer);
+      this.signalPollTimer = null;
+    }
+
+    this.isLocalReady = false;
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+  }
+
+  public async returnToPaddock(): Promise<void> {
+    this.lobbyConfig.sessionStage = 'paddock';
+    this.isLocalReady = false;
+    for (const session of this.peers.values()) {
+      session.isReady = false;
+    }
+    void this.sendSignalBrokerMessage('paddock_return', { roomCode: this.roomId });
+    if (typeof fetch !== 'undefined') {
+      try {
+        await fetch('/api/signal/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode: this.roomId,
+            from: this.localPeerId,
+            type: 'lobby_stage_reset',
+            payload: { sessionStage: 'paddock' },
+          }),
+        });
+      } catch (_e) {}
+    }
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+  }
+
+  public launchHostRace(): void {
+    this.closeModal();
+    this.closeGridModal();
+    this.lobbyConfig.sessionStage = 'race';
+    void this.sendSignalBrokerMessage('race_start_launch', { config: this.lobbyConfig });
+    this.onStartRace?.(this.lobbyConfig);
+  }
+
   public getIsHost(): boolean {
     return this.isHost;
+  }
+
+  public getRoomCode(): string {
+    return this.roomId;
+  }
+
+  public createAndJoinNewRoom(): string {
+    const newPin = String(Math.floor(1000 + Math.random() * 9000));
+    if (this.roomInputEl) {
+      this.roomInputEl.value = newPin;
+    }
+    this.isHost = true;
+    this.joinSignalingRoom(newPin);
+    return newPin;
+  }
+
+  public updateLobbyConfig(patch: Partial<LobbyConfig>): void {
+    Object.assign(this.lobbyConfig, patch);
+    if (patch.collisionEnabled !== undefined) {
+      this.updateCollisionBtnUI();
+      this.syncPeerColliders();
+    }
+    this.broadcastLobbyConfig();
   }
 
   public getLocalPeerId(): string {
@@ -805,7 +1027,7 @@ export class WebRTCMultiplayerLobby {
         body: JSON.stringify({
           roomCode: this.roomId,
           peerId: this.localPeerId,
-          driverTag: this.localPeerId,
+          driverTag: this.driverTag || this.localPeerId,
           isHost: this.isHost,
         }),
       })
@@ -823,7 +1045,14 @@ export class WebRTCMultiplayerLobby {
                 }
               }
             }
+            this.closeModal();
+            this.onEnterPaddock?.(this.roomId, this.isHost);
+            this.onPaddockRosterUpdate?.(this.getPaddockRoster());
             this.refreshLobbyUI(`ROOM: ${this.roomId}`);
+          } else if (data && !data.success) {
+            const msg = data.message || 'Session is currently in progress. Please wait for the host to return to the paddock.';
+            this.onSessionLocked?.(msg);
+            alert(msg);
           }
         })
         .catch(() => {});
@@ -834,34 +1063,42 @@ export class WebRTCMultiplayerLobby {
       }, 400);
     }
 
-    // 2. Also connect to local WebSocket if dev bridge is active
-    try {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws?role=peer&room=${encodeURIComponent(
-        this.roomId
-      )}&peerId=${encodeURIComponent(this.localPeerId)}`;
+    // 2. Also connect to local WebSocket ONLY when running against local dev / LAN bridge
+    const host = window.location.hostname || '';
+    const isLocalWsHost =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
 
-      this.signalingWs = new WebSocket(wsUrl);
-      this.signalingWs.onopen = () => {
-        this.refreshLobbyUI(`ROOM: ${this.roomId}`);
-        this.broadcastLobbyConfig();
-      };
+    if (isLocalWsHost) {
+      try {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${protocol}//${window.location.host}/ws?role=peer&room=${encodeURIComponent(
+          this.roomId
+        )}&peerId=${encodeURIComponent(this.localPeerId)}`;
 
-      this.signalingWs.onmessage = async (ev) => {
-        if (typeof ev.data !== 'string') return;
-        try {
-          const msg = JSON.parse(ev.data);
-          await this.handleIncomingBrokerMessage(msg);
-        } catch (_e) {
-          // Ignore
-        }
-      };
+        this.signalingWs = new WebSocket(wsUrl);
+        this.signalingWs.onopen = () => {
+          this.refreshLobbyUI(`ROOM: ${this.roomId}`);
+          this.broadcastLobbyConfig();
+        };
 
-      this.signalingWs.onerror = () => {
-        // WebSocket unavailable (e.g. on serverless Vercel), serverless HTTP broker will handle signaling
-      };
-    } catch (_err) {
-      // Ignore WebSocket init failure on serverless host
+        this.signalingWs.onmessage = async (ev) => {
+          if (typeof ev.data !== 'string') return;
+          try {
+            const msg = JSON.parse(ev.data);
+            await this.handleIncomingBrokerMessage(msg);
+          } catch (_e) {
+            // Ignore
+          }
+        };
+
+        this.signalingWs.onerror = () => {
+          // WebSocket unavailable, serverless HTTP broker handles signaling
+        };
+      } catch (_err) {
+        // Ignore WebSocket init failure on serverless host
+      }
     }
   }
 
@@ -959,7 +1196,30 @@ export class WebRTCMultiplayerLobby {
       if (session) {
         session.isReady = !!(msg.isReady ?? msg.payload?.isReady);
         this.refreshLobbyUI();
+        this.onPaddockRosterUpdate?.(this.getPaddockRoster());
       }
+    } else if (msg.type === 'peer_customization' && msg.from) {
+      const session = this.peers.get(msg.from);
+      if (session) {
+        if (msg.driverTag || msg.payload?.driverTag) {
+          session.driverTag = msg.driverTag || msg.payload?.driverTag;
+        }
+        if (typeof (msg.liveryIndex ?? msg.payload?.liveryIndex) === 'number') {
+          session.liveryIndex = msg.liveryIndex ?? msg.payload?.liveryIndex;
+        }
+        if (msg.carNumber || msg.payload?.carNumber) {
+          session.carNumber = msg.carNumber || msg.payload?.carNumber;
+        }
+        this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+      }
+    } else if (msg.type === 'paddock_return') {
+      this.lobbyConfig.sessionStage = 'paddock';
+      this.isLocalReady = false;
+      for (const session of this.peers.values()) {
+        session.isReady = false;
+      }
+      this.onPaddockReturn?.();
+      this.onPaddockRosterUpdate?.(this.getPaddockRoster());
     } else if (msg.type === 'race_start_qualifying' && (msg.config || msg.payload?.config)) {
       this.closeModal();
       this.lobbyConfig.sessionStage = 'qualifying';
@@ -1069,6 +1329,7 @@ export class WebRTCMultiplayerLobby {
     if (!this.gridDialogEl) {
       this.buildGridDialogUI();
     }
+    this.isGridOpen = true;
     if (this.gridDialogEl && !this.gridDialogEl.open) {
       this.gridDialogEl.showModal();
     }
@@ -1076,6 +1337,7 @@ export class WebRTCMultiplayerLobby {
   }
 
   public closeGridModal(): void {
+    this.isGridOpen = false;
     if (this.gridDialogEl && this.gridDialogEl.open) {
       this.gridDialogEl.close();
     }
@@ -1127,6 +1389,16 @@ export class WebRTCMultiplayerLobby {
 
     this.gridDialogEl.querySelector('#webrtc-grid-close-btn')?.addEventListener('click', () => {
       this.closeGridModal();
+    });
+
+    this.gridDialogEl.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        this.closeGridModal();
+      }
+    });
+    this.gridDialogEl.addEventListener('keyup', (e) => {
+      e.stopPropagation();
     });
 
     this.gridReadyBtnEl?.addEventListener('click', () => {
@@ -1238,12 +1510,6 @@ export class WebRTCMultiplayerLobby {
     const gridOrder = this.getSeededGridOrder().map((d) => d.peerId);
     void this.sendSignalBrokerMessage('race_start_launch', { config: this.lobbyConfig, gridOrder });
     this.onStartRace?.(this.lobbyConfig, gridOrder);
-  }
-
-  public launchHostRace(): void {
-    this.closeModal();
-    void this.sendSignalBrokerMessage('race_start_launch', { config: this.lobbyConfig });
-    this.onStartRace?.(this.lobbyConfig);
   }
 
   private createPeerSession(remotePeerId: string, isInitiator: boolean): RemotePeerSession {
@@ -1479,6 +1745,7 @@ export class WebRTCMultiplayerLobby {
     this.scene.remove(session.meshGroup);
     this.peers.delete(peerId);
     this.refreshLobbyUI();
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
   }
 
   /**

@@ -1,3 +1,8 @@
+// src/server/db/driver-database.ts
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
+
 // src/common/auth/driver-types.ts
 function isDeveloperTag(tag, email) {
   const cleanTag = (tag || "").trim().toLowerCase();
@@ -214,7 +219,165 @@ var DriverDatabase = class {
   pairSignals = /* @__PURE__ */ new Map();
   // Authorized short tags (2 or 3 letters) approved by developer
   authorizedShortTags = /* @__PURE__ */ new Set(["le"]);
-  constructor() {
+  revokedTokens = /* @__PURE__ */ new Set();
+  sessionSecret = process.env.SESSION_SECRET || "fullofwater_eifel_stateless_passport_v1";
+  createSignedSessionToken(account) {
+    const rand = Math.random().toString(36).substring(2, 10);
+    const payload = Buffer.from(
+      JSON.stringify({
+        id: account.id,
+        driverTag: account.driverTag,
+        displayName: account.displayName,
+        email: account.email,
+        countryCode: account.countryCode,
+        avatarColor: account.avatarColor,
+        preferredUnits: account.preferredUnits,
+        isGuest: account.isGuest,
+        isDeveloper: Boolean(account.isDeveloper),
+        createdAt: account.createdAt
+      }),
+      "utf-8"
+    ).toString("base64url");
+    const sig = crypto.createHmac("sha256", this.sessionSecret).update(payload).digest("base64url").slice(0, 22);
+    return `tok_${account.id}_${rand}.${payload}.${sig}`;
+  }
+  verifyAndExtractTokenAccount(token) {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const [, payload, sig] = parts;
+    if (!payload || !sig) return null;
+    const expectedSig = crypto.createHmac("sha256", this.sessionSecret).update(payload).digest("base64url").slice(0, 22);
+    if (sig.length !== expectedSig.length) return null;
+    try {
+      const match = crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig));
+      if (!match) return null;
+      const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf-8"));
+      if (!parsed || !parsed.id || !parsed.driverTag) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+  persistPath = null;
+  enablePersistence = false;
+  constructor(options) {
+    if (options && options.enablePersistence === true) {
+      this.enablePersistence = true;
+      if (options.persistPath) {
+        this.persistPath = options.persistPath;
+      } else {
+        const rootDir = typeof process !== "undefined" && process.cwd ? process.cwd() : ".";
+        this.persistPath = path.resolve(rootDir, "data/driver-database.json");
+      }
+      this.loadFromDisk();
+    } else {
+      this.enablePersistence = false;
+    }
+  }
+  saveToDisk() {
+    if (!this.enablePersistence || !this.persistPath) return;
+    try {
+      const data = {
+        version: 1,
+        users: Array.from(this.users.entries()),
+        passwords: Array.from(this.passwords.entries()),
+        sessions: Array.from(this.sessions.entries()),
+        profiles: Array.from(this.profiles.entries()),
+        stats: Array.from(this.stats.entries()),
+        personalRecords: Array.from(this.personalRecords.entries()),
+        leaderboards: Array.from(this.leaderboards.entries()),
+        authorizedShortTags: Array.from(this.authorizedShortTags)
+      };
+      const dir = path.dirname(this.persistPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(this.persistPath, JSON.stringify(data, null, 2), "utf-8");
+    } catch (err) {
+      if (this.persistPath !== "/tmp/fullofwater-driver-database.json") {
+        try {
+          this.persistPath = "/tmp/fullofwater-driver-database.json";
+          const data = {
+            version: 1,
+            users: Array.from(this.users.entries()),
+            passwords: Array.from(this.passwords.entries()),
+            sessions: Array.from(this.sessions.entries()),
+            profiles: Array.from(this.profiles.entries()),
+            stats: Array.from(this.stats.entries()),
+            personalRecords: Array.from(this.personalRecords.entries()),
+            leaderboards: Array.from(this.leaderboards.entries()),
+            authorizedShortTags: Array.from(this.authorizedShortTags)
+          };
+          fs.writeFileSync(this.persistPath, JSON.stringify(data, null, 2), "utf-8");
+        } catch {
+        }
+      }
+    }
+  }
+  loadFromDisk() {
+    if (!this.enablePersistence || !this.persistPath) return;
+    try {
+      let targetPath = this.persistPath;
+      if (!fs.existsSync(targetPath)) {
+        const tmpPath = "/tmp/fullofwater-driver-database.json";
+        if (fs.existsSync(tmpPath)) {
+          targetPath = tmpPath;
+        } else {
+          return;
+        }
+      }
+      const raw = fs.readFileSync(targetPath, "utf-8");
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (Array.isArray(data.users)) {
+        this.users = new Map(data.users);
+        this.tagToUserId.clear();
+        this.emailToUserId.clear();
+        for (const [id, user] of this.users.entries()) {
+          if (user.driverTag) {
+            this.tagToUserId.set(user.driverTag.trim().toLowerCase(), id);
+          }
+          if (user.email && !user.isGuest) {
+            this.emailToUserId.set(user.email.trim().toLowerCase(), id);
+          }
+        }
+      }
+      if (Array.isArray(data.passwords)) {
+        this.passwords = new Map(data.passwords);
+      }
+      if (Array.isArray(data.sessions)) {
+        this.sessions = new Map(data.sessions);
+      }
+      if (Array.isArray(data.profiles)) {
+        this.profiles = new Map(data.profiles);
+      }
+      if (Array.isArray(data.stats)) {
+        this.stats = new Map(data.stats);
+      }
+      if (Array.isArray(data.personalRecords)) {
+        this.personalRecords = new Map(data.personalRecords);
+      }
+      if (Array.isArray(data.leaderboards)) {
+        this.leaderboards = new Map(data.leaderboards);
+      }
+      if (Array.isArray(data.authorizedShortTags)) {
+        for (const tag of data.authorizedShortTags) {
+          this.authorizedShortTags.add(tag.trim().toLowerCase());
+        }
+      }
+    } catch (err) {
+      console.warn("[DriverDatabase] Error reading persisted state:", err);
+    }
+  }
+  deleteSession(token) {
+    const cleanToken = (token || "").trim();
+    if (!cleanToken) return false;
+    this.revokedTokens.add(cleanToken);
+    const removed = this.sessions.delete(cleanToken);
+    if (removed) {
+      this.saveToDisk();
+    }
+    return removed;
   }
   /**
    * Grants authorization for a 2-character or 3-character driver tag.
@@ -233,6 +396,7 @@ var DriverDatabase = class {
       return { success: false, message: "Tag must be 2 or 3 characters long to grant short tag access." };
     }
     this.authorizedShortTags.add(cleanTag);
+    this.saveToDisk();
     return { success: true, message: `Short tag "${cleanTag.toUpperCase()}" granted authorization.` };
   }
   // ==========================================
@@ -344,13 +508,14 @@ var DriverDatabase = class {
       this.emailToUserId.set(emailKey, userId);
     }
     if (payload.password) {
-      this.passwords.set(userId, payload.password);
+      this.passwords.set(userId, payload.password.trim());
     }
     this.profiles.set(userId, profile);
     this.stats.set(userId, initialStats);
     this.personalRecords.set(userId, []);
-    const sessionToken = `tok_${userId}_${Math.random().toString(36).substring(2, 10)}`;
+    const sessionToken = this.createSignedSessionToken(account);
     this.sessions.set(sessionToken, userId);
+    this.saveToDisk();
     return {
       success: true,
       account,
@@ -361,8 +526,17 @@ var DriverDatabase = class {
     };
   }
   login(payload) {
-    const key = payload.driverTagOrEmail.trim().toLowerCase();
-    const userId = this.tagToUserId.get(key) || this.emailToUserId.get(key);
+    const rawKey = (payload.driverTagOrEmail || "").trim();
+    const key = rawKey.toLowerCase();
+    let userId = this.tagToUserId.get(key) || this.emailToUserId.get(key);
+    if (!userId) {
+      for (const user of this.users.values()) {
+        if (user.driverTag.trim().toLowerCase() === key || user.email && user.email.trim().toLowerCase() === key) {
+          userId = user.id;
+          break;
+        }
+      }
+    }
     if (!userId) {
       return { success: false, message: "Driver tag or email not found." };
     }
@@ -378,15 +552,23 @@ var DriverDatabase = class {
       }
       account.emailVerified = true;
     } else if (storedPassword) {
-      if (!payload.password || storedPassword !== payload.password) {
+      const inputPassword = (payload.password || "").trim();
+      const stored = storedPassword.trim();
+      if (!inputPassword || stored !== payload.password && stored !== inputPassword) {
         return {
           success: false,
           message: "Invalid password. (Or log in with a 6-digit email verification code)"
         };
       }
+    } else if (payload.password && !storedPassword) {
+      return {
+        success: false,
+        message: "This account was claimed without a password. Please sign in using an email verification code."
+      };
     }
-    const sessionToken = `tok_${userId}_${Math.random().toString(36).substring(2, 10)}`;
+    const sessionToken = this.createSignedSessionToken(account);
     this.sessions.set(sessionToken, userId);
+    this.saveToDisk();
     return {
       success: true,
       account,
@@ -397,7 +579,50 @@ var DriverDatabase = class {
     };
   }
   getAccountBySession(token) {
-    const userId = this.sessions.get(token);
+    if (!token || this.revokedTokens.has(token)) {
+      return { success: false, message: "Invalid or expired session token." };
+    }
+    let userId = this.sessions.get(token);
+    if (!userId) {
+      const restored = this.verifyAndExtractTokenAccount(token);
+      if (restored) {
+        userId = restored.id;
+        if (!this.users.has(userId)) {
+          this.users.set(userId, restored);
+          this.tagToUserId.set(restored.driverTag.trim().toLowerCase(), userId);
+          if (!restored.isGuest && restored.email) {
+            this.emailToUserId.set(restored.email.trim().toLowerCase(), userId);
+          }
+          this.profiles.set(userId, {
+            userId,
+            driverTag: restored.driverTag,
+            displayName: restored.displayName,
+            countryCode: restored.countryCode,
+            avatarColor: restored.avatarColor,
+            preferredUnits: restored.preferredUnits,
+            isDeveloper: restored.isDeveloper,
+            joinedDate: restored.createdAt
+          });
+          this.stats.set(userId, {
+            userId,
+            driverTag: restored.driverTag,
+            totalDistanceKm: 0,
+            totalLapsCompleted: 0,
+            cleanLapsCompleted: 0,
+            cleanLapRatio: 100,
+            favoriteVehicle: "Porsche 911 RSR-19 (992)",
+            favoriteLivery: "Rexy Green #80",
+            totalFlightTimeSeconds: 0,
+            maxTopSpeedKmh: 0,
+            lastActive: Date.now(),
+            vehiclesDriven: {},
+            liveriesUsed: {}
+          });
+          this.personalRecords.set(userId, []);
+        }
+        this.sessions.set(token, userId);
+      }
+    }
     if (!userId) {
       return { success: false, message: "Invalid or expired session token." };
     }
@@ -492,7 +717,7 @@ var DriverDatabase = class {
     this.tagToUserId.set(newTagKey, userId);
     this.emailToUserId.set(emailKey, userId);
     if (payload.password) {
-      this.passwords.set(userId, payload.password);
+      this.passwords.set(userId, payload.password.trim());
     }
     this.profiles.set(userId, profile);
     this.stats.set(userId, stats);
@@ -512,8 +737,9 @@ var DriverDatabase = class {
         this.leaderboards.set(circuitId, entries);
       }
     }
-    const sessionToken = `tok_${userId}_${Math.random().toString(36).substring(2, 10)}`;
+    const sessionToken = this.createSignedSessionToken(account);
     this.sessions.set(sessionToken, userId);
+    this.saveToDisk();
     return {
       success: true,
       account,
@@ -570,6 +796,7 @@ var DriverDatabase = class {
     }
     stats.lastActive = Date.now();
     this.stats.set(userId, stats);
+    this.saveToDisk();
     return stats;
   }
   getDriverProfile(driverTag) {
@@ -752,6 +979,7 @@ var DriverDatabase = class {
       const wrKey = `${circuitId}_${submission.vehicleClass || "GTE"}_${submission.weather || "clear"}`;
       this.wrGhosts.set(wrKey, submission.ghostTrajectory);
     }
+    this.saveToDisk();
     return {
       accepted: true,
       newPersonalBest,
@@ -892,8 +1120,23 @@ var DriverDatabase = class {
       this.signalRooms.set(code, room);
     }
     room.lastActivity = now;
+    if (room.sessionStage && room.sessionStage !== "lobby" && !room.peers.has(peerId)) {
+      return {
+        success: false,
+        inProgress: true,
+        message: `Session is currently in progress (${room.sessionStage.toUpperCase()}). Please wait for the host to restart or finish the race.`,
+        roomCode: code,
+        peerId,
+        isHost: false,
+        activePeers: Array.from(room.peers.keys()),
+        circuit: room.circuit,
+        sessionStage: room.sessionStage,
+        lapCount: room.lapCount,
+        collisionEnabled: room.collisionEnabled
+      };
+    }
     for (const [id, peer] of room.peers.entries()) {
-      if (id !== peerId && now - peer.lastSeen > 6e4) {
+      if (id !== peerId && now - peer.lastSeen > 3500) {
         room.peers.delete(id);
         room.peerInboxes.delete(id);
       }
@@ -967,6 +1210,8 @@ var DriverDatabase = class {
       room.sessionStage = "qualifying";
     } else if (type === "race_start_launch") {
       room.sessionStage = "race";
+    } else if (type === "lobby_stage_reset") {
+      room.sessionStage = "lobby";
     }
     const msg = {
       id: `msg_${now}_${Math.random().toString(36).substring(2, 8)}`,
@@ -996,6 +1241,31 @@ var DriverDatabase = class {
     }
     return { success: true, deliveredTo: count };
   }
+  leaveSignalRoom(roomCode, peerId) {
+    const code = (roomCode || "").trim().toUpperCase();
+    const room = this.signalRooms.get(code);
+    if (!room) return { success: true, remainingPeers: 0 };
+    room.peers.delete(peerId);
+    room.peerInboxes.delete(peerId);
+    const now = Date.now();
+    room.lastActivity = now;
+    for (const [otherId, inbox] of room.peerInboxes.entries()) {
+      inbox.push({
+        id: `msg_${now}_${Math.random().toString(36).substring(2, 7)}`,
+        roomCode: code,
+        from: peerId,
+        to: otherId,
+        type: "webrtc_peer_left",
+        payload: { peerId },
+        timestamp: now
+      });
+    }
+    if (room.peers.size === 0) {
+      this.signalRooms.delete(code);
+      return { success: true, remainingPeers: 0 };
+    }
+    return { success: true, remainingPeers: room.peers.size };
+  }
   pollSignalMessages(roomCode, peerId) {
     const code = (roomCode || "").trim().toUpperCase();
     let room = this.signalRooms.get(code);
@@ -1021,6 +1291,23 @@ var DriverDatabase = class {
     } else {
       peer = { peerId, driverTag: peerId, isHost: false, lastSeen: now };
       room.peers.set(peerId, peer);
+    }
+    for (const [pid, p] of room.peers.entries()) {
+      if (pid !== peerId && now - p.lastSeen > 8e3) {
+        room.peers.delete(pid);
+        room.peerInboxes.delete(pid);
+        for (const [otherId, otherInbox] of room.peerInboxes.entries()) {
+          otherInbox.push({
+            id: `msg_${now}_${Math.random().toString(36).substring(2, 7)}`,
+            roomCode: code,
+            from: pid,
+            to: otherId,
+            type: "webrtc_peer_left",
+            payload: { peerId: pid },
+            timestamp: now
+          });
+        }
+      }
     }
     let inbox = room.peerInboxes.get(peerId);
     if (!inbox) {
@@ -1076,7 +1363,7 @@ var DriverDatabase = class {
     return { success: true, messages };
   }
 };
-var globalDriverDatabase = new DriverDatabase();
+var globalDriverDatabase = new DriverDatabase({ enablePersistence: true });
 
 // src/server/api-dispatcher.ts
 async function readJsonBody(req) {
@@ -1099,19 +1386,60 @@ async function readJsonBody(req) {
     req.on("error", () => resolve(null));
   });
 }
-function sendJson(res, statusCode, data) {
+function parseCookies(cookieHeader) {
+  const list = {};
+  if (!cookieHeader) return list;
+  const pairs = cookieHeader.split(";");
+  for (const pair of pairs) {
+    const idx = pair.indexOf("=");
+    if (idx < 0) continue;
+    const key = pair.substring(0, idx).trim();
+    const val = pair.substring(idx + 1).trim();
+    try {
+      list[key] = decodeURIComponent(val);
+    } catch {
+      list[key] = val;
+    }
+  }
+  return list;
+}
+function buildSessionCookieHeader(token, maxAgeSeconds = 30 * 24 * 60 * 60, isSecure = false) {
+  const parts = [
+    `fullofwater_session=${encodeURIComponent(token)}`,
+    "Path=/",
+    `Max-Age=${maxAgeSeconds}`,
+    "SameSite=Lax"
+  ];
+  if (isSecure) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+function sendJson(res, statusCode, data, extraHeaders, originHeader) {
   res.statusCode = statusCode;
   res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Origin", originHeader || "*");
+  if (originHeader) {
+    res.setHeader("Vary", "Origin");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Cookie");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      res.setHeader(k, v);
+    }
+  }
   res.end(JSON.stringify(data));
 }
 async function handleApiRequest(req, res, db = globalDriverDatabase) {
   const url = new URL(req.url || "", `http://${req.headers.host || "localhost"}`);
   const pathname = url.pathname;
+  const isSecure = req.headers["x-forwarded-proto"] === "https" || Boolean(req.socket?.encrypted);
+  const cookies = parseCookies(req.headers.cookie);
   if (req.method === "OPTIONS") {
-    sendJson(res, 204, null);
+    const originHeader = typeof req.headers.origin === "string" ? req.headers.origin : void 0;
+    sendJson(res, 204, null, void 0, originHeader);
     return true;
   }
   if (pathname === "/api/auth/register" && req.method === "POST") {
@@ -1121,7 +1449,11 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       return true;
     }
     const result = db.register(body, !!body.isGuest);
-    sendJson(res, result.success ? 200 : 400, result);
+    const headers = {};
+    if (result.success && result.sessionToken) {
+      headers["Set-Cookie"] = buildSessionCookieHeader(result.sessionToken, 30 * 24 * 60 * 60, isSecure);
+    }
+    sendJson(res, result.success ? 200 : 400, result, headers);
     return true;
   }
   if (pathname === "/api/auth/login" && req.method === "POST") {
@@ -1131,7 +1463,20 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       return true;
     }
     const result = db.login(body);
-    sendJson(res, result.success ? 200 : 401, result);
+    const headers = {};
+    if (result.success && result.sessionToken) {
+      headers["Set-Cookie"] = buildSessionCookieHeader(result.sessionToken, 30 * 24 * 60 * 60, isSecure);
+    }
+    sendJson(res, result.success ? 200 : 401, result, headers);
+    return true;
+  }
+  if (pathname === "/api/auth/logout" && req.method === "POST") {
+    const token = (req.headers.authorization || "").replace(/^Bearer\s+/, "") || cookies["fullofwater_session"] || cookies["session_token"] || url.searchParams.get("token") || "";
+    if (token) {
+      db.deleteSession(token);
+    }
+    const clearCookie = `fullofwater_session=; Path=/; Max-Age=0; SameSite=Lax${isSecure ? "; Secure" : ""}`;
+    sendJson(res, 200, { success: true, message: "Logged out successfully." }, { "Set-Cookie": clearCookie });
     return true;
   }
   if (pathname === "/api/auth/send-code" && req.method === "POST") {
@@ -1158,12 +1503,21 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
     return true;
   }
   if (pathname === "/api/auth/profile" && req.method === "GET") {
-    const token = (req.headers.authorization || "").replace(/^Bearer\s+/, "") || url.searchParams.get("token") || "";
+    const token = (req.headers.authorization || "").replace(/^Bearer\s+/, "") || url.searchParams.get("token") || cookies["fullofwater_session"] || cookies["session_token"] || "";
     const driverTag = url.searchParams.get("tag") || "";
     if (token) {
       const result = db.getAccountBySession(token);
-      sendJson(res, result.success ? 200 : 404, result);
-      return true;
+      if (result.success) {
+        const headers = {
+          "Set-Cookie": buildSessionCookieHeader(token, 30 * 24 * 60 * 60, isSecure)
+        };
+        sendJson(res, 200, result, headers);
+        return true;
+      }
+      if (!driverTag) {
+        sendJson(res, 404, result);
+        return true;
+      }
     }
     if (driverTag) {
       const data = db.getDriverProfile(driverTag);
@@ -1174,7 +1528,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       }
       return true;
     }
-    sendJson(res, 400, { success: false, message: "Missing token or tag query parameter." });
+    sendJson(res, 400, { success: false, message: "Missing token, session cookie, or tag query parameter." });
     return true;
   }
   if (pathname === "/api/auth/claim-guest" && req.method === "POST") {
@@ -1184,7 +1538,11 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       return true;
     }
     const result = db.claimGuestAccount(body);
-    sendJson(res, result.success ? 200 : 400, result);
+    const headers = {};
+    if (result.success && result.sessionToken) {
+      headers["Set-Cookie"] = buildSessionCookieHeader(result.sessionToken, 30 * 24 * 60 * 60, isSecure);
+    }
+    sendJson(res, result.success ? 200 : 400, result, headers);
     return true;
   }
   if (pathname === "/api/stats/telemetry" && req.method === "POST") {
@@ -1278,6 +1636,16 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       return true;
     }
     const result = db.joinSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost);
+    sendJson(res, 200, result);
+    return true;
+  }
+  if (pathname === "/api/signal/leave" && req.method === "POST") {
+    const body = await readJsonBody(req);
+    if (!body || !body.roomCode || !body.peerId) {
+      sendJson(res, 400, { success: false, message: "Missing roomCode or peerId." });
+      return true;
+    }
+    const result = db.leaveSignalRoom(body.roomCode, body.peerId);
     sendJson(res, 200, result);
     return true;
   }

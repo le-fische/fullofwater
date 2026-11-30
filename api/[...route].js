@@ -1376,8 +1376,290 @@ var DriverDatabase = class {
 };
 var globalDriverDatabase = new DriverDatabase({ enablePersistence: true });
 
+// src/server/pair-signal-store.ts
+import { getCache } from "@vercel/functions";
+var cachedNamespace = null;
+function isRuntimeCacheEnabled() {
+  return typeof process !== "undefined" && process.env?.VERCEL === "1";
+}
+function getPairCache() {
+  if (!isRuntimeCacheEnabled()) return null;
+  if (cachedNamespace) return cachedNamespace;
+  try {
+    cachedNamespace = getCache({ namespace: "fow-pair" });
+    return cachedNamespace;
+  } catch {
+    return null;
+  }
+}
+function iceKey(candidate) {
+  if (!candidate) return "";
+  if (typeof candidate.candidate === "string" && candidate.candidate.length > 0) {
+    return candidate.candidate;
+  }
+  try {
+    return JSON.stringify(candidate);
+  } catch {
+    return String(candidate);
+  }
+}
+async function savePairingSession(tokenObj) {
+  const cache = getPairCache();
+  if (!cache) return;
+  try {
+    await cache.set(`sess:${tokenObj.pairToken}`, tokenObj, { ttl: 900 });
+  } catch {
+  }
+}
+async function markPairVerified(pairToken, driverTag, db) {
+  const cleanToken = (pairToken || "").trim();
+  const localRes = db.verifyPairingSession(cleanToken, driverTag);
+  const cache = getPairCache();
+  if (!cache) {
+    return localRes;
+  }
+  let resolvedToken = localRes.tokenObj;
+  if (!resolvedToken) {
+    try {
+      const cachedSess = await cache.get(`sess:${cleanToken}`);
+      if (cachedSess) {
+        if (Date.now() > cachedSess.expiresAt) {
+          return { success: false, message: "Pairing token has expired." };
+        }
+        if (driverTag && cachedSess.driverTag !== driverTag.trim().toUpperCase()) {
+          return { success: false, message: "Driver tag does not match host pairing session." };
+        }
+        cachedSess.paired = true;
+        resolvedToken = cachedSess;
+        await cache.set(`sess:${cleanToken}`, cachedSess, { ttl: 900 });
+      }
+    } catch {
+    }
+  }
+  const resolvedTag = (driverTag || resolvedToken?.driverTag || "RACER").trim().toUpperCase();
+  if (!resolvedToken && cleanToken.length >= 4) {
+    const now = Date.now();
+    resolvedToken = {
+      pairToken: cleanToken,
+      driverTag: resolvedTag,
+      hostIp: "vercel",
+      createdAt: now,
+      expiresAt: now + 15 * 60 * 1e3,
+      paired: true
+    };
+  }
+  if (resolvedToken) {
+    try {
+      const verifySlot = {
+        paired: true,
+        driverTag: resolvedTag,
+        verifiedAt: Date.now()
+      };
+      await cache.set(`verify:${cleanToken}`, verifySlot, { ttl: 300 });
+    } catch {
+    }
+    return { success: true, tokenObj: resolvedToken };
+  }
+  return localRes;
+}
+async function checkPairVerified(pairToken, db) {
+  const cleanToken = (pairToken || "").trim();
+  const localStatus = db.checkPairingStatus(cleanToken);
+  if (localStatus.paired) {
+    return localStatus;
+  }
+  const cache = getPairCache();
+  if (!cache) {
+    return localStatus;
+  }
+  try {
+    const verifySlot = await cache.get(`verify:${cleanToken}`);
+    if (verifySlot && verifySlot.paired) {
+      return {
+        paired: true,
+        driverTag: verifySlot.driverTag || localStatus.driverTag,
+        expiresAt: localStatus.expiresAt
+      };
+    }
+  } catch {
+  }
+  return localStatus;
+}
+async function pushPairSignal(pairToken, from, type, payload, db) {
+  const cleanToken = (pairToken || "").trim();
+  const localRes = db.sendPairSignal(cleanToken, from, type, payload);
+  if (!localRes.success) {
+    return localRes;
+  }
+  const cache = getPairCache();
+  if (!cache) {
+    return localRes;
+  }
+  const now = Date.now();
+  try {
+    if (from === "controller") {
+      const key = `ctrl:${cleanToken}`;
+      const existing = await cache.get(key) || null;
+      if (type === "offer" && payload) {
+        const nextSdp = typeof payload.sdp === "string" ? payload.sdp : "";
+        const sdpChanged = Boolean(existing && existing.offerSdp && existing.offerSdp !== nextSdp);
+        const nextSlot = {
+          offerSdp: nextSdp,
+          offer: payload,
+          ice: sdpChanged ? [] : existing?.ice || [],
+          updatedAt: now
+        };
+        await cache.set(key, nextSlot, { ttl: 300 });
+      } else if (type === "ice" && payload) {
+        const nextSlot = existing || {
+          offerSdp: "",
+          offer: null,
+          ice: [],
+          updatedAt: now
+        };
+        const candidateKey = iceKey(payload);
+        if (candidateKey && !nextSlot.ice.some((item) => iceKey(item) === candidateKey)) {
+          nextSlot.ice.push(payload);
+          if (nextSlot.ice.length > 40) {
+            nextSlot.ice.splice(0, nextSlot.ice.length - 40);
+          }
+        }
+        nextSlot.updatedAt = now;
+        await cache.set(key, nextSlot, { ttl: 300 });
+      }
+    } else {
+      const key = `host:${cleanToken}`;
+      const existing = await cache.get(key) || null;
+      if (type === "answer" && payload) {
+        const nextSdp = typeof payload.sdp === "string" ? payload.sdp : "";
+        const sdpChanged = Boolean(existing && existing.answerSdp && existing.answerSdp !== nextSdp);
+        const nextSlot = {
+          answerSdp: nextSdp,
+          answer: payload,
+          ice: sdpChanged ? [] : existing?.ice || [],
+          updatedAt: now
+        };
+        await cache.set(key, nextSlot, { ttl: 300 });
+      } else if (type === "ice" && payload) {
+        const nextSlot = existing || {
+          answerSdp: "",
+          answer: null,
+          ice: [],
+          updatedAt: now
+        };
+        const candidateKey = iceKey(payload);
+        if (candidateKey && !nextSlot.ice.some((item) => iceKey(item) === candidateKey)) {
+          nextSlot.ice.push(payload);
+          if (nextSlot.ice.length > 40) {
+            nextSlot.ice.splice(0, nextSlot.ice.length - 40);
+          }
+        }
+        nextSlot.updatedAt = now;
+        await cache.set(key, nextSlot, { ttl: 300 });
+      }
+    }
+  } catch {
+  }
+  return localRes;
+}
+async function readPairSignals(pairToken, role, db) {
+  const cleanToken = (pairToken || "").trim();
+  const localRes = db.pollPairSignal(cleanToken, role);
+  const cache = getPairCache();
+  if (!cache || !cleanToken) {
+    return localRes;
+  }
+  const messages = [...localRes.messages];
+  const seenIce = new Set(
+    messages.filter((m) => m.type === "ice").map((m) => iceKey(m.payload))
+  );
+  try {
+    if (role === "host") {
+      const ctrlSlot = await cache.get(`ctrl:${cleanToken}`);
+      if (ctrlSlot?.offer) {
+        const hasOfferInLocal = messages.some(
+          (m) => m.type === "offer" && m.payload?.sdp === ctrlSlot.offerSdp
+        );
+        if (!hasOfferInLocal) {
+          messages.push({
+            type: "offer",
+            payload: ctrlSlot.offer,
+            timestamp: ctrlSlot.updatedAt || Date.now()
+          });
+        }
+      }
+      if (Array.isArray(ctrlSlot?.ice)) {
+        for (const cand of ctrlSlot.ice) {
+          const k = iceKey(cand);
+          if (k && !seenIce.has(k)) {
+            seenIce.add(k);
+            messages.push({
+              type: "ice",
+              payload: cand,
+              timestamp: ctrlSlot.updatedAt || Date.now()
+            });
+          }
+        }
+      }
+    } else {
+      const hostSlot = await cache.get(`host:${cleanToken}`);
+      if (hostSlot?.answer) {
+        const hasAnswerInLocal = messages.some(
+          (m) => m.type === "answer" && m.payload?.sdp === hostSlot.answerSdp
+        );
+        if (!hasAnswerInLocal) {
+          messages.push({
+            type: "answer",
+            payload: hostSlot.answer,
+            timestamp: hostSlot.updatedAt || Date.now()
+          });
+        }
+      }
+      if (Array.isArray(hostSlot?.ice)) {
+        for (const cand of hostSlot.ice) {
+          const k = iceKey(cand);
+          if (k && !seenIce.has(k)) {
+            seenIce.add(k);
+            messages.push({
+              type: "ice",
+              payload: cand,
+              timestamp: hostSlot.updatedAt || Date.now()
+            });
+          }
+        }
+      }
+    }
+  } catch {
+  }
+  return { success: true, messages };
+}
+
 // src/server/api-dispatcher.ts
 async function readJsonBody(req) {
+  const preParsed = req.body;
+  if (preParsed !== void 0) {
+    if (typeof preParsed === "string") {
+      try {
+        return preParsed ? JSON.parse(preParsed) : {};
+      } catch {
+        return null;
+      }
+    }
+    if (typeof Buffer !== "undefined" && Buffer.isBuffer(preParsed)) {
+      try {
+        const text = preParsed.toString("utf-8");
+        return text ? JSON.parse(text) : {};
+      } catch {
+        return null;
+      }
+    }
+    if (typeof preParsed === "object" && preParsed !== null) {
+      return preParsed;
+    }
+  }
+  if (req.readableEnded) {
+    return {};
+  }
   return new Promise((resolve) => {
     let body = "";
     req.on("data", (chunk) => {
@@ -1396,6 +1678,32 @@ async function readJsonBody(req) {
     });
     req.on("error", () => resolve(null));
   });
+}
+function resolveApiPathname(req, url) {
+  const rawPath = url.pathname || "";
+  const isRewriteTarget = rawPath === "/api/[...route]" || rawPath === "/api/[...route].js" || rawPath === "/api/%5B...route%5D" || rawPath === "/api/%5B...route%5D.js" || rawPath === "/api/handler" || rawPath === "/api/index";
+  if (isRewriteTarget) {
+    const qPath = url.searchParams.get("__apiPath");
+    if (qPath) {
+      return `/api/${qPath.replace(/^\/+/, "")}`;
+    }
+    const reqQuery = req.query;
+    const paramPath = reqQuery?.__apiPath ?? reqQuery?.["...route"] ?? reqQuery?.route;
+    if (Array.isArray(paramPath) && paramPath.length > 0) {
+      return `/api/${paramPath.join("/").replace(/^\/+/, "")}`;
+    }
+    if (typeof paramPath === "string" && paramPath.length > 0) {
+      return `/api/${paramPath.replace(/^\/+/, "")}`;
+    }
+    const origHeader = req.headers["x-vercel-original-url"];
+    if (typeof origHeader === "string" && origHeader.startsWith("/api/")) {
+      try {
+        return new URL(origHeader, "http://localhost").pathname;
+      } catch {
+      }
+    }
+  }
+  return rawPath;
 }
 function parseCookies(cookieHeader) {
   const list = {};
@@ -1429,6 +1737,7 @@ function buildSessionCookieHeader(token, maxAgeSeconds = 30 * 24 * 60 * 60, isSe
 function sendJson(res, statusCode, data, extraHeaders, originHeader) {
   res.statusCode = statusCode;
   res.setHeader("Content-Type", "application/json");
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.setHeader("Access-Control-Allow-Origin", originHeader || "*");
   if (originHeader) {
     res.setHeader("Vary", "Origin");
@@ -1445,12 +1754,22 @@ function sendJson(res, statusCode, data, extraHeaders, originHeader) {
 }
 async function handleApiRequest(req, res, db = globalDriverDatabase) {
   const url = new URL(req.url || "", `http://${req.headers.host || "localhost"}`);
-  const pathname = url.pathname;
+  const pathname = resolveApiPathname(req, url);
   const isSecure = req.headers["x-forwarded-proto"] === "https" || Boolean(req.socket?.encrypted);
   const cookies = parseCookies(req.headers.cookie);
   if (req.method === "OPTIONS") {
     const originHeader = typeof req.headers.origin === "string" ? req.headers.origin : void 0;
     sendJson(res, 204, null, void 0, originHeader);
+    return true;
+  }
+  if (pathname === "/api/health" && req.method === "GET") {
+    sendJson(res, 200, {
+      success: true,
+      ok: true,
+      vercel: process.env.VERCEL === "1",
+      hasRuntimeCache: isRuntimeCacheEnabled(),
+      timestamp: Date.now()
+    });
     return true;
   }
   if (pathname === "/api/auth/register" && req.method === "POST") {
@@ -1617,6 +1936,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       return true;
     }
     const tokenObj = db.createPairingSession(body.driverTag, body.hostIp);
+    await savePairingSession(tokenObj);
     sendJson(res, 200, { success: true, pairing: tokenObj });
     return true;
   }
@@ -1626,7 +1946,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Missing pairToken." });
       return true;
     }
-    const resVerify = db.verifyPairingSession(body.pairToken, body.driverTag);
+    const resVerify = await markPairVerified(body.pairToken, body.driverTag, db);
     sendJson(res, resVerify.success ? 200 : 400, resVerify);
     return true;
   }
@@ -1636,7 +1956,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Missing token parameter." });
       return true;
     }
-    const status = db.checkPairingStatus(pairToken);
+    const status = await checkPairVerified(pairToken, db);
     sendJson(res, 200, { success: true, ...status });
     return true;
   }
@@ -1687,7 +2007,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Missing pairToken, from, or type." });
       return true;
     }
-    const result = db.sendPairSignal(body.pairToken, body.from, body.type, body.payload);
+    const result = await pushPairSignal(body.pairToken, body.from, body.type, body.payload, db);
     sendJson(res, result.success ? 200 : 400, result);
     return true;
   }
@@ -1698,7 +2018,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Missing token parameter." });
       return true;
     }
-    const result = db.pollPairSignal(token, role);
+    const result = await readPairSignals(token, role, db);
     sendJson(res, 200, result);
     return true;
   }

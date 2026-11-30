@@ -402,6 +402,44 @@ async function runTests(): Promise<void> {
     'Host must stay connected when WS closes while WebRTC DataChannel is open'
   );
 
+  // Allow initial background poll from listenForPairingWebRTC() to settle first
+  await new Promise((r) => setTimeout(r, 10));
+  // Verify pollPairSignals ignores duplicate offers with identical SDP
+  let offerPcCreations = 0;
+  const origCreatePc = (rtcBridge as any).createHostPeerConnection.bind(rtcBridge);
+  (rtcBridge as any).rtcDc = null;
+  (rtcBridge as any).createHostPeerConnection = () => {
+    offerPcCreations++;
+    const mockPc: any = {
+      connectionState: 'connecting',
+      remoteDescription: null,
+      localDescription: { type: 'answer', sdp: 'v=0\r\nmock-answer' },
+      setRemoteDescription: async (d: any) => { mockPc.remoteDescription = d; },
+      createAnswer: async () => mockPc.localDescription,
+      setLocalDescription: async (d: any) => { mockPc.localDescription = d; },
+      close: () => {},
+    };
+    return mockPc;
+  };
+  const prevSdpDesc = (global as any).RTCSessionDescription;
+  (global as any).RTCSessionDescription = class MockSdp {
+    type: string;
+    sdp: string;
+    constructor(init: any) { this.type = init.type; this.sdp = init.sdp; }
+  };
+  (global as any).fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      success: true,
+      messages: [{ type: 'offer', payload: { type: 'offer', sdp: 'v=0\r\nsame-offer-sdp' }, timestamp: 1 }],
+    }),
+  });
+  await (rtcBridge as any).pollPairSignals();
+  await (rtcBridge as any).pollPairSignals();
+  assert(offerPcCreations === 1, `Duplicate offer SDP should NOT recreate PC (got ${offerPcCreations})`);
+  (rtcBridge as any).createHostPeerConnection = origCreatePc;
+  (global as any).RTCSessionDescription = prevSdpDesc;
+
   // Clean up test timers & globals
   if ((rtcBridge as any).pairPollTimer) clearInterval((rtcBridge as any).pairPollTimer);
   if ((rtcBridge as any).wsReconnectTimer) clearTimeout((rtcBridge as any).wsReconnectTimer);
@@ -413,6 +451,88 @@ async function runTests(): Promise<void> {
     delete (globalThis as any).localStorage;
   }
   console.log('  ✅ Single Pairing PIN, Local WS Guard, & WebRTC DataChannel Resilience verified\n');
+
+  // ==========================================
+  // Test 8: Vercel Serverless Bundled Handler Smoke Test
+  // ==========================================
+  console.log('Test 8: Vercel Serverless Handler (Rewrites + Pre-Parsed Body + No-Store)...');
+  const routeBundlePath = '../api/[...route].js';
+  const bundleMod = await import(routeBundlePath);
+  const vercelHandler = bundleMod.default;
+  assert(typeof vercelHandler === 'function', 'api/[...route].js must export default handler function');
+
+  const invokeVercel = async (opts: {
+    method: string;
+    url: string;
+    body?: any;
+    readableEnded?: boolean;
+  }): Promise<{ statusCode: number; headers: Record<string, string>; json: any }> => {
+    const headers: Record<string, string> = {};
+    let rawBody = '';
+    const req: any = {
+      method: opts.method,
+      url: opts.url,
+      headers: { host: 'fullofwater.vercel.app', 'x-forwarded-proto': 'https' },
+      body: opts.body,
+      readableEnded: opts.readableEnded ?? (opts.body !== undefined),
+      on: () => {
+        if (opts.body !== undefined) {
+          throw new Error('Handler must not hang waiting on drained Vercel stream events when req.body is set');
+        }
+      },
+    };
+    const res: any = {
+      statusCode: 200,
+      setHeader: (k: string, v: any) => {
+        headers[String(k).toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v);
+      },
+      end: (chunk?: string) => {
+        if (chunk) rawBody += chunk;
+      },
+    };
+    await vercelHandler(req, res);
+    return { statusCode: res.statusCode, headers, json: rawBody ? JSON.parse(rawBody) : null };
+  };
+
+  // 1. Health check via Vercel rewrite path
+  const healthRes = await invokeVercel({
+    method: 'GET',
+    url: '/api/[...route].js?__apiPath=health',
+  });
+  assert(healthRes.statusCode === 200 && healthRes.json?.ok === true, 'GET /api/health via rewrite must return 200 ok:true');
+
+  // 2. POST /api/pair/create with pre-parsed Vercel req.body (stream already ended)
+  const createRes = await invokeVercel({
+    method: 'POST',
+    url: '/api/[...route].js?__apiPath=pair/create',
+    body: { driverTag: 'LE', hostIp: 'vercel' },
+    readableEnded: true,
+  });
+  assert(createRes.statusCode === 200 && createRes.json?.success === true, 'POST /api/pair/create with pre-parsed body must succeed');
+  const pairPin = createRes.json.pairing.pairToken;
+  assert(typeof pairPin === 'string' && pairPin.length === 6, `Expected 6-digit PIN, got ${pairPin}`);
+
+  // 3. POST /api/pair/signal/send (controller offer) via rewrite
+  const sendRes = await invokeVercel({
+    method: 'POST',
+    url: '/api/[...route].js?__apiPath=pair/signal/send',
+    body: { pairToken: pairPin, from: 'controller', type: 'offer', payload: { type: 'offer', sdp: 'v=0\r\ntest-sdp' } },
+    readableEnded: true,
+  });
+  assert(sendRes.statusCode === 200 && sendRes.json?.success === true, 'POST /api/pair/signal/send must return 200');
+
+  // 4. GET /api/pair/signal/poll with no-store header check
+  const pollRes = await invokeVercel({
+    method: 'GET',
+    url: `/api/[...route].js?__apiPath=pair/signal/poll&token=${pairPin}&role=host`,
+  });
+  assert(pollRes.statusCode === 200 && pollRes.json?.messages?.length === 1, 'Host poll via rewrite must retrieve offer');
+  assert(pollRes.json.messages[0].payload?.sdp === 'v=0\r\ntest-sdp', 'Poll must preserve exact SDP offer');
+  assert(
+    (pollRes.headers['cache-control'] || '').includes('no-store'),
+    `Poll response must include Cache-Control: no-store, got ${pollRes.headers['cache-control']}`
+  );
+  console.log('  ✅ Bundled Vercel Handler: Rewrites, Pre-Parsed POST Body, Signaling & No-Store verified\n');
 
   console.log('🎉 All Mobile Steering & iPad Authority Tests Passed Successfully!');
 }

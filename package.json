@@ -22,11 +22,12 @@
     "test:paddock": "tsx scripts/test-paddock-lobby-flow.ts",
     "test:cookie-auth": "tsx scripts/test-cookie-auth.ts",
     "generate:track": "tsx scripts/track-pipeline/generate-track.ts",
-    "build": "tsc && vite build && esbuild api/handler.ts --bundle --platform=node --format=esm --outfile=api/[...route].js",
+    "build": "tsc && vite build && esbuild api/handler.ts --bundle --platform=node --format=esm --external:@vercel/functions --external:ws --outfile=api/[...route].js",
     "preview": "vite preview --host"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.14.0",
+    "@vercel/functions": "^3.12.0",
     "qrcode": "^1.5.4",
     "three": "^0.182.0",
     "ws": "^8.19.0"

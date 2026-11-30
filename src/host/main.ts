@@ -465,6 +465,10 @@ class HostApplication {
     this.showroomStage.setEnabled(false);
     this.mainMenu.hide();
     this.hud.show();
+    const pairToken = this.driverManager.getActivePairToken();
+    if (pairToken) {
+      this.netBridge.listenForPairingWebRTC(pairToken);
+    }
 
     // Apply pre-configured conditions from wizard
     // For Time Trial / Hotlap mode, strictly enforce official homologated conditions: Sunny Noon (12:00) & Optimal Dry Asphalt

@@ -33,6 +33,8 @@ export class HostNetworkBridge {
   private rtcDc: RTCDataChannel | null = null;
   private pairPollTimer: ReturnType<typeof setInterval> | null = null;
   private pendingIceCandidates: RTCIceCandidateInit[] = [];
+  private lastHandledOfferSdp: string | null = null;
+  private seenRemoteIce = new Set<string>();
   private isPollingSignals = false;
   private wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -195,6 +197,8 @@ export class HostNetworkBridge {
 
     if (tokenChanged) {
       this.pendingIceCandidates = [];
+      this.lastHandledOfferSdp = null;
+      this.seenRemoteIce.clear();
       if (this.rtcDc) {
         try { this.rtcDc.close(); } catch {}
         this.rtcDc = null;
@@ -254,6 +258,8 @@ export class HostNetworkBridge {
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        this.lastHandledOfferSdp = null;
+        this.seenRemoteIce.clear();
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
           this.setControllerActive(false);
         }
@@ -276,6 +282,8 @@ export class HostNetworkBridge {
       console.warn('[Host] WebRTC DataChannel closed');
       if (this.rtcDc === dc) {
         this.rtcDc = null;
+        this.lastHandledOfferSdp = null;
+        this.seenRemoteIce.clear();
       }
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         this.setControllerActive(false);
@@ -327,14 +335,29 @@ export class HostNetworkBridge {
 
     this.isPollingSignals = true;
     try {
-      const res = await fetch(`/api/pair/signal/poll?token=${encodeURIComponent(this.pairToken)}&role=host`);
+      const res = await fetch(
+        `/api/pair/signal/poll?token=${encodeURIComponent(this.pairToken)}&role=host&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
       if (!res.ok) return;
       const data = await res.json();
       if (!data || !data.success || !Array.isArray(data.messages)) return;
 
       for (const msg of data.messages) {
         if (msg.type === 'offer' && msg.payload) {
+          const offerSdp = typeof msg.payload.sdp === 'string' ? msg.payload.sdp : '';
+          if (
+            offerSdp &&
+            offerSdp === this.lastHandledOfferSdp &&
+            this.rtcPc &&
+            this.rtcPc.connectionState !== 'failed' &&
+            this.rtcPc.connectionState !== 'closed'
+          ) {
+            continue;
+          }
+          this.lastHandledOfferSdp = offerSdp || null;
           this.pendingIceCandidates = [];
+          this.seenRemoteIce.clear();
           const pc = this.createHostPeerConnection();
           this.rtcPc = pc;
           await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
@@ -343,6 +366,13 @@ export class HostNetworkBridge {
           await pc.setLocalDescription(answer);
           await this.sendPairSignal('answer', pc.localDescription);
         } else if (msg.type === 'ice' && msg.payload) {
+          const iceId =
+            typeof msg.payload.candidate === 'string' && msg.payload.candidate.length > 0
+              ? msg.payload.candidate
+              : JSON.stringify(msg.payload);
+          if (this.seenRemoteIce.has(iceId)) continue;
+          this.seenRemoteIce.add(iceId);
+
           if (this.rtcPc && this.rtcPc.remoteDescription) {
             try {
               await this.rtcPc.addIceCandidate(new RTCIceCandidate(msg.payload));

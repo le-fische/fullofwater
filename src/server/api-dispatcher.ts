@@ -7,8 +7,44 @@ import {
   LapSubmissionPayload,
   LeaderboardFilter,
 } from '../common/auth/driver-types';
+import {
+  isRuntimeCacheEnabled,
+  savePairingSession,
+  markPairVerified,
+  checkPairVerified,
+  pushPairSignal,
+  readPairSignals,
+} from './pair-signal-store';
 
 async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
+  // Vercel Node.js serverless runtime pre-parses req.body and drains the stream
+  // before invoking the default handler, so reading via stream events would hang until 504.
+  const preParsed = (req as any).body;
+  if (preParsed !== undefined) {
+    if (typeof preParsed === 'string') {
+      try {
+        return preParsed ? (JSON.parse(preParsed) as T) : ({} as T);
+      } catch {
+        return null;
+      }
+    }
+    if (typeof Buffer !== 'undefined' && Buffer.isBuffer(preParsed)) {
+      try {
+        const text = preParsed.toString('utf-8');
+        return text ? (JSON.parse(text) as T) : ({} as T);
+      } catch {
+        return null;
+      }
+    }
+    if (typeof preParsed === 'object' && preParsed !== null) {
+      return preParsed as T;
+    }
+  }
+
+  if ((req as any).readableEnded) {
+    return {} as T;
+  }
+
   return new Promise((resolve) => {
     let body = '';
     req.on('data', (chunk) => {
@@ -28,6 +64,41 @@ async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
     });
     req.on('error', () => resolve(null));
   });
+}
+
+function resolveApiPathname(req: IncomingMessage, url: URL): string {
+  const rawPath = url.pathname || '';
+  const isRewriteTarget =
+    rawPath === '/api/[...route]' ||
+    rawPath === '/api/[...route].js' ||
+    rawPath === '/api/%5B...route%5D' ||
+    rawPath === '/api/%5B...route%5D.js' ||
+    rawPath === '/api/handler' ||
+    rawPath === '/api/index';
+
+  if (isRewriteTarget) {
+    const qPath = url.searchParams.get('__apiPath');
+    if (qPath) {
+      return `/api/${qPath.replace(/^\/+/, '')}`;
+    }
+    const reqQuery = (req as any).query;
+    const paramPath = reqQuery?.__apiPath ?? reqQuery?.['...route'] ?? reqQuery?.route;
+    if (Array.isArray(paramPath) && paramPath.length > 0) {
+      return `/api/${paramPath.join('/').replace(/^\/+/, '')}`;
+    }
+    if (typeof paramPath === 'string' && paramPath.length > 0) {
+      return `/api/${paramPath.replace(/^\/+/, '')}`;
+    }
+    const origHeader = req.headers['x-vercel-original-url'];
+    if (typeof origHeader === 'string' && origHeader.startsWith('/api/')) {
+      try {
+        return new URL(origHeader, 'http://localhost').pathname;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return rawPath;
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -70,6 +141,7 @@ function sendJson(
 ): void {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.setHeader('Access-Control-Allow-Origin', originHeader || '*');
   if (originHeader) {
     res.setHeader('Vary', 'Origin');
@@ -91,7 +163,7 @@ export async function handleApiRequest(
   db: DriverDatabase = globalDriverDatabase
 ): Promise<boolean> {
   const url = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`);
-  const pathname = url.pathname;
+  const pathname = resolveApiPathname(req, url);
   const isSecure =
     req.headers['x-forwarded-proto'] === 'https' ||
     Boolean((req.socket as any)?.encrypted);
@@ -101,6 +173,18 @@ export async function handleApiRequest(
   if (req.method === 'OPTIONS') {
     const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     sendJson(res, 204, null, undefined, originHeader);
+    return true;
+  }
+
+  // 0. GET /api/health
+  if (pathname === '/api/health' && req.method === 'GET') {
+    sendJson(res, 200, {
+      success: true,
+      ok: true,
+      vercel: process.env.VERCEL === '1',
+      hasRuntimeCache: isRuntimeCacheEnabled(),
+      timestamp: Date.now(),
+    });
     return true;
   }
 
@@ -320,6 +404,7 @@ export async function handleApiRequest(
       return true;
     }
     const tokenObj = db.createPairingSession(body.driverTag, body.hostIp);
+    await savePairingSession(tokenObj);
     sendJson(res, 200, { success: true, pairing: tokenObj });
     return true;
   }
@@ -331,7 +416,7 @@ export async function handleApiRequest(
       sendJson(res, 400, { success: false, message: 'Missing pairToken.' });
       return true;
     }
-    const resVerify = db.verifyPairingSession(body.pairToken, body.driverTag);
+    const resVerify = await markPairVerified(body.pairToken, body.driverTag, db);
     sendJson(res, resVerify.success ? 200 : 400, resVerify);
     return true;
   }
@@ -343,7 +428,7 @@ export async function handleApiRequest(
       sendJson(res, 400, { success: false, message: 'Missing token parameter.' });
       return true;
     }
-    const status = db.checkPairingStatus(pairToken);
+    const status = await checkPairVerified(pairToken, db);
     sendJson(res, 200, { success: true, ...status });
     return true;
   }
@@ -433,7 +518,7 @@ export async function handleApiRequest(
       return true;
     }
 
-    const result = db.sendPairSignal(body.pairToken, body.from, body.type, body.payload);
+    const result = await pushPairSignal(body.pairToken, body.from, body.type, body.payload, db);
     sendJson(res, result.success ? 200 : 400, result);
     return true;
   }
@@ -448,7 +533,7 @@ export async function handleApiRequest(
       return true;
     }
 
-    const result = db.pollPairSignal(token, role);
+    const result = await readPairSignals(token, role, db);
     sendJson(res, 200, result);
     return true;
   }

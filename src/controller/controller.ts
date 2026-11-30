@@ -31,6 +31,9 @@ class MobileControllerApp {
 
   private activeWebRtcToken: string | null = null;
   private pendingIceCandidates: RTCIceCandidateInit[] = [];
+  private seenRemoteIce = new Set<string>();
+  private pairingPhase: string = 'INIT';
+  private lastSignalError = '';
   private hasRemoteAnswer = false;
   private isPollingRtcSignals = false;
   private manualPinEditMode = false;
@@ -185,8 +188,18 @@ class MobileControllerApp {
         if (changePinBtn) changePinBtn.style.display = 'inline-block';
       } else {
         if (statusEl) {
-          statusEl.textContent = `PAIRING PIN ${pairToken} • CONNECTING TO HOST...`;
-          statusEl.className = 'controller-pair-status';
+          let detail = `PAIRING PIN ${pairToken} • SENDING OFFER...`;
+          let cls = 'controller-pair-status';
+          if (this.pairingPhase === 'ERR') {
+            detail = `PIN ${pairToken} • ${this.lastSignalError || 'SIGNALING ERROR'}`;
+            cls = 'controller-pair-status unpaired';
+          } else if (this.pairingPhase === 'ICE') {
+            detail = `PAIRING PIN ${pairToken} • CONNECTING P2P (ICE)...`;
+          } else if (this.pairingPhase === 'HOST') {
+            detail = `PAIRING PIN ${pairToken} • WAITING FOR DESKTOP...`;
+          }
+          statusEl.textContent = detail;
+          statusEl.className = cls;
         }
         if (inputRow) inputRow.style.display = 'none';
         if (changePinBtn) changePinBtn.style.display = 'inline-block';
@@ -195,6 +208,27 @@ class MobileControllerApp {
 
     this.onPairStatusChange = updatePairUI;
     updatePairUI();
+
+    let started = false;
+    const dashConnStatus = document.getElementById('dash-conn-status');
+    dashConnStatus?.addEventListener('click', (e) => {
+      const rtcOpen = this.rtcDc?.readyState === 'open';
+      const wsOpen = this.ws?.readyState === WebSocket.OPEN;
+      if (rtcOpen || wsOpen) return;
+      e.preventDefault();
+      e.stopPropagation();
+      started = false;
+      this.manualPinEditMode = true;
+      updatePairUI();
+      if (gate) {
+        gate.classList.remove('fade-out');
+        gate.style.display = 'flex';
+      }
+      if (pinInput) {
+        pinInput.value = '';
+        pinInput.focus();
+      }
+    });
 
     changePinBtn?.addEventListener('click', (e) => {
       e.preventDefault();
@@ -231,7 +265,6 @@ class MobileControllerApp {
       if (e.code === 'Enter') handlePinSubmit(e);
     });
 
-    let started = false;
     const handleStart = async (e: Event) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -449,9 +482,13 @@ class MobileControllerApp {
 
     this.clearWebRtcTimers();
     this.pendingIceCandidates = [];
+    this.seenRemoteIce.clear();
+    this.pairingPhase = 'OFFER';
+    this.lastSignalError = '';
     this.hasRemoteAnswer = false;
     this.isPollingRtcSignals = false;
     this.activeWebRtcToken = pairToken;
+    this.onPairStatusChange?.();
 
     if (this.rtcDc) {
       try { this.rtcDc.close(); } catch (_err) {}
@@ -496,6 +533,8 @@ class MobileControllerApp {
         console.log('[Controller] Direct Phone-to-Desktop WebRTC DataChannel open!');
         this.isConnected = true;
         this.hasRemoteAnswer = true;
+        this.pairingPhase = 'RTC';
+        this.lastSignalError = '';
         if (this.offerResendTimer) {
           clearInterval(this.offerResendTimer);
           this.offerResendTimer = null;
@@ -556,7 +595,11 @@ class MobileControllerApp {
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      await this.sendPairSignal(pairToken, 'offer', pc.localDescription);
+      const offerSent = await this.sendPairSignal(pairToken, 'offer', pc.localDescription);
+      if (offerSent && !this.hasRemoteAnswer && this.rtcDc?.readyState !== 'open') {
+        this.pairingPhase = 'HOST';
+        this.onPairStatusChange?.();
+      }
 
       // Resend current SDP (which accumulates gathered ICE candidates) until host answers or DC opens
       let resendAttempts = 0;
@@ -587,9 +630,15 @@ class MobileControllerApp {
         this.isPollingRtcSignals = true;
         try {
           const res = await fetch(
-            `/api/pair/signal/poll?token=${encodeURIComponent(pairToken)}&role=controller`
+            `/api/pair/signal/poll?token=${encodeURIComponent(pairToken)}&role=controller&_t=${Date.now()}`,
+            { cache: 'no-store' }
           );
-          if (!res.ok) return;
+          if (!res.ok) {
+            this.pairingPhase = 'ERR';
+            this.lastSignalError = `API ERR ${res.status}`;
+            this.onPairStatusChange?.();
+            return;
+          }
           const data = await res.json();
           if (!data || !data.success || !Array.isArray(data.messages) || this.rtcPc !== pc) return;
 
@@ -598,6 +647,9 @@ class MobileControllerApp {
               if (pc.signalingState === 'have-local-offer') {
                 await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
                 this.hasRemoteAnswer = true;
+                this.pairingPhase = 'ICE';
+                this.lastSignalError = '';
+                this.onPairStatusChange?.();
                 while (this.pendingIceCandidates.length > 0) {
                   const queued = this.pendingIceCandidates.shift()!;
                   try {
@@ -606,6 +658,13 @@ class MobileControllerApp {
                 }
               }
             } else if (msg.type === 'ice' && msg.payload) {
+              const iceId =
+                typeof msg.payload.candidate === 'string' && msg.payload.candidate.length > 0
+                  ? msg.payload.candidate
+                  : JSON.stringify(msg.payload);
+              if (this.seenRemoteIce.has(iceId)) continue;
+              this.seenRemoteIce.add(iceId);
+
               if (pc.remoteDescription) {
                 try {
                   await pc.addIceCandidate(new RTCIceCandidate(msg.payload));
@@ -626,10 +685,10 @@ class MobileControllerApp {
     }
   }
 
-  private async sendPairSignal(pairToken: string, type: string, payload: any): Promise<void> {
-    if (typeof fetch === 'undefined') return;
+  private async sendPairSignal(pairToken: string, type: string, payload: any): Promise<boolean> {
+    if (typeof fetch === 'undefined') return false;
     try {
-      await fetch('/api/pair/signal/send', {
+      const res = await fetch('/api/pair/signal/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -639,7 +698,19 @@ class MobileControllerApp {
           payload,
         }),
       });
-    } catch (_err) {}
+      if (!res.ok) {
+        this.pairingPhase = 'ERR';
+        this.lastSignalError = `API ERR ${res.status}`;
+        this.onPairStatusChange?.();
+        return false;
+      }
+      return true;
+    } catch (_err) {
+      this.pairingPhase = 'ERR';
+      this.lastSignalError = 'NETWORK ERR';
+      this.onPairStatusChange?.();
+      return false;
+    }
   }
 
   private startTransmissionLoop(): void {
@@ -717,6 +788,7 @@ class MobileControllerApp {
       steerAngleDeg: activeSteerAngleDeg,
       connected: rtcOpen || wsOpen || this.isConnected,
       linkLabel: rtcOpen ? 'RTC' : wsOpen ? 'LAN' : 'WAIT',
+      waitLabel: this.pairingPhase === 'INIT' ? 'WAIT' : this.pairingPhase,
     });
   }
 }

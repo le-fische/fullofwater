@@ -9,6 +9,7 @@ export interface DashUpdateData {
   steerAngleDeg: number;
   connected: boolean;
   linkLabel?: string;
+  waitLabel?: string;
 }
 
 export class DashDisplay {
@@ -296,7 +297,7 @@ export class DashDisplay {
       this.statusEl.textContent = data.linkLabel || '60Hz';
       this.statusEl.className = 'f1-meta-text linked';
     } else {
-      this.statusEl.textContent = 'WAIT';
+      this.statusEl.textContent = data.waitLabel || 'WAIT';
       this.statusEl.className = 'f1-meta-text disconnected';
     }
 

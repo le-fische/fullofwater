@@ -10,8 +10,8 @@
       "destination": "/controller.html"
     },
     {
-      "source": "/api/(.*)",
-      "destination": "/api/[...route].js"
+      "source": "/api/:path*",
+      "destination": "/api/[...route].js?__apiPath=:path*"
     }
   ]
 }

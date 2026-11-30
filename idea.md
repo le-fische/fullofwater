@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Paused (physics merged into Phase 5); Phase 4 Paused (moved to Phase 6); Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Private Multiplayer Planned; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
-**Last updated:** 2026-11-29 (Mobile & iPad Landscape Steering Axis Auto-Detection + 1:1 WebRTC/LAN PIN Pairing Resilience Fix)
+**Last updated:** 2026-11-29 (Vercel Serverless POST Body Hang, Rewrite Path Recovery & Runtime Cache WebRTC Pairing Store Fix)
 
 ---
 
@@ -1690,6 +1690,12 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-11-29** - Vercel Serverless POST Body Hang, API Rewrite Path Recovery & Cross-Instance Runtime Cache Pairing (`api-dispatcher.ts`, `pair-signal-store.ts`, `vercel.json`, `host-server.ts`, `controller.ts`, `dash-display.ts`):
+  - **Vercel `POST` 504 Hang Fix (`api-dispatcher.ts`):** `readJsonBody()` now inspects pre-parsed `req.body` and `req.readableEnded` before waiting on Node stream events (`data`/`end`), stopping `/api/pair/create`, `/api/pair/verify`, and `/api/pair/signal/send` from timing out on Vercel.
+  - **Rewrite Path Recovery & No-Store (`vercel.json`, `api-dispatcher.ts`):** Updated the `/api/:path*` rewrite to pass `?__apiPath=:path*`, added `resolveApiPathname()` recovery plus `GET /api/health`, and added `Cache-Control: no-store, no-cache, must-revalidate` to `sendJson()`.
+  - **Cross-Instance Vercel Runtime Cache (`pair-signal-store.ts`, `package.json`):** Added `@vercel/functions` `RuntimeCache` (`fow-pair`) with writer-isolated `ctrl:<token>`, `host:<token>`, `sess:<token>`, and `verify:<token>` slots so mobile controller and desktop host signal reliably across separate Vercel serverless containers, built with `--external:@vercel/functions --external:ws`.
+  - **Live Connection Diagnostics & Offer Deduplication (`host-server.ts`, `controller.ts`, `dash-display.ts`):** Added identical SDP offer / ICE candidate deduplication and `waitLabel` stage readouts (`OFFER`, `HOST`, `ICE`, `ERR` -> green `RTC`/`LAN`) plus tap-to-reopen PIN entry on `#dash-conn-status`. Verified via `npm run build` and `test:mobile-steer` Tests 1-8 (including Test 8 against `api/[...route].js`).
 
 - **2026-11-29** - Mobile & iPad Landscape Steering Axis Fix + 1:1 WebRTC/LAN PIN Pairing Fix (`orientation.ts`, `controller.ts`, `dash-display.ts`, `driver-manager.ts`, `host-server.ts`):
   - **Landscape Orientation Fix (`orientation.ts`, `dash-display.ts`):** Stopped assuming Y-axis gravity whenever `orientAngle === 0/180` in landscape (which caused iPads with portrait-native accelerometer hardware or iOS Rotation Lock devices to read 90 deg off). `resolveLandscapeRawAngle()` now checks gravity magnitude (`|gx|` vs `|gy|`) and latches the active horizontal axis (`'x'` vs `'y'`) across turns, while `recenter()` (called automatically on Engine Start or via the new `#btn-center` dash button) zeroes any resting tilt offset.

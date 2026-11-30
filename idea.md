@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Paused (physics merged into Phase 5); Phase 4 Paused (moved to Phase 6); Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Private Multiplayer Planned; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
-**Last updated:** 2026-11-29 (Premium Porsche 911 GT3 RS GLB Shared Cache: Eliminated Proxy Box Flash, Real Porsche Wireframe Ghost & Peer Cars)
+**Last updated:** 2026-11-29 (Mobile & iPad Landscape Steering Axis Auto-Detection + 1:1 WebRTC/LAN PIN Pairing Resilience Fix)
 
 ---
 
@@ -1690,6 +1690,11 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-11-29** - Mobile & iPad Landscape Steering Axis Fix + 1:1 WebRTC/LAN PIN Pairing Fix (`orientation.ts`, `controller.ts`, `dash-display.ts`, `driver-manager.ts`, `host-server.ts`):
+  - **Landscape Orientation Fix (`orientation.ts`, `dash-display.ts`):** Stopped assuming Y-axis gravity whenever `orientAngle === 0/180` in landscape (which caused iPads with portrait-native accelerometer hardware or iOS Rotation Lock devices to read 90 deg off). `resolveLandscapeRawAngle()` now checks gravity magnitude (`|gx|` vs `|gy|`) and latches the active horizontal axis (`'x'` vs `'y'`) across turns, while `recenter()` (called automatically on Engine Start or via the new `#btn-center` dash button) zeroes any resting tilt offset.
+  - **Single Stable Pairing PIN (`driver-manager.ts`, `host-server.ts`):** Deduplicated `DriverManager.startPairingSession()` with a shared in-flight promise and `activePairToken` reuse across `MainMenu`, the QR modal, and `HostHud`, and made `HostNetworkBridge.listenForPairingWebRTC()` idempotent so the desktop host no longer creates conflicting PINs or tears down an open DataChannel.
+  - **Vercel WebRTC & Local WS Decoupling (`controller.ts`, `host-server.ts`, `protocol.ts`, `driver-database.ts`):** Guarded `/ws` connections via `isLocalWebSocketHost()` so production Vercel HTTPS runs skip the failing `/ws` retry loop that previously closed and recreated WebRTC every 1s and reset `isControllerActive`. Added ICE candidate queuing before `setRemoteDescription`, periodic SDP offer refresh with accumulated candidates until answered, `Blob`/`ArrayBuffer` decoding on WebKit DataChannels, `/api/pair/verify` on WebRTC init, truthful `PAIRING` vs `CONNECTED (WEBRTC/LAN)` gate status with `CHANGE PIN`, and 10-minute TTL cleanup on `pairSignals`. Verified with `npm run build`, `test:mobile-steer` (Tests 1-7 incl. 3b & 7), `test:phase-II-A`, `test:paddock`, `test:cookie-auth`, `test:phase5e`, and `npm test`.
 
 - **2026-11-29** - Shared Porsche 911 GT3 RS (`model.glb`) Cache Across Play, Wireframe Ghost & Multiplayer (`porsche-model-cache.ts`, `car-mesh.ts`, `showroom-stage.ts`, `ghost-car.ts`, `webrtc-lobby.ts`):
   - **Root Cause Fixed:** `CarMeshRig` previously showed its blocky `BoxGeometry` `proxyGroup` while re-fetching/re-decoding `model.glb` from scratch on every session start, while `GhostCarManager` and `WebRTCMultiplayerLobby` rendered primitive `BoxGeometry` silhouettes instead of `model.glb`.

@@ -1337,30 +1337,41 @@ var DriverDatabase = class {
   sendPairSignal(pairToken, from, type, payload) {
     const token = (pairToken || "").trim();
     if (!token) return { success: false, message: "Missing pairing token." };
-    let session = this.pairSignals.get(token);
     const now = Date.now();
+    this.pruneStalePairSignals(now);
+    let session = this.pairSignals.get(token);
     if (!session) {
       session = { hostInbox: [], controllerInbox: [], lastActivity: now };
       this.pairSignals.set(token, session);
     }
     session.lastActivity = now;
     const msg = { type, payload, timestamp: now };
-    if (from === "host") {
-      session.controllerInbox.push(msg);
-    } else {
-      session.hostInbox.push(msg);
+    const inbox = from === "host" ? session.controllerInbox : session.hostInbox;
+    inbox.push(msg);
+    if (inbox.length > 64) {
+      inbox.splice(0, inbox.length - 64);
     }
     return { success: true };
   }
   pollPairSignal(pairToken, role) {
     const token = (pairToken || "").trim();
+    const now = Date.now();
+    this.pruneStalePairSignals(now);
     const session = this.pairSignals.get(token);
     if (!session) return { success: true, messages: [] };
-    session.lastActivity = Date.now();
+    session.lastActivity = now;
     const inbox = role === "host" ? session.hostInbox : session.controllerInbox;
     const messages = [...inbox];
     inbox.length = 0;
     return { success: true, messages };
+  }
+  pruneStalePairSignals(now) {
+    const maxAgeMs = 10 * 60 * 1e3;
+    for (const [key, session] of this.pairSignals.entries()) {
+      if (now - session.lastActivity > maxAgeMs) {
+        this.pairSignals.delete(key);
+      }
+    }
   }
 };
 var globalDriverDatabase = new DriverDatabase({ enablePersistence: true });

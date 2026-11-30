@@ -17,6 +17,14 @@ export class DeviceOrientationManager {
   private currentInPlaneG = 0;
   private lastMotionTime = 0;
 
+  // Detected physical landscape gravity axis:
+  // 'x' = portrait-native accelerometer (iPhone & Apple iPad hardware: long edge = Y, gravity = X in landscape)
+  // 'y' = landscape-native tablet accelerometer (long edge = X, gravity = Y in landscape)
+  private gravityAxis: 'auto' | 'x' | 'y' = 'auto';
+  private lastGx = 0;
+  private lastGy = 0;
+  private hasMotionSample = false;
+
   // Max tilt angle in degrees for full lock (+/- 55 deg for progressive sim feel)
   public maxTiltAngleDeg = 55.0;
 
@@ -29,6 +37,7 @@ export class DeviceOrientationManager {
   constructor() {
     this.handleMotion = this.handleMotion.bind(this);
     this.handleOrientation = this.handleOrientation.bind(this);
+    this.handleOrientationChange = this.handleOrientationChange.bind(this);
   }
 
   /**
@@ -82,20 +91,123 @@ export class DeviceOrientationManager {
     if (typeof window === 'undefined') return;
     window.addEventListener('devicemotion', this.handleMotion, { passive: false });
     window.addEventListener('deviceorientation', this.handleOrientation, { passive: true });
+    window.addEventListener('orientationchange', this.handleOrientationChange, { passive: true });
   }
 
   stop(): void {
     if (typeof window === 'undefined') return;
     window.removeEventListener('devicemotion', this.handleMotion);
     window.removeEventListener('deviceorientation', this.handleOrientation);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
     this.filter.reset();
+  }
+
+  private handleOrientationChange(): void {
+    this.gravityAxis = 'auto';
+    this.calibratedNeutralAngle = 0;
   }
 
   calibrate(): void {
     // Reset to absolute truth horizontal neutral (0.0 rad)
     this.calibratedNeutralAngle = 0;
+    this.gravityAxis = 'auto';
     this.filter.reset();
     this.isCalibrated = true;
+  }
+
+  /**
+   * Calibrates steering center to the currently held horizontal pose and latches
+   * the detected physical gravity axis ('x' or 'y') for consistent landscape steering.
+   */
+  recenter(): void {
+    if (this.hasMotionSample) {
+      this.gravityAxis = Math.abs(this.lastGx) >= Math.abs(this.lastGy) ? 'x' : 'y';
+      const orientInfo = this.getViewportOrientationInfo();
+      const raw = this.resolveLandscapeRawAngle(
+        this.lastGx,
+        this.lastGy,
+        orientInfo.isLandscape,
+        orientInfo.orientAngle
+      );
+      this.calibratedNeutralAngle = clamp(raw, -degToRad(25), degToRad(25));
+    } else {
+      this.calibratedNeutralAngle = 0;
+    }
+    this.filter.reset();
+    this.isCalibrated = true;
+  }
+
+  private getViewportOrientationInfo(): { orientAngle: number; isLandscape: boolean } {
+    let orientAngle = 90;
+    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
+      orientAngle = screen.orientation.angle;
+    } else if (typeof window !== 'undefined' && typeof (window as unknown as { orientation?: number }).orientation === 'number') {
+      orientAngle = (window as unknown as { orientation: number }).orientation;
+    }
+    orientAngle = ((orientAngle % 360) + 360) % 360;
+
+    const isLandscape = typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true;
+    return { orientAngle, isLandscape };
+  }
+
+  private resolveLandscapeRawAngle(
+    gx: number,
+    gy: number,
+    isLandscape: boolean,
+    orientAngle: number
+  ): number {
+    const computeXAxisAngle = (): number => {
+      let isSecondary = false;
+      if (orientAngle === 270) {
+        isSecondary = true;
+      }
+      if (Math.abs(gx) > 2.5) {
+        isSecondary = gx < -2.5;
+      }
+      return isSecondary ? Math.atan2(-gy, -gx) : Math.atan2(gy, gx);
+    };
+
+    const computeYAxisAngle = (): number => {
+      return gy >= 0 ? Math.atan2(gx, gy) : Math.atan2(-gx, -gy);
+    };
+
+    if (this.gravityAxis === 'x') {
+      return computeXAxisAngle();
+    }
+    if (this.gravityAxis === 'y') {
+      return computeYAxisAngle();
+    }
+
+    if (orientAngle === 90 || orientAngle === 270) {
+      if (Math.abs(gx) > 5.0 && Math.abs(gy) < 3.5) {
+        this.gravityAxis = 'x';
+      }
+      return computeXAxisAngle();
+    }
+
+    if (isLandscape && typeof window !== 'undefined' && (orientAngle === 0 || orientAngle === 180)) {
+      // Apple iPadOS & iOS Safari can report orientAngle 0/180 in landscape while hardware
+      // accelerometer axes remain portrait-native (gravity along X when held horizontally).
+      // True landscape-native tablets put gravity along Y when held horizontally.
+      if (Math.abs(gx) > Math.abs(gy)) {
+        if (Math.abs(gx) > 5.0 && Math.abs(gy) < 3.5) {
+          this.gravityAxis = 'x';
+        }
+        return computeXAxisAngle();
+      } else {
+        if (Math.abs(gy) > 5.0 && Math.abs(gx) < 3.5) {
+          this.gravityAxis = 'y';
+        }
+        return computeYAxisAngle();
+      }
+    }
+
+    // Portrait rotation lock active on device OR Node.js test harness:
+    // Use X-axis landscape steering so holding horizontally still steers accurately.
+    if (typeof window !== 'undefined' && Math.abs(gx) > 5.0 && Math.abs(gy) < 3.5) {
+      this.gravityAxis = 'x';
+    }
+    return computeXAxisAngle();
   }
 
   private handleMotion(event: DeviceMotionEvent): void {
@@ -114,47 +226,12 @@ export class DeviceOrientationManager {
     }
 
     this.lastMotionTime = performance.now();
+    this.lastGx = gx;
+    this.lastGy = gy;
+    this.hasMotionSample = true;
 
-    // 1. Determine Screen Orientation Angle & Aspect Ratio:
-    let orientAngle = 90;
-    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
-      orientAngle = screen.orientation.angle;
-    } else if (typeof window !== 'undefined' && typeof (window as unknown as { orientation?: number }).orientation === 'number') {
-      orientAngle = (window as unknown as { orientation: number }).orientation;
-    }
-    orientAngle = ((orientAngle % 360) + 360) % 360;
-
-    const isLandscape = typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true;
-
-    // 2. Compute Absolute Truth Steering Angle across Phone and iPad:
-    // - On Phone Landscape: physical long edge is Y-axis, gravity is along X-axis when level.
-    //   Primary (USB-C right, gx > 2.5): atan2(gy, gx) -> turn right yields +steer
-    //   Secondary (USB-C left, gx < -2.5): atan2(-gy, -gx) -> turn right yields +steer
-    // - On iPad / Tablet Native Landscape: physical long edge is X-axis, gravity is along Y-axis when level.
-    //   Primary (held normally, gy > 0): atan2(gx, gy) -> turn right yields +steer
-    //   Secondary (inverted, gy < 0): atan2(-gx, -gy) -> turn right yields +steer
-    let rawAngleRad = 0;
-
-    if (isLandscape && typeof window !== 'undefined' && (orientAngle === 0 || orientAngle === 180)) {
-      // iPad / Tablet in native landscape orientation (innerWidth > innerHeight with 0/180 orientation angle)
-      rawAngleRad = gy > 0 ? Math.atan2(gx, gy) : Math.atan2(-gx, -gy);
-    } else {
-      // Phone Landscape (or Node.js simulation test environment)
-      let isLandscapeSecondary = false;
-      if (orientAngle === 270) {
-        isLandscapeSecondary = true;
-      }
-      // Dynamic Gravity Confirmation (auto-heals if screen rotation lock is active)
-      if (Math.abs(gx) > 2.5) {
-        isLandscapeSecondary = gx < -2.5;
-      }
-
-      if (isLandscapeSecondary) {
-        rawAngleRad = Math.atan2(-gy, -gx);
-      } else {
-        rawAngleRad = Math.atan2(gy, gx);
-      }
-    }
+    const { orientAngle, isLandscape } = this.getViewportOrientationInfo();
+    const rawAngleRad = this.resolveLandscapeRawAngle(gx, gy, isLandscape, orientAngle);
 
     this.processAngle(rawAngleRad);
   }
@@ -171,15 +248,7 @@ export class DeviceOrientationManager {
     }
     if (event.gamma === null && event.beta === null) return;
 
-    let orientAngle = 90;
-    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
-      orientAngle = screen.orientation.angle;
-    } else if (typeof window !== 'undefined' && typeof (window as unknown as { orientation?: number }).orientation === 'number') {
-      orientAngle = (window as unknown as { orientation: number }).orientation;
-    }
-    orientAngle = ((orientAngle % 360) + 360) % 360;
-
-    const isLandscape = typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true;
+    const { orientAngle, isLandscape } = this.getViewportOrientationInfo();
 
     // Synthesize physical device-frame gravity components from pitch (beta) and roll (gamma)
     const betaRad = degToRad(event.beta ?? 0);
@@ -187,17 +256,11 @@ export class DeviceOrientationManager {
     const gx = -Math.sin(gammaRad) * Math.cos(betaRad) * 9.81;
     const gy = Math.sin(betaRad) * 9.81;
 
-    let rawAngleRad = 0;
-    if (isLandscape && typeof window !== 'undefined' && (orientAngle === 0 || orientAngle === 180)) {
-      // iPad / Tablet in native landscape
-      rawAngleRad = gy > 0 ? Math.atan2(gx, gy) : Math.atan2(-gx, -gy);
-    } else if (orientAngle === 270 || (Math.abs(gx) > 2.5 && gx < -2.5)) {
-      // Landscape-Secondary (USB-C on left)
-      rawAngleRad = Math.atan2(-gy, -gx);
-    } else {
-      // Landscape-Primary (USB-C on right)
-      rawAngleRad = Math.atan2(gy, gx);
-    }
+    this.lastGx = gx;
+    this.lastGy = gy;
+    this.hasMotionSample = true;
+
+    const rawAngleRad = this.resolveLandscapeRawAngle(gx, gy, isLandscape, orientAngle);
 
     this.processAngle(rawAngleRad);
   }

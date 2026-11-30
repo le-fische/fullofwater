@@ -1,6 +1,8 @@
 import { DeviceOrientationManager } from '../src/controller/sensors/orientation';
 import { TouchZones } from '../src/controller/ui/touch-zones';
 import { HostNetworkBridge } from '../src/host/net/host-server';
+import { DriverManager } from '../src/host/auth/driver-manager';
+import { ControllerPacketEncoder, isLocalWebSocketHost } from '../src/common/protocol';
 
 function assert(condition: boolean, msg: string): void {
   if (!condition) {
@@ -117,6 +119,63 @@ async function runTests(): Promise<void> {
   assert(Math.abs(tel.angleDeg - (-20.0)) < 1.0, `iPad Tilt left should be -20.0 deg, got ${tel.angleDeg}`);
   assert(tel.steer < -0.1, `iPad Tilt left must produce negative steer, got ${tel.steer}`);
   console.log('  ✅ iPad Native Landscape: Level (0.0°), Right (+20.0°), Left (-20.0°)\n');
+
+  // ==========================================
+  // Test 3b: iPad Landscape (orientAngle=0) with Portrait-Native Accelerometer + Recenter
+  // ==========================================
+  console.log('Test 3b: iPad Landscape (orientAngle=0) Portrait-Native Sensor & Recenter...');
+  (global as any).window.innerWidth = 1180;
+  (global as any).window.innerHeight = 820;
+  (global as any).screen.orientation = { angle: 0, type: 'landscape-primary' };
+
+  const appleIpadMgr = new DeviceOrientationManager();
+  const handleAppleIpadMotion = (appleIpadMgr as any).handleMotion.bind(appleIpadMgr);
+  const origPerfNow = performance.now.bind(performance);
+  let simTimeMs = origPerfNow();
+  (performance as any).now = () => simTimeMs;
+  const pumpAppleMotion = (x: number, y: number, frames: number = 25) => {
+    for (let i = 0; i < frames; i++) {
+      simTimeMs += 16.67;
+      handleAppleIpadMotion({ accelerationIncludingGravity: { x, y, z: 0.0 } });
+    }
+  };
+
+  // Held horizontally in landscape on iPadOS where orientAngle=0 but physical gravity is along +X
+  appleIpadMgr.calibrate();
+  pumpAppleMotion(9.8, 0.0);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg) < 0.2, `Apple iPad landscape level angle should be ~0.0 deg, got ${tel.angleDeg}`);
+  assert(Math.abs(tel.steer) < 0.01, `Apple iPad landscape level steer should be ~0.0, got ${tel.steer}`);
+
+  // Without recalibrating, turn right (+20 deg) and left (-20 deg) across simulated 60Hz frames
+  pumpAppleMotion(9.2, 3.35);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg - 20.0) < 1.0, `Apple iPad landscape tilt right should be +20.0 deg, got ${tel.angleDeg}`);
+  assert(tel.steer > 0.1, `Apple iPad landscape tilt right must produce positive steer, got ${tel.steer}`);
+
+  pumpAppleMotion(9.2, -3.35);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg - (-20.0)) < 1.0, `Apple iPad landscape tilt left should be -20.0 deg, got ${tel.angleDeg}`);
+  assert(tel.steer < -0.1, `Apple iPad landscape tilt left must produce negative steer, got ${tel.steer}`);
+
+  // Inverted iPad hold (gx = -9.8, gy = 0)
+  appleIpadMgr.calibrate();
+  pumpAppleMotion(-9.8, 0.0);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg) < 0.2, `Apple iPad inverted level should be ~0.0 deg, got ${tel.angleDeg}`);
+  pumpAppleMotion(-9.2, -3.35);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg - 20.0) < 1.0, `Apple iPad inverted tilt right should be +20.0 deg, got ${tel.angleDeg}`);
+
+  // Slight resting bias (+5 deg) recentered to zero
+  appleIpadMgr.calibrate();
+  pumpAppleMotion(9.77, 0.85, 10);
+  appleIpadMgr.recenter();
+  pumpAppleMotion(9.77, 0.85, 15);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg) < 0.3, `Recentered iPad resting tilt should read ~0.0 deg, got ${tel.angleDeg}`);
+  (performance as any).now = origPerfNow;
+  console.log('  ✅ iPad Landscape (orientAngle=0) Portrait-Native Sensor & Recenter verified\n');
 
   // ==========================================
   // Test 4: Permission Prompt Sequence on iOS Safari
@@ -258,6 +317,102 @@ async function runTests(): Promise<void> {
   assert(input.steer === 0, `Stale input steer should return 0, got ${input.steer}`);
   assert(input.throttle === 0, `Stale input throttle should return 0, got ${input.throttle}`);
   console.log('  ✅ HostNetworkBridge watchdog resets stale inputs to neutral after 1500ms inactivity\n');
+
+  // ==========================================
+  // Test 7: PIN Session Deduplication, Vercel Host Guard & WebRTC Resilience
+  // ==========================================
+  console.log('Test 7: Single Pairing PIN & WebRTC DataChannel Resilience...');
+  assert(isLocalWebSocketHost('localhost:5173') === true, 'localhost must allow local WS');
+  assert(isLocalWebSocketHost('192.168.1.42') === true, 'LAN IP must allow local WS');
+  assert(isLocalWebSocketHost('fullofwater.vercel.app') === false, 'Vercel HTTPS host must skip /ws');
+
+  // Mock fetch, localStorage & RTCPeerConnection for PIN deduplication + DataChannel preservation check
+  const prevFetch = (global as any).fetch;
+  const prevRtc = (global as any).RTCPeerConnection;
+  const prevStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const memStore = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => memStore.set(k, String(v)),
+      removeItem: (k: string) => memStore.delete(k),
+    },
+  });
+  let pairCreateCalls = 0;
+  (global as any).fetch = async (url: string) => {
+    if (String(url).includes('/api/pair/create')) {
+      pairCreateCalls++;
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          pairing: { pairToken: '482913' },
+        }),
+      };
+    }
+    return { ok: true, json: async () => ({ success: true, messages: [] }) };
+  };
+
+  const dm = new DriverManager();
+  const [pin1, pin2, pin3] = await Promise.all([
+    dm.startPairingSession('192.168.1.42'),
+    dm.startPairingSession('192.168.1.42'),
+    dm.startPairingSession('192.168.1.42'),
+  ]);
+  dm.stopPairingPoll();
+  assert(pin1 === '482913' && pin2 === '482913' && pin3 === '482913', 'Concurrent calls must share one PIN');
+  assert(pairCreateCalls === 1, `Expected exactly 1 /api/pair/create call, got ${pairCreateCalls}`);
+
+  // Verify ws.onclose does NOT clear controller link while WebRTC DataChannel is open
+  (global as any).RTCPeerConnection = class MockRtcPc {};
+  const rtcBridge = new HostNetworkBridge();
+  rtcBridge.listenForPairingWebRTC('482913');
+  const firstTimer = (rtcBridge as any).pairPollTimer;
+  const fakeDc: any = {
+    readyState: 'open',
+    binaryType: 'arraybuffer',
+    close: () => {
+      throw new Error('listenForPairingWebRTC with same PIN must NOT close active DataChannel');
+    },
+  };
+  (rtcBridge as any).bindRtcDataChannel(fakeDc);
+  fakeDc.onopen();
+  assert(rtcBridge.isPhoneConnected() === true, 'Host must report phone connected when RTC DataChannel opens');
+
+  // Re-invoking listenForPairingWebRTC with same PIN must be idempotent
+  rtcBridge.listenForPairingWebRTC('482913');
+  assert((rtcBridge as any).pairPollTimer === firstTimer, 'Idempotent listenForPairingWebRTC must preserve timer');
+
+  // Receiving encoded packet over RTC DataChannel updates steer/throttle/brake
+  const encoder = new ControllerPacketEncoder();
+  const pkt = encoder.encode(77, -0.65, 0.9, 0.0, 0);
+  fakeDc.onmessage({ data: pkt });
+  const latestRtcInput = rtcBridge.getLatestInput();
+  assert(Math.abs(latestRtcInput.steer - (-0.65)) < 0.005, 'RTC packet steer should decode accurately');
+  assert(Math.abs(latestRtcInput.throttle - 0.9) < 0.01, 'RTC packet throttle should decode accurately');
+
+  // Simulate local WS closing while RTC DataChannel remains open
+  if ((rtcBridge as any).ws && typeof (rtcBridge as any).ws.onclose === 'function') {
+    (rtcBridge as any).ws.onclose();
+  }
+  assert(
+    rtcBridge.isPhoneConnected() === true,
+    'Host must stay connected when WS closes while WebRTC DataChannel is open'
+  );
+
+  // Clean up test timers & globals
+  if ((rtcBridge as any).pairPollTimer) clearInterval((rtcBridge as any).pairPollTimer);
+  if ((rtcBridge as any).wsReconnectTimer) clearTimeout((rtcBridge as any).wsReconnectTimer);
+  (global as any).fetch = prevFetch;
+  (global as any).RTCPeerConnection = prevRtc;
+  if (prevStorageDesc) {
+    Object.defineProperty(globalThis, 'localStorage', prevStorageDesc);
+  } else {
+    delete (globalThis as any).localStorage;
+  }
+  console.log('  ✅ Single Pairing PIN, Local WS Guard, & WebRTC DataChannel Resilience verified\n');
 
   console.log('🎉 All Mobile Steering & iPad Authority Tests Passed Successfully!');
 }

@@ -150,3 +150,37 @@ export class TelemetryPacketDecoder {
 export type BridgeControlMessage =
   | { type: 'controller_connected' }
   | { type: 'controller_disconnected' };
+
+/**
+ * Returns true only when running against localhost or a private LAN host where
+ * the local Node/Vite `/ws` WebSocket bridge exists (not on serverless Vercel HTTPS).
+ */
+export function isLocalWebSocketHost(hostnameOrHost: string): boolean {
+  const host = (hostnameOrHost || '').trim().toLowerCase();
+  if (!host) return false;
+  const bare = host.startsWith('[')
+    ? host.slice(1, host.indexOf(']') > 0 ? host.indexOf(']') : host.length)
+    : host.split(':')[0];
+
+  if (
+    bare === 'localhost' ||
+    bare === '127.0.0.1' ||
+    bare === '::1' ||
+    bare.endsWith('.local')
+  ) {
+    return true;
+  }
+
+  // RFC1918 private IPv4 ranges for LAN mobile testing
+  if (bare.startsWith('10.') || bare.startsWith('192.168.')) {
+    return true;
+  }
+  const m172 = /^172\.(\d+)\./.exec(bare);
+  if (m172) {
+    const secondOctet = Number(m172[1]);
+    if (secondOctet >= 16 && secondOctet <= 31) {
+      return true;
+    }
+  }
+  return false;
+}

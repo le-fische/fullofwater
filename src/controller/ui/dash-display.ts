@@ -8,6 +8,7 @@ export interface DashUpdateData {
   rttMs: number;
   steerAngleDeg: number;
   connected: boolean;
+  linkLabel?: string;
 }
 
 export class DashDisplay {
@@ -158,12 +159,22 @@ export class DashDisplay {
               </svg>
             </div>
 
-            <!-- Bottom Center Action Buttons (CAM & RESET Icons Only) -->
+            <!-- Bottom Center Action Buttons (CAM, CENTER & RESET Icons) -->
             <div class="action-buttons-row">
-              <button id="btn-cam" class="ctrl-btn icon-btn" type="button" aria-label="Switch Camera">
+              <button id="btn-cam" class="ctrl-btn icon-btn" type="button" aria-label="Switch Camera" title="Switch Camera">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M23 7l-7 5 7 5V7z"/>
                   <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+                </svg>
+              </button>
+              <button id="btn-center" class="ctrl-btn icon-btn" type="button" aria-label="Recenter Steering" title="Recenter Wheel">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="8"/>
+                  <circle cx="12" cy="12" r="2"/>
+                  <line x1="12" y1="2" x2="12" y2="6"/>
+                  <line x1="12" y1="18" x2="12" y2="22"/>
+                  <line x1="2" y1="12" x2="6" y2="12"/>
+                  <line x1="18" y1="12" x2="22" y2="12"/>
                 </svg>
               </button>
               <button id="btn-reset" class="ctrl-btn icon-btn respawn-btn" type="button" aria-label="Smart Respawn Track" title="Respawn Near Track (-8m)">
@@ -282,7 +293,7 @@ export class DashDisplay {
     }
 
     if (data.connected) {
-      this.statusEl.textContent = '60Hz';
+      this.statusEl.textContent = data.linkLabel || '60Hz';
       this.statusEl.className = 'f1-meta-text linked';
     } else {
       this.statusEl.textContent = 'WAIT';

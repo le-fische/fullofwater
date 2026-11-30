@@ -59,8 +59,9 @@ export class DriverManager {
 
   // Active Pairing Session
   private activePairToken: string | null = null;
+  private pairingSessionPromise: Promise<string | null> | null = null;
   private isPhonePairingVerified = false;
-  private pairingPollTimer: number | null = null;
+  private pairingPollTimer: ReturnType<typeof setInterval> | null = null;
 
   // Live session telemetry accumulation
   private sessionDistanceMeters = 0;
@@ -479,34 +480,52 @@ export class DriverManager {
   // AUTOMATED PHONE CONTROLLER PAIRING
   // ==========================================
 
-  public async startPairingSession(hostIp: string): Promise<string | null> {
-    this.stopPairingPoll();
-    const tag = this.getDriverTag();
-
-    try {
-      const res = await fetch('/api/pair/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ driverTag: tag, hostIp }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.pairing) {
-          this.activePairToken = data.pairing.pairToken;
-          this.isPhonePairingVerified = false;
-          this.startPairingPoll();
-          if (this.onPairTokenCreated && this.activePairToken) this.onPairTokenCreated(this.activePairToken);
-          return this.activePairToken;
-        }
-      }
-    } catch {
-      // Fallback local 6-digit PIN
+  public async startPairingSession(hostIp: string, forceNew: boolean = false): Promise<string | null> {
+    if (!forceNew && this.activePairToken) {
+      return this.activePairToken;
+    }
+    if (!forceNew && this.pairingSessionPromise) {
+      return this.pairingSessionPromise;
     }
 
-    this.activePairToken = Math.floor(100000 + Math.random() * 900000).toString();
-    this.startPairingPoll();
-    if (this.onPairTokenCreated && this.activePairToken) this.onPairTokenCreated(this.activePairToken);
-    return this.activePairToken;
+    this.pairingSessionPromise = (async () => {
+      this.stopPairingPoll();
+      const tag = this.getDriverTag();
+
+      try {
+        const res = await fetch('/api/pair/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ driverTag: tag, hostIp }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && data.pairing) {
+            this.activePairToken = data.pairing.pairToken;
+            this.isPhonePairingVerified = false;
+            this.startPairingPoll();
+            if (this.onPairTokenCreated && this.activePairToken) {
+              this.onPairTokenCreated(this.activePairToken);
+            }
+            return this.activePairToken;
+          }
+        }
+      } catch {
+        // Fallback local 6-digit PIN
+      }
+
+      this.activePairToken = Math.floor(100000 + Math.random() * 900000).toString();
+      this.isPhonePairingVerified = false;
+      this.startPairingPoll();
+      if (this.onPairTokenCreated && this.activePairToken) {
+        this.onPairTokenCreated(this.activePairToken);
+      }
+      return this.activePairToken;
+    })().finally(() => {
+      this.pairingSessionPromise = null;
+    });
+
+    return this.pairingSessionPromise;
   }
 
   public getActivePairToken(): string | null {
@@ -519,10 +538,10 @@ export class DriverManager {
 
   private startPairingPoll(): void {
     if (this.pairingPollTimer !== null) return;
-    this.pairingPollTimer = window.setInterval(async () => {
-      if (!this.activePairToken) return;
+    this.pairingPollTimer = setInterval(async () => {
+      if (!this.activePairToken || this.isPhonePairingVerified) return;
       try {
-        const res = await fetch(`/api/pair/status?token=${this.activePairToken}`);
+        const res = await fetch(`/api/pair/status?token=${encodeURIComponent(this.activePairToken)}`);
         if (res.ok) {
           const data = await res.json();
           if (data.paired && !this.isPhonePairingVerified) {
@@ -535,7 +554,7 @@ export class DriverManager {
       } catch {
         // Silently retry
       }
-    }, 1500);
+    }, 3000);
   }
 
   public stopPairingPoll(): void {

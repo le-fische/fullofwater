@@ -29,9 +29,12 @@
 
       <!-- Phase II-A 1:1 Host Pairing Status & Manual PIN Input -->
       <div class="controller-pin-container" id="controller-pin-container">
-        <div id="controller-pair-status" class="controller-pair-status">CHECKING PAIRING PIN...</div>
+        <div class="controller-status-row">
+          <div id="controller-pair-status" class="controller-pair-status">CHECKING PAIRING PIN...</div>
+          <button type="button" id="controller-pin-change" class="controller-pin-change-btn" style="display: none;">CHANGE PIN</button>
+        </div>
         <div id="controller-pin-input-row" class="controller-pin-input-row" style="display: none;">
-          <input type="text" id="controller-pin-input" maxlength="6" placeholder="ENTER 6-DIGIT HOST PIN" autocomplete="off" />
+          <input type="text" inputmode="numeric" id="controller-pin-input" maxlength="6" placeholder="ENTER 6-DIGIT HOST PIN" autocomplete="off" />
           <button type="button" id="controller-pin-submit">LINK PIN</button>
         </div>
       </div>

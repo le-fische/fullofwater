@@ -2,10 +2,17 @@ import {
   ControllerPacketEncoder,
   TelemetryPacketDecoder,
   ControllerButtons,
+  isLocalWebSocketHost,
 } from '../common/protocol';
 import { DeviceOrientationManager } from './sensors/orientation';
 import { TouchZones } from './ui/touch-zones';
 import { DashDisplay } from './ui/dash-display';
+
+const RTC_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
 
 class MobileControllerApp {
   private orientationMgr = new DeviceOrientationManager();
@@ -17,7 +24,18 @@ class MobileControllerApp {
   private ws: WebSocket | null = null;
   private rtcPc: RTCPeerConnection | null = null;
   private rtcDc: RTCDataChannel | null = null;
-  private rtcPollTimer: number | null = null;
+  private rtcPollTimer: ReturnType<typeof setInterval> | null = null;
+  private offerResendTimer: ReturnType<typeof setInterval> | null = null;
+  private rtcReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private activeWebRtcToken: string | null = null;
+  private pendingIceCandidates: RTCIceCandidateInit[] = [];
+  private hasRemoteAnswer = false;
+  private isPollingRtcSignals = false;
+  private manualPinEditMode = false;
+  private onPairStatusChange: (() => void) | null = null;
+
   private seq = 0;
   private isConnected = false;
   private sendInterval: number | null = null;
@@ -45,7 +63,7 @@ class MobileControllerApp {
     this.setupButtons();
     this.setupGate();
     this.setupVisibilityListener();
-    this.connectWebSocket();
+    this.connectTransports(false);
 
     // Start 60 Hz transmission loop immediately so baseline packets flow to host as soon as connected
     this.startTransmissionLoop();
@@ -53,12 +71,36 @@ class MobileControllerApp {
     this.orientationMgr.start();
   }
 
+  private getPairingContext(): { pairToken: string; driverTag: string } {
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlToken = urlParams.get('pairToken')?.trim() || '';
+    const urlTag = urlParams.get('driverTag')?.trim() || '';
+
+    const storedToken =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_pair_token') || '' : '';
+    const storedTag =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_driver_tag') || '' : '';
+
+    const pairToken = urlToken || storedToken;
+    const driverTag = urlTag || storedTag;
+
+    if (urlToken && typeof localStorage !== 'undefined') {
+      localStorage.setItem('fullofwater_pair_token', urlToken);
+    }
+    if (urlTag && typeof localStorage !== 'undefined') {
+      localStorage.setItem('fullofwater_driver_tag', urlTag);
+    }
+
+    return { pairToken, driverTag };
+  }
+
   private setupVisibilityListener(): void {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
-          console.log('Mobile controller resumed from background, reconnecting WebSocket...');
-          this.connectWebSocket();
+        const rtcOpen = this.rtcDc?.readyState === 'open';
+        const wsOpen = this.ws?.readyState === WebSocket.OPEN;
+        if (!rtcOpen || !wsOpen) {
+          this.connectTransports(false);
         }
       }
     });
@@ -91,6 +133,13 @@ class MobileControllerApp {
       this.touchZones.triggerCamera();
     });
 
+    bindActionButton('btn-center', () => {
+      this.orientationMgr.recenter();
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate(25);
+      }
+    });
+
     bindActionButton('btn-reset', () => {
       this.touchZones.triggerReset();
     });
@@ -100,37 +149,63 @@ class MobileControllerApp {
     const gate = document.getElementById('gate-overlay');
     const btnStart = document.getElementById('btn-start-drive');
     const statusEl = document.getElementById('controller-pair-status');
+    const pinContainer = document.getElementById('controller-pin-container');
+    const changePinBtn = document.getElementById('controller-pin-change');
     const inputRow = document.getElementById('controller-pin-input-row');
     const pinInput = document.getElementById('controller-pin-input') as HTMLInputElement | null;
     const btnSubmitPin = document.getElementById('controller-pin-submit');
 
     // Prevent interactions in the PIN entry area from triggering the engine start button
-    inputRow?.addEventListener('pointerdown', (e) => e.stopPropagation());
-    inputRow?.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: false });
-    inputRow?.addEventListener('touchend', (e) => e.stopPropagation(), { passive: false });
-    inputRow?.addEventListener('click', (e) => e.stopPropagation());
+    pinContainer?.addEventListener('pointerdown', (e) => e.stopPropagation());
+    pinContainer?.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: false });
+    pinContainer?.addEventListener('touchend', (e) => e.stopPropagation(), { passive: false });
+    pinContainer?.addEventListener('click', (e) => e.stopPropagation());
 
     const updatePairUI = () => {
-      const urlParams = new URLSearchParams(window.location.search);
-      const token = urlParams.get('pairToken') || (typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_pair_token') : null) || '';
-      const tag = urlParams.get('driverTag') || (typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_driver_tag') : null) || '';
+      const { pairToken, driverTag } = this.getPairingContext();
+      const rtcOpen = this.rtcDc?.readyState === 'open';
+      const wsOpen = this.ws?.readyState === WebSocket.OPEN;
 
-      if (token) {
+      if (this.manualPinEditMode || !pairToken) {
         if (statusEl) {
-          statusEl.textContent = `LINKED: PIN ${token} • DRIVER: ${tag || 'RACER'}`;
-          statusEl.classList.remove('unpaired');
-        }
-        if (inputRow) inputRow.style.display = 'none';
-      } else {
-        if (statusEl) {
-          statusEl.textContent = `⚠️ NO PIN DETECTED • ENTER PIN FROM DESKTOP SCREEN:`;
-          statusEl.classList.add('unpaired');
+          statusEl.textContent = pairToken
+            ? 'ENTER 6-DIGIT HOST PIN TO RE-LINK:'
+            : '⚠️ NO PIN DETECTED • ENTER PIN FROM DESKTOP SCREEN:';
+          statusEl.className = 'controller-pair-status unpaired';
         }
         if (inputRow) inputRow.style.display = 'flex';
+        if (changePinBtn) changePinBtn.style.display = 'none';
+      } else if (rtcOpen || wsOpen) {
+        const mode = rtcOpen ? 'WEBRTC' : 'LAN';
+        if (statusEl) {
+          statusEl.textContent = `CONNECTED (${mode}) • PIN ${pairToken} • ${driverTag || 'RACER'}`;
+          statusEl.className = 'controller-pair-status connected';
+        }
+        if (inputRow) inputRow.style.display = 'none';
+        if (changePinBtn) changePinBtn.style.display = 'inline-block';
+      } else {
+        if (statusEl) {
+          statusEl.textContent = `PAIRING PIN ${pairToken} • CONNECTING TO HOST...`;
+          statusEl.className = 'controller-pair-status';
+        }
+        if (inputRow) inputRow.style.display = 'none';
+        if (changePinBtn) changePinBtn.style.display = 'inline-block';
       }
     };
 
+    this.onPairStatusChange = updatePairUI;
     updatePairUI();
+
+    changePinBtn?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.manualPinEditMode = true;
+      updatePairUI();
+      if (pinInput) {
+        pinInput.value = '';
+        pinInput.focus();
+      }
+    });
 
     const handlePinSubmit = (e?: Event) => {
       e?.preventDefault();
@@ -140,13 +215,9 @@ class MobileControllerApp {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('fullofwater_pair_token', enteredPin);
         }
+        this.manualPinEditMode = false;
+        this.connectTransports(true);
         updatePairUI();
-        if (this.ws) {
-          try { this.ws.close(); } catch (_e) {}
-          this.ws = null;
-        }
-        this.connectWebSocket();
-        void this.initWebRTCPairing(enteredPin);
       }
     };
 
@@ -163,7 +234,13 @@ class MobileControllerApp {
     let started = false;
     const handleStart = async (e: Event) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.id === 'controller-pin-input' || target.id === 'controller-pin-submit' || target.closest('#controller-pin-input-row'))) {
+      if (
+        target &&
+        (target.id === 'controller-pin-input' ||
+          target.id === 'controller-pin-submit' ||
+          target.id === 'controller-pin-change' ||
+          target.closest('#controller-pin-container'))
+      ) {
         return;
       }
       if (started) return;
@@ -177,6 +254,8 @@ class MobileControllerApp {
         console.warn('Motion permission request error:', err);
       }
       this.orientationMgr.start();
+      // Latch landscape horizontal neutral & dominant gravity axis as engine starts
+      this.orientationMgr.recenter();
 
       // Tactile button depression feedback
       btnStart?.classList.add('is-pressed');
@@ -196,16 +275,20 @@ class MobileControllerApp {
         console.warn('Wake Lock request failed:', err);
       }
 
-      // 3. Try to go fullscreen
+      // 3. Try to go fullscreen and hint landscape lock (ignored smoothly on iOS Safari)
       try {
         if (document.documentElement.requestFullscreen) {
           await document.documentElement.requestFullscreen();
         }
-      } catch (err) {
-        // Fullscreen may not be allowed on iOS Safari without home screen icon
-      }
+      } catch (_err) {}
+      try {
+        const orientAny = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+        if (typeof orientAny?.lock === 'function') {
+          await orientAny.lock('landscape');
+        }
+      } catch (_err) {}
 
-      // Arm 20 frames of START_ENGINE button packet to notify Host via WebSocket
+      // Arm 20 frames of START_ENGINE button packet to notify Host once connected
       this.engineStartFrames = 20;
 
       // Smooth cinematic fade-out of start gate
@@ -216,8 +299,8 @@ class MobileControllerApp {
         }, 420);
       }
 
-      // Connect to WebSocket and begin 60 Hz input transmission
-      this.connectWebSocket();
+      // Ensure transport channels are live without tearing down an active WebRTC handshake
+      this.connectTransports(false);
       this.startTransmissionLoop();
     };
 
@@ -228,20 +311,33 @@ class MobileControllerApp {
     gate?.addEventListener('touchend', handleStart, { passive: false });
   }
 
-  private connectWebSocket(): void {
+  private connectTransports(forceRestart: boolean): void {
+    const { pairToken, driverTag } = this.getPairingContext();
+    this.connectLocalWebSocket(pairToken, driverTag, forceRestart);
+    if (pairToken) {
+      void this.ensureWebRTCPairing(pairToken, driverTag, forceRestart);
+    }
+  }
+
+  private connectLocalWebSocket(pairToken: string, driverTag: string, forceRestart: boolean): void {
+    const host = window.location.hostname || window.location.host || '';
+    if (!isLocalWebSocketHost(host)) {
+      // Production HTTPS / Vercel: serverless runtime has no `/ws`; WebRTC DataChannel handles pairing.
+      return;
+    }
+
+    if (forceRestart && this.ws) {
+      try { this.ws.close(); } catch (_e) {}
+      this.ws = null;
+    }
+
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
 
-    const urlParams = new URLSearchParams(window.location.search);
-    const pairToken = urlParams.get('pairToken') || (typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_pair_token') : null) || '';
-    const driverTag = urlParams.get('driverTag') || (typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_driver_tag') : null) || '';
-
-    if (pairToken && typeof localStorage !== 'undefined') {
-      localStorage.setItem('fullofwater_pair_token', pairToken);
-    }
-    if (driverTag && typeof localStorage !== 'undefined') {
-      localStorage.setItem('fullofwater_driver_tag', driverTag);
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -249,7 +345,7 @@ class MobileControllerApp {
     if (pairToken) wsUrl += `&pairToken=${encodeURIComponent(pairToken)}`;
     if (driverTag) wsUrl += `&driverTag=${encodeURIComponent(driverTag)}`;
 
-    console.log(`Connecting to ${wsUrl}...`);
+    console.log(`Connecting local LAN WebSocket to ${wsUrl}...`);
     try {
       this.ws = new WebSocket(wsUrl);
       this.ws.binaryType = 'arraybuffer';
@@ -257,8 +353,8 @@ class MobileControllerApp {
       this.ws.onopen = () => {
         console.log('Controller WebSocket connected');
         this.isConnected = true;
+        this.onPairStatusChange?.();
 
-        // Also verify pairing session with serverless API
         if (pairToken) {
           fetch('/api/pair/verify', {
             method: 'POST',
@@ -269,30 +365,33 @@ class MobileControllerApp {
       };
 
       this.ws.onclose = () => {
-        console.warn('Controller WebSocket closed. Reconnecting in 1s...');
         if (!this.rtcDc || this.rtcDc.readyState !== 'open') {
           this.isConnected = false;
         }
         this.ws = null;
-        setTimeout(() => this.connectWebSocket(), 1000);
+        this.onPairStatusChange?.();
+        if (!this.wsReconnectTimer && isLocalWebSocketHost(host)) {
+          this.wsReconnectTimer = setTimeout(() => {
+            this.wsReconnectTimer = null;
+            const latest = this.getPairingContext();
+            this.connectLocalWebSocket(latest.pairToken, latest.driverTag, false);
+          }, 1500);
+        }
       };
 
-      this.ws.onerror = (_err) => {
-        // WebSocket error (e.g. on serverless Vercel). WebRTC DataChannel will provide connection.
+      this.ws.onerror = () => {
+        // Local WS error; WebRTC provides fallback when available.
       };
 
       this.ws.onmessage = (event) => {
         if (event.data instanceof ArrayBuffer) {
           this.handleIncomingTelemetry(event.data);
+        } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+          void event.data.arrayBuffer().then((buf) => this.handleIncomingTelemetry(buf)).catch(() => {});
         }
       };
     } catch (_e) {
       // Ignore WebSocket instantiation error
-    }
-
-    // Emergency Phase II-A: Direct Phone-to-Desktop WebRTC Pairing over DataChannel
-    if (pairToken) {
-      void this.initWebRTCPairing(pairToken);
     }
   }
 
@@ -313,80 +412,215 @@ class MobileControllerApp {
     }
   }
 
-  private async initWebRTCPairing(pairToken: string): Promise<void> {
-    if (!pairToken || typeof RTCPeerConnection === 'undefined') return;
-
+  private clearWebRtcTimers(): void {
     if (this.rtcPollTimer) {
       clearInterval(this.rtcPollTimer);
       this.rtcPollTimer = null;
     }
+    if (this.offerResendTimer) {
+      clearInterval(this.offerResendTimer);
+      this.offerResendTimer = null;
+    }
+    if (this.rtcReconnectTimer) {
+      clearTimeout(this.rtcReconnectTimer);
+      this.rtcReconnectTimer = null;
+    }
+  }
 
+  private async ensureWebRTCPairing(
+    pairToken: string,
+    driverTag: string,
+    forceRestart: boolean
+  ): Promise<void> {
+    if (!pairToken || typeof RTCPeerConnection === 'undefined') return;
+
+    // Never tear down an already healthy or actively handshaking WebRTC connection for the same PIN
+    if (
+      !forceRestart &&
+      this.activeWebRtcToken === pairToken &&
+      this.rtcPc &&
+      this.rtcPc.connectionState !== 'failed' &&
+      this.rtcPc.connectionState !== 'closed' &&
+      this.rtcPc.iceConnectionState !== 'failed' &&
+      this.rtcPc.iceConnectionState !== 'closed'
+    ) {
+      return;
+    }
+
+    this.clearWebRtcTimers();
+    this.pendingIceCandidates = [];
+    this.hasRemoteAnswer = false;
+    this.isPollingRtcSignals = false;
+    this.activeWebRtcToken = pairToken;
+
+    if (this.rtcDc) {
+      try { this.rtcDc.close(); } catch (_err) {}
+      this.rtcDc = null;
+    }
     if (this.rtcPc) {
       try { this.rtcPc.close(); } catch (_err) {}
       this.rtcPc = null;
-      this.rtcDc = null;
     }
 
-    try {
-      this.rtcPc = new RTCPeerConnection({
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-        ],
-      });
+    // Verify PIN with backend immediately so desktop menu updates even on serverless HTTPS (no WS)
+    fetch('/api/pair/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairToken, driverTag: driverTag || undefined }),
+    }).catch(() => {});
 
-      const dc = this.rtcPc.createDataChannel('controller-input', {
+    try {
+      const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+      this.rtcPc = pc;
+
+      const dc = pc.createDataChannel('controller-input', {
         ordered: false,
         maxRetransmits: 0,
       });
       this.rtcDc = dc;
       dc.binaryType = 'arraybuffer';
 
+      const scheduleReconnect = () => {
+        if (this.rtcReconnectTimer || this.activeWebRtcToken !== pairToken) return;
+        this.rtcReconnectTimer = setTimeout(() => {
+          this.rtcReconnectTimer = null;
+          const latest = this.getPairingContext();
+          if (latest.pairToken === pairToken && this.rtcDc?.readyState !== 'open') {
+            void this.ensureWebRTCPairing(latest.pairToken, latest.driverTag, true);
+          }
+        }, 2500);
+      };
+
       dc.onopen = () => {
+        if (this.rtcDc !== dc) return;
         console.log('[Controller] Direct Phone-to-Desktop WebRTC DataChannel open!');
         this.isConnected = true;
+        this.hasRemoteAnswer = true;
+        if (this.offerResendTimer) {
+          clearInterval(this.offerResendTimer);
+          this.offerResendTimer = null;
+        }
+        this.onPairStatusChange?.();
       };
 
       dc.onclose = () => {
+        if (this.rtcDc !== dc) return;
         console.warn('[Controller] WebRTC DataChannel closed');
+        this.rtcDc = null;
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
           this.isConnected = false;
         }
+        this.onPairStatusChange?.();
+        scheduleReconnect();
       };
 
       dc.onmessage = (event) => {
         if (event.data instanceof ArrayBuffer) {
           this.handleIncomingTelemetry(event.data);
+        } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+          void event.data.arrayBuffer().then((buf) => this.handleIncomingTelemetry(buf)).catch(() => {});
         }
       };
 
-      this.rtcPc.onicecandidate = (ev) => {
-        if (ev.candidate) {
-          void this.sendPairSignal(pairToken, 'ice', ev.candidate);
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate && this.rtcPc === pc) {
+          void this.sendPairSignal(
+            pairToken,
+            'ice',
+            ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate
+          );
         }
       };
 
-      const offer = await this.rtcPc.createOffer();
-      await this.rtcPc.setLocalDescription(offer);
-      await this.sendPairSignal(pairToken, 'offer', this.rtcPc.localDescription);
+      pc.oniceconnectionstatechange = () => {
+        if (this.rtcPc !== pc) return;
+        if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+          if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+            this.isConnected = false;
+          }
+          this.onPairStatusChange?.();
+          scheduleReconnect();
+        }
+      };
 
-      // Poll serverless pair signal endpoint every 500ms for host answer & ICE
-      this.rtcPollTimer = window.setInterval(async () => {
+      pc.onconnectionstatechange = () => {
+        if (this.rtcPc !== pc) return;
+        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+            this.isConnected = false;
+          }
+          this.onPairStatusChange?.();
+          scheduleReconnect();
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await this.sendPairSignal(pairToken, 'offer', pc.localDescription);
+
+      // Resend current SDP (which accumulates gathered ICE candidates) until host answers or DC opens
+      let resendAttempts = 0;
+      this.offerResendTimer = setInterval(() => {
+        if (
+          this.rtcPc !== pc ||
+          this.hasRemoteAnswer ||
+          this.rtcDc?.readyState === 'open' ||
+          resendAttempts >= 12
+        ) {
+          if (this.offerResendTimer) {
+            clearInterval(this.offerResendTimer);
+            this.offerResendTimer = null;
+          }
+          return;
+        }
+        resendAttempts++;
+        if (pc.localDescription) {
+          void this.sendPairSignal(pairToken, 'offer', pc.localDescription);
+        }
+      }, 2500);
+
+      // Poll serverless pair signal endpoint every 850ms for host answer & ICE
+      this.rtcPollTimer = setInterval(async () => {
+        if (this.rtcPc !== pc || this.rtcDc?.readyState === 'open' || this.isPollingRtcSignals) {
+          return;
+        }
+        this.isPollingRtcSignals = true;
         try {
-          const res = await fetch(`/api/pair/signal/poll?token=${encodeURIComponent(pairToken)}&role=controller`);
+          const res = await fetch(
+            `/api/pair/signal/poll?token=${encodeURIComponent(pairToken)}&role=controller`
+          );
           if (!res.ok) return;
           const data = await res.json();
-          if (!data || !data.success || !Array.isArray(data.messages)) return;
+          if (!data || !data.success || !Array.isArray(data.messages) || this.rtcPc !== pc) return;
 
           for (const msg of data.messages) {
-            if (msg.type === 'answer' && msg.payload && this.rtcPc) {
-              await this.rtcPc.setRemoteDescription(new RTCSessionDescription(msg.payload));
-            } else if (msg.type === 'ice' && msg.payload && this.rtcPc) {
-              await this.rtcPc.addIceCandidate(new RTCIceCandidate(msg.payload));
+            if (msg.type === 'answer' && msg.payload) {
+              if (pc.signalingState === 'have-local-offer') {
+                await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
+                this.hasRemoteAnswer = true;
+                while (this.pendingIceCandidates.length > 0) {
+                  const queued = this.pendingIceCandidates.shift()!;
+                  try {
+                    await pc.addIceCandidate(new RTCIceCandidate(queued));
+                  } catch {}
+                }
+              }
+            } else if (msg.type === 'ice' && msg.payload) {
+              if (pc.remoteDescription) {
+                try {
+                  await pc.addIceCandidate(new RTCIceCandidate(msg.payload));
+                } catch {}
+              } else {
+                this.pendingIceCandidates.push(msg.payload);
+              }
             }
           }
-        } catch (_err) {}
-      }, 500);
+        } catch (_err) {
+          // Transient poll failure; next tick retries cleanly
+        } finally {
+          this.isPollingRtcSignals = false;
+        }
+      }, 850);
     } catch (err) {
       console.warn('[Controller WebRTC] Init error:', err);
     }
@@ -454,12 +688,15 @@ class MobileControllerApp {
     );
 
     // Direct WebRTC DataChannel transmission (<5ms UDP stream)
-    if (this.rtcDc && this.rtcDc.readyState === 'open') {
+    const rtcOpen = this.rtcDc?.readyState === 'open';
+    const wsOpen = this.ws?.readyState === WebSocket.OPEN;
+
+    if (rtcOpen && this.rtcDc) {
       try { this.rtcDc.send(packet); } catch (_err) {}
     }
 
     // WebSocket fallback transmission
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (wsOpen && this.ws) {
       try { this.ws.send(packet); } catch (_err) {}
     }
 
@@ -478,7 +715,8 @@ class MobileControllerApp {
       tc: this.currentTc,
       rttMs: this.currentRttMs,
       steerAngleDeg: activeSteerAngleDeg,
-      connected: this.isConnected || (this.rtcDc?.readyState === 'open') || (this.ws?.readyState === WebSocket.OPEN),
+      connected: rtcOpen || wsOpen || this.isConnected,
+      linkLabel: rtcOpen ? 'RTC' : wsOpen ? 'LAN' : 'WAIT',
     });
   }
 }

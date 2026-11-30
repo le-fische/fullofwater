@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
-**Last updated:** 2026-11-30 (Time-Trial Flying-Lap Spawn Fix)
+**Last updated:** 2026-11-30 (iPad/Mobile Gravity-Axis Steering Fix)
 
 ---
 
@@ -771,6 +771,7 @@ User directives: *"no eifel gt branding at all"*, *"I need a horizon absolute 0 
 
 - **Branding:** Remove all visible EIFEL GT / Nürburgring event branding from the landing, loading, and menu presentation while retaining circuit names where they describe actual tracks.
 - **Absolute Steering Horizon:** Phone/iPad steering always uses absolute device level as zero; loading, calibrating, or resetting while tilted must not adopt the current pose as neutral.
+- **Measured Gravity Axis:** Phone/iPad steering follows the sensor's dominant gravity axis and neutral direction rather than assuming iPadOS screen angles map to fixed hardware axes. Rotation invalidates the detected axis so the next valid sample recalibrates it without capturing a tilted pose as zero.
 - **Paddock Flow:** Host and drivers ready up individually. Host launch controls remain disabled until every connected driver is ready, then the host chooses Qualifying or Race. Players see an explicit waiting-for-host state.
 - **Pointer/Input Gate:** Interactive paddock controls must override the non-interactive menu canvas layer so visible buttons receive pointer input.
 
@@ -1778,9 +1779,16 @@ Answers to project design questions.
 
 | 2026-11-30 | Time-Trial Flying-Lap Spawn | User directive: *"time trial should be like qualifying so you spawn in before the line. do push this fix"*. Time Trial and Time Attack must share qualifying's pre-line run-up and rolling momentum; races retain standing starts. Commit and push only this fix, excluding the local-only social feature set. |
 
+| 2026-11-30 | iPad/Mobile Gravity-Axis Steering | User directive: *"ipad /mobile steering is broken do push this fix"*. Resolve steering from the measured gravity axis and neutral sign instead of screen-angle assumptions, preserve absolute zero, recalibrate after rotation, and push only this fix. |
+
 ---
 
 ## 11. Changelog
+
+- **2026-11-30** - iPad/Mobile Gravity-Axis Steering Fix (Implemented & Authorized to Push):
+  - Replaced screen-angle-based X/Y steering assumptions with the measured dominant gravity axis and neutral direction, fixing false full-lock readings on native-landscape iPads.
+  - Preserved absolute-zero behavior and reset axis detection after device rotation; regression coverage now exercises both gravity axes, both neutral signs, and all four screen angles.
+  - Mobile/input suites, TypeScript, frontend build, and browser-module validation pass; unrelated local-only social features remain excluded from the push.
 
 - **2026-11-30** - Time-Trial Flying-Lap Spawn Alignment (Implemented & Authorized to Push):
   - Qualifying, Time Attack, and Time Trial now share the same pre-line spawn, tangent alignment, and 144 km/h rolling run-up; races retain standing-grid starts.

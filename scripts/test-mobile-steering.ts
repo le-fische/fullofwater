@@ -182,8 +182,54 @@ async function runTests(): Promise<void> {
   pumpAppleMotion(9.77, 0.85, 15);
   tel = appleIpadMgr.getTelemetry();
   assert(Math.abs(tel.angleDeg - 5.0) < 0.5, `Absolute horizon must keep a +5 deg resting bias instead of zeroing it, got ${tel.angleDeg}`);
+
+  (appleIpadMgr as any).handleOrientationChange();
+  pumpAppleMotion(-9.8, 0.0);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg) < 0.2, `Rotation change must detect the new neutral sign, got ${tel.angleDeg}`);
+  pumpAppleMotion(-9.2, -3.35);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg - 20.0) < 1.0, `Rotated iPad must preserve right-steer direction, got ${tel.angleDeg}`);
   (performance as any).now = origPerfNow;
   console.log('  ✅ iPad Landscape (orientAngle=0) Portrait-Native Sensor & Absolute Horizon verified\n');
+
+  // ==========================================
+  // Test 3c: Screen Angle Must Not Override the Actual Gravity Axis
+  // ==========================================
+  console.log('Test 3c: iPad/Phone Gravity-Axis Detection Across Screen Angles...');
+  const originalNow = performance.now.bind(performance);
+  let matrixTimeMs = originalNow();
+  (performance as any).now = () => matrixTimeMs;
+  for (const angle of [0, 90, 180, 270]) {
+    (global as any).screen.orientation = { angle, type: angle === 90 || angle === 270 ? 'landscape-primary' : 'portrait-primary' };
+    for (const axis of ['x', 'y'] as const) {
+      for (const sign of [-1, 1]) {
+        const mgr = new DeviceOrientationManager();
+        const motion = (mgr as any).handleMotion.bind(mgr);
+        const pump = (gx: number, gy: number) => {
+          for (let i = 0; i < 20; i++) {
+            matrixTimeMs += 16.67;
+            motion({ accelerationIncludingGravity: { x: gx, y: gy, z: 0 } });
+          }
+        };
+        mgr.calibrate();
+        pump(axis === 'x' ? sign * 9.8 : 0, axis === 'y' ? sign * 9.8 : 0);
+        let matrixTel = mgr.getTelemetry();
+        assert(Math.abs(matrixTel.angleDeg) < 0.2, `angle=${angle} axis=${axis} sign=${sign} level angle ${matrixTel.angleDeg}`);
+        pump(axis === 'x' ? sign * 9.2 : sign * 3.35, axis === 'y' ? sign * 9.2 : sign * 3.35);
+        matrixTel = mgr.getTelemetry();
+        assert(Math.abs(matrixTel.angleDeg - 20) < 1, `angle=${angle} axis=${axis} sign=${sign} right angle ${matrixTel.angleDeg}`);
+        assert(matrixTel.steer > 0.1, `angle=${angle} axis=${axis} sign=${sign} right steer ${matrixTel.steer}`);
+        pump(axis === 'x' ? sign * 9.2 : -sign * 3.35, axis === 'y' ? sign * 9.2 : -sign * 3.35);
+        matrixTel = mgr.getTelemetry();
+        assert(Math.abs(matrixTel.angleDeg + 20) < 1, `angle=${angle} axis=${axis} sign=${sign} left angle ${matrixTel.angleDeg}`);
+        assert(matrixTel.steer < -0.1, `angle=${angle} axis=${axis} sign=${sign} left steer ${matrixTel.steer}`);
+      }
+    }
+  }
+  (performance as any).now = originalNow;
+  (global as any).screen.orientation = { angle: 0, type: 'landscape-primary' };
+  console.log('  ✅ Actual gravity axis and neutral sign work at every screen angle\n');
 
   // ==========================================
   // Test 4: Permission Prompt Sequence on iOS Safari

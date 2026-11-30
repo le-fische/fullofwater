@@ -16,10 +16,10 @@ export class DeviceOrientationManager {
   private currentInPlaneG = 0;
   private lastMotionTime = 0;
 
-  // Detected physical landscape gravity axis:
-  // 'x' = portrait-native accelerometer (iPhone & Apple iPad hardware: long edge = Y, gravity = X in landscape)
-  // 'y' = landscape-native tablet accelerometer (long edge = X, gravity = Y in landscape)
+  // Physical gravity axis and neutral direction detected from sensor samples.
+  // iPadOS can report a screen angle that does not match these hardware axes.
   private gravityAxis: 'auto' | 'x' | 'y' = 'auto';
+  private neutralGravitySign = 1;
   private lastGx = 0;
   private lastGy = 0;
   private hasMotionSample = false;
@@ -103,11 +103,14 @@ export class DeviceOrientationManager {
 
   private handleOrientationChange(): void {
     this.gravityAxis = 'auto';
+    this.neutralGravitySign = 1;
+    this.hasMotionSample = false;
     this.filter.reset();
   }
 
   calibrate(): void {
     this.gravityAxis = 'auto';
+    this.neutralGravitySign = 1;
     this.filter.reset();
     this.isCalibrated = true;
   }
@@ -115,82 +118,30 @@ export class DeviceOrientationManager {
   resetHorizon(): void {
     if (this.hasMotionSample) {
       this.gravityAxis = Math.abs(this.lastGx) >= Math.abs(this.lastGy) ? 'x' : 'y';
+      const neutralGravity = this.gravityAxis === 'x' ? this.lastGx : this.lastGy;
+      this.neutralGravitySign = neutralGravity >= 0 ? 1 : -1;
     }
     this.filter.reset();
     this.isCalibrated = true;
   }
 
-  private getViewportOrientationInfo(): { orientAngle: number; isLandscape: boolean } {
-    let orientAngle = 90;
-    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number') {
-      orientAngle = screen.orientation.angle;
-    } else if (typeof window !== 'undefined' && typeof (window as unknown as { orientation?: number }).orientation === 'number') {
-      orientAngle = (window as unknown as { orientation: number }).orientation;
-    }
-    orientAngle = ((orientAngle % 360) + 360) % 360;
+  private resolveLandscapeRawAngle(gx: number, gy: number): number {
+    const dominantAxis = Math.abs(gx) >= Math.abs(gy) ? 'x' : 'y';
+    const axis = this.gravityAxis === 'auto' ? dominantAxis : this.gravityAxis;
+    const axisGravity = axis === 'x' ? gx : gy;
+    const crossGravity = axis === 'x' ? gy : gx;
 
-    const isLandscape = typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : true;
-    return { orientAngle, isLandscape };
-  }
-
-  private resolveLandscapeRawAngle(
-    gx: number,
-    gy: number,
-    isLandscape: boolean,
-    orientAngle: number
-  ): number {
-    const computeXAxisAngle = (): number => {
-      let isSecondary = false;
-      if (orientAngle === 270) {
-        isSecondary = true;
+    if (this.gravityAxis === 'auto') {
+      const neutralSign = axisGravity >= 0 ? 1 : -1;
+      if (Math.abs(axisGravity) > 5.0 && Math.abs(crossGravity) < 3.5) {
+        this.gravityAxis = dominantAxis;
+        this.neutralGravitySign = neutralSign;
       }
-      if (Math.abs(gx) > 2.5) {
-        isSecondary = gx < -2.5;
-      }
-      return isSecondary ? Math.atan2(-gy, -gx) : Math.atan2(gy, gx);
-    };
-
-    const computeYAxisAngle = (): number => {
-      return gy >= 0 ? Math.atan2(gx, gy) : Math.atan2(-gx, -gy);
-    };
-
-    if (this.gravityAxis === 'x') {
-      return computeXAxisAngle();
-    }
-    if (this.gravityAxis === 'y') {
-      return computeYAxisAngle();
+      return Math.atan2(crossGravity * neutralSign, axisGravity * neutralSign);
     }
 
-    if (orientAngle === 90 || orientAngle === 270) {
-      if (Math.abs(gx) > 5.0 && Math.abs(gy) < 3.5) {
-        this.gravityAxis = 'x';
-      }
-      return computeXAxisAngle();
-    }
-
-    if (isLandscape && typeof window !== 'undefined' && (orientAngle === 0 || orientAngle === 180)) {
-      // Apple iPadOS & iOS Safari can report orientAngle 0/180 in landscape while hardware
-      // accelerometer axes remain portrait-native (gravity along X when held horizontally).
-      // True landscape-native tablets put gravity along Y when held horizontally.
-      if (Math.abs(gx) > Math.abs(gy)) {
-        if (Math.abs(gx) > 5.0 && Math.abs(gy) < 3.5) {
-          this.gravityAxis = 'x';
-        }
-        return computeXAxisAngle();
-      } else {
-        if (Math.abs(gy) > 5.0 && Math.abs(gx) < 3.5) {
-          this.gravityAxis = 'y';
-        }
-        return computeYAxisAngle();
-      }
-    }
-
-    // Portrait rotation lock active on device OR Node.js test harness:
-    // Use X-axis landscape steering so holding horizontally still steers accurately.
-    if (typeof window !== 'undefined' && Math.abs(gx) > 5.0 && Math.abs(gy) < 3.5) {
-      this.gravityAxis = 'x';
-    }
-    return computeXAxisAngle();
+    // Screen angle is unreliable on iPadOS; steering follows the measured gravity axis and neutral sign.
+    return Math.atan2(crossGravity * this.neutralGravitySign, axisGravity * this.neutralGravitySign);
   }
 
   private handleMotion(event: DeviceMotionEvent): void {
@@ -213,8 +164,7 @@ export class DeviceOrientationManager {
     this.lastGy = gy;
     this.hasMotionSample = true;
 
-    const { orientAngle, isLandscape } = this.getViewportOrientationInfo();
-    const rawAngleRad = this.resolveLandscapeRawAngle(gx, gy, isLandscape, orientAngle);
+    const rawAngleRad = this.resolveLandscapeRawAngle(gx, gy);
 
     this.processAngle(rawAngleRad);
   }
@@ -231,8 +181,6 @@ export class DeviceOrientationManager {
     }
     if (event.gamma === null && event.beta === null) return;
 
-    const { orientAngle, isLandscape } = this.getViewportOrientationInfo();
-
     // Synthesize physical device-frame gravity components from pitch (beta) and roll (gamma)
     const betaRad = degToRad(event.beta ?? 0);
     const gammaRad = degToRad(event.gamma ?? 0);
@@ -243,7 +191,7 @@ export class DeviceOrientationManager {
     this.lastGy = gy;
     this.hasMotionSample = true;
 
-    const rawAngleRad = this.resolveLandscapeRawAngle(gx, gy, isLandscape, orientAngle);
+    const rawAngleRad = this.resolveLandscapeRawAngle(gx, gy);
 
     this.processAngle(rawAngleRad);
   }

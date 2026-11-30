@@ -22,8 +22,6 @@ export interface QualityPresetProfile {
   csmCascades: number;
   shadowMapSize: number;
   pmremEnabled: boolean;
-  dustParticleScale: number;
-  maxDustParticles: number;
   maxFloodlights: number;
 }
 
@@ -32,7 +30,7 @@ export const QUALITY_PRESET_PROFILES = {
     qualityPreset: 'ultra',
     label: 'ULTRA',
     subtitle: '1.5x DPR · 4x MSAA HDR · Half-Res Bloom · 2048 Shadow',
-    summary: '1.5x DPR · 4x MSAA HDR · Half-Res Bloom · 2048 Shadow · Full Dust Plumes',
+    summary: '1.5x DPR · 4x MSAA HDR · Half-Res Bloom · 2048 Shadow',
     maxPixelRatio: 1.5,
     postProcessingEnabled: true,
     msaaSamples: 4,
@@ -41,8 +39,6 @@ export const QUALITY_PRESET_PROFILES = {
     csmCascades: 1,
     shadowMapSize: 2048,
     pmremEnabled: true,
-    dustParticleScale: 1.0,
-    maxDustParticles: 160,
     maxFloodlights: 3,
   },
   high: {
@@ -58,15 +54,13 @@ export const QUALITY_PRESET_PROFILES = {
     csmCascades: 1,
     shadowMapSize: 1024,
     pmremEnabled: true,
-    dustParticleScale: 0.75,
-    maxDustParticles: 100,
     maxFloodlights: 2,
   },
   performance: {
     qualityPreset: 'performance',
     label: 'PERFORMANCE',
     subtitle: '1.0x DPR · Direct MSAA ACES · 1024 Shadow · Max FPS',
-    summary: '1.0x DPR · Forward MSAA ACES · 1024 Shadow · Reduced Dust · Max FPS',
+    summary: '1.0x DPR · Forward MSAA ACES · 1024 Shadow · Max FPS',
     maxPixelRatio: 1.0,
     postProcessingEnabled: false,
     msaaSamples: 0,
@@ -75,8 +69,6 @@ export const QUALITY_PRESET_PROFILES = {
     csmCascades: 1,
     shadowMapSize: 1024,
     pmremEnabled: false,
-    dustParticleScale: 0.35,
-    maxDustParticles: 50,
     maxFloodlights: 1,
   },
 } as const satisfies Readonly<Record<GraphicsQualityPreset, QualityPresetProfile>>;

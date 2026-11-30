@@ -190,9 +190,9 @@ async function runPhase5ValidationSuite(): Promise<void> {
   }
 
   // =========================================================================
-  // 5.5: DEDICATED DRIVABLE PIT LANE, PIT WALL & 60 KM/H LIMITER
+  // 5.5: DEDICATED DRIVABLE PIT LANE, PIT WALL & SERVICE (NO SPEED LIMITER)
   // =========================================================================
-  console.log('\n--- 5.5: Dedicated Drivable Pit Lane & Speed Limiter ---');
+  console.log('\n--- 5.5: Dedicated Drivable Pit Lane & Service ---');
   {
     const centerline = new NordschleifeCenterline('nordschleife');
     const trackside = new TracksideAssetsManager(scene, rapierWorld, centerline.samples);
@@ -202,21 +202,16 @@ async function runPhase5ValidationSuite(): Promise<void> {
       `10+ marked team pit stalls instantiated with overhead lollipop gantries (Count: ${trackside.pitBoxes.length})`
     );
 
-    // Test entering pit lane activates speed limiter
+    // Entering the pit lane keeps service UX without imposing a speed limiter.
     const box0 = trackside.pitBoxes[0];
     const inPitRes = trackside.update(0.016, box0.centerPos, 45.0, 20600);
     assert(
-      inPitRes.inPitLane && inPitRes.speedLimiterActive,
-      'Entering pit lane corridor engages mandatory 60 km/h speed limiter'
+      inPitRes.inPitLane && inPitRes.pitStatusLabel === 'ASSIGNED PIT BOX AHEAD • HALT VEHICLE',
+      'Pit lane detection and status work without a speed limiter'
     );
-
-    // Test vehicle speed limiter governor clamping throttle
-    vehicle.setPitLimiter(true);
-    (vehicle as any).currentSpeedKmh = 64.0;
-    vehicle.step(1.0 / 240.0, 0, 1.0, 0); // Full throttle input at 64 km/h with limiter active
     assert(
-      vehicle.pitLimiterActive,
-      'Vehicle pit limiter clamps torque and throttle when exceeding 60 km/h'
+      !('speedLimiterActive' in inPitRes) && (vehicle as any).pitLimiterActive === undefined,
+      'No pit limiter state or governor remains on the vehicle or trackside manager'
     );
 
     // Test stationary pit stop service sequence
@@ -226,7 +221,6 @@ async function runPhase5ValidationSuite(): Promise<void> {
       'Stationary vehicle in assigned pit stall triggers complete pit service (tire change & refuel)'
     );
 
-    vehicle.setPitLimiter(false);
     trackside.dispose();
   }
 

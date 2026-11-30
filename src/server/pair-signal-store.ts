@@ -94,18 +94,6 @@ export async function markPairVerified(
   }
 
   const resolvedTag = (driverTag || resolvedToken?.driverTag || 'RACER').trim().toUpperCase();
-  if (!resolvedToken && cleanToken.length >= 4) {
-    const now = Date.now();
-    resolvedToken = {
-      pairToken: cleanToken,
-      driverTag: resolvedTag,
-      hostIp: 'vercel',
-      createdAt: now,
-      expiresAt: now + 15 * 60 * 1000,
-      paired: true,
-    };
-  }
-
   if (resolvedToken) {
     try {
       const verifySlot: VerifySlot = {
@@ -162,6 +150,10 @@ export async function pushPairSignal(
   db: DriverDatabase
 ): Promise<{ success: boolean; message?: string }> {
   const cleanToken = (pairToken || '').trim();
+  const pairing = await checkPairVerified(cleanToken, db);
+  if (!pairing.paired) {
+    return { success: false, message: 'Pairing token has not been verified.' };
+  }
   const localRes = db.sendPairSignal(cleanToken, from, type, payload);
   if (!localRes.success) {
     return localRes;
@@ -248,6 +240,10 @@ export async function readPairSignals(
   db: DriverDatabase
 ): Promise<{ success: boolean; messages: PairSignalMessage[] }> {
   const cleanToken = (pairToken || '').trim();
+  const pairing = await checkPairVerified(cleanToken, db);
+  if (!pairing.paired) {
+    return { success: false, messages: [] };
+  }
   const localRes = db.pollPairSignal(cleanToken, role);
   const cache = getPairCache();
   if (!cache || !cleanToken) {

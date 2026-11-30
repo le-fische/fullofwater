@@ -13,8 +13,56 @@ export const HOST_PACKET_SIZE = 6;
 // Emergency Phase II-A: Peer-to-Peer WebRTC Pose Packet Sizes & Magic
 export const PEER_POSE_MAGIC_V1 = 0x50325031; // 'P2P1' (Legacy 44-byte frame)
 export const PEER_POSE_MAGIC_V2 = 0x50325032; // 'P2P2' (Phase II-A 56-byte frame with velocity)
+export const PEER_POSE_MAGIC_V3 = 0x50325033; // 'P2P3' (Sequenced sender-timestamped frame)
+export const PEER_POSE_MAGIC_V4 = 0x50325034; // 'P2P4' (V3 plus four-wheel visual state)
 export const PEER_POSE_V1_SIZE = 44;
 export const PEER_POSE_V2_SIZE = 56;
+export const PEER_POSE_V3_SIZE = 68;
+export const PEER_POSE_V4_SIZE = 120;
+
+export type RaceTimingMode = 'race' | 'qualifying';
+export type RaceTimingStatus = 'racing' | 'finished' | 'dnf';
+
+export interface DriverRaceTimingUpdate {
+  completedLaps: number;
+  currentLapTimeMs: number;
+  lastLapTimeMs: number | null;
+  bestLapTimeMs: number | null;
+  totalRaceTimeMs: number | null;
+  lapProgressRatio: number;
+  currentSectorIndex?: number | null;
+  isLapValid: boolean;
+  status: RaceTimingStatus;
+  updatedAtMs: number;
+}
+
+export interface DriverRaceTiming extends DriverRaceTimingUpdate {
+  peerId: string;
+  driverTag: string;
+  carNumber: string;
+  liveryIndex: number;
+  isConnected: boolean;
+  finishPosition: number | null;
+  gapToLeaderMs: number | null;
+  intervalMs: number | null;
+}
+
+export interface RaceTimingSnapshot {
+  sessionId: string;
+  mode: RaceTimingMode;
+  totalLaps: number;
+  updatedAtMs: number;
+  isFinal: boolean;
+  standings: DriverRaceTiming[];
+  overallFastestLapMs: number | null;
+  overallFastestLapPeerId: string | null;
+}
+
+export function isSequenceNewer(candidate: number, previous: number, bits = 32): boolean {
+  const modulus = 2 ** bits;
+  const delta = (candidate - previous + modulus) % modulus;
+  return delta > 0 && delta < modulus / 2;
+}
 
 export enum ControllerButtons {
   NONE = 0,

@@ -15,6 +15,13 @@ import {
   pushPairSignal,
   readPairSignals,
 } from './pair-signal-store';
+import {
+  joinSharedSignalRoom,
+  leaveSharedSignalRoom,
+  sendSharedSignalMessage,
+  pollSharedSignalMessages,
+  listSharedPublicSignalRooms,
+} from './signal-room-store';
 
 async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
   // Vercel Node.js serverless runtime pre-parses req.body and drains the stream
@@ -433,6 +440,13 @@ export async function handleApiRequest(
     return true;
   }
 
+  // 11b. GET /api/signal/rooms (Public paddock discovery)
+  if (pathname === '/api/signal/rooms' && req.method === 'GET') {
+    const sharedRooms = await listSharedPublicSignalRooms();
+    sendJson(res, 200, { success: true, rooms: sharedRooms ?? db.listPublicSignalRooms() });
+    return true;
+  }
+
   // 12. POST /api/signal/join (Emergency Phase II-A: Serverless WebRTC Signaling)
   if (pathname === '/api/signal/join' && req.method === 'POST') {
     const body = await readJsonBody<{
@@ -447,7 +461,8 @@ export async function handleApiRequest(
       return true;
     }
 
-    const result = db.joinSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost);
+    const result = await joinSharedSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost) ??
+      db.joinSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost);
     sendJson(res, 200, result);
     return true;
   }
@@ -464,7 +479,8 @@ export async function handleApiRequest(
       return true;
     }
 
-    const result = db.leaveSignalRoom(body.roomCode, body.peerId);
+    const result = await leaveSharedSignalRoom(body.roomCode, body.peerId) ??
+      db.leaveSignalRoom(body.roomCode, body.peerId);
     sendJson(res, 200, result);
     return true;
   }
@@ -484,7 +500,8 @@ export async function handleApiRequest(
       return true;
     }
 
-    const result = db.sendSignalMessage(body.roomCode, body.from, body.to, body.type, body.payload);
+    const result = await sendSharedSignalMessage(body.roomCode, body.from, body.to, body.type, body.payload) ??
+      db.sendSignalMessage(body.roomCode, body.from, body.to, body.type, body.payload);
     sendJson(res, result.success ? 200 : 404, result);
     return true;
   }
@@ -499,7 +516,7 @@ export async function handleApiRequest(
       return true;
     }
 
-    const result = db.pollSignalMessages(room, peerId);
+    const result = await pollSharedSignalMessages(room, peerId) ?? db.pollSignalMessages(room, peerId);
     sendJson(res, 200, result);
     return true;
   }

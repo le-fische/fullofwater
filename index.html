@@ -10,6 +10,14 @@
   <div id="canvas-container"></div>
   <div id="hud-root"></div>
   <div id="menu-container"></div>
+  <div id="loading-screen" class="loading-screen" role="status" aria-live="polite">
+    <div class="loading-panel">
+      <span class="loading-kicker">FULL OF WATER</span>
+      <p id="loading-label">INITIALIZING SYSTEMS</p>
+      <div class="loading-track"><div id="loading-bar" class="loading-bar"></div></div>
+      <span id="loading-percent" class="loading-percent">0%</span>
+    </div>
+  </div>
   <script type="module" src="/src/host/main.ts"></script>
 </body>
 </html>

@@ -5,6 +5,8 @@ export enum TrackMode {
   PROVING_GROUND = 'proving_ground',
 }
 
+export type SteeringInputMode = 'keyboard' | 'wheel';
+
 export interface ControllerInput {
   seq: number;
   steer: number;      // Normalized -1.0 (full left) to +1.0 (full right)
@@ -56,6 +58,8 @@ export interface VehicleTelemetry {
   surfaceWetness?: number; // 0.0 (dry) to 1.0 (soaked) at vehicle position
   isDownshiftBlip?: boolean; // Electronic throttle rev-matching blip during downshifts
   isShifting?: boolean; // Pneumatic sequential shift actuator active
+  isManual?: boolean; // Keyboard/desktop manual transmission mode
+  clutchInput?: number; // 0.0 = engaged, 1.0 = fully disengaged
   rttMs: number;
 }
 
@@ -227,7 +231,7 @@ export interface EnvironmentState {
 }
 
 export interface SectorSplit {
-  sectorIndex: number;           // 0 to 8 (S1 to S9)
+  sectorIndex: number;           // Zero-based index within the circuit's sector layout
   sectorName: string;
   currentMs: number | null;
   bestMs: number | null;

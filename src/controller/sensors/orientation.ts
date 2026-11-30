@@ -10,7 +10,6 @@ export interface OrientationData {
 
 export class DeviceOrientationManager {
   private filter = new SteeringFilter(0.8, 0.015, 1.0);
-  private calibratedNeutralAngle = 0; // Absolute truth neutral: 0.0 rad when horizontal edge is flat
   private isCalibrated = true;
   private currentSteer = 0;
   private currentAngleDeg = 0;
@@ -104,34 +103,18 @@ export class DeviceOrientationManager {
 
   private handleOrientationChange(): void {
     this.gravityAxis = 'auto';
-    this.calibratedNeutralAngle = 0;
+    this.filter.reset();
   }
 
   calibrate(): void {
-    // Reset to absolute truth horizontal neutral (0.0 rad)
-    this.calibratedNeutralAngle = 0;
     this.gravityAxis = 'auto';
     this.filter.reset();
     this.isCalibrated = true;
   }
 
-  /**
-   * Calibrates steering center to the currently held horizontal pose and latches
-   * the detected physical gravity axis ('x' or 'y') for consistent landscape steering.
-   */
-  recenter(): void {
+  resetHorizon(): void {
     if (this.hasMotionSample) {
       this.gravityAxis = Math.abs(this.lastGx) >= Math.abs(this.lastGy) ? 'x' : 'y';
-      const orientInfo = this.getViewportOrientationInfo();
-      const raw = this.resolveLandscapeRawAngle(
-        this.lastGx,
-        this.lastGy,
-        orientInfo.isLandscape,
-        orientInfo.orientAngle
-      );
-      this.calibratedNeutralAngle = clamp(raw, -degToRad(25), degToRad(25));
-    } else {
-      this.calibratedNeutralAngle = 0;
     }
     this.filter.reset();
     this.isCalibrated = true;
@@ -266,8 +249,7 @@ export class DeviceOrientationManager {
   }
 
   private processAngle(rawAngleRad: number): void {
-    // Compute relative angle to absolute neutral (calibratedNeutralAngle = 0 by default)
-    let deltaAngle = rawAngleRad - this.calibratedNeutralAngle;
+    let deltaAngle = rawAngleRad;
     // Normalize to [-PI, PI]
     while (deltaAngle > Math.PI) deltaAngle -= 2 * Math.PI;
     while (deltaAngle < -Math.PI) deltaAngle += 2 * Math.PI;

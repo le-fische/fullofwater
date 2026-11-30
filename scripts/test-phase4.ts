@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { VehicleRegistry } from '../src/common/vehicle-registry';
 import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
-import { NordschleifeLapTimer } from '../src/host/streaming/lap-timer';
+import { TrackLapTimer } from '../src/host/streaming/lap-timer';
 import { TrackMode } from '../src/common/types';
 import {
   RaceProcedureDirector,
@@ -253,7 +253,7 @@ async function runPhase4Tests(): Promise<void> {
   console.log('\n--- 4.5: Smart Near-Crash Track Recovery & Safe Ghost Respawn ---');
   {
     const centerline = new NordschleifeCenterline(TrackMode.NORDSCHLEIFE);
-    const lapTimer = new NordschleifeLapTimer(centerline.totalLengthM);
+    const lapTimer = new TrackLapTimer(centerline.totalLengthM, TrackMode.NORDSCHLEIFE);
 
     // Start timer with a valid lap
     lapTimer.update(25.0, false, 1000);

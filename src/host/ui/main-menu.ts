@@ -3,7 +3,7 @@ import { TrackMode, WeatherCondition } from '../../common/types';
 import { PRESET_LIVERIES } from '../render/livery-system';
 import { DriverManager } from '../auth/driver-manager';
 import { isDeveloperTag } from '../../common/auth/driver-types';
-import { LobbyConfig, PaddockRosterEntry } from '../net/webrtc-lobby';
+import { LobbyConfig, PaddockRosterEntry, PublicRoomSummary } from '../net/webrtc-lobby';
 
 export interface MainMenuOptions {
   onStartRace: (
@@ -20,6 +20,7 @@ export interface MainMenuOptions {
   onOpenMultiplayer: () => void;
   onCreateMultiplayerRoom?: () => void;
   onJoinMultiplayerRoom?: (roomCode: string) => void;
+  onRefreshPublicRooms?: () => Promise<PublicRoomSummary[]>;
   onUpdateLobbyConfig?: (patch: Partial<LobbyConfig>) => void;
   getLobbyConfig?: () => LobbyConfig;
   onOpenLeaderboard?: () => void;
@@ -47,6 +48,15 @@ const TRACK_TILES: readonly TrackTileSpec[] = [
   { id: TrackMode.PROVING_GROUND, name: 'Proving Ground', meta: '6.0 KM' },
 ];
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 export class MainMenu {
   private container: HTMLElement;
   private rootElement: HTMLElement;
@@ -55,6 +65,7 @@ export class MainMenu {
   private viewMode: 'landing' | 'singleplayer' | 'paddock' = 'landing';
   private showMultiplayerDrawer = false;
   private joinRoomDraft = '';
+  private publicRooms: PublicRoomSummary[] = [];
   private paddockRoomCode = '4821';
   private paddockIsHost = false;
   private paddockIsLocalReady = false;
@@ -177,9 +188,38 @@ export class MainMenu {
     this.bindEvents();
   }
 
+  private renderPublicRoomsMarkup(): string {
+    if (this.publicRooms.length === 0) {
+      return '<div class="mp-public-empty">No public paddocks right now. Create one and enable Public visibility.</div>';
+    }
+    return this.publicRooms
+      .map((room) => {
+        const track = TRACK_TILES.find((tile) => tile.id === room.circuit);
+        const full = room.driverCount >= room.maxDrivers;
+        return `
+          <button class="mp-public-room ${full ? 'is-full' : ''}" type="button" data-room-code="${escapeHtml(room.roomCode)}" ${full ? 'disabled' : ''}>
+            <span class="mp-public-room-code">${escapeHtml(room.roomCode)}</span>
+            <span class="mp-public-room-meta">${escapeHtml(track?.name || room.circuit)} · ${room.lapCount} LAP${room.lapCount === 1 ? '' : 'S'}</span>
+            <span class="mp-public-room-host">${escapeHtml(room.hostTag)} · ${room.driverCount}/${room.maxDrivers}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
+
+  private async loadPublicRooms(): Promise<void> {
+    if (!this.options.onRefreshPublicRooms) return;
+    this.publicRooms = await this.options.onRefreshPublicRooms();
+    if (this.viewMode === 'landing' && this.showMultiplayerDrawer) {
+      this.render();
+      this.bindEvents();
+    }
+  }
+
   public updatePaddockRoster(roster: PaddockRosterEntry[]): void {
     this.paddockRoster = roster;
     if (this.viewMode === 'paddock') {
+      this.syncPaddockConfigUI();
       const rosterListEl = this.rootElement.querySelector('#paddock-roster-list');
       if (rosterListEl) {
         rosterListEl.innerHTML = this.renderPaddockRosterItems();
@@ -192,11 +232,55 @@ export class MainMenu {
       if (bannerEl) {
         bannerEl.textContent = this.getReadyStatusSummary();
       }
-      const launchBtn = this.rootElement.querySelector('#paddock-start-race-btn') as HTMLButtonElement | null;
-      const qualiBtn = this.rootElement.querySelector('#paddock-start-quali-btn') as HTMLButtonElement | null;
-      const allReady = this.paddockRoster.length > 0 && this.paddockRoster.every((r) => r.isReady);
-      if (launchBtn) launchBtn.classList.toggle('ready-pulse', allReady);
-      if (qualiBtn) qualiBtn.classList.toggle('ready-pulse', allReady);
+      this.syncPaddockLaunchControls();
+    }
+  }
+
+  private isPaddockLaunchReady(): boolean {
+    return this.paddockRoster.length > 0 && this.paddockRoster.every((entry) => entry.isReady && entry.isConnected);
+  }
+
+  private getPaddockFlowHint(): string {
+    if (!this.paddockIsHost) return 'Ready up and wait for the host to start the session.';
+    if (this.isPaddockLaunchReady()) return 'All drivers ready. Choose Qualifying or start the race.';
+    return 'Waiting for every driver to ready up.';
+  }
+
+  private syncPaddockLaunchControls(): void {
+    const canLaunch = this.isPaddockLaunchReady();
+    const qualiBtn = this.rootElement.querySelector('#paddock-start-quali-btn') as HTMLButtonElement | null;
+    const raceBtn = this.rootElement.querySelector('#paddock-start-race-btn') as HTMLButtonElement | null;
+    const hintEl = this.rootElement.querySelector('#paddock-flow-hint');
+    for (const button of [qualiBtn, raceBtn]) {
+      if (!button) continue;
+      button.disabled = !canLaunch;
+      button.classList.toggle('ready-pulse', canLaunch);
+      button.title = canLaunch ? '' : 'Waiting for every driver to ready up.';
+    }
+    if (hintEl) hintEl.textContent = this.getPaddockFlowHint();
+  }
+
+  private syncPaddockConfigUI(): void {
+    const config = this.options.getLobbyConfig?.();
+    if (!config) return;
+    const visibility = this.rootElement.querySelector('.paddock-visibility-badge');
+    if (visibility) {
+      visibility.textContent = config.isPublic ? 'PUBLIC' : 'PRIVATE';
+      visibility.classList.toggle('is-public', !!config.isPublic);
+    }
+    const circuit = this.rootElement.querySelector('#paddock-circuit-select') as HTMLSelectElement | null;
+    if (circuit) circuit.value = config.circuit;
+    const laps = this.rootElement.querySelector('#paddock-laps-display');
+    if (laps) laps.textContent = `${config.lapCount} LAPS`;
+    const collision = this.rootElement.querySelector('#paddock-collision-toggle') as HTMLButtonElement | null;
+    if (collision) {
+      collision.classList.toggle('is-active', config.collisionEnabled);
+      collision.textContent = config.collisionEnabled ? 'CONTACT: ON' : 'GHOST: DEFAULT';
+    }
+    const publicButton = this.rootElement.querySelector('#paddock-public-toggle') as HTMLButtonElement | null;
+    if (publicButton) {
+      publicButton.classList.toggle('is-active', !!config.isPublic);
+      publicButton.textContent = config.isPublic ? 'PUBLIC' : 'PRIVATE';
     }
   }
 
@@ -271,11 +355,6 @@ export class MainMenu {
 
       <div class="game-stage-row">
         <aside class="game-rail">
-          <div class="game-title-block">
-            <span class="game-kicker">N&Uuml;RBURGRING</span>
-            <h1 class="game-hero-title">EIFEL GT</h1>
-          </div>
-
           <nav class="game-nav-list">
             <button id="landing-btn-sp" class="game-nav-btn game-nav-primary" type="button">
               <span class="game-nav-label">
@@ -301,8 +380,15 @@ export class MainMenu {
                   CREATE PRIVATE ROOM
                 </button>
                 <div class="mp-join-row">
-                  <input id="mp-quick-join-input" class="mp-join-input" type="text" maxlength="6" placeholder="ROOM CODE" value="${this.joinRoomDraft}" autocomplete="off" />
+                  <input id="mp-quick-join-input" class="mp-join-input" type="text" maxlength="8" placeholder="ROOM CODE" value="${escapeHtml(this.joinRoomDraft)}" autocomplete="off" />
                   <button id="mp-quick-join-btn" class="mp-join-btn" type="button">JOIN</button>
+                </div>
+                <div class="mp-public-head">
+                  <span>PUBLIC PADDOCKS</span>
+                  <button id="mp-public-refresh-btn" class="mp-public-refresh" type="button">REFRESH</button>
+                </div>
+                <div id="mp-public-room-list" class="mp-public-room-list">
+                  ${this.renderPublicRoomsMarkup()}
                 </div>
                 <button id="mp-advanced-lobby-btn" class="mp-advanced-link" type="button">ADVANCED P2P SETTINGS</button>
               </div>
@@ -442,7 +528,7 @@ export class MainMenu {
                 </div>
                 <div class="studio-number-box">
                   <span>#</span>
-                  <input type="text" id="custom-car-number-input" value="${this.selectedCarNumber}" maxlength="3" placeholder="80" autocomplete="off" />
+                  <input type="text" id="custom-car-number-input" value="${escapeHtml(this.selectedCarNumber)}" maxlength="3" placeholder="80" autocomplete="off" />
                 </div>
               </div>
             </section>
@@ -477,8 +563,8 @@ export class MainMenu {
           <div class="paddock-driver-card ${driver.isReady ? 'driver-card-ready' : 'driver-card-staging'}">
             <div class="driver-card-left">
               <span class="driver-livery-pip" style="background: linear-gradient(135deg, ${liv.primaryColor} 50%, ${liv.secondaryColor} 50%);"></span>
-              <span class="driver-num-badge">#${driver.carNumber}</span>
-              <span class="driver-name-text">${driver.driverTag}</span>
+              <span class="driver-num-badge">#${escapeHtml(driver.carNumber)}</span>
+              <span class="driver-name-text">${escapeHtml(driver.driverTag)}</span>
               ${driver.isHost ? '<span class="driver-crown-tag">HOST</span>' : ''}
             </div>
             <div class="driver-card-right">
@@ -503,6 +589,7 @@ export class MainMenu {
       maxDrivers: 10,
       sessionStage: 'paddock',
       collisionEnabled: false,
+      isPublic: false,
       startFormat: 'standing_f1_5lights',
     };
 
@@ -511,9 +598,10 @@ export class MainMenu {
         <div class="menu-brand">
           <button id="paddock-back-home-btn" class="wizard-back-home-btn" type="button">&larr; LEAVE</button>
           <span class="menu-brand-sep"></span>
-          <span class="menu-model-tag paddock-room-tag">ROOM ${this.paddockRoomCode}</span>
+          <span class="menu-model-tag paddock-room-tag">ROOM ${escapeHtml(this.paddockRoomCode)}</span>
           <button id="paddock-copy-link-btn" class="paddock-copy-btn" type="button">COPY INVITE LINK</button>
           <span class="paddock-role-badge ${this.paddockIsHost ? 'is-host' : 'is-client'}">${this.paddockIsHost ? 'HOST' : 'DRIVER'}</span>
+          <span class="paddock-visibility-badge ${lobbyCfg.isPublic ? 'is-public' : ''}">${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}</span>
         </div>
 
         <div class="menu-header-actions">
@@ -530,7 +618,7 @@ export class MainMenu {
                 <span id="paddock-tag-feedback" class="studio-livery-label"></span>
               </div>
               <div class="paddock-callsign-row">
-                <input type="text" id="paddock-driver-tag-input" class="paddock-tag-field" value="${currentTag}" maxlength="16" placeholder="CALLSIGN" autocomplete="off" />
+                <input type="text" id="paddock-driver-tag-input" class="paddock-tag-field" value="${escapeHtml(currentTag)}" maxlength="16" placeholder="CALLSIGN" autocomplete="off" />
                 <button id="paddock-update-tag-btn" class="paddock-tag-btn" type="button">SET</button>
               </div>
             </section>
@@ -556,7 +644,7 @@ export class MainMenu {
                 </div>
                 <div class="studio-number-box">
                   <span>#</span>
-                  <input type="text" id="custom-car-number-input" value="${this.selectedCarNumber}" maxlength="3" placeholder="80" autocomplete="off" />
+                  <input type="text" id="custom-car-number-input" value="${escapeHtml(this.selectedCarNumber)}" maxlength="3" placeholder="80" autocomplete="off" />
                 </div>
               </div>
             </section>
@@ -582,6 +670,9 @@ export class MainMenu {
                   <button id="paddock-collision-toggle" class="studio-pill ${lobbyCfg.collisionEnabled ? 'is-active' : ''}" type="button">
                     ${lobbyCfg.collisionEnabled ? 'CONTACT: ON' : 'GHOST: DEFAULT'}
                   </button>
+                  <button id="paddock-public-toggle" class="studio-pill ${lobbyCfg.isPublic ? 'is-active' : ''}" type="button">
+                    ${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}
+                  </button>
                   <button id="paddock-settings-btn" class="studio-pill" type="button">ADVANCED P2P</button>
                 </div>
               </section>
@@ -593,7 +684,7 @@ export class MainMenu {
                   <button id="paddock-settings-btn" class="paddock-tag-btn" type="button">P2P DETAILS</button>
                 </div>
                 <div class="paddock-readonly-meta">
-                  ${TRACK_TILES.find((t) => t.id === lobbyCfg.circuit)?.name || lobbyCfg.circuit} &bull; ${lobbyCfg.lapCount} LAPS &bull; ${lobbyCfg.collisionEnabled ? 'CONTACT' : 'GHOST'}
+                  ${TRACK_TILES.find((t) => t.id === lobbyCfg.circuit)?.name || lobbyCfg.circuit} &bull; ${lobbyCfg.lapCount} LAPS &bull; ${lobbyCfg.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}
                 </div>
               </section>
             `
@@ -616,6 +707,7 @@ export class MainMenu {
         <div id="paddock-ready-status-banner" class="paddock-ready-status-banner">
           ${this.getReadyStatusSummary()}
         </div>
+        <div id="paddock-flow-hint" class="paddock-flow-hint">${this.getPaddockFlowHint()}</div>
         <div class="paddock-action-buttons">
           <button id="paddock-toggle-ready-btn" class="paddock-ready-btn ${this.paddockIsLocalReady ? 'is-ready' : ''}" type="button">
             ${this.paddockIsLocalReady ? 'READY' : 'READY UP'}
@@ -623,8 +715,8 @@ export class MainMenu {
           ${
             this.paddockIsHost
               ? `
-            <button id="paddock-start-quali-btn" class="paddock-launch-btn btn-quali" type="button">QUALIFYING</button>
-            <button id="paddock-start-race-btn" class="paddock-launch-btn btn-race" type="button">START RACE</button>
+            <button id="paddock-start-quali-btn" class="paddock-launch-btn btn-quali ${this.isPaddockLaunchReady() ? 'ready-pulse' : ''}" type="button" ${this.isPaddockLaunchReady() ? '' : 'disabled'}>QUALIFYING</button>
+            <button id="paddock-start-race-btn" class="paddock-launch-btn btn-race ${this.isPaddockLaunchReady() ? 'ready-pulse' : ''}" type="button" ${this.isPaddockLaunchReady() ? '' : 'disabled'}>START RACE</button>
           `
               : ''
           }
@@ -821,6 +913,14 @@ export class MainMenu {
       this.options.onUpdateLobbyConfig?.({ collisionEnabled: next });
     });
 
+    const publicBtn = this.rootElement.querySelector('#paddock-public-toggle') as HTMLButtonElement | null;
+    publicBtn?.addEventListener('click', () => {
+      const next = !(this.options.getLobbyConfig?.().isPublic ?? false);
+      publicBtn.classList.toggle('is-active', next);
+      publicBtn.textContent = next ? 'PUBLIC' : 'PRIVATE';
+      this.options.onUpdateLobbyConfig?.({ isPublic: next });
+    });
+
     const readyBtn = this.rootElement.querySelector('#paddock-toggle-ready-btn') as HTMLButtonElement | null;
     readyBtn?.addEventListener('click', () => {
       const nextState = this.options.onPaddockReadyToggle?.() ?? !this.paddockIsLocalReady;
@@ -862,6 +962,7 @@ export class MainMenu {
         this.showMultiplayerDrawer = !this.showMultiplayerDrawer;
         this.render();
         this.bindEvents();
+        if (this.showMultiplayerDrawer) void this.loadPublicRooms();
       });
 
       this.rootElement.querySelector('#mp-quick-create-btn')?.addEventListener('click', () => {
@@ -893,6 +994,15 @@ export class MainMenu {
       joinInput?.addEventListener('keyup', (e) => e.stopPropagation());
 
       this.rootElement.querySelector('#mp-quick-join-btn')?.addEventListener('click', submitJoin);
+      this.rootElement.querySelector('#mp-public-refresh-btn')?.addEventListener('click', () => {
+        void this.loadPublicRooms();
+      });
+      this.rootElement.querySelectorAll('.mp-public-room[data-room-code]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const code = button.getAttribute('data-room-code');
+          if (code) this.options.onJoinMultiplayerRoom?.(code);
+        });
+      });
       this.rootElement.querySelector('#mp-advanced-lobby-btn')?.addEventListener('click', () => {
         this.options.onOpenMultiplayer();
       });

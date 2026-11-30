@@ -106,6 +106,17 @@ async function runCookieAuthTests() {
   if (!fs.existsSync(testDbPath)) {
     throw new Error(`Persistence file was not written to: ${testDbPath}`);
   }
+  const persistedRaw = fs.readFileSync(testDbPath, 'utf-8');
+  if (persistedRaw.includes('SuperSecretRacingPass!992')) {
+    throw new Error('Plaintext password was written to disk!');
+  }
+  const persistedData = JSON.parse(persistedRaw);
+  const storedPassword = persistedData.passwords.find(
+    ([userId]: [string, string]) => userId === claimRes.account?.id
+  )?.[1];
+  if (typeof storedPassword !== 'string' || !storedPassword.startsWith('scrypt$')) {
+    throw new Error('Password was not persisted as a salted scrypt hash!');
+  }
 
   // Instantiate completely fresh DriverDatabase pointing to the same file
   const db2 = new DriverDatabase({ persistPath: testDbPath, enablePersistence: true });
@@ -142,6 +153,14 @@ async function runCookieAuthTests() {
     throw new Error('Login should have failed with wrong password!');
   }
   console.log('  ✅ Wrong password correctly rejected with descriptive error.');
+
+  const noCredentialLogin = db2.login({
+    driverTagOrEmail: 'dev@porsche-motorsport.com',
+  });
+  if (noCredentialLogin.success) {
+    throw new Error('Login should have failed without a password or OTP!');
+  }
+  console.log('  ✅ Login without credentials correctly rejected.');
 
   // -------------------------------------------------------------------------
   // STEP 4: HTTP Set-Cookie Header on Login API Dispatcher

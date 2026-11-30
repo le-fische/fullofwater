@@ -3,7 +3,7 @@
  *
  * Verifies:
  * - 5B.4: PBR clearcoat paint, Ghost Mode transparency, HDR emissives, matte Alcantara & carbon cockpit, dry/wet windshield glare
- * - 5B.5: Specular weathered asphalt normal/roughness maps + wetness scaling, night gantry floodlights (capped <= 3), backlit dust plumes
+ * - 5B.5: Specular weathered asphalt normal/roughness maps + wetness scaling, night gantry floodlights (capped <= 3)
  * - 5B.6: Graphics quality presets persistence, SettingsModal controls, Clean Onboard Mode [F9] & editable-focus guard
  */
 
@@ -17,7 +17,6 @@ import { EnvironmentManager } from '../src/host/render/environment-manager';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
 import { NordschleifeChunkStreamer } from '../src/host/streaming/chunk-streamer';
 import { TracksideAssetsManager } from '../src/host/render/trackside-assets';
-import { TireDustPlumeSystem } from '../src/host/render/dust-plumes';
 import {
   GRAPHICS_SETTINGS_STORAGE_KEY,
   GraphicsSettingsManager,
@@ -391,9 +390,9 @@ async function runPhase5bValidationSuite(): Promise<void> {
   }
 
   // =========================================================================
-  // 5B.5: SPECULAR WEATHERED ASPHALT, NIGHT FLOODLIGHTS & DUST PLUMES
+  // 5B.5: SPECULAR WEATHERED ASPHALT & NIGHT FLOODLIGHTS
   // =========================================================================
-  console.log('\n--- 5B.5: Specular Asphalt, Night Floodlights & Backlit Dust Plumes ---');
+  console.log('\n--- 5B.5: Specular Asphalt & Night Floodlights ---');
   {
     const centerline = new NordschleifeCenterline('nordschleife');
     const streamer = new NordschleifeChunkStreamer(scene, rapierWorld, RAPIER, centerline);
@@ -450,63 +449,6 @@ async function runPhase5bValidationSuite(): Promise<void> {
       `Headlights active engages HDR gantry lamp bars (emissive=4.0) with pooled spotlights capped <= 3 (active=${onCount})`
     );
     trackside.dispose();
-
-    // Backlit Tire Dust Plumes
-    const dust = new TireDustPlumeSystem(scene, 180);
-    const camQuat = new THREE.Quaternion();
-    const sunDir = new THREE.Vector3(0, 0.08, 1).normalize(); // Low golden sunset ahead
-    const sunColor = new THREE.Color(0xfb923c);
-
-    // Standstill -> 0 emissions
-    dust.update({
-      dt: 0.05,
-      wheels: vehicle.wheels,
-      carVelocityWorld: new THREE.Vector3(0, 0, 0),
-      speedKmh: 0,
-      isOffTrack: false,
-      ambientTrackWetness: 0,
-      cameraQuaternion: camQuat,
-      cameraForward: new THREE.Vector3(0, 0, 1),
-      sunDirection: sunDir,
-      sunElevation: 0.08,
-      sunColor,
-    });
-    assert(dust.getActiveParticleCount() === 0, 'Dust plume emitter spawns 0 particles when stationary');
-
-    // Force rear driven wheels into contact with high slip + wetness under golden sunset
-    vehicle.wheels[2].isInContact = true;
-    vehicle.wheels[3].isInContact = true;
-    vehicle.wheels[2].slipRatio = 0.45;
-    vehicle.wheels[3].slipRatio = 0.45;
-    vehicle.wheels[2].contactPointWorld = [-0.8, 0, 0];
-    vehicle.wheels[3].contactPointWorld = [0.8, 0, 0];
-
-    dust.setMaxActiveParticles(40);
-    for (let step = 0; step < 25; step++) {
-      dust.update({
-        dt: 0.05,
-        wheels: vehicle.wheels,
-        carVelocityWorld: new THREE.Vector3(0, 0, 50),
-        speedKmh: 180,
-        isOffTrack: true,
-        ambientTrackWetness: 0.8,
-        cameraQuaternion: camQuat,
-        cameraForward: new THREE.Vector3(0, 0, 1),
-        sunDirection: sunDir,
-        sunElevation: 0.08,
-        sunColor,
-      });
-    }
-    const avgGolden = dust.getAverageParticleColor();
-    assert(
-      dust.getActiveParticleCount() > 0 && dust.getActiveParticleCount() <= 40,
-      `Dust plume active count (${dust.getActiveParticleCount()}) scales with slip/wetness and respects pool cap (40)`
-    );
-    assert(
-      avgGolden.r > avgGolden.b,
-      `Golden-hour sun backlighting tints dust plumes warmer (R=${avgGolden.r.toFixed(2)} > B=${avgGolden.b.toFixed(2)})`
-    );
-    dust.dispose();
   }
 
   // =========================================================================

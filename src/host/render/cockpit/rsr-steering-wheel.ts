@@ -405,7 +405,7 @@ export class PorscheRsrSteeringWheel {
     // Driver Left Button Cluster (+X in chassis space, Screen Left)
     placeButton(0.088, 0.050, false);  // Top outer white
     placeButton(0.072, 0.050, false);  // Top inner white
-    placeButton(0.085, 0.026, true);   // Middle red (e.g. Pit Limiter)
+    placeButton(0.085, 0.026, true);   // Middle red
     placeButton(0.085, 0.000, false);  // Lower 1 white
     placeButton(0.085, -0.026, false); // Lower 2 white
     placeButton(0.085, -0.052, false); // Lower 3 white

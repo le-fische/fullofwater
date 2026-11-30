@@ -323,28 +323,28 @@ async function runPhaseITests() {
   if (qGp.total !== 0) throw new Error(`Expected un-raced GP board to be 0, got ${qGp.total}`);
   console.log(`  ✅ GP-Strecke Count: 0 entries (Clean blank slate verified)`);
 
-  // Query 5: Filter by Proving Ground & test Top 25 limit with 30 distinct drivers
+  // Query 5: Filter by GP-Strecke & test Top 25 limit with 30 distinct drivers
   for (let i = 0; i < 30; i++) {
-    const splits = [50000 + i * 500, 48000, 51000, 50000, 49000, 48000, 50000, 49000, 51000];
+    const splits = [30000 + i * 100, 30000, 30000];
     db.submitLap({
       driverTag: `RACER_${i + 1}`,
-      circuitId: 'proving_ground',
+      circuitId: 'gp_strecke',
       vehicleId: 'porsche_911_rsr_19_992',
       vehicleClass: 'GTE',
       weather: 'clear',
       inputCategory: 'keyboard',
       totalLapTimeMs: splits.reduce((a, b) => a + b, 0),
       sectorSplitsMs: splits,
-      topSpeedKmh: 300,
+      topSpeedKmh: 220,
       isLapValid: true,
     });
   }
-  const qPg = db.queryLeaderboard({ circuitId: 'proving_ground' });
-  console.log(`  Proving Ground Count: ${qPg.total} total recorded (Leader: ${qPg.entries[0].driverTag})`);
-  if (qPg.entries.length !== 25) {
-    throw new Error(`Expected Top 25 page limit, but got ${qPg.entries.length} entries`);
+  const qGpTop = db.queryLeaderboard({ circuitId: 'gp_strecke' });
+  console.log(`  GP-Strecke Count: ${qGpTop.total} total recorded (Leader: ${qGpTop.entries[0].driverTag})`);
+  if (qGpTop.entries.length !== 25) {
+    throw new Error(`Expected Top 25 page limit, but got ${qGpTop.entries.length} entries`);
   }
-  console.log(`  ✅ Top 25 leaderboard cap strictly enforced (${qPg.entries.length}/25 entries returned).`);
+  console.log(`  ✅ Top 25 leaderboard cap strictly enforced (${qGpTop.entries.length}/25 entries returned).`);
 
   testsPassed++;
 
@@ -490,15 +490,34 @@ async function runPhaseITests() {
   }
   console.log('  ✅ Developer-approved 2-letter tag "GT" registered successfully.');
 
-  // 5. Test passwordless login using master developer bypass code 777777
+  // 5. Test passwordless login with a freshly issued OTP and reject the retired master bypass
+  const noCredentialLogin = db.login({ driverTagOrEmail: 'le' });
+  if (noCredentialLogin.success) {
+    throw new Error('Passwordless login without an OTP should have failed!');
+  }
+  console.log('  ✅ Login without a password or OTP correctly rejected.');
+
+  const devOtpRes = db.sendVerificationCode(devEmail);
+  if (!devOtpRes.success || !devOtpRes.code) {
+    throw new Error(`Failed to send developer login OTP: ${devOtpRes.message}`);
+  }
   const devLogin = db.login({
+    driverTagOrEmail: 'le',
+    verificationCode: devOtpRes.code,
+  });
+  if (!devLogin.success || !devLogin.account?.isDeveloper) {
+    throw new Error(`Passwordless login failed with a valid OTP: ${devLogin.message}`);
+  }
+  console.log('  ✅ Passwordless login verified with a valid one-time code.');
+
+  const bypassLogin = db.login({
     driverTagOrEmail: 'le',
     verificationCode: '777777',
   });
-  if (!devLogin.success || !devLogin.account?.isDeveloper) {
-    throw new Error(`Passwordless login failed with dev master code 777777: ${devLogin.message}`);
+  if (bypassLogin.success) {
+    throw new Error('Retired master OTP bypass should have been rejected!');
   }
-  console.log('  ✅ Passwordless login verified with dev master code 777777.');
+  console.log('  ✅ Retired master OTP bypass correctly rejected.');
 
   // 6. Test Country catalog and badge formatting
   if (COUNTRIES.length < 40) {

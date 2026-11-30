@@ -27,7 +27,7 @@ export interface PitBox {
  * - FIA Debris Catch Fencing with Steel Stanchions & Wire Mesh Netting along spectator zones
  * - Red-and-White Safety Tire Barriers & Tecpro energy absorption blocks at acute runoffs
  * - Dedicated Drivable Pit Lane Geometry, Concrete Dividing Pit Wall, and 10+ Team Pit Stalls
- *   with Overhead Lollipop Gantries & 60 km/h Speed Limiter Trigger Envelope.
+ *   with Overhead Lollipop Gantries.
  */
 export class TracksideAssetsManager {
   public group: THREE.Group;
@@ -55,7 +55,6 @@ export class TracksideAssetsManager {
   public pitEntryDistanceM = 20420;
   public pitExitDistanceM = 250;
   public activePitBoxIndex = 0; // Driver's designated pit stall (Box 1)
-  public isPitLimiterActive = false;
   public pitServiceTimer = 0;
   public isServicingInPit = false;
   public pitServiceComplete = false;
@@ -592,22 +591,17 @@ export class TracksideAssetsManager {
   }
 
   /**
-   * Updates pit limiter logic and stationary pit service sequence.
+   * Updates stationary pit service state.
    * Returns current pit status summary for HUD and controller telemetry.
    */
   public update(dt: number, carPos: THREE.Vector3, speedKmh: number, currentTrackDistM: number): {
     inPitLane: boolean;
-    speedLimiterActive: boolean;
     pitStatusLabel?: string;
     triggerServiceComplete: boolean;
   } {
     const inPit = this.isInPitLane(carPos, currentTrackDistM);
 
-    // Auto-engage speed limiter when entering pit lane corridor
-    if (inPit) {
-      this.isPitLimiterActive = true;
-    } else {
-      this.isPitLimiterActive = false;
+    if (!inPit) {
       this.isServicingInPit = false;
       this.pitServiceTimer = 0;
       this.pitServiceComplete = false;
@@ -634,15 +628,12 @@ export class TracksideAssetsManager {
           label = 'ASSIGNED PIT BOX AHEAD • HALT VEHICLE';
         }
       } else {
-        label = speedKmh > 60.5
-          ? '⚠️ PIT SPEED LIMIT EXCEEDED (60 KM/H)'
-          : 'PIT LANE: LIMITER ACTIVE (60 KM/H)';
+        label = 'PIT LANE';
       }
     }
 
     return {
       inPitLane: inPit,
-      speedLimiterActive: this.isPitLimiterActive,
       pitStatusLabel: label,
       triggerServiceComplete,
     };

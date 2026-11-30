@@ -18,15 +18,15 @@ Full of Water decouples the user interface across two physical devices:
 - **Native Cross-Platform Track (macOS + Windows — Shelved / Archived):** Previously explored 400 Hz C++/Rust core + Godot/UE5 shell; paused/archived on 2026-11-28.
 - **Phase 1 (Proof of Concept - High-Speed Proving Ground):** Complete and validated. Proves vehicle physics, 6-speed sequential gearing, ABS/TC assists, top speed ($300+\text{ km/h}$), and low-latency mobile control.
 - **Phase 2 (Dedicated Nürburgring Nordschleife):** Complete and validated. Proves 20,832m centerline spline, 11-chunk partition system with 100m collision overlaps, dynamic 3-chunk window streamer, floating origin, and lap timing.
-- **Phase 3 (Advanced Motorsport Systems):** Paused. Foundational telemetry (9-sector timing, local ghost recording) retained; pit lane removal reversed and merged into Phase 5 simulation realism.
+- **Phase 3 (Advanced Motorsport Systems):** Complete and validated. Foundational telemetry now uses track-specific sector layouts (Nordschleife/24h: 9, GP-Strecke: 3, Proving Ground: untimed), live delta, and local ghost recording; pit lane removal was merged into Phase 5 simulation realism.
 - **Phase 4 (Private Multiplayer, Start Procedures & Track Recovery):** Paused per user direction to prioritize simulation realism. Moved to Phase 6.
-- **Phase 5 (Nürburgring & Simulation Realism - Assetto Corsa Competizione Level):** Complete and validated. Elevates the circuit and vehicle to authentic sim-racing benchmarks: surveyed elevation profile with 301.6m vertical drop, 1,379 trees/chunk dense multi-tier Eifel forest, FIA catch fencing, red/white tire barriers, overhead sponsor bridges, anti-noclip CCD volumetric guardrails, dedicated drivable pit lane with 60 km/h speed limiter & 10 team stalls, radar ghost retention / fake dot cleanup, slip-energy tyre wear, fuel mass burn, 3-zone brake thermal efficiency curves, diffuse realistic rear lighting, 24-hour day/night cycle, 88% VOR anti-nausea horizon lock cockpit camera, smooth C2 spline with multi-band bump dynamics, headphone-safe transmission whine DSP, and track/car creation engineering documentation (`docs/skills.md`).
-- **Phase 6 (Private Multiplayer & Dynamic Race Procedures):** Paused (formerly Phase 4). 4-digit code private lobbies, universal FIA 5-red-light standing starts, and near-crash track recovery.
+- **Phase 5 (Nürburgring & Simulation Realism - Assetto Corsa Competizione Level):** Complete and validated. Elevates the circuit and vehicle to authentic sim-racing benchmarks: surveyed elevation profile with 301.6m vertical drop, 1,379 trees/chunk dense multi-tier Eifel forest, FIA catch fencing, red/white tire barriers, overhead sponsor bridges, anti-noclip CCD volumetric guardrails, dedicated drivable pit lane with no speed limiter & 10 team stalls, radar ghost retention / fake dot cleanup, slip-energy tyre wear, fuel mass burn, 3-zone brake thermal efficiency curves, diffuse realistic rear lighting, 24-hour day/night cycle, 88% VOR anti-nausea horizon lock cockpit camera, smooth C2 spline with multi-band bump dynamics, headphone-safe transmission whine DSP, and track/car creation engineering documentation (`docs/skills.md`).
+- **Phase 6 (Private Multiplayer & Dynamic Race Procedures):** Complete and validated. Premium private/public P2P lobbies, strict per-player pairing, universal FIA 5-red-light standing starts, qualifying and live timing tower, animated remote cars with wheel/suspension state, post-race totals/fastest laps/podium, loading presentation, and near-crash track recovery.
 - **Phase 7 (Multi-Class Motorsport Ecosystem & Dynamic Series):** Scheduled roadmap (formerly Phase 5). Multi-class vehicle homologation, international circuits, and dynamic series championship menu hub.
 
 ### Roman Numeral Track (Online Cloud Infrastructure & Community Competition)
-- **Phase I (Driver Identity, Cloud Persistence & Global Hotlap Leaderboards):** Complete and validated. Introduces Driver Accounts (standard 4-character minimum tag length; lead developer tag/name `"le"` tied to `hzguo117@gmail.com` with authority to whitelist 2-letter or 3-letter tags; aggressive leetspeak-aware hate-speech/profanity moderation filter; optional passwords with 6-digit email OTP passwordless login), 40+ country roster with dedicated `GLOBAL` (`🌐 Global Racer (No Country)`) option, automated pairing between Desktop Host and Phone Controller via 6-digit session tokens, serverless player stats database (lifetime km driven, favorite car, clean lap ratio, top speeds, airborne flight time), and clean Top 25 multi-dimensional hotlap leaderboards (by circuit, car category, weather, input device) with zero placeholder seed data, strictly one personal best entry per account, locked Sunny Noon & Dry Time Trial benchmark conditions, monotonic sector validation, and World Record 30 Hz ghost retrieval.
-- **Phase II-A (Emergency 3-Player Serverless WebRTC Multiplayer & Jitter-Free Interpolation):** Complete and validated. Implements serverless signaling on Vercel (`/api/signal/*`), direct phone-to-desktop WebRTC DataChannel pairing via 6-digit session tokens (`/api/pair/signal/*`), 56-byte telemetry with linear velocity vectors `[vx, vy, vz]`, 100ms snapshot buffer with Hermite cubic spline trajectory interpolation and velocity dead reckoning, pure invariant Ghost Mode (zero contact impulses), and single-circuit session synchronization. All 6 milestone validation tests passed (100%).
+- **Phase I (Driver Identity, Cloud Persistence & Global Hotlap Leaderboards):** Complete and validated. Introduces Driver Accounts (standard 4-character minimum tag length; lead developer tag/name `"le"` tied to `hzguo117@gmail.com` with authority to whitelist 2-letter or 3-letter tags; aggressive leetspeak-aware hate-speech/profanity moderation filter; optional passwords stored as salted scrypt hashes with single-use 6-digit email OTP passwordless login in local/dev and mandatory `SESSION_SECRET` for stable production sessions), 40+ country roster with dedicated `GLOBAL` (`🌐 Global Racer (No Country)`) option, automated pairing between Desktop Host and Phone Controller via 6-digit session tokens, serverless player stats database (lifetime km driven, favorite car, clean lap ratio, top speeds, airborne flight time), and clean Top 25 multi-dimensional hotlap leaderboards (by circuit, car category, weather, input device) with zero placeholder seed data, strictly one personal best entry per account, locked Sunny Noon & Dry Time Trial benchmark conditions, monotonic sector validation, and World Record 30 Hz ghost retrieval.
+- **Phase II-A (Emergency 3-Player Serverless WebRTC Multiplayer & Jitter-Free Interpolation):** Complete and validated. Implements serverless signaling on Vercel (`/api/signal/*`), strictly isolated verified phone-to-desktop WebRTC DataChannel pairing via 6-digit session tokens (`/api/pair/signal/*`), 120-byte V4 telemetry with chassis pose, linear velocity, sequence/timestamp, and four-wheel steering/spin/suspension state, a stable peer clock with adaptive 60–100ms Hermite buffering and bounded dead reckoning, pure invariant Ghost Mode (zero contact impulses), and single-circuit session synchronization. All milestone and live pairing validation tests passed.
 - **Phase II-B (Cloud-Relayed WebRTC Multiplayer):** Serverless WebRTC signaling broker (PartyKit / Cloudflare Durable Objects), public paddock lobby browser, and private room sharing.
 - **Phase III (Driver Rating & Safety Rating - Elo/SR):** Skill-based matchmaking (DR: Bronze to Alien) and incident tracking (SR: clean overtakes vs incident points).
 - **Phase IV (Cloud Telemetry & MoTeC-Style Analysis):** Cloud storage of complete lap telemetry with in-browser multi-channel trace overlay.
@@ -239,10 +239,19 @@ Offset  Type   Description
 
 ---
 
+### 1.4.1 Desktop Free-Look & Keyboard Manual Gearbox
+- **Free-Look Input:** Right mouse drag rotates the active desktop view independently of WASD steering and controller input. Horizontal look is unbounded; pitch is clamped to ±75°. Releasing preserves the view until `X` recenters it, and camera reset/view changes clear the offset. The control must not require pointer lock, trigger the browser context menu, leak mouse deltas into steering, or interfere with menus/dialogs. The camera remains attached to the same smooth interpolated chassis pose.
+- **Manual Selection:** Automatic remains the default. `F2` selects manual mode for the local driving path; phone/controller steering remains direct and unchanged.
+- **Keyboard Controls:** Hold `Shift` for clutch, `Q` / `E` for downshift/upshift in a compact left-hand cluster beside WASD, `Z` for Neutral, and `R` for Reverse at standstill or recovery while moving. Scene presets move to the right-hand `[` / `]` cluster and weather remains on `U`, keeping the manual driving controls conflict-free. Clutch input affects torque coupling and RPM behavior; shifts respect the existing sequential delay, profile-derived gear limits, and race-start reverse lock.
+- **Premium HUD:** The in-race HUD, GPS radar, phone-pairing QR card, and grouped control dock use the same obsidian/red studio visual language as the main menu. Control hints are grouped into DRIVE, MANUAL, and SYSTEM clusters, with manual controls prioritized and secondary controls responsively collapsed.
+- **Feedback:** HUD and audio expose current gear, selected mode, clutch state, and contextual control hints. Gearbox/differential audio attenuates with clutch disengagement. Invalid shifts are ignored without corrupting drivetrain state.
+- **Regression Gate:** `npm run test:driving-controls` verifies input isolation, gear bounds/neutral/reverse transitions, clutch torque coupling, free-look position isolation, pitch clamps, chase horizon preservation, and recenter/reset behavior.
+
 ### 1.5 Cockpit Camera & Visual Stage
-- **Camera Position:** Driver eye point at $[0.35, 0.76, -0.28]\text{ m}$ relative to car center (left bucket seat).
+- **Camera Position:** Driver eye point at $[0.35, 0.72, -0.28]\text{ m}$ relative to car center by default (left bucket seat), overridable by the selected cockpit rig.
 - **Field of View:** $82^\circ$ vertical ($\approx 115^\circ$ horizontal @ 16:9).
-- **Dynamic Movement:** Pitch on acceleration/braking; roll opposing chassis lateral acceleration; zero jitter when stationary ($v < 1\text{ km/h}$).
+- **Rigid Interpolated Pose:** Cockpit and chase cameras both consume the same 240 Hz accumulator LERP/SLERP chassis pose. Neither view adds a second temporal smoothing filter; chase uses a rigid local offset with world-up horizon lock, so view changes do not fly out or lag behind the car.
+- **Desktop Free Look:** A local look offset may rotate the view around that rigid pose without changing vehicle heading, steering, or network state. Right-drag input and recenter behavior follow Section 1.4.1.
 - **Interior Geometry:** Roll-cage A-pillars, carbon butterfly yoke with 15 rev LEDs and LCD, rotating steering column, and dynamic rear-view mirror ($512 \times 256$ render target).
 
 ### 1.5.1 Authentic Porsche 911 RSR-19 (GTE) Specification & Standardized Wrap Pipeline
@@ -570,10 +579,13 @@ Phase 3 introduces advanced endurance motorsport systems, environmental conditio
 
 ---
 
-### 3.4 9-Sector Timing, Ghost Car & WebRTC P2P Multiplayer (`NordschleifeLapTimer`, `GhostCarManager`, `WebRTCMultiplayerLobby`)
-- **9-Sector Timing & Live Delta:** Full 9-sector Nürburgring breakdown (`S1 · Hatzenbach` through `S9 · Döttinger Höhe`) with purple/green/yellow sector splits and continuous distance-interpolated live `+/-` delta HUD bar.
+### 3.4 Track-Specific Sector Timing, Ghost Car & WebRTC P2P Multiplayer (`TrackLapTimer`, `GhostCarManager`, `WebRTCMultiplayerLobby`)
+- **Shared Sector Definitions:** `src/common/track-sectors.ts` is the canonical source for circuit checkpoints and sector counts: Nordschleife `9`, 24h Gesamtkurs `9`, GP-Strecke `3`, Proving Ground `0` (lap timing disabled). The same definitions drive the timer, HUD, radar, homologation, server validation, and persistence migration.
+- **Track-Specific Timing & Live Delta:** `TrackLapTimer` dynamically allocates sector arrays, validates measured checkpoint progression, emits circuit-specific names, and computes continuous distance-interpolated live `+/-` delta against the reference lap with purple/green/yellow sector states.
+- **Persistence Compatibility:** Sector layout version `2` is stored with personal records and leaderboard entries. Migration clears legacy arrays whose count or values do not match the active circuit layout.
 - **Local Ghost Car:** 30 Hz keyframe recording and `localStorage` persistence of personal best valid laps, rendered on track as a translucent holographic 3D ghost car with `lerp`/`slerp` pose interpolation.
-- **WebRTC P2P Multiplayer Lobby:** Semantic `<dialog>` modal lobby establishing direct peer-to-peer `RTCPeerConnection` + unordered `RTCDataChannel` links (via room signaling `/ws?role=peer`, manual SDP Offer/Answer tokens, or 1-click local Loopback P2P Pace Peer), exchanging 44-byte binary pose packets at 60 Hz.
+- **WebRTC P2P Multiplayer:** Premium private/public lobby with host configuration, readiness, qualifying/race launch, disconnect/rejoin handling, and strict per-player pairing. Sequenced V4 120-byte pose packets at 60 Hz carry chassis pose plus four-wheel steering/spin/suspension state; remote cars use timestamped Hermite interpolation with bounded dead reckoning and gap resets.
+- **Timing & Results:** Host-authoritative qualifying and race timing drive a live classification tower and post-race results with per-driver total time to `0.001s`, per-driver fastest lap, overall fastest lap, and a top-three podium.
 
 ---
 
@@ -683,7 +695,7 @@ Phase 5 elevates the Nürburgring Nordschleife circuit and vehicle dynamics to s
 - **Phase 5E Rendering & Frame Pacing Spec (`atmospheric-fog.ts`, `forest-foliage.ts`, `terrain.ts`, `cockpit-cam.ts`):**
   - 4-variant `1024×512` Eifel conifer sprite atlas (`aTreeVariant` attribute, 6 triangles/tree, root-base AO) paired with baked terrain canopy AO and world-space meadow/slate detail shading.
   - Altitude-weighted valley mist (`uValleyFloorY = 330m`) and sun-scattered distance fog shared across track, terrain, and conifer materials.
-  - 240 Hz accumulator pose LERP/SLERP in `main.ts`, zero-allocation render path, Chase world-up horizon lock `(0, 1, 0)`, and `'high'` `1.0x` DPR + `4x` MSAA frame pacing.
+  - 240 Hz accumulator pose LERP/SLERP in `main.ts`, zero-allocation render path, direct rigid Chase world-up horizon lock `(0, 1, 0)` with no secondary smoothing, chassis-local wheels with interpolated suspension compression, and `'high'` `1.0x` DPR + `4x` MSAA frame pacing.
 - **Full 24-Hour Day/Night Endurance Cycle:**
   - Configurable continuous time progression ($1\times$ to $60\times$) driving sun angle, celestial stars, ambient occlusion, and headlight projection for true 24-hour endurance simulations.
 
@@ -766,12 +778,14 @@ Phase 6 delivers private peer-to-peer multiplayer racing, format-specific race s
       maxRetransmits: 0 // drop outdated packets, UDP semantics
     });
     ```
-  - High-frequency vehicle pose packets stream at 60 Hz (44 bytes per tick):
-    - Magic header (`0x5032`), sequence number (uint16), timestamp (uint32).
+  - High-frequency vehicle pose packets stream at a fixed maximum 60 Hz (V3, 68 bytes per tick):
+    - Magic header (`0x50325033`, `P2P3`) as uint32.
     - Position $(X, Y, Z)$ as float32 ($12\text{ bytes}$).
-    - Quaternion $(Q_x, Q_y, Q_z, Q_w)$ as int16 compressed ($8\text{ bytes}$).
-    - Steering angle $\delta$, wheel RPMs $\omega_{0\dots 3}$, brake/throttle bits ($10\text{ bytes}$).
-  - Client-side Hermite dead-reckoning extrapolation and interpolation buffer ($60\text{–}80\text{ ms}$) ensures smooth vehicle motion across variable packet arrival times.
+    - Quaternion $(Q_x, Q_y, Q_z, Q_w)$ as float32 ($16\text{ bytes}$).
+    - Linear velocity $(v_x, v_y, v_z)$ as float32 ($12\text{ bytes}$).
+    - Speed, steering angle, and integrated wheel spin as float32 ($12\text{ bytes}$).
+    - Wrap-aware uint32 sequence and float64 sender timestamp ($12\text{ bytes}$).
+  - Receivers map sender timestamps through a stable clock, reject duplicate/out-of-order packets, and evaluate a 32-snapshot Hermite buffer with adaptive $60\text{–}100\text{ ms}$ delay (70 ms default). Packet gaps over 250 ms, backward time, or implausible displacement reset history; short stalls use bounded decaying-velocity dead reckoning instead of snapping.
 
 ---
 
@@ -868,6 +882,21 @@ Phase 6 delivers private peer-to-peer multiplayer racing, format-specific race s
    - *Concern:* Spawning directly on 33° concrete banking could cause raycast suspension springs to clip or violently bounce.
    - *Mitigation:* Spawning $+0.35\text{ m}$ along the local track surface normal $\mathbf{n}$ with zero linear/angular velocities and a 3.0s non-colliding ghost period allows Rapier suspension springs to compress smoothly.
 
+### 6.7 Multiplayer Gameplay, Results & Session UX Refinement
+- **Remote Vehicle Realism:** Remote rigs must animate steering, wheel rotation, and suspension/contact state from synchronized vehicle data rather than translating a static body mesh.
+- **Session Lifecycle:** Explicit leave, abrupt disconnect, stale-peer cleanup, and rejoin must remove ghost entries and preserve a healthy room. New drivers remain locked out during qualifying/race unless the host returns the room to the paddock.
+- **Private & Public Setup:** Hosts can create private invite-code sessions or public sessions discoverable by other players. The UI must clearly communicate host authority, room visibility, connection state, readiness, and launch controls.
+- **Qualifying & Race Flow:** Use a coherent F1-style state flow from paddock to qualifying, grid, standing start, race, and results, with host controls and synchronized state messages.
+- **Live Timing Tower:** Show live classification with position, driver, gap/interval, best/last lap, sector status, connection state, and final results.
+- **Post-Race Classification:** Show every driver's total race time to thousandths, each driver's fastest lap, the overall fastest lap, and a simple podium featuring the top three cars.
+- **Loading Presentation:** A dedicated loading screen must cover scene, track, vehicle, and asset construction until the first complete frame is ready.
+- **Feasibility Concern — Public Discovery on Serverless Hosting:** Vercel serverless instances do not share reliable in-memory room lists. Public discovery must use the existing shared runtime cache/signaling store or another explicit shared-state mechanism; it must not depend on a single process-local map.
+
+### 6.8 Zero Pit Limiters
+- **User Directive:** No pit speed limiter may activate on any track.
+- **Implementation Constraint:** Remove pit-limiter enforcement, toggle UI, hotkeys, controller actions, and misleading status indicators across all circuits rather than setting an effectively unlimited value.
+- **Regression Gate:** Automated tests must assert that no track, input, or session configuration can enable a pit limiter.
+
 ---
 
 # PART VII: PHASE 7 SPECIFICATION — MULTI-CLASS MOTORSPORT ECOSYSTEM & EXPANDED CIRCUITS
@@ -931,7 +960,7 @@ Phase 3: Advanced Motorsport Systems (Paused & Merged into Phase 5)
 ├── M3.1: Thermal brake fade (>750°C) baseline [DONE]
 ├── M3.2: Recessed high-output endurance headlights (280m range) & brake lights in 3D model [DONE]
 ├── M3.3: Dynamic day/night cycle, exterior-only 3D rain emitter & 2D drying line [DONE]
-└── M3.4: 9-sector timing splits (+/- delta HUD) & local ghost car [DONE]
+└── M3.4: Track-specific sector timing (+/- delta HUD) & local ghost car [DONE]
 
 Phase 4: Private Multiplayer, Start Procedures & Track Recovery (Paused / Moved to Phase 6)
 ├── M4.1: Private 4-digit code lobby signaling & room join pipeline [DONE]
@@ -945,7 +974,7 @@ Phase 5: Nürburgring & Simulation Realism - Assetto Corsa Competizione Level (C
 ├── M5.2: Multi-layer dense Eifel forest immersion & roadside canopy engine (1,379 trees/chunk) [DONE]
 ├── M5.3: Trackside assets (FIA catch fencing, tire barriers, sponsor bridges) [DONE]
 ├── M5.4: Thickened safety barriers (>=0.5m) & Continuous Collision Detection (CCD) [DONE]
-├── M5.5: Dedicated drivable pit lane, concrete pit wall & 10+ pit box stalls with 60 km/h limiter [DONE]
+├── M5.5: Dedicated drivable pit lane, concrete pit wall & 10+ pit box stalls with no speed limiter [DONE]
 ├── M5.6: HUD radar & flag cleanup (remove fake dots/flags, retain PB ghost car dot) [DONE]
 ├── M5.7: Vehicle physical realism (tyre wear, dynamic fuel mass, brake thermal curves) [DONE]
 ├── M5.8: Visual & lighting realism (diffuse rear lights, sunset/dawn overhaul, 24-hour cycle) [DONE]
@@ -975,8 +1004,8 @@ Roman Numeral Track: Online Cloud Infrastructure & Community Competition
 ├── Phase II-A: Emergency 3-Player Serverless WebRTC Multiplayer & Jitter-Free Interpolation (Completed & Validated)
 │   ├── MII-A.1: Serverless WebRTC signaling broker on Vercel (/api/signal/join, /api/signal/send, /api/signal/poll) [DONE]
 │   ├── MII-A.2: Direct phone-to-desktop WebRTC DataChannel pairing via 6-digit session token [DONE]
-│   ├── MII-A.3: 56-byte binary telemetry packet (pos, quat, vel [vx, vy, vz], speed, steer, wheelSpin) [DONE]
-│   ├── MII-A.4: 100ms snapshot ring buffer with Hermite cubic spline trajectory interpolation & velocity dead reckoning [DONE]
+│   ├── MII-A.3: 68-byte V3 binary telemetry packet (pos, quat, vel [vx, vy, vz], speed, steer, wheelSpin, uint32 sequence, float64 sender timestamp) [DONE]
+│   ├── MII-A.4: 32-snapshot / 350ms Hermite ring buffer, stable peer clock, adaptive 60–100ms delay, bounded dead reckoning & teleport/gap resets [DONE]
 │   ├── MII-A.5: Pure invariant Ghost Mode (zero Rapier rigid body contact, zero phantom collision desync) [DONE]
 │   └── MII-A.6: Host single-circuit synchronization & synchronized FIA 5-red-light standing start [DONE]
 ├── Phase II-B: Cloud-Relayed WebRTC Multiplayer (PartyKit / Durable Objects)

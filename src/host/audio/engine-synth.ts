@@ -649,7 +649,8 @@ export class EngineAudioSynth {
     maxSlipAngleRad: number,
     isShifting: boolean,
     isDownshiftBlip = false,
-    isCockpitView = true
+    isCockpitView = true,
+    clutchInput = 0
   ): void {
     if (!this.isStarted || !this.ctx) return;
 
@@ -773,8 +774,9 @@ export class EngineAudioSynth {
       diffVolume *= 0.65;
     }
 
-    this.gearMeshGain?.gain.setTargetAtTime(meshVolume * transScale, now, 0.03);
-    this.diffWhineGain?.gain.setTargetAtTime(diffVolume * transScale, now, 0.03);
+    const clutchDecoupling = 1.0 - clamp(clutchInput, 0, 1);
+    this.gearMeshGain?.gain.setTargetAtTime(meshVolume * transScale * clutchDecoupling, now, 0.03);
+    this.diffWhineGain?.gain.setTargetAtTime(diffVolume * transScale * clutchDecoupling, now, 0.03);
 
     // --- 3. Tire Scrub & Squeal ---
     const slipDeg = (maxSlipAngleRad * 180) / Math.PI;

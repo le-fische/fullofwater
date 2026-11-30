@@ -120,6 +120,12 @@ export class DrivingAssists {
 
   private frontSlipLimitDeg: number | null = null;
 
+  public processWheelSteering(normalizedInputSteer: number): number {
+    const maxWheelAngleDeg = this.profile.steering.maxWheelAngleDeg;
+    this.currentSteerAngleDeg = -clamp(normalizedInputSteer, -1.0, 1.0) * maxWheelAngleDeg;
+    return degToRad(this.currentSteerAngleDeg);
+  }
+
   /**
    * Calculate speed-sensitive maximum steering lock and slew rate.
    *

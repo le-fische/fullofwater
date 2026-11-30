@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
-import { NordschleifeLapTimer } from '../src/host/streaming/lap-timer';
+import { TrackLapTimer } from '../src/host/streaming/lap-timer';
 import { FloatingOriginManager } from '../src/host/streaming/floating-origin';
 import { TrackSweeper } from './track-pipeline/sweep-track';
 import { NordschleifeChunkStreamer } from '../src/host/streaming/chunk-streamer';
@@ -148,7 +148,7 @@ async function runPhase2Tests(): Promise<void> {
 
   // Test 7: Start/Finish Lap Timing
   console.log('Test 7: Start/Finish Gate & Lap Timing Engine...');
-  const timer = new NordschleifeLapTimer();
+  const timer = new TrackLapTimer();
 
   // Step 1: Start line trigger
   let telem = timer.update(50, false, 1000);

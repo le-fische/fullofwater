@@ -31,6 +31,7 @@ import {
 import { DriverDatabase } from '../src/server/db/driver-database';
 import { GhostCarManager } from '../src/host/gameplay/ghost-car';
 import { buildPorscheWireframeGroup } from '../src/host/render/porsche-model-cache';
+import { CarMeshRig } from '../src/host/render/car-mesh';
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -132,6 +133,39 @@ async function runPhase5eValidation(): Promise<void> {
       `Chase camera locks horizon to world-up (0, 1, 0) under 12-deg roll (up=[${cam.up.x.toFixed(3)}, ${cam.up.y.toFixed(3)}, ${cam.up.z.toFixed(3)}])`
     );
 
+    const expectedChasePos = new THREE.Vector3(0, 1.8, -5.5)
+      .applyQuaternion(rolledQuat)
+      .add(interpPos);
+    assert(
+      cam.position.distanceTo(expectedChasePos) < 1e-5,
+      'Chase camera uses the rigid interpolated chassis pose without a second smoothing filter'
+    );
+
+    const movedPos = new THREE.Vector3(14, 2.2, -19);
+    camCtrl.update(1 / 30, movedPos, rolledQuat);
+    const expectedMovedChasePos = new THREE.Vector3(0, 1.8, -5.5)
+      .applyQuaternion(rolledQuat)
+      .add(movedPos);
+    assert(
+      cam.position.distanceTo(expectedMovedChasePos) < 1e-5,
+      'Chase camera follows the next interpolated pose immediately with no fly-out or residual lag'
+    );
+
+    camCtrl.update(1 / 144, movedPos, rolledQuat);
+    assert(
+      cam.position.distanceTo(expectedMovedChasePos) < 1e-5,
+      'Chase camera target is frame-rate independent at 30 Hz and 144 Hz'
+    );
+
+    camCtrl.mode = CameraViewMode.COCKPIT;
+    camCtrl.update(0.016, movedPos, rolledQuat);
+    camCtrl.mode = CameraViewMode.CHASE;
+    camCtrl.update(0.016, movedPos, rolledQuat);
+    assert(
+      cam.position.distanceTo(expectedMovedChasePos) < 1e-5,
+      'Cockpit-to-chase transition snaps directly to the interpolated chase pose'
+    );
+
     camCtrl.mode = CameraViewMode.COCKPIT;
     camCtrl.update(0.016, interpPos, rolledQuat);
     const expectedUp = new THREE.Vector3(0, 1, 0).applyQuaternion(rolledQuat);
@@ -139,6 +173,59 @@ async function runPhase5eValidation(): Promise<void> {
       cam.up.distanceTo(expectedUp) < 1e-3 && cam.position.distanceTo(interpPos) < 2.0,
       `Cockpit camera follows interpolated pose & chassis roll vector accurately`
     );
+
+    const previousDocument = (globalThis as any).document;
+    if (typeof previousDocument === 'undefined') {
+      const context = new Proxy({}, {
+        get: (_target, property) => {
+          if (property === 'createLinearGradient' || property === 'createRadialGradient') {
+            return () => ({ addColorStop: () => {} });
+          }
+          if (property === 'measureText') return () => ({ width: 20 });
+          return () => {};
+        },
+        set: () => true,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: {
+          createElement: () => ({
+            width: 0,
+            height: 0,
+            getContext: () => context,
+          }),
+        },
+      });
+    }
+
+    const scene = new THREE.Scene();
+    const carRig = new CarMeshRig(scene, vehicle);
+    const frontWheel = vehicle.wheels[0];
+    frontWheel.isInContact = true;
+    frontWheel.renderPrevCompression = 0.01;
+    frontWheel.suspensionCompression = 0.05;
+    carRig.update(0, interpPos, rolledQuat, 0);
+    const wheelBaseY = frontWheel.hardpoint[1] - 0.13;
+    assert(
+      carRig.wheelMeshes[0].parent === carRig.chassisGroup &&
+        Math.abs(carRig.wheelMeshes[0].position.y - (wheelBaseY + 0.01)) < 1e-6,
+      'Wheel meshes inherit the interpolated chassis and begin at previous-tick suspension compression'
+    );
+    carRig.update(0, interpPos, rolledQuat, 0.5);
+    assert(
+      Math.abs(carRig.wheelMeshes[0].position.y - (wheelBaseY + 0.03)) < 1e-6,
+      'Wheel suspension compression interpolates smoothly between 240 Hz physics ticks'
+    );
+    carRig.dispose();
+    if (typeof previousDocument === 'undefined') {
+      delete (globalThis as any).document;
+    } else {
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: previousDocument,
+      });
+    }
+    world.free();
   }
 
   // 4. Cold-Start-Proof Stateless Cookie Session Rehydration

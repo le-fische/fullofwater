@@ -7,9 +7,7 @@ import { TrackDryingLine } from '../src/host/physics/drying-line';
 import { EnvironmentManager } from '../src/host/render/environment-manager';
 import { CarMeshRig } from '../src/host/render/car-mesh';
 import {
-  NordschleifeLapTimer,
-  SECTOR_COUNT,
-  NORDSCHLEIFE_9_SECTOR_NAMES,
+  TrackLapTimer,
 } from '../src/host/streaming/lap-timer';
 import { GhostCarManager } from '../src/host/gameplay/ghost-car';
 import {
@@ -245,10 +243,10 @@ async function runPhase3Tests(): Promise<void> {
   console.log('\n--- 3.4: 9-Sector Timing, Ghost Car & WebRTC P2P Multiplayer ---');
   {
     // 1. 9-Sector Timing Breakdown & Live Delta Splits
-    const timer = new NordschleifeLapTimer(9000.0);
+    const timer = new TrackLapTimer(9000.0);
     assert(
-      SECTOR_COUNT === 9 && NORDSCHLEIFE_9_SECTOR_NAMES.length === 9,
-      `NordschleifeLapTimer configured with ${SECTOR_COUNT} sectors (${NORDSCHLEIFE_9_SECTOR_NAMES[0]} .. ${NORDSCHLEIFE_9_SECTOR_NAMES[8]})`
+      timer.update(20, false, 1000).sectorSplits.length === 9,
+      'Nordschleife lap timer exposes nine named sector splits'
     );
 
     // Seed a 90,000 ms (1:30.00) reference lap (10,000 ms per sector)

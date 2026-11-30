@@ -1,6 +1,20 @@
 import * as THREE from 'three';
 import { TrackMode } from '../../common/types';
 import {
+  DriverRaceTiming,
+  DriverRaceTimingUpdate,
+  RaceTimingMode,
+  RaceTimingSnapshot,
+  isSequenceNewer,
+} from '../../common/protocol';
+import {
+  buildRaceTimingSnapshot,
+  createDriverRaceTiming,
+  createTimingSessionId,
+  mergeTimingUpdate,
+  shouldFinalizeTiming,
+} from '../gameplay/race-timing';
+import {
   PRESET_LIVERIES,
   VehicleModelAdapter,
 } from '../render/livery-system';
@@ -8,6 +22,11 @@ import {
   clonePorscheModel,
   loadPorscheTemplate,
 } from '../render/porsche-model-cache';
+import {
+  RemoteCarRig,
+  RemoteWheelVisualState,
+  createEmptyRemoteWheelState,
+} from '../render/remote-car-rig';
 
 export interface PeerTelemetryPacket {
   peerId: string;
@@ -18,13 +37,31 @@ export interface PeerTelemetryPacket {
   speedKmh: number;
   steerAngleRad: number;
   wheelSpinRad: number;
+  wheelState?: RemoteWheelVisualState;
   timestampMs: number;
+}
+
+export interface DecodedPeerPose {
+  pos: [number, number, number];
+  quat: [number, number, number, number];
+  vel: [number, number, number];
+  speedKmh: number;
+  steerAngleRad: number;
+  wheelSpinRad: number;
+  wheelState?: RemoteWheelVisualState;
+  sequence?: number;
+  senderTimestampMs?: number;
+  version: 1 | 2 | 3 | 4;
 }
 
 export const PEER_POSE_MAGIC_V1 = 0x50325031; // 'P2P1' (Legacy 44-byte frame)
 export const PEER_POSE_MAGIC_V2 = 0x50325032; // 'P2P2' (Phase II-A 56-byte frame with velocity)
+export const PEER_POSE_MAGIC_V3 = 0x50325033; // 'P2P3' (Sequenced sender-timestamped frame)
+export const PEER_POSE_MAGIC_V4 = 0x50325034; // 'P2P4' (V3 plus four-wheel visual state)
 export const PEER_POSE_V1_SIZE = 44;
 export const PEER_POSE_V2_SIZE = 56;
+export const PEER_POSE_V3_SIZE = 68;
+export const PEER_POSE_V4_SIZE = 120;
 
 export interface LobbyConfig {
   roomCode: string;          // 4-digit code e.g. "4821"
@@ -32,9 +69,21 @@ export interface LobbyConfig {
   lapCount: number;          // 1 to 25
   maxDrivers: number;        // 2 to 10
   collisionEnabled: boolean; // false = Ghost Mode, true = Kinematic Impulse
+  isPublic?: boolean;
   startFormat: 'standing_f1_5lights';
-  sessionStage?: 'lobby' | 'paddock' | 'qualifying' | 'grid_staging' | 'race';
+  sessionStage?: 'lobby' | 'paddock' | 'qualifying' | 'grid_staging' | 'race' | 'results';
   isRandomGrid?: boolean;
+  startHoldDurationSec?: number;
+  timingSessionId?: string;
+  qualiLapCount?: number;
+  qualiTimeLimitSec?: number;
+}
+
+export interface RaceTimingMessage {
+  kind: 'race_timing_update' | 'race_timing_snapshot';
+  sessionId: string;
+  update?: DriverRaceTimingUpdate;
+  snapshot?: RaceTimingSnapshot;
 }
 
 export interface PaddockRosterEntry {
@@ -44,7 +93,17 @@ export interface PaddockRosterEntry {
   liveryIndex: number;
   isReady: boolean;
   isHost: boolean;
+  isConnected: boolean;
   rttMs: number;
+}
+
+export interface PublicRoomSummary {
+  roomCode: string;
+  hostTag: string;
+  circuit: string;
+  lapCount: number;
+  driverCount: number;
+  maxDrivers: number;
 }
 
 /**
@@ -126,19 +185,84 @@ export function encodePeerPoseBinary56(
   return encodePeerPoseBinary(pos, quat, vel, speedKmh, steerAngleRad, wheelSpinRad, timestampMs);
 }
 
+export function encodePeerPoseBinaryV3(
+  pos: [number, number, number],
+  quat: [number, number, number, number],
+  vel: [number, number, number],
+  speedKmh: number,
+  steerAngleRad: number,
+  wheelSpinRad: number,
+  senderTimestampMs: number,
+  sequence: number
+): ArrayBuffer {
+  const buf = new ArrayBuffer(PEER_POSE_V3_SIZE);
+  const view = new DataView(buf);
+  view.setUint32(0, PEER_POSE_MAGIC_V3, true);
+  view.setFloat32(4, pos[0], true);
+  view.setFloat32(8, pos[1], true);
+  view.setFloat32(12, pos[2], true);
+  view.setFloat32(16, quat[0], true);
+  view.setFloat32(20, quat[1], true);
+  view.setFloat32(24, quat[2], true);
+  view.setFloat32(28, quat[3], true);
+  view.setFloat32(32, vel[0], true);
+  view.setFloat32(36, vel[1], true);
+  view.setFloat32(40, vel[2], true);
+  view.setFloat32(44, speedKmh, true);
+  view.setFloat32(48, steerAngleRad, true);
+  view.setFloat32(52, wheelSpinRad, true);
+  view.setUint32(56, sequence >>> 0, true);
+  view.setFloat64(60, senderTimestampMs, true);
+  return buf;
+}
+
+export function encodePeerPoseBinaryV4(
+  pos: [number, number, number],
+  quat: [number, number, number, number],
+  vel: [number, number, number],
+  speedKmh: number,
+  steerAngleRad: number,
+  wheelSpinRad: number,
+  wheelState: RemoteWheelVisualState,
+  senderTimestampMs: number,
+  sequence: number
+): ArrayBuffer {
+  const buf = new ArrayBuffer(PEER_POSE_V4_SIZE);
+  const view = new DataView(buf);
+  view.setUint32(0, PEER_POSE_MAGIC_V4, true);
+  view.setFloat32(4, pos[0], true);
+  view.setFloat32(8, pos[1], true);
+  view.setFloat32(12, pos[2], true);
+  view.setFloat32(16, quat[0], true);
+  view.setFloat32(20, quat[1], true);
+  view.setFloat32(24, quat[2], true);
+  view.setFloat32(28, quat[3], true);
+  view.setFloat32(32, vel[0], true);
+  view.setFloat32(36, vel[1], true);
+  view.setFloat32(40, vel[2], true);
+  view.setFloat32(44, speedKmh, true);
+  view.setFloat32(48, steerAngleRad, true);
+  view.setFloat32(52, wheelSpinRad, true);
+  view.setUint32(56, sequence >>> 0, true);
+  view.setFloat64(60, senderTimestampMs, true);
+  for (let i = 0; i < 4; i++) {
+    view.setFloat32(68 + i * 4, wheelState.steerRad[i], true);
+    view.setFloat32(84 + i * 4, wheelState.spinRad[i], true);
+    view.setFloat32(100 + i * 4, wheelState.compression[i], true);
+  }
+  view.setUint32(116, wheelState.contactMask >>> 0, true);
+  return buf;
+}
+
 /**
- * Decodes either 56-byte (P2P2) or legacy 44-byte (P2P1) WebRTC DataChannel pose packet.
+ * Decodes V3 sequenced packets, V2 velocity packets, or legacy V1 packets.
  */
-export function decodePeerPoseBinary(buf: ArrayBuffer): Omit<
-  PeerTelemetryPacket,
-  'peerId' | 'carNumber' | 'timestampMs'
-> | null {
+export function decodePeerPoseBinary(buf: ArrayBuffer): DecodedPeerPose | null {
   if (buf.byteLength < PEER_POSE_V1_SIZE) return null;
   const view = new DataView(buf);
   const magic = view.getUint32(0, true);
 
-  if (magic === PEER_POSE_MAGIC_V2 && buf.byteLength >= PEER_POSE_V2_SIZE) {
-    // 56-byte Phase II-A packet with velocity vector
+  if (magic === PEER_POSE_MAGIC_V4 && buf.byteLength >= PEER_POSE_V4_SIZE) {
     return {
       pos: [view.getFloat32(4, true), view.getFloat32(8, true), view.getFloat32(12, true)],
       quat: [
@@ -151,9 +275,70 @@ export function decodePeerPoseBinary(buf: ArrayBuffer): Omit<
       speedKmh: view.getFloat32(44, true),
       steerAngleRad: view.getFloat32(48, true),
       wheelSpinRad: view.getFloat32(52, true),
+      wheelState: {
+        steerRad: [
+          view.getFloat32(68, true),
+          view.getFloat32(72, true),
+          view.getFloat32(76, true),
+          view.getFloat32(80, true),
+        ],
+        spinRad: [
+          view.getFloat32(84, true),
+          view.getFloat32(88, true),
+          view.getFloat32(92, true),
+          view.getFloat32(96, true),
+        ],
+        compression: [
+          view.getFloat32(100, true),
+          view.getFloat32(104, true),
+          view.getFloat32(108, true),
+          view.getFloat32(112, true),
+        ],
+        contactMask: view.getUint32(116, true),
+      },
+      sequence: view.getUint32(56, true),
+      senderTimestampMs: view.getFloat64(60, true),
+      version: 4,
     };
-  } else if (magic === PEER_POSE_MAGIC_V1) {
-    // 44-byte Legacy Phase 4 packet
+  }
+
+  if (magic === PEER_POSE_MAGIC_V3 && buf.byteLength >= PEER_POSE_V3_SIZE) {
+    return {
+      pos: [view.getFloat32(4, true), view.getFloat32(8, true), view.getFloat32(12, true)],
+      quat: [
+        view.getFloat32(16, true),
+        view.getFloat32(20, true),
+        view.getFloat32(24, true),
+        view.getFloat32(28, true),
+      ],
+      vel: [view.getFloat32(32, true), view.getFloat32(36, true), view.getFloat32(40, true)],
+      speedKmh: view.getFloat32(44, true),
+      steerAngleRad: view.getFloat32(48, true),
+      wheelSpinRad: view.getFloat32(52, true),
+      sequence: view.getUint32(56, true),
+      senderTimestampMs: view.getFloat64(60, true),
+      version: 3,
+    };
+  }
+
+  if (magic === PEER_POSE_MAGIC_V2 && buf.byteLength >= PEER_POSE_V2_SIZE) {
+    return {
+      pos: [view.getFloat32(4, true), view.getFloat32(8, true), view.getFloat32(12, true)],
+      quat: [
+        view.getFloat32(16, true),
+        view.getFloat32(20, true),
+        view.getFloat32(24, true),
+        view.getFloat32(28, true),
+      ],
+      vel: [view.getFloat32(32, true), view.getFloat32(36, true), view.getFloat32(40, true)],
+      speedKmh: view.getFloat32(44, true),
+      steerAngleRad: view.getFloat32(48, true),
+      wheelSpinRad: view.getFloat32(52, true),
+      version: 2,
+    };
+  }
+
+  if (magic === PEER_POSE_MAGIC_V1) {
     return {
       pos: [view.getFloat32(4, true), view.getFloat32(8, true), view.getFloat32(12, true)],
       quat: [
@@ -166,6 +351,7 @@ export function decodePeerPoseBinary(buf: ArrayBuffer): Omit<
       speedKmh: view.getFloat32(32, true),
       steerAngleRad: view.getFloat32(36, true),
       wheelSpinRad: view.getFloat32(40, true),
+      version: 1,
     };
   }
 
@@ -180,21 +366,61 @@ export interface PeerTrajectorySnapshot {
   speedKmh: number;
   steerAngleRad: number;
   wheelSpinRad: number;
+  wheelState: RemoteWheelVisualState;
 }
 
-/**
- * Emergency Phase II-A: Hermite Cubic Spline Trajectory Interpolator & Velocity Dead Reckoning.
- * - 100ms snapshot ring buffer (N = 10..16)
- * - Render delay delta_t_buffer = 70ms (adaptive 50-90ms)
- * - Cubic Hermite position evaluation with velocity-scaled tangents
- * - Spherical Linear Interpolation (SLERP) for orientation
- * - Velocity dead reckoning forward extrapolation with exponential decay (lambda = 1.8 s^-1)
- */
+export interface HermiteEvaluation {
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  speedKmh: number;
+  steerAngleRad: number;
+  wheelSpinRad: number;
+  wheelState: RemoteWheelVisualState;
+}
+
+export class StablePeerClock {
+  private offsetMs: number | null = null;
+  private sampleCount = 0;
+  private lastMappedMs: number | null = null;
+
+  public reset(): void {
+    this.offsetMs = null;
+    this.sampleCount = 0;
+    this.lastMappedMs = null;
+  }
+
+  public map(senderTimestampMs: number, arrivalTimestampMs: number): number {
+    if (!Number.isFinite(senderTimestampMs) || !Number.isFinite(arrivalTimestampMs)) {
+      return arrivalTimestampMs;
+    }
+
+    if (this.offsetMs === null) {
+      this.offsetMs = arrivalTimestampMs - senderTimestampMs;
+    } else {
+      const sampleOffsetMs = arrivalTimestampMs - senderTimestampMs;
+      if (sampleOffsetMs < this.offsetMs) {
+        const blend = this.sampleCount < 20 ? 0.2 : 0.02;
+        this.offsetMs += (sampleOffsetMs - this.offsetMs) * blend;
+      }
+      this.sampleCount++;
+    }
+
+    let mappedMs = senderTimestampMs + this.offsetMs;
+    if (this.lastMappedMs !== null && mappedMs <= this.lastMappedMs) {
+      mappedMs = this.lastMappedMs + 0.001;
+    }
+    this.lastMappedMs = mappedMs;
+    return mappedMs;
+  }
+}
+
 export class HermiteTrajectoryInterpolator {
   private snapshots: PeerTrajectorySnapshot[] = [];
-  private maxSnapshots = 16;
-  public bufferDelayMs = 70; // 70ms target buffer delay
-  private lambda = 1.8; // Dead reckoning damping coefficient (s^-1)
+  private readonly maxSnapshots = 32;
+  private readonly retentionMs = 350;
+  private readonly maxExtrapolationSec = 0.18;
+  private readonly lambda = 1.8;
+  public bufferDelayMs = 70;
 
   public pushSnapshot(
     timeMs: number,
@@ -203,17 +429,47 @@ export class HermiteTrajectoryInterpolator {
     vel: [number, number, number],
     speedKmh: number,
     steerAngleRad: number,
-    wheelSpinRad: number
+    wheelSpinRad: number,
+    wheelState?: RemoteWheelVisualState
   ): void {
     const p = new THREE.Vector3(pos[0], pos[1], pos[2]);
     const q = new THREE.Quaternion(quat[0], quat[1], quat[2], quat[3]);
-    let v = new THREE.Vector3(vel[0], vel[1], vel[2]);
+    const v = new THREE.Vector3(vel[0], vel[1], vel[2]);
+    if (q.lengthSq() < 1e-8) q.identity();
+    else q.normalize();
+    const resolvedWheelState = wheelState ?? createEmptyRemoteWheelState();
+    if (!wheelState) {
+      resolvedWheelState.steerRad[0] = steerAngleRad;
+      resolvedWheelState.steerRad[1] = steerAngleRad;
+      resolvedWheelState.spinRad.fill(wheelSpinRad);
+    }
 
-    // If zero velocity (legacy 44-byte frame), approximate from finite difference
-    if (v.lengthSq() < 1e-4 && this.snapshots.length > 0) {
-      const prev = this.snapshots[this.snapshots.length - 1];
-      const dtSec = Math.max(0.001, (timeMs - prev.timeMs) * 0.001);
-      v = p.clone().sub(prev.pos).divideScalar(dtSec);
+    let previous: PeerTrajectorySnapshot | undefined =
+      this.snapshots[this.snapshots.length - 1];
+    if (previous) {
+      const gapMs = timeMs - previous.timeMs;
+      const distance = p.distanceTo(previous.pos);
+      const expectedDistance =
+        Math.max(previous.vel.length(), v.length()) * Math.max(0, gapMs) * 0.001;
+      const teleportLimit = Math.max(6, expectedDistance * 4 + 2);
+      if (gapMs > 250 || gapMs < -0.01 || distance > teleportLimit) {
+        this.snapshots.length = 0;
+        previous = undefined;
+      }
+    }
+
+    if (v.lengthSq() < 1e-4 && previous) {
+      const dtSec = Math.max(0.001, (timeMs - previous.timeMs) * 0.001);
+      v.copy(p).sub(previous.pos).divideScalar(dtSec);
+    }
+
+    if (previous) {
+      const intervalMs = timeMs - previous.timeMs;
+      if (intervalMs > 35 || intervalMs < 8) {
+        this.bufferDelayMs = Math.min(100, this.bufferDelayMs + 1.5);
+      } else {
+        this.bufferDelayMs = Math.max(60, this.bufferDelayMs - 0.005);
+      }
     }
 
     this.snapshots.push({
@@ -224,82 +480,62 @@ export class HermiteTrajectoryInterpolator {
       speedKmh,
       steerAngleRad,
       wheelSpinRad,
+      wheelState: resolvedWheelState,
     });
 
-    if (this.snapshots.length > this.maxSnapshots) {
+    while (
+      this.snapshots.length > 1 &&
+      timeMs - this.snapshots[0].timeMs > this.retentionMs
+    ) {
+      this.snapshots.shift();
+    }
+    while (this.snapshots.length > this.maxSnapshots) {
       this.snapshots.shift();
     }
   }
 
-  public evaluate(nowMs: number): {
-    pos: THREE.Vector3;
-    quat: THREE.Quaternion;
-    speedKmh: number;
-    steerAngleRad: number;
-    wheelSpinRad: number;
-  } | null {
-    if (this.snapshots.length === 0) return null;
-    if (this.snapshots.length === 1) {
-      const s = this.snapshots[0];
-      return {
-        pos: s.pos.clone(),
-        quat: s.quat.clone(),
-        speedKmh: s.speedKmh,
-        steerAngleRad: s.steerAngleRad,
-        wheelSpinRad: s.wheelSpinRad,
-      };
-    }
+  public evaluateInto(nowMs: number, out: HermiteEvaluation): boolean {
+    if (this.snapshots.length === 0) return false;
 
-    const tRender = nowMs - this.bufferDelayMs;
+    const tRenderMs = nowMs - this.bufferDelayMs;
     const oldest = this.snapshots[0];
     const latest = this.snapshots[this.snapshots.length - 1];
 
-    // Case 1: Render time older than oldest snapshot
-    if (tRender <= oldest.timeMs) {
-      return {
-        pos: oldest.pos.clone(),
-        quat: oldest.quat.clone(),
-        speedKmh: oldest.speedKmh,
-        steerAngleRad: oldest.steerAngleRad,
-        wheelSpinRad: oldest.wheelSpinRad,
-      };
+    if (this.snapshots.length === 1) {
+      this.copySnapshot(oldest, out);
+      if (tRenderMs > oldest.timeMs) {
+        this.extrapolate(oldest, (tRenderMs - oldest.timeMs) * 0.001, out);
+      }
+      return true;
     }
 
-    // Case 2: Render time newer than latest snapshot (jitter / packet delay)
-    // Perform Velocity Dead Reckoning forward extrapolation with exponential decay
-    if (tRender >= latest.timeMs) {
-      const dtLateSec = (tRender - latest.timeMs) * 0.001;
-      const decay = Math.exp(-this.lambda * dtLateSec);
-      const extPos = latest.pos.clone().addScaledVector(latest.vel, dtLateSec * decay);
-      return {
-        pos: extPos,
-        quat: latest.quat.clone(),
-        speedKmh: latest.speedKmh * decay,
-        steerAngleRad: latest.steerAngleRad,
-        wheelSpinRad: latest.wheelSpinRad,
-      };
+    if (tRenderMs <= oldest.timeMs) {
+      this.copySnapshot(oldest, out);
+      return true;
     }
 
-    // Case 3: Hermite Cubic Spline Interpolation between bounding snapshots A and B
-    let idxA = 0;
+    if (tRenderMs >= latest.timeMs) {
+      this.copySnapshot(latest, out);
+      this.extrapolate(latest, (tRenderMs - latest.timeMs) * 0.001, out);
+      return true;
+    }
+
+    let index = 0;
     for (let i = 0; i < this.snapshots.length - 1; i++) {
-      if (this.snapshots[i].timeMs <= tRender && tRender <= this.snapshots[i + 1].timeMs) {
-        idxA = i;
+      if (
+        this.snapshots[i].timeMs <= tRenderMs &&
+        tRenderMs <= this.snapshots[i + 1].timeMs
+      ) {
+        index = i;
         break;
       }
     }
-    const A = this.snapshots[idxA];
-    const B = this.snapshots[idxA + 1];
 
-    const dtMs = B.timeMs - A.timeMs;
-    const u = dtMs > 0.001 ? Math.max(0, Math.min(1, (tRender - A.timeMs) / dtMs)) : 0;
+    const a = this.snapshots[index];
+    const b = this.snapshots[index + 1];
+    const dtMs = b.timeMs - a.timeMs;
+    const u = dtMs > 0.001 ? Math.max(0, Math.min(1, (tRenderMs - a.timeMs) / dtMs)) : 0;
     const dtSec = dtMs * 0.001;
-
-    // Hermite tangents scaled by segment duration
-    const mA = A.vel.clone().multiplyScalar(dtSec);
-    const mB = B.vel.clone().multiplyScalar(dtSec);
-
-    // Hermite cubic basis polynomials
     const u2 = u * u;
     const u3 = u2 * u;
     const h00 = 2 * u3 - 3 * u2 + 1;
@@ -307,24 +543,35 @@ export class HermiteTrajectoryInterpolator {
     const h01 = -2 * u3 + 3 * u2;
     const h11 = u3 - u2;
 
-    const interpPos = new THREE.Vector3()
-      .addScaledVector(A.pos, h00)
-      .addScaledVector(mA, h10)
-      .addScaledVector(B.pos, h01)
-      .addScaledVector(mB, h11);
+    out.pos
+      .set(0, 0, 0)
+      .addScaledVector(a.pos, h00)
+      .addScaledVector(a.vel, h10 * dtSec)
+      .addScaledVector(b.pos, h01)
+      .addScaledVector(b.vel, h11 * dtSec);
+    out.quat.copy(a.quat).slerp(b.quat, u);
+    out.speedKmh = a.speedKmh + u * (b.speedKmh - a.speedKmh);
+    out.steerAngleRad = a.steerAngleRad + u * (b.steerAngleRad - a.steerAngleRad);
+    out.wheelSpinRad = a.wheelSpinRad + u * (b.wheelSpinRad - a.wheelSpinRad);
+    for (let i = 0; i < 4; i++) {
+      out.wheelState.steerRad[i] = a.wheelState.steerRad[i] + u * (b.wheelState.steerRad[i] - a.wheelState.steerRad[i]);
+      out.wheelState.spinRad[i] = a.wheelState.spinRad[i] + u * (b.wheelState.spinRad[i] - a.wheelState.spinRad[i]);
+      out.wheelState.compression[i] = a.wheelState.compression[i] + u * (b.wheelState.compression[i] - a.wheelState.compression[i]);
+    }
+    out.wheelState.contactMask = u < 0.5 ? a.wheelState.contactMask : b.wheelState.contactMask;
+    return true;
+  }
 
-    const interpQuat = A.quat.clone().slerp(B.quat, u);
-    const interpSpeed = A.speedKmh + u * (B.speedKmh - A.speedKmh);
-    const interpSteer = A.steerAngleRad + u * (B.steerAngleRad - A.steerAngleRad);
-    const interpSpin = A.wheelSpinRad + u * (B.wheelSpinRad - A.wheelSpinRad);
-
-    return {
-      pos: interpPos,
-      quat: interpQuat,
-      speedKmh: interpSpeed,
-      steerAngleRad: interpSteer,
-      wheelSpinRad: interpSpin,
+  public evaluate(nowMs: number): HermiteEvaluation | null {
+    const out: HermiteEvaluation = {
+      pos: new THREE.Vector3(),
+      quat: new THREE.Quaternion(),
+      speedKmh: 0,
+      steerAngleRad: 0,
+      wheelSpinRad: 0,
+      wheelState: createEmptyRemoteWheelState(),
     };
+    return this.evaluateInto(nowMs, out) ? out : null;
   }
 
   public getSnapshotCount(): number {
@@ -333,6 +580,37 @@ export class HermiteTrajectoryInterpolator {
 
   public clear(): void {
     this.snapshots.length = 0;
+  }
+
+  private copySnapshot(snapshot: PeerTrajectorySnapshot, out: HermiteEvaluation): void {
+    out.pos.copy(snapshot.pos);
+    out.quat.copy(snapshot.quat);
+    out.speedKmh = snapshot.speedKmh;
+    out.steerAngleRad = snapshot.steerAngleRad;
+    out.wheelSpinRad = snapshot.wheelSpinRad;
+    for (let i = 0; i < 4; i++) {
+      out.wheelState.steerRad[i] = snapshot.wheelState.steerRad[i];
+      out.wheelState.spinRad[i] = snapshot.wheelState.spinRad[i];
+      out.wheelState.compression[i] = snapshot.wheelState.compression[i];
+    }
+    out.wheelState.contactMask = snapshot.wheelState.contactMask;
+  }
+
+  private extrapolate(
+    snapshot: PeerTrajectorySnapshot,
+    dtSec: number,
+    out: HermiteEvaluation
+  ): void {
+    const boundedDtSec = Math.min(Math.max(dtSec, 0), this.maxExtrapolationSec);
+    const decay = Math.exp(-this.lambda * boundedDtSec);
+    const integratedDistance = (1 - decay) / this.lambda;
+    out.pos.addScaledVector(snapshot.vel, integratedDistance);
+    out.speedKmh = snapshot.speedKmh * decay;
+    const wheelAdvance = (snapshot.speedKmh / 3.6 / 0.34) * boundedDtSec;
+    for (let i = 0; i < 4; i++) {
+      out.wheelState.spinRad[i] = snapshot.wheelState.spinRad[i] + wheelAdvance;
+      out.wheelState.compression[i] = snapshot.wheelState.compression[i] * decay;
+    }
   }
 }
 
@@ -347,7 +625,8 @@ interface RemotePeerSession {
   pc: RTCPeerConnection;
   dc: RTCDataChannel | null;
   meshGroup: THREE.Group;
-  wheelGroups: THREE.Group[];
+  rig: RemoteCarRig;
+  wheelState: RemoteWheelVisualState;
   targetPos: THREE.Vector3;
   targetQuat: THREE.Quaternion;
   vel: [number, number, number];
@@ -356,8 +635,20 @@ interface RemotePeerSession {
   wheelSpinRad: number;
   lastUpdateMs: number;
   interpolator: HermiteTrajectoryInterpolator;
+  clock: StablePeerClock;
+  lastPoseSequence: number | null;
+  evaluation: HermiteEvaluation;
   kinematicBody?: any;
   kinematicCollider?: any;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
 }
 
 /**
@@ -376,7 +667,12 @@ export class WebRTCMultiplayerLobby {
   private isLocalReady = false;
   private signalingWs: WebSocket | null = null;
   private signalPollTimer: number | null = null;
+  private roomGeneration = 0;
+  private processedBrokerMessageIds = new Set<string>();
   private peers: Map<string, RemotePeerSession> = new Map();
+  private poseSequence = 0;
+  private poseSendAccumulatorMs = 0;
+  private readonly poseSendIntervalMs = 1000 / 60;
 
   // Physics collision world & Rapier handles (Phase 4.6 Kinematic Impulse Mode)
   private physicsWorld: any = null;
@@ -392,6 +688,8 @@ export class WebRTCMultiplayerLobby {
     sessionStage: 'lobby',
     collisionEnabled: false, // Default: Ghost Mode
     startFormat: 'standing_f1_5lights',
+    qualiLapCount: 3,
+    qualiTimeLimitSec: 360,
   };
 
   // Callbacks for 2-Stage Multiplayer Flow & Paddock
@@ -401,11 +699,21 @@ export class WebRTCMultiplayerLobby {
   public onPaddockRosterUpdate?: (roster: PaddockRosterEntry[]) => void;
   public onPaddockReturn?: () => void;
   public onSessionLocked?: (message: string) => void;
+  public onRaceTimingUpdate?: (snapshot: RaceTimingSnapshot) => void;
+  public onRaceTimingFinal?: (snapshot: RaceTimingSnapshot) => void;
 
   public localLiveryIndex = 0;
   public localCarNumber = '80';
   public qualiResults: Map<string, { carNumber: string; bestLapMs: number }> = new Map();
   public isGridReady: boolean = false;
+  private timingSessionId: string | null = null;
+  private timingMode: RaceTimingMode = 'race';
+  private timingTotalLaps = 3;
+  private timingStartedAtMs = 0;
+  private timingFirstFinishAtMs: number | null = null;
+  private timingEntries = new Map<string, DriverRaceTiming>();
+  private timingSnapshot: RaceTimingSnapshot | null = null;
+  private timingFinalNotified = false;
   private gridDialogEl: HTMLDialogElement | null = null;
   private gridRosterTableEl: HTMLElement | null = null;
   private gridReadyBtnEl: HTMLButtonElement | null = null;
@@ -416,7 +724,7 @@ export class WebRTCMultiplayerLobby {
   // In-browser loopback RTCPeerConnection for solo P2P verification
   private loopbackRemotePc: RTCPeerConnection | null = null;
   private loopbackRemoteDc: RTCDataChannel | null = null;
-  private loopbackHistory: { pos: [number, number, number]; quat: [number, number, number, number]; speedKmh: number; steerAngleRad: number; wheelSpinRad: number }[] = [];
+  private loopbackHistory: { pos: [number, number, number]; quat: [number, number, number, number]; speedKmh: number; steerAngleRad: number; wheelSpinRad: number; wheelState?: RemoteWheelVisualState }[] = [];
 
   // Native <dialog> modal UI
   private dialogEl: HTMLDialogElement | null = null;
@@ -430,6 +738,7 @@ export class WebRTCMultiplayerLobby {
   private skipQualiBtnEl: HTMLButtonElement | null = null;
   private readyBtnEl: HTMLButtonElement | null = null;
   private collisionBtnEl: HTMLButtonElement | null = null;
+  private publicToggleBtnEl: HTMLButtonElement | null = null;
   private circuitSelectEl: HTMLSelectElement | null = null;
   private lapInputEl: HTMLInputElement | null = null;
   private maxDriversInputEl: HTMLInputElement | null = null;
@@ -439,7 +748,7 @@ export class WebRTCMultiplayerLobby {
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
-    this.localPeerId = `RSR-${Math.floor(100 + Math.random() * 899)}`;
+    this.localPeerId = this.createLocalPeerId();
 
     // Read URL query parameter for instant 4-digit room pairing (e.g. ?room=4821)
     if (typeof window !== 'undefined') {
@@ -470,6 +779,12 @@ export class WebRTCMultiplayerLobby {
     }
   }
 
+  private createLocalPeerId(): string {
+    const randomId = globalThis.crypto?.randomUUID?.().replace(/-/g, '').slice(0, 16);
+    if (randomId) return `RSR-${randomId.toUpperCase()}`;
+    return `RSR-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`.toUpperCase();
+  }
+
   public setPhysicsWorld(world: any, rapier: any): void {
     this.physicsWorld = world;
     this.rapier = rapier;
@@ -489,8 +804,8 @@ export class WebRTCMultiplayerLobby {
       <div class="webrtc-modal-inner">
         <header class="webrtc-modal-header">
           <div>
-            <span class="webrtc-eyebrow">PRIVATE P2P PADDOCK</span>
-            <h2 class="webrtc-title">MULTIPLAYER ROOM</h2>
+            <span class="webrtc-eyebrow">PEER-TO-PEER MULTIPLAYER</span>
+            <h2 class="webrtc-title">PADDOCK &amp; CONNECTION</h2>
           </div>
           <div class="webrtc-header-right">
             <span id="webrtc-status-badge" class="webrtc-badge">ROOM ${this.roomId} • ${this.localPeerId}</span>
@@ -499,7 +814,7 @@ export class WebRTCMultiplayerLobby {
         </header>
 
         <div class="webrtc-modal-body">
-          <!-- 4-Digit Room Allocation & Join Bar -->
+          <!-- Room allocation & join bar -->
           <div class="webrtc-section">
             <label for="webrtc-room-input" class="webrtc-label">ROOM CODE</label>
             <div class="webrtc-room-row">
@@ -507,20 +822,22 @@ export class WebRTCMultiplayerLobby {
                 type="text"
                 id="webrtc-room-input"
                 class="webrtc-input"
-                value="${this.roomId}"
-                maxlength="6"
+                value="${escapeHtml(this.roomId)}"
+                maxlength="8"
                 placeholder="4821"
+                autocomplete="off"
               />
               <button type="button" id="webrtc-join-btn" class="webrtc-btn webrtc-btn-primary">
-                JOIN LOBBY
+                JOIN ROOM
               </button>
               <button type="button" id="webrtc-create-room-btn" class="webrtc-btn webrtc-btn-secondary">
-                NEW CODE
+                CREATE ROOM
               </button>
               <button type="button" id="webrtc-copy-link-btn" class="webrtc-btn webrtc-btn-secondary">
-                COPY LINK
+                COPY INVITE
               </button>
             </div>
+            <p id="webrtc-role-hint" class="webrtc-role-hint">Create a room or join with a friend's code.</p>
           </div>
 
           <!-- Host Authoritative Race Settings Panel -->
@@ -553,32 +870,40 @@ export class WebRTCMultiplayerLobby {
                   GHOST MODE (DEFAULT)
                 </button>
               </div>
+
+              <div class="webrtc-setting-item">
+                <label>SESSION VISIBILITY</label>
+                <button type="button" id="webrtc-public-toggle-btn" class="webrtc-toggle-btn">
+                  PRIVATE
+                </button>
+              </div>
             </div>
           </div>
 
           <!-- Active P2P Peer Roster -->
           <div class="webrtc-section">
             <div class="webrtc-roster-header">
-              <span class="webrtc-label">CONNECTED DRIVER ROSTER & READINESS</span>
-              <button type="button" id="webrtc-loopback-btn" class="webrtc-btn-small">
-                + SPAWN PACE PEER
-              </button>
+              <span class="webrtc-label">DRIVER ROSTER &amp; READINESS</span>
+              <span id="webrtc-ready-summary" class="webrtc-ready-summary">0 DRIVERS READY</span>
             </div>
             <div id="webrtc-peer-list" class="webrtc-peer-list">
-              <div class="webrtc-empty-state">No other drivers in room. Share code ${this.roomId} or click 'Copy Link'.</div>
+              <div class="webrtc-empty-state">Create or join a room to see the driver roster.</div>
             </div>
           </div>
 
           <!-- Bottom Action Bar: Ready Checkmark + Host Start / Skip Options -->
           <div class="webrtc-actions-bar">
             <button type="button" id="webrtc-ready-btn" class="webrtc-btn webrtc-btn-ready">
-              TOGGLE READY: NOT READY
+              READY UP
             </button>
             <button type="button" id="webrtc-start-quali-btn" class="webrtc-btn webrtc-btn-launch">
-              START QUALIFYING [HOST]
+              START QUALIFYING
             </button>
             <button type="button" id="webrtc-skip-quali-btn" class="webrtc-btn webrtc-btn-skip">
-              SKIP QUALI & RACE (RANDOM GRID) [HOST]
+              RACE NOW
+            </button>
+            <button type="button" id="webrtc-leave-btn" class="webrtc-btn webrtc-btn-leave">
+              LEAVE
             </button>
           </div>
 
@@ -587,6 +912,7 @@ export class WebRTCMultiplayerLobby {
             <summary class="webrtc-sdp-summary">Serverless Manual SDP Token Exchange (Fallback)</summary>
             <div class="webrtc-sdp-inner">
               <div class="webrtc-sdp-actions">
+                <button type="button" id="webrtc-loopback-btn" class="webrtc-btn-small">SPAWN LOCAL TEST DRIVER</button>
                 <button type="button" id="webrtc-create-offer-btn" class="webrtc-btn-small">1. GENERATE OFFER</button>
                 <button type="button" id="webrtc-accept-sdp-btn" class="webrtc-btn-small">2. ACCEPT OFFER/ANSWER</button>
               </div>
@@ -614,6 +940,7 @@ export class WebRTCMultiplayerLobby {
     this.startRaceBtnEl = this.startQualiBtnEl; // Backward compatibility alias
     this.readyBtnEl = this.dialogEl.querySelector('#webrtc-ready-btn') as HTMLButtonElement;
     this.collisionBtnEl = this.dialogEl.querySelector('#webrtc-collision-toggle-btn') as HTMLButtonElement;
+    this.publicToggleBtnEl = this.dialogEl.querySelector('#webrtc-public-toggle-btn') as HTMLButtonElement;
     this.circuitSelectEl = this.dialogEl.querySelector('#webrtc-circuit-select') as HTMLSelectElement;
     this.lapInputEl = this.dialogEl.querySelector('#webrtc-laps-input') as HTMLInputElement;
     this.maxDriversInputEl = this.dialogEl.querySelector('#webrtc-max-drivers-input') as HTMLInputElement;
@@ -663,41 +990,34 @@ export class WebRTCMultiplayerLobby {
 
     // Host Settings Listeners
     this.circuitSelectEl?.addEventListener('change', () => {
-      const circ = this.circuitSelectEl?.value as TrackMode;
-      this.lobbyConfig.circuit = circ;
-      this.lobbyConfig.startFormat = 'standing_f1_5lights';
-      this.broadcastLobbyConfig();
+      if (!this.circuitSelectEl) return;
+      this.updateLobbyConfig({
+        circuit: this.circuitSelectEl.value as TrackMode,
+        startFormat: 'standing_f1_5lights',
+      });
     });
 
     this.lapInputEl?.addEventListener('change', () => {
       const laps = Math.max(1, Math.min(25, parseInt(this.lapInputEl?.value || '3', 10)));
-      this.lobbyConfig.lapCount = laps;
-      this.broadcastLobbyConfig();
+      this.updateLobbyConfig({ lapCount: laps });
     });
 
     this.maxDriversInputEl?.addEventListener('change', () => {
-      const maxD = Math.max(2, Math.min(16, parseInt(this.maxDriversInputEl?.value || '8', 10)));
-      this.lobbyConfig.maxDrivers = maxD;
-      this.broadcastLobbyConfig();
+      const maxD = Math.max(2, Math.min(16, parseInt(this.maxDriversInputEl?.value || '10', 10)));
+      this.updateLobbyConfig({ maxDrivers: maxD });
     });
 
     this.collisionBtnEl?.addEventListener('click', () => {
-      this.lobbyConfig.collisionEnabled = !this.lobbyConfig.collisionEnabled;
-      this.updateCollisionBtnUI();
-      this.syncPeerColliders();
-      this.broadcastLobbyConfig();
+      this.updateLobbyConfig({ collisionEnabled: !this.lobbyConfig.collisionEnabled });
+    });
+
+    this.publicToggleBtnEl?.addEventListener('click', () => {
+      this.updateLobbyConfig({ isPublic: !this.lobbyConfig.isPublic });
     });
 
     // Driver Readiness & Host Start
     this.readyBtnEl?.addEventListener('click', () => {
-      this.isLocalReady = !this.isLocalReady;
-      if (this.readyBtnEl) {
-        this.readyBtnEl.textContent = this.isLocalReady
-          ? 'READY'
-          : 'NOT READY';
-        this.readyBtnEl.classList.toggle('ready-active', this.isLocalReady);
-      }
-      this.broadcastReadyState();
+      this.toggleLocalReady();
     });
 
     this.startRaceBtnEl?.addEventListener('click', () => {
@@ -708,14 +1028,20 @@ export class WebRTCMultiplayerLobby {
       this.launchHostRaceWithRandomGrid();
     });
 
+    this.dialogEl.querySelector('#webrtc-leave-btn')?.addEventListener('click', () => {
+      void this.leaveRoom();
+      this.closeModal();
+    });
+
     const loopbackBtn = this.dialogEl.querySelector('#webrtc-loopback-btn') as HTMLButtonElement;
     loopbackBtn.addEventListener('click', () => {
-      void this.spawnLocalLoopbackPeer();
+      void this.spawnLocalLoopbackPeer().catch((error: Error) => this.notifySessionLocked(error.message));
     });
 
     const createOfferBtn = this.dialogEl.querySelector('#webrtc-create-offer-btn') as HTMLButtonElement;
     createOfferBtn.addEventListener('click', async () => {
       const token = await this.createManualOfferInvite();
+      if (!token) return;
       if (this.manualSdpTextarea) {
         this.manualSdpTextarea.value = token;
         this.manualSdpTextarea.select();
@@ -734,6 +1060,7 @@ export class WebRTCMultiplayerLobby {
     });
 
     this.updateCollisionBtnUI();
+    this.updatePublicBtnUI();
   }
 
   private updateCollisionBtnUI(): void {
@@ -745,6 +1072,24 @@ export class WebRTCMultiplayerLobby {
       this.collisionBtnEl.textContent = 'GHOST MODE (DEFAULT - OFF)';
       this.collisionBtnEl.classList.remove('collision-active');
     }
+  }
+
+  public async refreshPublicRooms(): Promise<PublicRoomSummary[]> {
+    if (typeof fetch === 'undefined') return [];
+    try {
+      const response = await fetch('/api/signal/rooms', { cache: 'no-store' });
+      if (!response.ok) return [];
+      const data = await response.json();
+      return data?.success && Array.isArray(data.rooms) ? data.rooms : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private updatePublicBtnUI(): void {
+    if (!this.publicToggleBtnEl) return;
+    this.publicToggleBtnEl.textContent = this.lobbyConfig.isPublic ? 'PUBLIC' : 'PRIVATE';
+    this.publicToggleBtnEl.classList.toggle('public-active', !!this.lobbyConfig.isPublic);
   }
 
   public copyInviteLink(btn?: HTMLButtonElement): void {
@@ -823,6 +1168,7 @@ export class WebRTCMultiplayerLobby {
       liveryIndex: this.localLiveryIndex,
       isReady: this.isLocalReady,
       isHost: this.isHost,
+      isConnected: true,
       rttMs: 0,
     });
     for (const session of this.peers.values()) {
@@ -833,13 +1179,15 @@ export class WebRTCMultiplayerLobby {
         liveryIndex: session.liveryIndex ?? 0,
         isReady: session.isReady,
         isHost: session.isHost,
-        rttMs: session.rttMs ?? 20,
+        isConnected: session.dc?.readyState === 'open',
+        rttMs: 0,
       });
     }
     return list;
   }
 
   public toggleLocalReady(): boolean {
+    if (this.isSessionActive()) return this.isLocalReady;
     this.isLocalReady = !this.isLocalReady;
     this.broadcastReadyState();
     this.onPaddockRosterUpdate?.(this.getPaddockRoster());
@@ -871,40 +1219,36 @@ export class WebRTCMultiplayerLobby {
     } catch (_err) {}
 
     void this.sendSignalBrokerMessage('webrtc_peer_left', { peerId: this.localPeerId });
+    this.roomGeneration++;
+    this.detachFromRoom();
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+  }
 
-    for (const [_pid, session] of this.peers) {
-      try {
-        session.dc?.close();
-        session.pc.close();
-      } catch (_e) {}
-      if (session.meshGroup) {
-        this.scene.remove(session.meshGroup);
-      }
-      if (session.kinematicCollider && this.physicsWorld) {
-        try { this.physicsWorld.removeCollider(session.kinematicCollider, true); } catch (_e) {}
-      }
-      if (session.kinematicBody && this.physicsWorld) {
-        try { this.physicsWorld.removeRigidBody(session.kinematicBody); } catch (_e) {}
-      }
+  private detachFromRoom(): void {
+    this.processedBrokerMessageIds.clear();
+    for (const peerId of Array.from(this.peers.keys())) {
+      this.removePeer(peerId);
     }
-    this.peers.clear();
+    if (this.loopbackRemotePc) {
+      try { this.loopbackRemotePc.close(); } catch (_e) {}
+      this.loopbackRemotePc = null;
+    }
+    this.loopbackRemoteDc = null;
+    this.loopbackHistory = [];
 
     if (this.signalingWs) {
       try { this.signalingWs.close(); } catch (_e) {}
       this.signalingWs = null;
     }
-    if (this.signalPollTimer) {
+    if (this.signalPollTimer !== null) {
       clearInterval(this.signalPollTimer);
       this.signalPollTimer = null;
     }
-
-    this.isLocalReady = false;
-    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+    this.resetSessionState();
   }
 
   public async returnToPaddock(): Promise<void> {
-    this.lobbyConfig.sessionStage = 'paddock';
-    this.isLocalReady = false;
+    this.resetSessionState();
     for (const session of this.peers.values()) {
       session.isReady = false;
     }
@@ -927,9 +1271,15 @@ export class WebRTCMultiplayerLobby {
   }
 
   public launchHostRace(): void {
+    if (!this.canLaunchSession()) {
+      this.notifySessionLocked('All connected drivers must be ready before the race can start.');
+      return;
+    }
     this.closeModal();
     this.closeGridModal();
     this.lobbyConfig.sessionStage = 'race';
+    this.lobbyConfig.startHoldDurationSec = 0.4 + Math.random() * 2.0;
+    this.beginTimingSession('race');
     void this.sendSignalBrokerMessage('race_start_launch', { config: this.lobbyConfig });
     this.onStartRace?.(this.lobbyConfig);
   }
@@ -953,12 +1303,20 @@ export class WebRTCMultiplayerLobby {
   }
 
   public updateLobbyConfig(patch: Partial<LobbyConfig>): void {
+    if (!this.isHost || this.isSessionActive()) return;
+    if (patch.maxDrivers !== undefined) {
+      patch.maxDrivers = Math.max(this.getPaddockRoster().length, Math.max(2, Math.min(16, patch.maxDrivers)));
+    }
     Object.assign(this.lobbyConfig, patch);
     if (patch.collisionEnabled !== undefined) {
       this.updateCollisionBtnUI();
       this.syncPeerColliders();
     }
+    if (patch.isPublic !== undefined) {
+      this.updatePublicBtnUI();
+    }
     this.broadcastLobbyConfig();
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
   }
 
   public getLocalPeerId(): string {
@@ -976,6 +1334,44 @@ export class WebRTCMultiplayerLobby {
     }
   }
 
+  private canAcceptPeer(remotePeerId: string): boolean {
+    if (!remotePeerId || remotePeerId === this.localPeerId) return false;
+    if (this.peers.has(remotePeerId)) return true;
+    return this.getPaddockRoster().length < this.lobbyConfig.maxDrivers;
+  }
+
+  private isSessionActive(): boolean {
+    return this.lobbyConfig.sessionStage === 'qualifying' ||
+      this.lobbyConfig.sessionStage === 'grid_staging' ||
+      this.lobbyConfig.sessionStage === 'race' ||
+      this.lobbyConfig.sessionStage === 'results';
+  }
+
+  private canLaunchSession(): boolean {
+    if (!this.isHost) return false;
+    return this.getPaddockRoster().every((entry) =>
+      entry.peerId === 'RSR-PACE-91' || (entry.isConnected && entry.isReady)
+    );
+  }
+
+  private notifySessionLocked(message: string): void {
+    this.onSessionLocked?.(message);
+    this.refreshLobbyUI(message);
+  }
+
+  private resetSessionState(): void {
+    this.isLocalReady = false;
+    this.isGridReady = false;
+    this.customGridOrder = null;
+    this.qualiResults.clear();
+    this.clearTimingSession();
+    this.lobbyConfig.sessionStage = 'lobby';
+    this.readyBtnEl?.classList.remove('ready-active');
+    if (this.readyBtnEl) this.readyBtnEl.textContent = 'TOGGLE READY: NOT READY';
+    this.gridReadyBtnEl?.classList.remove('ready-active');
+    if (this.gridReadyBtnEl) this.gridReadyBtnEl.textContent = 'RACE READY: NOT READY';
+  }
+
   public getConnectedPeerCount(): number {
     let count = 0;
     for (const peer of this.peers.values()) {
@@ -984,6 +1380,240 @@ export class WebRTCMultiplayerLobby {
       }
     }
     return count;
+  }
+
+  public beginTimingSession(mode: RaceTimingMode, sessionId?: string, totalLaps?: number): RaceTimingSnapshot {
+    if (this.timingSessionId && this.timingSessionId === sessionId && this.timingMode === mode && this.timingSnapshot) {
+      return this.timingSnapshot;
+    }
+
+    this.clearTimingSession();
+    this.timingSessionId = sessionId ?? createTimingSessionId();
+    this.timingMode = mode;
+    this.timingTotalLaps = mode === 'qualifying'
+      ? Math.max(1, Math.floor(totalLaps ?? this.lobbyConfig.qualiLapCount ?? 3))
+      : Math.max(1, Math.floor(totalLaps ?? this.lobbyConfig.lapCount));
+    this.timingStartedAtMs = performance.now();
+    this.lobbyConfig.timingSessionId = this.timingSessionId;
+
+    for (const driver of this.getPaddockRoster()) {
+      if (driver.peerId === 'RSR-PACE-91') continue;
+      this.timingEntries.set(driver.peerId, createDriverRaceTiming(driver));
+    }
+
+    this.timingSnapshot = buildRaceTimingSnapshot(
+      this.timingEntries.values(),
+      this.timingSessionId,
+      this.timingMode,
+      this.timingTotalLaps,
+      false,
+      Date.now()
+    );
+    this.onRaceTimingUpdate?.(this.timingSnapshot);
+    return this.timingSnapshot;
+  }
+
+  public isTimingSessionActive(mode?: RaceTimingMode): boolean {
+    return this.timingSessionId !== null && (mode === undefined || this.timingMode === mode);
+  }
+
+  public getRaceTimingSnapshot(): RaceTimingSnapshot | null {
+    return this.timingSnapshot;
+  }
+
+  public updateLocalTiming(update: DriverRaceTimingUpdate): void {
+    if (!this.timingSessionId || this.timingSnapshot?.isFinal) return;
+    const current = this.timingEntries.get(this.localPeerId) ?? createDriverRaceTiming({
+      peerId: this.localPeerId,
+      driverTag: this.driverTag || this.localPeerId,
+      carNumber: this.localCarNumber,
+      liveryIndex: this.localLiveryIndex,
+    });
+    const merged = mergeTimingUpdate(current, update, true);
+    this.timingEntries.set(this.localPeerId, merged);
+
+    if (merged.status === 'finished' && this.timingFirstFinishAtMs === null) {
+      this.timingFirstFinishAtMs = performance.now();
+    }
+
+    if (this.isHost) {
+      this.maybeFinalizeTiming();
+      this.publishTimingSnapshot();
+      return;
+    }
+
+    this.timingSnapshot = buildRaceTimingSnapshot(
+      this.timingEntries.values(),
+      this.timingSessionId,
+      this.timingMode,
+      this.timingTotalLaps,
+      false,
+      Date.now()
+    );
+    this.onRaceTimingUpdate?.(this.timingSnapshot);
+    this.sendTimingUpdateToPeers(update);
+  }
+
+  public endQualifyingEarly(): void {
+    if (!this.isHost || this.timingMode !== 'qualifying') return;
+    this.finalizeTimingSession();
+  }
+
+  private maybeFinalizeTiming(): void {
+    if (!this.timingSessionId || this.timingSnapshot?.isFinal) return;
+    const shouldFinalize = shouldFinalizeTiming(
+      this.timingEntries.values(),
+      this.timingMode,
+      this.timingTotalLaps,
+      this.timingStartedAtMs,
+      this.timingFirstFinishAtMs,
+      performance.now(),
+      Math.max(30, this.lobbyConfig.qualiTimeLimitSec ?? 360) * 1000
+    );
+    if (shouldFinalize) this.finalizeTimingSession();
+  }
+
+  private publishTimingSnapshot(): void {
+    if (!this.isHost || !this.timingSessionId || this.timingSnapshot?.isFinal) return;
+    this.timingSnapshot = buildRaceTimingSnapshot(
+      this.timingEntries.values(),
+      this.timingSessionId,
+      this.timingMode,
+      this.timingTotalLaps,
+      false,
+      Date.now()
+    );
+    this.sendTimingSnapshotToPeers(this.timingSnapshot);
+    this.onRaceTimingUpdate?.(this.timingSnapshot);
+  }
+
+  private finalizeTimingSession(): void {
+    if (!this.isHost || !this.timingSessionId || this.timingSnapshot?.isFinal) return;
+    this.timingSnapshot = buildRaceTimingSnapshot(
+      this.timingEntries.values(),
+      this.timingSessionId,
+      this.timingMode,
+      this.timingTotalLaps,
+      true,
+      Date.now()
+    );
+
+    if (this.timingMode === 'qualifying') {
+      for (const entry of this.timingSnapshot.standings) {
+        if (entry.bestLapTimeMs !== null) {
+          this.qualiResults.set(entry.peerId, {
+            carNumber: entry.carNumber,
+            bestLapMs: entry.bestLapTimeMs,
+          });
+        }
+      }
+      this.lobbyConfig.sessionStage = 'grid_staging';
+    } else {
+      this.lobbyConfig.sessionStage = 'results';
+    }
+
+    this.sendTimingSnapshotToPeers(this.timingSnapshot);
+    this.onRaceTimingUpdate?.(this.timingSnapshot);
+    if (!this.timingFinalNotified) {
+      this.timingFinalNotified = true;
+      this.onRaceTimingFinal?.(this.timingSnapshot);
+    }
+  }
+
+  private clearTimingSession(): void {
+    this.timingSessionId = null;
+    this.timingSnapshot = null;
+    this.timingEntries.clear();
+    this.timingFirstFinishAtMs = null;
+    this.timingFinalNotified = false;
+    this.lobbyConfig.timingSessionId = undefined;
+  }
+
+  private sendTimingUpdateToPeers(update: DriverRaceTimingUpdate): void {
+    if (!this.timingSessionId) return;
+    const message: RaceTimingMessage = {
+      kind: 'race_timing_update',
+      sessionId: this.timingSessionId,
+      update,
+    };
+    const payload = JSON.stringify(message);
+    for (const session of this.peers.values()) {
+      if (session.peerId === 'RSR-PACE-91' || session.dc?.readyState !== 'open') continue;
+      try {
+        session.dc.send(payload);
+      } catch (_e) {
+        // Ignore a channel that closed between the state check and send.
+      }
+    }
+  }
+
+  private sendTimingSnapshotToPeers(snapshot: RaceTimingSnapshot): void {
+    const message: RaceTimingMessage = {
+      kind: 'race_timing_snapshot',
+      sessionId: snapshot.sessionId,
+      snapshot,
+    };
+    const payload = JSON.stringify(message);
+    for (const session of this.peers.values()) {
+      if (session.peerId === 'RSR-PACE-91' || session.dc?.readyState !== 'open') continue;
+      try {
+        session.dc.send(payload);
+      } catch (_e) {
+        // Ignore a channel that closed between the state check and send.
+      }
+    }
+  }
+
+  private handleTimingMessage(session: RemotePeerSession, message: RaceTimingMessage): void {
+    if (!this.timingSessionId || message.sessionId !== this.timingSessionId) return;
+
+    if (message.kind === 'race_timing_update' && this.isHost && message.update) {
+      const current = this.timingEntries.get(session.peerId) ?? createDriverRaceTiming({
+        peerId: session.peerId,
+        driverTag: session.driverTag || session.peerId,
+        carNumber: session.carNumber,
+        liveryIndex: session.liveryIndex ?? 0,
+      });
+      const merged = mergeTimingUpdate(current, message.update, session.dc?.readyState === 'open');
+      this.timingEntries.set(session.peerId, merged);
+      if (merged.status === 'finished' && this.timingFirstFinishAtMs === null) {
+        this.timingFirstFinishAtMs = performance.now();
+      }
+      this.maybeFinalizeTiming();
+      this.publishTimingSnapshot();
+      return;
+    }
+
+    if (message.kind !== 'race_timing_snapshot' || !message.snapshot || message.snapshot.sessionId !== this.timingSessionId) {
+      return;
+    }
+
+    this.timingSnapshot = message.snapshot;
+    for (const entry of message.snapshot.standings) {
+      this.timingEntries.set(entry.peerId, { ...entry });
+    }
+    if (message.snapshot.isFinal) {
+      if (this.timingMode === 'qualifying') {
+        this.lobbyConfig.sessionStage = 'grid_staging';
+        for (const entry of message.snapshot.standings) {
+          if (entry.bestLapTimeMs !== null) {
+            this.qualiResults.set(entry.peerId, {
+              carNumber: entry.carNumber,
+              bestLapMs: entry.bestLapTimeMs,
+            });
+          }
+        }
+      } else {
+        this.lobbyConfig.sessionStage = 'results';
+      }
+      this.onRaceTimingUpdate?.(message.snapshot);
+      if (!this.timingFinalNotified) {
+        this.timingFinalNotified = true;
+        this.onRaceTimingFinal?.(message.snapshot);
+      }
+    } else {
+      this.onRaceTimingUpdate?.(message.snapshot);
+    }
   }
 
   public getRemotePeers(): { peerId: string; pos: [number, number, number]; speedKmh: number; steer: number; carNumber: string }[] {
@@ -1001,33 +1631,51 @@ export class WebRTCMultiplayerLobby {
   }
 
   public isConnectedToRoom(): boolean {
-    return Boolean(this.signalingWs && this.signalingWs.readyState === WebSocket.OPEN);
+    return Boolean(
+      this.signalPollTimer !== null ||
+      (this.signalingWs && this.signalingWs.readyState === WebSocket.OPEN)
+    );
   }
 
   /**
    * Connects to the serverless signaling broker and WebSocket (if available) for automatic WebRTC P2P discovery.
    */
   public joinSignalingRoom(roomId: string): void {
-    this.roomId = roomId.trim().toUpperCase();
+    const normalizedRoomId = roomId.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{4,8}$/.test(normalizedRoomId)) {
+      this.notifySessionLocked('Room codes must be 4–8 letters or numbers.');
+      return;
+    }
+
+    const previousRoomId = this.roomId;
+    const changingRoom = previousRoomId !== normalizedRoomId;
+    if (!changingRoom && this.isConnectedToRoom()) {
+      this.refreshLobbyUI();
+      return;
+    }
+
+    if (changingRoom) {
+      if (this.isConnectedToRoom() || this.peers.size > 0) {
+        void fetch('/api/signal/leave', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomCode: previousRoomId, peerId: this.localPeerId }),
+        }).catch(() => {});
+      }
+      this.roomGeneration++;
+      this.detachFromRoom();
+    }
+
+    this.roomId = normalizedRoomId;
     this.lobbyConfig.roomCode = this.roomId;
+    const generation = ++this.roomGeneration;
 
     if (this.roomInputEl) {
       this.roomInputEl.value = this.roomId;
     }
 
-    if (this.signalingWs) {
-      this.signalingWs.close();
-      this.signalingWs = null;
-    }
-
-    if (this.signalPollTimer) {
-      clearInterval(this.signalPollTimer);
-      this.signalPollTimer = null;
-    }
-
     if (typeof window === 'undefined') return;
 
-    // 1. Join serverless signaling room on Vercel (/api/signal/join)
     if (typeof fetch !== 'undefined') {
       fetch('/api/signal/join', {
         method: 'POST',
@@ -1041,13 +1689,23 @@ export class WebRTCMultiplayerLobby {
       })
         .then((r) => r.json())
         .then(async (data) => {
+          if (generation !== this.roomGeneration || this.roomId !== normalizedRoomId) return;
           if (data && data.success) {
-            this.isHost = data.isHost;
-            if (data.circuit && !this.isHost) {
-              this.applyIncomingLobbyConfig({ circuit: data.circuit } as any);
-            }
+            this.isHost = !!data.isHost;
+            this.applyIncomingLobbyConfig({
+              circuit: data.circuit || this.lobbyConfig.circuit,
+              sessionStage: data.sessionStage || 'lobby',
+              lapCount: data.lapCount ?? this.lobbyConfig.lapCount,
+              collisionEnabled: data.collisionEnabled ?? this.lobbyConfig.collisionEnabled,
+              maxDrivers: data.maxDrivers ?? this.lobbyConfig.maxDrivers,
+              isPublic: data.isPublic ?? this.lobbyConfig.isPublic,
+            } as Partial<LobbyConfig>);
             if (Array.isArray(data.activePeers) && this.isHost) {
               for (const pid of data.activePeers) {
+                if (!this.canAcceptPeer(pid)) {
+                  this.notifySessionLocked('This room has reached its driver limit.');
+                  break;
+                }
                 if (!this.peers.has(pid)) {
                   await this.initiatePeerConnection(pid);
                 }
@@ -1059,19 +1717,20 @@ export class WebRTCMultiplayerLobby {
             this.refreshLobbyUI(`ROOM: ${this.roomId}`);
           } else if (data && !data.success) {
             const msg = data.message || 'Session is currently in progress. Please wait for the host to return to the paddock.';
-            this.onSessionLocked?.(msg);
-            alert(msg);
+            this.notifySessionLocked(msg);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (generation === this.roomGeneration) {
+            this.notifySessionLocked('Could not reach the signaling server. Retrying is safe.');
+          }
+        });
 
-      // Poll serverless signaling broker every 400ms for SDP offers/answers/ICE
       this.signalPollTimer = window.setInterval(() => {
         void this.pollSignalBroker();
       }, 400);
     }
 
-    // 2. Also connect to local WebSocket ONLY when running against local dev / LAN bridge
     const host = window.location.hostname || '';
     const isLocalWsHost =
       host === 'localhost' ||
@@ -1085,27 +1744,29 @@ export class WebRTCMultiplayerLobby {
           this.roomId
         )}&peerId=${encodeURIComponent(this.localPeerId)}`;
 
-        this.signalingWs = new WebSocket(wsUrl);
-        this.signalingWs.onopen = () => {
+        const ws = new WebSocket(wsUrl);
+        this.signalingWs = ws;
+        ws.onopen = () => {
+          if (generation !== this.roomGeneration) return;
           this.refreshLobbyUI(`ROOM: ${this.roomId}`);
           this.broadcastLobbyConfig();
         };
 
-        this.signalingWs.onmessage = async (ev) => {
-          if (typeof ev.data !== 'string') return;
+        ws.onmessage = async (ev) => {
+          if (generation !== this.roomGeneration || typeof ev.data !== 'string') return;
           try {
             const msg = JSON.parse(ev.data);
             await this.handleIncomingBrokerMessage(msg);
           } catch (_e) {
-            // Ignore
+            // Ignore malformed signaling messages.
           }
         };
 
-        this.signalingWs.onerror = () => {
-          // WebSocket unavailable, serverless HTTP broker handles signaling
+        ws.onerror = () => {
+          // WebSocket unavailable, serverless HTTP broker handles signaling.
         };
       } catch (_err) {
-        // Ignore WebSocket init failure on serverless host
+        // Ignore WebSocket init failure on serverless host.
       }
     }
   }
@@ -1149,18 +1810,36 @@ export class WebRTCMultiplayerLobby {
 
   public async pollSignalBroker(): Promise<void> {
     if (typeof fetch === 'undefined') return;
+    const roomId = this.roomId;
+    const generation = this.roomGeneration;
     try {
       const res = await fetch(
-        `/api/signal/poll?room=${encodeURIComponent(this.roomId)}&peerId=${encodeURIComponent(this.localPeerId)}`
+        `/api/signal/poll?room=${encodeURIComponent(roomId)}&peerId=${encodeURIComponent(this.localPeerId)}`
       );
       if (!res.ok) return;
       const data = await res.json();
-      if (!data || !data.success) return;
+      if (generation !== this.roomGeneration || roomId !== this.roomId || !data || !data.success) return;
+
+      if (!this.isHost && (
+        data.circuit !== this.lobbyConfig.circuit ||
+        data.lapCount !== this.lobbyConfig.lapCount ||
+        data.collisionEnabled !== this.lobbyConfig.collisionEnabled ||
+        data.maxDrivers !== this.lobbyConfig.maxDrivers ||
+        data.isPublic !== this.lobbyConfig.isPublic
+      )) {
+        this.applyIncomingLobbyConfig({
+          circuit: data.circuit,
+          lapCount: data.lapCount,
+          collisionEnabled: data.collisionEnabled,
+          maxDrivers: data.maxDrivers,
+          isPublic: data.isPublic,
+        });
+      }
 
       // Check active peers: if host, connect to any newly discovered peers
       if (Array.isArray(data.activePeers) && this.isHost) {
         for (const peerId of data.activePeers) {
-          if (!this.peers.has(peerId)) {
+          if (!this.peers.has(peerId) && this.canAcceptPeer(peerId)) {
             await this.initiatePeerConnection(peerId);
           }
         }
@@ -1169,6 +1848,7 @@ export class WebRTCMultiplayerLobby {
       // Process pending queued messages
       if (Array.isArray(data.messages)) {
         for (const msg of data.messages) {
+          if (generation !== this.roomGeneration || roomId !== this.roomId) return;
           await this.handleIncomingBrokerMessage(msg);
         }
       }
@@ -1179,17 +1859,42 @@ export class WebRTCMultiplayerLobby {
 
   private async handleIncomingBrokerMessage(msg: any): Promise<void> {
     if (!msg || !msg.type) return;
+    if (typeof msg.id === 'string') {
+      if (this.processedBrokerMessageIds.has(msg.id)) return;
+      this.processedBrokerMessageIds.add(msg.id);
+      if (this.processedBrokerMessageIds.size > 512) {
+        const oldestId = this.processedBrokerMessageIds.values().next().value;
+        if (oldestId) this.processedBrokerMessageIds.delete(oldestId);
+      }
+    }
 
     if (msg.type === 'peer_joined' && msg.from) {
-      if (this.isHost && !this.peers.has(msg.from)) {
+      if (this.isHost && !this.peers.has(msg.from) && this.canAcceptPeer(msg.from)) {
         await this.initiatePeerConnection(msg.from);
+        const session = this.peers.get(msg.from);
+        if (session) session.isHost = !!(msg.payload?.isHost ?? msg.isHost);
       }
+    } else if (msg.type === 'host_changed' && (msg.hostPeerId || msg.payload?.hostPeerId)) {
+      const hostPeerId = msg.hostPeerId || msg.payload.hostPeerId;
+      const promoted = hostPeerId === this.localPeerId;
+      this.setIsHost(promoted);
+      if (promoted) {
+        this.broadcastLobbyConfig();
+        if (this.isTimingSessionActive()) this.publishTimingSnapshot();
+      }
+      this.onPaddockRosterUpdate?.(this.getPaddockRoster());
     } else if (msg.type === 'webrtc_room_peers' && Array.isArray(msg.peers)) {
-      for (const remotePeerId of msg.peers) {
-        await this.initiatePeerConnection(remotePeerId);
+      if (this.isHost) {
+        for (const remotePeerId of msg.peers) {
+          if (!this.peers.has(remotePeerId) && this.canAcceptPeer(remotePeerId)) {
+            await this.initiatePeerConnection(remotePeerId);
+          }
+        }
       }
     } else if (msg.type === 'webrtc_offer' && msg.from && (msg.sdp || msg.payload?.sdp)) {
-      await this.handleIncomingOffer(msg.from, msg.sdp || msg.payload?.sdp);
+      if (this.canAcceptPeer(msg.from)) {
+        await this.handleIncomingOffer(msg.from, msg.sdp || msg.payload?.sdp);
+      }
     } else if (msg.type === 'webrtc_answer' && msg.from && (msg.sdp || msg.payload?.sdp)) {
       await this.handleIncomingAnswer(msg.from, msg.sdp || msg.payload?.sdp);
     } else if (msg.type === 'webrtc_ice' && msg.from && (msg.candidate || msg.payload?.candidate)) {
@@ -1235,7 +1940,9 @@ export class WebRTCMultiplayerLobby {
     } else if (msg.type === 'race_start_qualifying' && (msg.config || msg.payload?.config)) {
       this.closeModal();
       this.lobbyConfig.sessionStage = 'qualifying';
-      this.applyIncomingLobbyConfig(msg.config || msg.payload?.config);
+      const config = msg.config || msg.payload?.config;
+      this.applyIncomingLobbyConfig(config);
+      this.beginTimingSession('qualifying', config.timingSessionId);
       this.onStartQualifying?.(this.lobbyConfig);
     } else if (msg.type === 'quali_lap_result' && msg.from) {
       this.recordQualiResult(msg.from, msg.carNumber || msg.payload?.carNumber, msg.bestLapMs || msg.payload?.bestLapMs);
@@ -1248,7 +1955,9 @@ export class WebRTCMultiplayerLobby {
       this.closeModal();
       this.closeGridModal();
       this.lobbyConfig.sessionStage = 'race';
-      this.applyIncomingLobbyConfig(msg.config || msg.payload?.config);
+      const config = msg.config || msg.payload?.config;
+      this.applyIncomingLobbyConfig(config);
+      this.beginTimingSession('race', config.timingSessionId);
       this.onStartRace?.(this.lobbyConfig, msg.gridOrder || msg.payload?.gridOrder);
     } else if (msg.type === 'webrtc_peer_left' && msg.peerId) {
       this.removePeer(msg.peerId);
@@ -1263,20 +1972,28 @@ export class WebRTCMultiplayerLobby {
     void this.sendSignalBrokerMessage('peer_ready_sync', { isReady: this.isLocalReady });
   }
 
-  private applyIncomingLobbyConfig(config: LobbyConfig): void {
+  private applyIncomingLobbyConfig(config: Partial<LobbyConfig>): void {
     this.lobbyConfig = { ...this.lobbyConfig, ...config };
     if (this.circuitSelectEl) this.circuitSelectEl.value = this.lobbyConfig.circuit;
     if (this.lapInputEl) this.lapInputEl.value = String(this.lobbyConfig.lapCount);
     if (this.maxDriversInputEl) this.maxDriversInputEl.value = String(this.lobbyConfig.maxDrivers);
     this.updateCollisionBtnUI();
+    this.updatePublicBtnUI();
     this.syncPeerColliders();
     this.refreshLobbyUI();
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
   }
 
 
   public launchHostQualifying(): void {
+    if (!this.canLaunchSession()) {
+      this.notifySessionLocked('All connected drivers must be ready before qualifying can start.');
+      return;
+    }
     this.closeModal();
+    this.qualiResults.clear();
     this.lobbyConfig.sessionStage = 'qualifying';
+    this.beginTimingSession('qualifying');
     void this.sendSignalBrokerMessage('race_start_qualifying', { config: this.lobbyConfig });
     this.onStartQualifying?.(this.lobbyConfig);
   }
@@ -1503,9 +2220,15 @@ export class WebRTCMultiplayerLobby {
   }
 
   public launchHostRaceWithRandomGrid(): void {
+    if (!this.canLaunchSession()) {
+      this.notifySessionLocked('All connected drivers must be ready before the race can start.');
+      return;
+    }
     this.closeModal();
     this.closeGridModal();
     this.lobbyConfig.sessionStage = 'race';
+    this.lobbyConfig.startHoldDurationSec = 0.4 + Math.random() * 2.0;
+    this.beginTimingSession('race');
     const gridOrder = this.getRandomGridOrder();
     this.customGridOrder = gridOrder;
     void this.sendSignalBrokerMessage('race_start_launch', {
@@ -1516,17 +2239,27 @@ export class WebRTCMultiplayerLobby {
   }
 
   public launchHostRaceFromGrid(): void {
+    if (!this.canLaunchSession()) {
+      this.notifySessionLocked('All connected drivers must be ready before the race can start.');
+      return;
+    }
     this.closeModal();
     this.closeGridModal();
     this.lobbyConfig.sessionStage = 'race';
+    this.lobbyConfig.startHoldDurationSec = 0.4 + Math.random() * 2.0;
+    this.beginTimingSession('race');
     const gridOrder = this.getSeededGridOrder().map((d) => d.peerId);
     void this.sendSignalBrokerMessage('race_start_launch', { config: this.lobbyConfig, gridOrder });
     this.onStartRace?.(this.lobbyConfig, gridOrder);
   }
 
-  private createPeerSession(remotePeerId: string, isInitiator: boolean): RemotePeerSession {
+  private createPeerSession(remotePeerId: string, isInitiator: boolean): RemotePeerSession | null {
     const existing = this.peers.get(remotePeerId);
     if (existing) return existing;
+    if (!this.canAcceptPeer(remotePeerId)) {
+      this.notifySessionLocked('This session has reached its driver limit.');
+      return null;
+    }
 
     const pc = new RTCPeerConnection({
       iceServers: [
@@ -1535,8 +2268,8 @@ export class WebRTCMultiplayerLobby {
       ],
     });
 
-    const { meshGroup, wheelGroups } = this.buildRemotePeerCarMesh(remotePeerId);
-    this.scene.add(meshGroup);
+    const rig = new RemoteCarRig(remotePeerId);
+    this.scene.add(rig.root);
 
     const session: RemotePeerSession = {
       peerId: remotePeerId,
@@ -1545,8 +2278,9 @@ export class WebRTCMultiplayerLobby {
       isHost: false,
       pc,
       dc: null,
-      meshGroup,
-      wheelGroups,
+      meshGroup: rig.root,
+      rig,
+      wheelState: createEmptyRemoteWheelState(),
       targetPos: new THREE.Vector3(0, -100, 0),
       targetQuat: new THREE.Quaternion(),
       vel: [0, 0, 0],
@@ -1555,7 +2289,20 @@ export class WebRTCMultiplayerLobby {
       wheelSpinRad: 0,
       lastUpdateMs: performance.now(),
       interpolator: new HermiteTrajectoryInterpolator(),
+      clock: new StablePeerClock(),
+      lastPoseSequence: null,
+      evaluation: {
+        pos: new THREE.Vector3(),
+        quat: new THREE.Quaternion(),
+        speedKmh: 0,
+        steerAngleRad: 0,
+        wheelSpinRad: 0,
+        wheelState: createEmptyRemoteWheelState(),
+      },
     };
+
+    this.peers.set(remotePeerId, session);
+    this.mountRemotePorsche(session);
 
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
@@ -1577,6 +2324,12 @@ export class WebRTCMultiplayerLobby {
 
     this.peers.set(remotePeerId, session);
     this.createKinematicColliderForPeer(session);
+    pc.onconnectionstatechange = () => {
+      if (this.peers.get(remotePeerId) !== session) return;
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        this.removePeer(remotePeerId);
+      }
+    };
     this.refreshLobbyUI();
     return session;
   }
@@ -1586,47 +2339,88 @@ export class WebRTCMultiplayerLobby {
     dc.binaryType = 'arraybuffer';
 
     dc.onopen = () => {
+      session.interpolator.clear();
+      session.clock.reset();
+      session.lastPoseSequence = null;
+      session.meshGroup.visible = false;
       this.refreshLobbyUI();
     };
 
     dc.onclose = () => {
-      this.refreshLobbyUI();
+      if (this.peers.get(session.peerId) !== session) return;
+      this.removePeer(session.peerId);
     };
 
     dc.onmessage = (ev) => {
-      if (ev.data instanceof ArrayBuffer) {
-        const decoded = decodePeerPoseBinary(ev.data);
-        if (decoded) {
-          session.targetPos.set(decoded.pos[0], decoded.pos[1], decoded.pos[2]);
-          session.targetQuat.set(
-            decoded.quat[0],
-            decoded.quat[1],
-            decoded.quat[2],
-            decoded.quat[3]
-          );
-          session.vel = decoded.vel;
-          session.speedKmh = decoded.speedKmh;
-          session.steerAngleRad = decoded.steerAngleRad;
-          session.wheelSpinRad = decoded.wheelSpinRad;
-          session.lastUpdateMs = performance.now();
-          session.meshGroup.visible = true;
-
-          session.interpolator.pushSnapshot(
-            session.lastUpdateMs,
-            decoded.pos,
-            decoded.quat,
-            decoded.vel,
-            decoded.speedKmh,
-            decoded.steerAngleRad,
-            decoded.wheelSpinRad
-          );
+      if (typeof ev.data === 'string') {
+        try {
+          const message = JSON.parse(ev.data) as RaceTimingMessage;
+          if (message.kind === 'race_timing_update' || message.kind === 'race_timing_snapshot') {
+            this.handleTimingMessage(session, message);
+          }
+        } catch (_e) {
+          // Ignore malformed peer control messages.
         }
+        return;
       }
+      if (!(ev.data instanceof ArrayBuffer)) return;
+      const decoded = decodePeerPoseBinary(ev.data);
+      if (!decoded) return;
+
+      if (
+        decoded.sequence !== undefined &&
+        session.lastPoseSequence !== null &&
+        !isSequenceNewer(decoded.sequence, session.lastPoseSequence, 32)
+      ) {
+        return;
+      }
+      if (decoded.sequence !== undefined) {
+        session.lastPoseSequence = decoded.sequence;
+      }
+
+      const arrivalMs = performance.now();
+      const snapshotTimeMs =
+        decoded.senderTimestampMs !== undefined
+          ? session.clock.map(decoded.senderTimestampMs, arrivalMs)
+          : arrivalMs;
+
+      session.targetPos.set(decoded.pos[0], decoded.pos[1], decoded.pos[2]);
+      session.targetQuat.set(
+        decoded.quat[0],
+        decoded.quat[1],
+        decoded.quat[2],
+        decoded.quat[3]
+      );
+      session.vel = decoded.vel;
+      session.speedKmh = decoded.speedKmh;
+      session.steerAngleRad = decoded.steerAngleRad;
+      session.wheelSpinRad = decoded.wheelSpinRad;
+      session.wheelState = decoded.wheelState ?? createEmptyRemoteWheelState();
+      if (!decoded.wheelState) {
+        session.wheelState.steerRad[0] = decoded.steerAngleRad;
+        session.wheelState.steerRad[1] = decoded.steerAngleRad;
+        session.wheelState.spinRad.fill(decoded.wheelSpinRad);
+      }
+      session.lastUpdateMs = arrivalMs;
+      session.meshGroup.visible = true;
+
+      session.interpolator.pushSnapshot(
+        snapshotTimeMs,
+        decoded.pos,
+        decoded.quat,
+        decoded.vel,
+        decoded.speedKmh,
+        decoded.steerAngleRad,
+        decoded.wheelSpinRad,
+        session.wheelState
+      );
     };
   }
 
   private async initiatePeerConnection(remotePeerId: string): Promise<void> {
+    if (this.peers.has(remotePeerId)) return;
     const session = this.createPeerSession(remotePeerId, true);
+    if (!session) return;
     const offer = await session.pc.createOffer();
     await session.pc.setLocalDescription(offer);
 
@@ -1642,6 +2436,7 @@ export class WebRTCMultiplayerLobby {
     sdp: RTCSessionDescriptionInit
   ): Promise<void> {
     const session = this.createPeerSession(remotePeerId, false);
+    if (!session) return;
     await session.pc.setRemoteDescription(new RTCSessionDescription(sdp));
     const answer = await session.pc.createAnswer();
     await session.pc.setLocalDescription(answer);
@@ -1663,9 +2458,10 @@ export class WebRTCMultiplayerLobby {
     this.refreshLobbyUI();
   }
 
-  public async createManualOfferInvite(): Promise<string> {
+  public async createManualOfferInvite(): Promise<string | null> {
     const manualPeerId = `MANUAL-${Math.floor(10 + Math.random() * 89)}`;
     const session = this.createPeerSession(manualPeerId, true);
+    if (!session) return null;
     const offer = await session.pc.createOffer();
     await session.pc.setLocalDescription(offer);
 
@@ -1685,6 +2481,7 @@ export class WebRTCMultiplayerLobby {
       if (payload.kind === 'offer' && payload.sdp) {
         const remoteId = payload.peerId || 'PEER-MANUAL';
         const session = this.createPeerSession(remoteId, false);
+        if (!session) return null;
         await session.pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
         const answer = await session.pc.createAnswer();
         await session.pc.setLocalDescription(answer);
@@ -1718,6 +2515,7 @@ export class WebRTCMultiplayerLobby {
     }
 
     const localSession = this.createPeerSession(peerId, true);
+    if (!localSession) throw new Error('This session has reached its driver limit.');
     const remotePc = new RTCPeerConnection();
     this.loopbackRemotePc = remotePc;
 
@@ -1747,6 +2545,7 @@ export class WebRTCMultiplayerLobby {
   public removePeer(peerId: string): void {
     const session = this.peers.get(peerId);
     if (!session) return;
+    this.peers.delete(peerId);
     if (this.loopbackRemotePc && peerId === 'RSR-PACE-91') {
       this.loopbackRemotePc.close();
       this.loopbackRemotePc = null;
@@ -1754,7 +2553,21 @@ export class WebRTCMultiplayerLobby {
     session.dc?.close();
     session.pc.close();
     this.removeKinematicColliderForPeer(session);
+    session.rig.dispose();
     this.scene.remove(session.meshGroup);
+    const timingEntry = this.timingEntries.get(peerId);
+    if (timingEntry) {
+      this.timingEntries.set(peerId, {
+        ...timingEntry,
+        isConnected: false,
+        status: timingEntry.status === 'finished' ? 'finished' : 'dnf',
+        totalRaceTimeMs: timingEntry.status === 'finished' ? timingEntry.totalRaceTimeMs : null,
+      });
+      if (this.isHost) {
+        this.maybeFinalizeTiming();
+        this.publishTimingSnapshot();
+      }
+    }
     this.peers.delete(peerId);
     this.refreshLobbyUI();
     this.onPaddockRosterUpdate?.(this.getPaddockRoster());
@@ -1815,80 +2628,133 @@ export class WebRTCMultiplayerLobby {
     speedKmh: number,
     steerAngleRad: number,
     wheelSpinRad: number,
-    localVel: [number, number, number] = [0, 0, 0]
+    localVel: [number, number, number] = [0, 0, 0],
+    wheelState?: RemoteWheelVisualState
   ): void {
     const now = performance.now();
-    const packet = encodePeerPoseBinary(
-      localPos,
-      localQuat,
-      localVel,
-      speedKmh,
-      steerAngleRad,
-      wheelSpinRad,
-      now
-    );
+    this.poseSendAccumulatorMs += Math.min(Math.max(dt, 0), 0.1) * 1000;
+    const shouldSendPose = this.poseSendAccumulatorMs >= this.poseSendIntervalMs;
+    if (shouldSendPose) {
+      this.poseSendAccumulatorMs %= this.poseSendIntervalMs;
+    }
 
-    // 1. Broadcast over all open WebRTC DataChannels
+    let hasOpenPeer = false;
     for (const session of this.peers.values()) {
       if (session.dc && session.dc.readyState === 'open' && session.peerId !== 'RSR-PACE-91') {
+        hasOpenPeer = true;
+        break;
+      }
+    }
+    const hasLoopbackPeer =
+      this.loopbackRemoteDc !== null && this.loopbackRemoteDc.readyState === 'open';
+
+    if (shouldSendPose && (hasOpenPeer || hasLoopbackPeer)) {
+      const sequence = (this.poseSequence + 1) >>> 0;
+      this.poseSequence = sequence;
+      const packet = wheelState
+        ? encodePeerPoseBinaryV4(
+            localPos,
+            localQuat,
+            localVel,
+            speedKmh,
+            steerAngleRad,
+            wheelSpinRad,
+            wheelState,
+            now,
+            sequence
+          )
+        : encodePeerPoseBinaryV3(
+            localPos,
+            localQuat,
+            localVel,
+            speedKmh,
+            steerAngleRad,
+            wheelSpinRad,
+            now,
+            sequence
+          );
+
+      for (const session of this.peers.values()) {
+        if (session.dc && session.dc.readyState === 'open' && session.peerId !== 'RSR-PACE-91') {
+          try {
+            session.dc.send(packet);
+          } catch (_e) {
+            // Ignore a channel that closed between the state check and send.
+          }
+        }
+      }
+
+      if (hasLoopbackPeer && this.loopbackRemoteDc) {
+        this.loopbackHistory.push({
+          pos: [...localPos],
+          quat: [...localQuat],
+          speedKmh,
+          steerAngleRad,
+          wheelSpinRad,
+          wheelState,
+        });
+        if (this.loopbackHistory.length > 45) {
+          this.loopbackHistory.shift();
+        }
+        const sample = this.loopbackHistory[0];
+        const q = new THREE.Quaternion(sample.quat[0], sample.quat[1], sample.quat[2], sample.quat[3]);
+        const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+        const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(q);
+        const pacePos: [number, number, number] = [
+          sample.pos[0] + forward.x * 14.0 + right.x * 2.8,
+          sample.pos[1],
+          sample.pos[2] + forward.z * 14.0 + right.z * 2.8,
+        ];
+        const pacePacket = sample.wheelState
+          ? encodePeerPoseBinaryV4(
+              pacePos,
+              sample.quat,
+              [0, 0, 0],
+              sample.speedKmh,
+              sample.steerAngleRad,
+              sample.wheelSpinRad,
+              sample.wheelState,
+              now,
+              sequence
+            )
+          : encodePeerPoseBinaryV3(
+              pacePos,
+              sample.quat,
+              [0, 0, 0],
+              sample.speedKmh,
+              sample.steerAngleRad,
+              sample.wheelSpinRad,
+              now,
+              sequence
+            );
         try {
-          session.dc.send(packet);
+          this.loopbackRemoteDc.send(pacePacket);
         } catch (_e) {
-          // Ignore
+          // Ignore a channel that closed between the state check and send.
         }
       }
     }
 
-    // 2. If Loopback Pace Peer is active, transmit offset pose
-    if (this.loopbackRemoteDc && this.loopbackRemoteDc.readyState === 'open') {
-      this.loopbackHistory.push({
-        pos: [...localPos],
-        quat: [...localQuat],
-        speedKmh,
-        steerAngleRad,
-        wheelSpinRad,
-      });
-      if (this.loopbackHistory.length > 45) {
-        this.loopbackHistory.shift();
+    for (const session of Array.from(this.peers.values())) {
+      if (now - session.lastUpdateMs > 1500) {
+        session.meshGroup.visible = false;
+        session.interpolator.clear();
+        if (now - session.lastUpdateMs > 5000) {
+          this.removePeer(session.peerId);
+        }
+        continue;
       }
-      const sample = this.loopbackHistory[0];
-      const q = new THREE.Quaternion(sample.quat[0], sample.quat[1], sample.quat[2], sample.quat[3]);
-      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
-      const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(q);
-
-      const pacePos: [number, number, number] = [
-        sample.pos[0] + forward.x * 14.0 + right.x * 2.8,
-        sample.pos[1],
-        sample.pos[2] + forward.z * 14.0 + right.z * 2.8,
-      ];
-      const pacePacket = encodePeerPoseBinary(
-        pacePos,
-        sample.quat,
-        [0, 0, 0],
-        sample.speedKmh,
-        sample.steerAngleRad,
-        sample.wheelSpinRad,
-        now
-      );
-      try {
-        this.loopbackRemoteDc.send(pacePacket);
-      } catch (_e) {
-        // Ignore
-      }
-    }
-
-    // 3. Hermite cubic spline trajectory evaluation & velocity dead reckoning
-    for (const session of this.peers.values()) {
       if (!session.meshGroup.visible) continue;
-      const evaluated = session.interpolator.evaluate(now);
-      if (evaluated) {
+
+      const evaluated = session.evaluation;
+      if (session.interpolator.evaluateInto(now, evaluated)) {
         session.meshGroup.position.copy(evaluated.pos);
         session.meshGroup.quaternion.copy(evaluated.quat);
         session.speedKmh = evaluated.speedKmh;
         session.steerAngleRad = evaluated.steerAngleRad;
         session.wheelSpinRad = evaluated.wheelSpinRad;
       } else {
-        const alpha = Math.min(1.0, dt * 18.0);
+        const alpha = 1 - Math.exp(-18 * Math.min(Math.max(dt, 0), 0.1));
         if (session.meshGroup.position.y < -50) {
           session.meshGroup.position.copy(session.targetPos);
           session.meshGroup.quaternion.copy(session.targetQuat);
@@ -1898,8 +2764,6 @@ export class WebRTCMultiplayerLobby {
         }
       }
 
-      // Update Kinematic Collider position if active and local car is not ghost invulnerable
-      // (Pure Invariant Ghost Mode leaves kinematicBody null when collisionEnabled is false)
       if (
         session.kinematicBody &&
         this.lobbyConfig.collisionEnabled &&
@@ -1918,15 +2782,13 @@ export class WebRTCMultiplayerLobby {
             w: session.meshGroup.quaternion.w,
           });
         } catch (_e) {
-          // Ignore
+          // Ignore physics teardown races.
         }
       }
 
-      for (let i = 0; i < 4; i++) {
-        const wg = session.wheelGroups[i];
-        wg.rotation.y = i < 2 ? session.steerAngleRad : 0;
-        wg.rotation.x = session.wheelSpinRad;
-      }
+      session.wheelState = evaluated.wheelState;
+      session.rig.setState(evaluated.wheelState);
+      session.rig.update();
     }
   }
 
@@ -1958,168 +2820,123 @@ export class WebRTCMultiplayerLobby {
     VehicleModelAdapter.applyLivery(peerModel, liv, paintMat, caliperMat, rimMat, endplateMat, carNumber);
   }
 
-  private buildRemotePeerCarMesh(peerId: string): {
-    meshGroup: THREE.Group;
-    wheelGroups: THREE.Group[];
-  } {
-    const group = new THREE.Group();
-    group.name = `WebRTC_Peer_Car_${peerId}`;
-    group.visible = false;
-
-    const fallbackGroup = new THREE.Group();
-    fallbackGroup.name = 'Peer_Proxy_Fallback';
-    if (typeof window !== 'undefined') {
-      fallbackGroup.visible = false;
-    }
-    group.add(fallbackGroup);
-
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0xe11d48,
-      roughness: 0.22,
-      metalness: 0.35,
-    });
-    const darkMat = new THREE.MeshStandardMaterial({
-      color: 0x18181b,
-      roughness: 0.5,
-      metalness: 0.6,
-    });
-
-    const tub = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.36, 4.4), bodyMat);
-    tub.position.set(0, 0.18, 0);
-    tub.castShadow = true;
-    fallbackGroup.add(tub);
-
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.48, 1.85), darkMat);
-    cabin.position.set(0, 0.62, -0.15);
-    fallbackGroup.add(cabin);
-
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 0.42), darkMat);
-    wing.position.set(0, 1.12, -2.05);
-    fallbackGroup.add(wing);
-
-    const mountPorscheClone = (template?: THREE.Group) => {
-      const cloned = clonePorscheModel(template);
-      if (!cloned) return;
-      cloned.name = 'Peer_Porsche_911_Model';
-      cloned.position.set(0, -0.305, 0.23);
-      const session = this.peers.get(peerId);
-      this.applyPeerPorscheLivery(cloned, session?.liveryIndex ?? 0, session?.carNumber ?? '80');
-      group.add(cloned);
-      fallbackGroup.visible = false;
+  private mountRemotePorsche(session: RemotePeerSession): void {
+    if (typeof window === 'undefined') return;
+    const mount = (model?: THREE.Object3D) => {
+      if (!model || this.peers.get(session.peerId) !== session) return;
+      this.applyPeerPorscheLivery(model, session.liveryIndex ?? 0, session.carNumber);
+      session.rig.mountPorscheModel(model);
     };
 
     const cached = clonePorscheModel();
     if (cached) {
-      cached.name = 'Peer_Porsche_911_Model';
-      cached.position.set(0, -0.305, 0.23);
-      this.applyPeerPorscheLivery(cached, 0, '80');
-      group.add(cached);
-    } else if (typeof window !== 'undefined') {
-      loadPorscheTemplate()
-        .then((tpl) => mountPorscheClone(tpl))
-        .catch(() => {
-          fallbackGroup.visible = true;
-        });
+      mount(cached);
+      this.addRemoteDriverTag(session);
+      return;
     }
 
-    // Floating Driver Tag Sprite
-    if (typeof document !== 'undefined') {
-      const tagCanvas = document.createElement('canvas');
-      tagCanvas.width = 256;
-      tagCanvas.height = 64;
-      const ctx = tagCanvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-        ctx.fillRect(0, 0, 256, 64);
-        ctx.strokeStyle = '#e11d48';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(2, 2, 252, 60);
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = 'bold 26px monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(peerId, 128, 32);
-      }
-      const tagTex = new THREE.CanvasTexture(tagCanvas);
-      const spriteMat = new THREE.SpriteMaterial({ map: tagTex, depthTest: false });
-      const sprite = new THREE.Sprite(spriteMat);
-      sprite.position.set(0, 1.85, 0);
-      sprite.scale.set(1.8, 0.45, 1);
-      group.add(sprite);
+    void loadPorscheTemplate()
+      .then((template) => mount(clonePorscheModel(template) ?? undefined))
+      .catch(() => {
+        // The procedural fallback remains visible until a model is available.
+      });
+    this.addRemoteDriverTag(session);
+  }
+
+  private addRemoteDriverTag(session: RemotePeerSession): void {
+    if (typeof document === 'undefined') return;
+    const tagCanvas = document.createElement('canvas');
+    tagCanvas.width = 256;
+    tagCanvas.height = 64;
+    const ctx = tagCanvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(0, 0, 256, 64);
+      ctx.strokeStyle = '#e11d48';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, 252, 60);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 26px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(session.driverTag || session.peerId, 128, 32);
     }
-
-    const wheelOffsets: [number, number, number][] = [
-      [0.82, -0.12, 1.4],
-      [-0.82, -0.12, 1.4],
-      [0.84, -0.12, -1.06],
-      [-0.84, -0.12, -1.06],
-    ];
-    const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.3, 18);
-    wheelGeo.rotateZ(Math.PI / 2);
-
-    const wheelGroups: THREE.Group[] = [];
-    for (const [wx, wy, wz] of wheelOffsets) {
-      const wg = new THREE.Group();
-      wg.position.set(wx, wy, wz);
-      wg.add(new THREE.Mesh(wheelGeo, darkMat));
-      fallbackGroup.add(wg);
-      wheelGroups.push(wg);
-    }
-
-    return { meshGroup: group, wheelGroups };
+    const tagTex = new THREE.CanvasTexture(tagCanvas);
+    const spriteMat = new THREE.SpriteMaterial({ map: tagTex, depthTest: false });
+    const sprite = new THREE.Sprite(spriteMat);
+    sprite.position.set(0, 1.85, 0);
+    sprite.scale.set(1.8, 0.45, 1);
+    session.meshGroup.add(sprite);
   }
 
   private refreshLobbyUI(statusOverride?: string): void {
     if (!this.peerListEl || !this.statusBadgeEl) return;
 
+    const roster = this.getPaddockRoster();
     const openCount = this.getConnectedPeerCount();
+    const readyCount = roster.filter((entry) => entry.peerId !== 'RSR-PACE-91' && entry.isReady).length;
+    const requiredReadyCount = roster.filter((entry) => entry.peerId !== 'RSR-PACE-91').length;
+    const sessionActive = this.isSessionActive();
+    const canLaunch = this.canLaunchSession();
+    const visibility = this.lobbyConfig.isPublic ? 'PUBLIC' : 'PRIVATE';
+
     if (statusOverride) {
       this.statusBadgeEl.textContent = `${statusOverride} • ${openCount} PEER(S)`;
     } else {
-      this.statusBadgeEl.textContent =
-        openCount > 0
-          ? `LIVE P2P ROOM ${this.roomId} (${openCount} CONNECTED)`
-          : `READY • ROOM ${this.roomId}`;
+      this.statusBadgeEl.textContent = `${visibility} ROOM ${this.roomId} • ${openCount} CONNECTED`;
     }
+
+    const roleHint = this.dialogEl?.querySelector('#webrtc-role-hint');
+    if (roleHint) {
+      roleHint.textContent = this.isHost
+        ? `You are the host. Share code ${this.roomId}; start once every driver is ready.`
+        : `You joined as a driver. Ready up and wait for the host to start the session.`;
+    }
+
+    const readySummary = this.dialogEl?.querySelector('#webrtc-ready-summary');
+    if (readySummary) readySummary.textContent = `${readyCount}/${requiredReadyCount} READY`;
 
     if (this.startQualiBtnEl) {
       this.startQualiBtnEl.style.display = this.isHost ? '' : 'none';
+      this.startQualiBtnEl.disabled = !canLaunch;
+      this.startQualiBtnEl.textContent = canLaunch ? 'START QUALIFYING' : 'WAITING FOR DRIVERS';
     }
     if (this.skipQualiBtnEl) {
       this.skipQualiBtnEl.style.display = this.isHost ? '' : 'none';
+      this.skipQualiBtnEl.disabled = !canLaunch;
+      this.skipQualiBtnEl.textContent = canLaunch ? 'RACE NOW' : 'WAITING FOR DRIVERS';
     }
-    if (this.circuitSelectEl) {
-      this.circuitSelectEl.disabled = !this.isHost;
+    if (this.readyBtnEl) {
+      this.readyBtnEl.disabled = sessionActive;
+      this.readyBtnEl.textContent = this.isLocalReady ? 'READY' : 'READY UP';
+      this.readyBtnEl.classList.toggle('ready-active', this.isLocalReady);
     }
-    if (this.lapInputEl) {
-      this.lapInputEl.disabled = !this.isHost;
-    }
-    if (this.maxDriversInputEl) {
-      this.maxDriversInputEl.disabled = !this.isHost;
-    }
-    if (this.collisionBtnEl) {
-      this.collisionBtnEl.disabled = !this.isHost;
+    if (this.circuitSelectEl) this.circuitSelectEl.disabled = !this.isHost || sessionActive;
+    if (this.lapInputEl) this.lapInputEl.disabled = !this.isHost || sessionActive;
+    if (this.maxDriversInputEl) this.maxDriversInputEl.disabled = !this.isHost || sessionActive;
+    if (this.collisionBtnEl) this.collisionBtnEl.disabled = !this.isHost || sessionActive;
+    if (this.publicToggleBtnEl) this.publicToggleBtnEl.disabled = !this.isHost || sessionActive;
+    if (this.hostSettingsPanelEl) {
+      this.hostSettingsPanelEl.style.opacity = this.isHost ? '1' : '0.55';
+      this.hostSettingsPanelEl.setAttribute('aria-disabled', String(!this.isHost || sessionActive));
     }
 
-    if (this.peers.size === 0) {
-      this.peerListEl.innerHTML = `<div class="webrtc-empty-state">No other drivers in room. Share PIN <strong>${this.roomId}</strong> or click 'Copy Link'.</div>`;
-      return;
-    }
-
-    const rows: string[] = [];
-    for (const peer of this.peers.values()) {
-      const state = peer.dc?.readyState || 'connecting';
-      const stateClass = state === 'open' ? 'peer-open' : 'peer-connecting';
-      const readyBadge = peer.isReady ? '✅ READY' : '⏳ PADDOCK';
-      rows.push(`
+    const rows = roster.map((driver) => {
+      const peer = this.peers.get(driver.peerId);
+      const isLocal = driver.peerId === this.localPeerId;
+      const connected = isLocal || peer?.dc?.readyState === 'open';
+      const stateClass = connected ? 'peer-open' : 'peer-connecting';
+      const stateLabel = isLocal ? 'YOU' : connected ? 'LIVE' : 'CONNECTING';
+      const readyBadge = driver.isReady ? 'READY' : 'WAITING';
+      return `
         <div class="webrtc-peer-row">
-          <span class="webrtc-peer-id">${peer.peerId} (#${peer.carNumber})</span>
-          <span class="webrtc-peer-speed">${Math.round(peer.speedKmh)} km/h</span>
-          <span class="webrtc-peer-ready-state ${peer.isReady ? 'ready-true' : ''}">${readyBadge}</span>
-          <span class="webrtc-peer-state ${stateClass}">${state.toUpperCase()}</span>
+          <span class="webrtc-peer-id">${escapeHtml(driver.driverTag)} (#${escapeHtml(driver.carNumber)})${driver.isHost ? ' · HOST' : ''}</span>
+          <span class="webrtc-peer-speed">${driver.rttMs > 0 ? `${Math.round(driver.rttMs)} ms` : 'P2P'}</span>
+          <span class="webrtc-peer-ready-state ${driver.isReady ? 'ready-true' : ''}">${readyBadge}</span>
+          <span class="webrtc-peer-state ${stateClass}">${stateLabel}</span>
         </div>
-      `);
-    }
+      `;
+    });
     this.peerListEl.innerHTML = rows.join('');
   }
 }

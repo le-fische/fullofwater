@@ -1,4 +1,5 @@
 import { TrackMode, WeatherCondition } from '../types';
+import { getTrackSectorCount } from '../track-sectors';
 
 export interface UserAccount {
   id: string;
@@ -47,6 +48,7 @@ export interface PersonalRecord {
   weather: WeatherCondition | string;
   bestLapTimeMs: number;
   sectorSplitsMs: number[];
+  sectorLayoutVersion?: number;
   topSpeedKmh: number;
   achievedAt: number;
 }
@@ -70,6 +72,7 @@ export interface LeaderboardEntry {
   lapTimeFormatted: string;
   deltaToLeaderMs: number;
   sectorSplitsMs: number[];
+  sectorLayoutVersion?: number;
   topSpeedKmh: number;
   timestamp: number;
   hasGhostTrajectory: boolean;
@@ -199,27 +202,27 @@ export const CIRCUIT_HOMOLOGATION: Record<string, CircuitHomologationBounds> = {
     name: 'Nürburgring Nordschleife',
     minPlausibleLapTimeMs: 330000, // 5:30.000 (below real 919 Evo 5:19; 911 RSR is ~6:40)
     maxPlausibleAverageSpeedKmh: 275.0,
-    sectorCount: 9,
+    sectorCount: getTrackSectorCount(TrackMode.NORDSCHLEIFE),
   },
   '24h': {
     circuitId: '24h',
     name: 'Nürburgring 24h Gesamtkurs',
     minPlausibleLapTimeMs: 440000, // 7:20.000 (911 GT3/GTE is ~8:05)
     maxPlausibleAverageSpeedKmh: 260.0,
-    sectorCount: 9,
+    sectorCount: getTrackSectorCount(TrackMode.NURBURGRING_24H),
   },
   gp_strecke: {
     circuitId: 'gp_strecke',
     name: 'Nürburgring GP-Strecke',
     minPlausibleLapTimeMs: 85000, // 1:25.000 (F1 is 1:28, GT3 is ~1:53)
     maxPlausibleAverageSpeedKmh: 250.0,
-    sectorCount: 3,
+    sectorCount: getTrackSectorCount(TrackMode.GP_STRECKE),
   },
   proving_ground: {
     circuitId: 'proving_ground',
     name: 'High-Speed Proving Ground',
     minPlausibleLapTimeMs: 50000, // 0:50.000
     maxPlausibleAverageSpeedKmh: 350.0,
-    sectorCount: 3,
+    sectorCount: getTrackSectorCount(TrackMode.PROVING_GROUND),
   },
 };

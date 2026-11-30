@@ -156,7 +156,7 @@ export class RaceProcedureDirector {
   /**
    * Begins the race start procedure at car's current position.
    */
-  public startProcedure(carSpawnPosition: THREE.Vector3): void {
+  public startProcedure(carSpawnPosition: THREE.Vector3, holdDurationSec?: number): void {
     this.isStarted = true;
     this.isFinished = false;
     this.timer = 0;
@@ -165,7 +165,7 @@ export class RaceProcedureDirector {
 
     if (this.format === 'standing_f1_5lights') {
       this.standingPhase = 'GRID_FORMED';
-      this.randomHoldDuration = 0.4 + Math.random() * 2.0; // FIA variable pause 0.4s - 2.4s
+      this.randomHoldDuration = holdDurationSec ?? 0.4 + Math.random() * 2.0; // FIA variable pause 0.4s - 2.4s
       this.setAllLights(0, 0x000000, 0);
     } else {
       this.rollingPhase = 'FORMATION';

@@ -11,6 +11,12 @@ export class DynamicCameraController {
   public camera: THREE.PerspectiveCamera;
   public mode: CameraViewMode = CameraViewMode.COCKPIT;
   private isRearViewActive = false;
+  private freeLookYaw = 0;
+  private freeLookPitch = 0;
+  private freeLookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private freeLookQuat = new THREE.Quaternion();
+  private static readonly freeLookSensitivity = 0.0032;
+  private static readonly freeLookPitchLimit = THREE.MathUtils.degToRad(75);
 
   private vehicle: RaycastVehicle;
   private cockpit: CockpitRig | null = null;
@@ -26,13 +32,9 @@ export class DynamicCameraController {
   public readonly vorHorizonLockFactor = 0.88; // 88% horizon lock
   private currentCameraPos = new THREE.Vector3();
   private currentCameraLookAt = new THREE.Vector3();
-  private smoothedSlipYaw = 0;
 
   // Reusable scratch vectors (zero heap allocations per frame)
   private scratchFwd = new THREE.Vector3();
-  private scratchRight = new THREE.Vector3();
-  private scratchSlipQuat = new THREE.Quaternion();
-  private scratchUpAxis = new THREE.Vector3(0, 1, 0);
   private scratchCarPos = new THREE.Vector3();
   private scratchCarQuat = new THREE.Quaternion();
   private scratchEyeWorld = new THREE.Vector3();
@@ -67,13 +69,30 @@ export class DynamicCameraController {
   }
 
   setRearView(active: boolean): void {
+    if (active !== this.isRearViewActive) {
+      this.recenterFreeLook();
+    }
     this.isRearViewActive = active;
+  }
+
+  public rotateFreeLook(deltaX: number, deltaY: number): void {
+    this.freeLookYaw -= deltaX * DynamicCameraController.freeLookSensitivity;
+    this.freeLookPitch = THREE.MathUtils.clamp(
+      this.freeLookPitch - deltaY * DynamicCameraController.freeLookSensitivity,
+      -DynamicCameraController.freeLookPitchLimit,
+      DynamicCameraController.freeLookPitchLimit
+    );
+  }
+
+  public recenterFreeLook(): void {
+    this.freeLookYaw = 0;
+    this.freeLookPitch = 0;
   }
 
   reset(): void {
     this.currentCameraPos.set(0, 0, 0);
     this.currentCameraLookAt.set(0, 0, 0);
-    this.smoothedSlipYaw = 0;
+    this.recenterFreeLook();
   }
 
   cycleView(): void {
@@ -85,6 +104,7 @@ export class DynamicCameraController {
     this.camera.fov =
       this.mode === CameraViewMode.COCKPIT ? (this.cockpit?.verticalFov ?? 82) : 60;
     this.camera.updateProjectionMatrix();
+    this.recenterFreeLook();
   }
 
   update(
@@ -109,6 +129,12 @@ export class DynamicCameraController {
       this.updateCockpitView(dt, this.scratchCarPos, this.scratchCarQuat, telemetry.longitudinalG, speedKmh);
     } else {
       this.updateChaseView(dt, this.scratchCarPos, this.scratchCarQuat, speedKmh);
+    }
+
+    if (this.freeLookYaw !== 0 || this.freeLookPitch !== 0) {
+      this.freeLookEuler.set(this.freeLookPitch, this.freeLookYaw, 0, 'YXZ');
+      this.freeLookQuat.setFromEuler(this.freeLookEuler);
+      this.camera.quaternion.multiply(this.freeLookQuat);
     }
   }
 
@@ -152,36 +178,18 @@ export class DynamicCameraController {
   }
 
   private updateChaseView(
-    dt: number,
+    _dt: number,
     carPos: THREE.Vector3,
     carQuat: THREE.Quaternion,
     speedKmh: number
   ): void {
     const isRear = this.isRearViewActive;
-    const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
 
-    // Speed-coupled chase vertical FoV widening (60 deg @ 0 km/h -> 72 deg @ 280 km/h)
     const targetFov = isRear ? 60.0 : this.getChaseDynamicFov(speedKmh);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
     }
-
-    // Spring-damped lateral slip swing so oversteer slides read clearly in chase view
-    const linvel = this.vehicle.chassisBody.linvel();
-    this.scratchFwd.set(0, 0, 1).applyQuaternion(carQuat);
-    this.scratchRight.set(1, 0, 0).applyQuaternion(carQuat);
-    const fwdSpeed = linvel.x * this.scratchFwd.x + linvel.z * this.scratchFwd.z;
-    const latSpeed = linvel.x * this.scratchRight.x + linvel.z * this.scratchRight.z;
-    const rawSlipAngle =
-      !isRear && fwdSpeed > 4.0
-        ? THREE.MathUtils.clamp(-Math.atan2(latSpeed, fwdSpeed) * 0.48, -0.34, 0.34)
-        : 0.0;
-    this.smoothedSlipYaw = THREE.MathUtils.lerp(
-      this.smoothedSlipYaw,
-      rawSlipAngle,
-      1 - Math.exp(-7.5 * clampedDt)
-    );
 
     if (isRear) {
       this.scratchChaseOffset.set(0, 1.8, 5.5);
@@ -191,23 +199,13 @@ export class DynamicCameraController {
       this.scratchChaseLook.copy(this.chaseLookAhead);
     }
 
-    this.scratchSlipQuat.setFromAxisAngle(this.scratchUpAxis, this.smoothedSlipYaw);
-    this.scratchChaseOffset.applyQuaternion(this.scratchSlipQuat).applyQuaternion(carQuat);
+    this.scratchChaseOffset.applyQuaternion(carQuat);
     this.scratchTargetPos.copy(carPos).add(this.scratchChaseOffset);
-
     this.scratchChaseLook.applyQuaternion(carQuat);
     this.scratchTargetLook.copy(carPos).add(this.scratchChaseLook);
 
-    if (this.currentCameraPos.lengthSq() === 0) {
-      this.currentCameraPos.copy(this.scratchTargetPos);
-      this.currentCameraLookAt.copy(this.scratchTargetLook);
-    } else {
-      // Smooth spring-damped chase camera follow
-      this.currentCameraPos.lerp(this.scratchTargetPos, 1 - Math.exp(-13.5 * clampedDt));
-      this.currentCameraLookAt.lerp(this.scratchTargetLook, 1 - Math.exp(-16.5 * clampedDt));
-    }
-
-    // Keep Chase horizon locked to world-up (0, 1, 0) for tear-free horizontal pans on turns
+    this.currentCameraPos.copy(this.scratchTargetPos);
+    this.currentCameraLookAt.copy(this.scratchTargetLook);
     this.camera.up.set(0, 1, 0);
     this.camera.position.copy(this.currentCameraPos);
     this.camera.lookAt(this.currentCameraLookAt);

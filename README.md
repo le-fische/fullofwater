@@ -21,8 +21,16 @@ You can play directly in any desktop browser without installing or launching a l
   - `D` / `→`: Steer Right
   - `Space`: Handbrake
   - `C`: Toggle Camera (Driver Cockpit with rear-view mirror vs. Exterior Chase)
+  - Right Mouse Drag: Free-look around the current cockpit/chase view
+  - `X`: Recenter free-look camera
+  - `F2`: Toggle automatic / keyboard manual transmission
+  - `Q` / `E`: Downshift / upshift in manual mode (left-hand cluster beside WASD)
+  - `Shift`: Clutch (hold to disengage; release to engage)
+  - `Z`: Neutral in manual mode
+  - `R`: Reverse when stopped in manual mode; otherwise near-crash recovery
+  - `[` / `]`: Cycle scene presets (right-hand cluster)
+  - `U`: Cycle weather
   - `P`: Cycle Competition Livery
-  - `R`: Near-Crash Track Recovery (-8m respawn with 3s ghost invulnerability)
   - `ESC` / `M`: Return to Showroom Main Menu
 
 ---
@@ -31,9 +39,9 @@ You can play directly in any desktop browser without installing or launching a l
 
 - **Phase 1 (Proof of Concept - Proving Ground):** Complete & Validated. $1.2\text{ km} \times 6.0\text{ km}$ testing runway, Porsche 911 RSR-19 (992) physics with 6-speed sequential gearing, ABS/TC assists, and sub-10ms mobile control.
 - **Phase 2 (Dedicated Nürburgring Nordschleife):** Complete & Verified. Full $20.71\text{ km}$ surveyed circuit with realistic topography (301.6m vertical elevation drop), Caracciola-Karussell 33° banking, 11-chunk partition system with 100m collision overlaps, dynamic 3-chunk window streamer, floating origin, and start/finish lap timing. Additional layouts include the 24h Gesamtkurs ($24.26\text{ km}$) and GP-Strecke ($5.15\text{ km}$).
-- **Phase 3 (Advanced Systems):** Complete & Validated. Dynamic day/night solar cycle, exterior-only rain emitter, hydroplaning with 2D dynamic drying line, 9-sector timing splits with live delta, and 30 Hz local ghost car playback.
-- **Phase 4 (Multiplayer, Starts & Recovery):** Complete & Validated. 4-digit code private lobbies, universal FIA F1 5-red-light standing starts with jump-start detection, and smart near-crash track recovery respawn.
-- **Phase 5 (Nürburgring & Car Ultra-Realism):** Active implementation target. Surveyed elevation recalibration, dense multi-tier Eifel forest, anti-noclip CCD safety barriers, dedicated drivable pit lane, tyre wear, and sound design overhaul.
+- **Phase 3 (Advanced Systems):** Complete & Validated. Dynamic day/night solar cycle, exterior-only rain emitter, hydroplaning with 2D dynamic drying line, track-specific timing splits with live delta (Nordschleife/24h: 9 sectors, GP-Strecke: 3, Proving Ground: untimed), and 30 Hz local ghost car playback.
+- **Phase 4 (Multiplayer, Starts & Recovery):** Complete & Validated. Private/public P2P lobbies, universal FIA F1 5-red-light standing starts, qualifying and live timing tower, animated remote cars, post-race totals/fastest laps/podium, asset loading screen, and smart near-crash recovery.
+- **Phase 5 (Nürburgring & Car Ultra-Realism):** Core realism work implemented and validated. Surveyed elevation, dense Eifel forest, anti-noclip CCD barriers, premium studio UI, free-look camera, and keyboard clutch/manual shifting are active; ongoing visual and handling refinement remains.
 
 ---
 
@@ -96,6 +104,10 @@ npm run dev
 2. Scan the on-screen QR code with your iPhone / iPad camera to open `/controller.html`.
 3. Tap "START CONTROLLER" on your phone to unlock motion sensors.
 
+### Production Session Secret
+
+Set a long random `SESSION_SECRET` in the hosting environment before deploying. Without it, the server uses an ephemeral per-process signing key, so sessions will not survive serverless cold starts. Never commit the secret to git.
+
 ---
 
 ## Testing & Validation
@@ -107,7 +119,19 @@ npm test
 # Run Phase 2 validation suite (Nordschleife spline, streaming, topography)
 npm run test:phase2
 
-# Run full TypeScript and Vite build
+# Run circuit-specific sector timing and persistence migration checks
+npm run test:track-sectors
+
+# Run keyboard manual gearbox, free-look, and input isolation checks
+npm run test:driving-controls
+npm run test:keyboard
+
+# Run multiplayer lifecycle, pairing, and mobile steering checks
+npm run test:paddock
+npm run test:phase-II-A
+npm run test:mobile-steer
+
+# Run full TypeScript and Vite/serverless build
 npm run build
 ```
 

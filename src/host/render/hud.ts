@@ -1,7 +1,10 @@
 import { SectorSplit, VehicleTelemetry } from '../../common/types';
+import { RaceTimingSnapshot } from '../../common/protocol';
 import { RaceStartState } from '../gameplay/race-start';
+import { formatRaceTimeMs } from '../gameplay/race-timing';
 import { DriverManager } from '../auth/driver-manager';
 import QRCode from 'qrcode';
+import { TrackSectorDefinition, getTrackSectorDefinitions } from '../../common/track-sectors';
 
 export interface HudData {
   telemetry: VehicleTelemetry;
@@ -25,6 +28,8 @@ export interface HudData {
   pitStatusLabel?: string;
   ghostActive?: boolean;
   p2pPeerCount?: number;
+  raceTiming?: RaceTimingSnapshot | null;
+  localPeerId?: string;
 }
 
 export interface TrackChoice {
@@ -90,6 +95,15 @@ function formatLapTime(ms: number | null | undefined): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
 }
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 export class HostHud {
   private container: HTMLElement;
   private speedDigits!: HTMLElement;
@@ -116,13 +130,17 @@ export class HostHud {
   private sprint200TimeDisplay!: HTMLElement;
   private maxSpeedDisplay: HTMLElement | null = null;
   private camModeDisplay!: HTMLElement;
+  private driveModeDisplay!: HTMLElement;
+  private transmissionHint!: HTMLElement;
   private qrContainer!: HTMLElement;
   private paintButton: HTMLButtonElement | null = null;
   public onPaintCycle?: () => string;
 
   // Phase 3 HUD Elements & Action Callbacks
   private liveDeltaBadge!: HTMLElement;
+  private sectorStripEl!: HTMLElement;
   private sectorBoxes: HTMLElement[] = [];
+  private currentSectorDefinitions: TrackSectorDefinition[] = [];
   private envSummaryEl!: HTMLElement;
   public onCycleWeather?: () => void;
   public onCycleTimeOfDay?: () => void;
@@ -138,9 +156,16 @@ export class HostHud {
   private notificationBannerEl!: HTMLElement;
   private notificationTimer: any = null;
 
-  // Phase 5 Dedicated Pit Lane & Limiter Display
+  // Pit lane and service status
   private pitRow!: HTMLElement;
   private pitStatusDisplay!: HTMLElement;
+
+  // Live multiplayer timing tower
+  private timingTowerEl!: HTMLElement;
+  private timingTowerRowsEl!: HTMLElement;
+  private timingTowerModeEl!: HTMLElement;
+  private timingTowerFastestEl!: HTMLElement;
+  private lastTimingSnapshot: RaceTimingSnapshot | null = null;
 
   // Minimap
   private minimapCanvas!: HTMLCanvasElement;
@@ -149,6 +174,8 @@ export class HostHud {
   private minimapTitleText!: HTMLElement;
   private minimapMode: 'gps_heading' | 'full_track' = 'gps_heading';
   private cachedCenterlinePoints: { x: number; z: number }[] = [];
+  private cachedCenterlineDistances: number[] = [];
+  private minimapSectorRanges: { start: number; end: number }[] = [];
 
   // Track Menu Modal
   private trackModalBackdrop!: HTMLElement;
@@ -186,8 +213,9 @@ export class HostHud {
           <div class="hud-badge-row">
             <span class="status-indicator" id="hud-phone-status">PHONE: WAITING</span>
             <span class="hud-tag" id="hud-cam-mode">CAM: COCKPIT</span>
-            <button class="hud-tag" id="hud-settings-btn" style="cursor: pointer; pointer-events: auto; border: 1px solid rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-weight: 700; padding: 2px 10px; border-radius: 4px;" title="Audio & Volume Mixer [V]">VOL [V]</button>
-            <button class="hud-tag" id="hud-exit-menu-btn" style="cursor: pointer; pointer-events: auto; border: 1px solid rgba(239, 68, 68, 0.6); background: rgba(220, 38, 38, 0.25); color: #fca5a5; font-weight: 700; padding: 2px 10px; border-radius: 4px;">EXIT TO MENU [ESC]</button>
+            <span class="hud-tag" id="hud-drive-mode">AUTO</span>
+            <button class="hud-tag hud-tag-action" id="hud-settings-btn" type="button" title="Audio & Volume Mixer [V]">VOL [V]</button>
+            <button class="hud-tag hud-tag-danger" id="hud-exit-menu-btn" type="button">EXIT [ESC]</button>
           </div>
           <div class="hud-meta-row">
             <span class="meta-label">FPS:</span>
@@ -197,7 +225,7 @@ export class HostHud {
           </div>
           <div class="hud-meta-row">
             <span class="meta-label" id="hud-dist-label">TRACK DIST:</span>
-            <span class="meta-val" id="hud-distance" style="color: #38bdf8;">0 m</span>
+            <span class="meta-val" id="hud-distance">0 m</span>
           </div>
           <div class="hud-meta-row" id="hud-landmark-row">
             <span class="meta-label">NEAR:</span>
@@ -215,25 +243,15 @@ export class HostHud {
             <span class="meta-label" style="margin-left: 6px;">LAST:</span>
             <span class="meta-val" id="hud-last-time">--:--.--</span>
           </div>
-          <!-- 9-Sector Timing Breakdown Strip (S1..S9) -->
-          <div class="hud-sector-strip" id="hud-sector-strip">
-            <span class="hud-sector-cell" data-sec="0">S1</span>
-            <span class="hud-sector-cell" data-sec="1">S2</span>
-            <span class="hud-sector-cell" data-sec="2">S3</span>
-            <span class="hud-sector-cell" data-sec="3">S4</span>
-            <span class="hud-sector-cell" data-sec="4">S5</span>
-            <span class="hud-sector-cell" data-sec="5">S6</span>
-            <span class="hud-sector-cell" data-sec="6">S7</span>
-            <span class="hud-sector-cell" data-sec="7">S8</span>
-            <span class="hud-sector-cell" data-sec="8">S9</span>
-          </div>
+          <!-- Circuit-specific sector timing strip -->
+          <div class="hud-sector-strip" id="hud-sector-strip"></div>
           <div class="hud-meta-row" id="hud-sprint-row" style="display: none;">
             <span class="meta-label">0-100 KM/H:</span>
             <span class="meta-val" id="hud-sprint">--</span>
             <span class="meta-label">0-200:</span>
             <span class="meta-val" id="hud-sprint-200">--</span>
           </div>
-          <!-- Phase 5: Pit Lane & Limiter Indicator -->
+          <!-- Pit Lane & Service Indicator -->
           <div class="hud-meta-row" id="hud-pit-row" style="display: none; margin-top: 4px;">
             <span id="hud-pit-status" style="font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(234, 179, 8, 0.25); border: 1px solid #eab308; color: #fef08a; letter-spacing: 0.5px;">PIT LANE</span>
           </div>
@@ -262,29 +280,52 @@ export class HostHud {
           </div>
         </div>
 
+        <div class="hud-timing-tower" id="hud-timing-tower" style="display: none;">
+          <div class="hud-timing-header">
+            <span>LIVE TIMING</span>
+            <span id="hud-timing-mode">RACE</span>
+          </div>
+          <div class="hud-timing-columns">
+            <span>POS</span><span>DRIVER</span><span>TOTAL</span><span>BEST</span>
+          </div>
+          <div id="hud-timing-rows"></div>
+          <div class="hud-timing-fastest" id="hud-timing-fastest">FASTEST --:--.---</div>
+        </div>
+
         <!-- Bottom Left: Live Circuit Radar Minimap -->
         <div class="hud-minimap-panel" id="hud-minimap-panel" title="Click or press [N] to toggle GPS North-Locked / Static Overview" style="cursor: pointer;">
           <div class="minimap-header">
-            <span id="minimap-title-text">GPS RADAR</span>
-            <button class="minimap-tag" id="minimap-track-tag" style="cursor: pointer; pointer-events: auto; border: 1px solid rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-weight: 700;">GPS: NORTH LOCKED</button>
+            <div class="minimap-title-wrap">
+              <span class="minimap-kicker">NAVIGATION</span>
+              <span id="minimap-title-text">GPS RADAR</span>
+            </div>
+            <button class="minimap-tag" id="minimap-track-tag" type="button">GPS: NORTH LOCKED</button>
           </div>
           <canvas id="hud-minimap-canvas" width="240" height="150"></canvas>
         </div>
 
-        <!-- Center Bottom: Keyboard Controls Hint -->
-        <div class="hud-footer-hints">
-          <span>[W / UP] Gas</span>
-          <span>[S / DOWN] Brake</span>
-          <span>[A / D] Steer</span>
-          <span>[Space] Drift</span>
-          <span>[Q / E] Weather</span>
-          <span>[N] GPS Map</span>
-          <span>[ESC / M] Main Menu</span>
-          <span>[B] Rear View</span>
-          <span>[V] Settings</span>
-          <span>[C] Camera</span>
-          <span>[F4] Perf</span>
-          <span>[R] Respawn</span>
+        <!-- Center Bottom: Grouped Keyboard Controls -->
+        <div class="hud-footer-hints" aria-label="Driving controls">
+          <div class="hud-control-group">
+            <span class="hud-control-group-title">DRIVE</span>
+            <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</span>
+            <span><kbd>SPACE</kbd> Handbrake</span>
+            <span><kbd>RMB</kbd> Free look</span>
+            <span><kbd>X</kbd> Center</span>
+          </div>
+          <div class="hud-control-group hud-control-group-manual">
+            <span class="hud-control-group-title">MANUAL</span>
+            <span id="hud-transmission-hint">[F2] Enable manual</span>
+          </div>
+          <div class="hud-control-group hud-control-group-system">
+            <span class="hud-control-group-title">SYSTEM</span>
+            <span><kbd>V</kbd> Audio</span>
+            <span><kbd>N</kbd> Map</span>
+            <span><kbd>[</kbd><kbd>]</kbd> Scene</span>
+            <span><kbd>U</kbd> Weather</span>
+            <span><kbd>C</kbd> Camera</span>
+            <span><kbd>F4</kbd> Perf</span>
+          </div>
         </div>
 
         <!-- Phase 5D: F4 Live Performance Telemetry Overlay (hidden by default) -->
@@ -296,14 +337,15 @@ export class HostHud {
         </div>
 
         <!-- QR Code Connection Box (Dismissible) -->
-        <div class="hud-qr-box" id="hud-qr-box">
-          <div class="qr-title">CONNECT PHONE CONTROLLER</div>
-          <canvas id="qr-canvas"></canvas>
-          <div class="qr-pin-line" style="margin-top: 4px; font-size: 11px; color: #94a3b8; text-align: center;">
-            PIN: <strong id="qr-pin-code" style="color: #38bdf8; font-family: monospace; font-size: 14px; letter-spacing: 2px;">------</strong>
+        <div class="hud-qr-box" id="hud-qr-box" role="group" aria-label="Phone controller pairing">
+          <div class="qr-kicker">CONTROLLER LINK</div>
+          <div class="qr-title">PAIR PHONE</div>
+          <div class="qr-code-frame">
+            <canvas id="qr-canvas"></canvas>
           </div>
-          <div class="qr-url" id="qr-url-text" style="font-size: 10px; margin-top: 4px; word-break: break-all;">Loading link...</div>
-          <div class="qr-sub" style="font-size: 9px; color: #64748b; margin-top: 2px; text-align: center;">Scan with Camera or enter PIN on phone</div>
+          <div class="qr-pin-line">PAIR PIN <strong id="qr-pin-code">------</strong></div>
+          <div class="qr-url" id="qr-url-text">Loading link...</div>
+          <div class="qr-sub">Scan with camera or enter PIN on phone</div>
         </div>
 
         <!-- Phase 4 Race Start Gantry Overlay (Top Center) -->
@@ -357,9 +399,11 @@ export class HostHud {
     this.sprint200TimeDisplay = this.container.querySelector('#hud-sprint-200')!;
     this.maxSpeedDisplay = this.container.querySelector('#hud-max-speed');
     this.camModeDisplay = this.container.querySelector('#hud-cam-mode')!;
+    this.driveModeDisplay = this.container.querySelector('#hud-drive-mode')!;
+    this.transmissionHint = this.container.querySelector('#hud-transmission-hint')!;
     this.qrContainer = this.container.querySelector('#hud-qr-box')!;
     this.liveDeltaBadge = this.container.querySelector('#hud-live-delta')!;
-    this.sectorBoxes = Array.from(this.container.querySelectorAll<HTMLElement>('.hud-sector-cell'));
+    this.sectorStripEl = this.container.querySelector('#hud-sector-strip')!;
     this.envSummaryEl = this.container.querySelector('#hud-env-summary')!;
 
     // Minimap Canvas initialization
@@ -377,6 +421,10 @@ export class HostHud {
     // Phase 5 Elements
     this.pitRow = this.container.querySelector('#hud-pit-row')!;
     this.pitStatusDisplay = this.container.querySelector('#hud-pit-status')!;
+    this.timingTowerEl = this.container.querySelector('#hud-timing-tower')!;
+    this.timingTowerRowsEl = this.container.querySelector('#hud-timing-rows')!;
+    this.timingTowerModeEl = this.container.querySelector('#hud-timing-mode')!;
+    this.timingTowerFastestEl = this.container.querySelector('#hud-timing-fastest')!;
     this.perfOverlayEl = this.container.querySelector('#hud-perf-overlay');
     this.perfStatsTextEl = this.container.querySelector('#hud-perf-stats');
 
@@ -550,8 +598,14 @@ export class HostHud {
     }, durationMs);
   }
 
-  public setCenterlineSamples(samples: { x: number; z: number }[]): void {
+  public setCenterlineSamples(samples: { x: number; z: number; distance?: number }[]): void {
     this.cachedCenterlinePoints = samples;
+    const definitions = getTrackSectorDefinitions(this.currentTrackId);
+    const fallbackTotal = definitions[definitions.length - 1]?.endDistanceM ?? samples.length;
+    this.cachedCenterlineDistances = samples.map(
+      (sample, index) => sample.distance ?? (index / Math.max(1, samples.length - 1)) * fallbackTotal
+    );
+    this.rebuildMinimapSectorRanges();
   }
 
   public openTrackMenu(): void {
@@ -624,23 +678,65 @@ export class HostHud {
 
   public setCurrentTrack(trackId: string): void {
     this.currentTrackId = trackId;
+    this.currentSectorDefinitions = getTrackSectorDefinitions(trackId);
+    this.renderSectorStrip();
+    this.rebuildMinimapSectorRanges();
     this.updateMinimapHeader();
     this.renderTrackCards();
+  }
+
+  private renderSectorStrip(): void {
+    this.sectorStripEl.innerHTML = this.currentSectorDefinitions
+      .map(
+        (sector) =>
+          `<span class="hud-sector-cell" data-sec="${sector.index}" title="${escapeHtml(sector.name)}">S${sector.index + 1}</span>`
+      )
+      .join('');
+    this.sectorBoxes = Array.from(this.sectorStripEl.querySelectorAll<HTMLElement>('.hud-sector-cell'));
+    this.sectorStripEl.style.display = this.currentSectorDefinitions.length > 0 ? 'grid' : 'none';
+    this.sectorStripEl.style.gridTemplateColumns = `repeat(${this.currentSectorDefinitions.length}, minmax(0, 1fr))`;
+  }
+
+  private rebuildMinimapSectorRanges(): void {
+    if (this.cachedCenterlinePoints.length === 0 || this.currentSectorDefinitions.length === 0) {
+      this.minimapSectorRanges = [];
+      return;
+    }
+
+    this.minimapSectorRanges = this.currentSectorDefinitions.map((sector, index) => ({
+      start: this.findClosestCenterlineIndex(sector.startDistanceM),
+      end:
+        index === this.currentSectorDefinitions.length - 1
+          ? this.cachedCenterlinePoints.length - 1
+          : this.findClosestCenterlineIndex(sector.endDistanceM),
+    }));
+  }
+
+  private findClosestCenterlineIndex(distanceM: number): number {
+    let low = 0;
+    let high = this.cachedCenterlineDistances.length - 1;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (this.cachedCenterlineDistances[mid] < distanceM) low = mid + 1;
+      else high = mid;
+    }
+    if (low > 0) {
+      const previousDelta = Math.abs(this.cachedCenterlineDistances[low - 1] - distanceM);
+      const currentDelta = Math.abs(this.cachedCenterlineDistances[low] - distanceM);
+      if (previousDelta <= currentDelta) return low - 1;
+    }
+    return low;
   }
 
   private updateMinimapHeader(): void {
     if (this.minimapTag) {
       if (this.minimapMode === 'gps_heading') {
         this.minimapTag.textContent = 'GPS: NORTH LOCKED';
-        this.minimapTag.style.color = '#38bdf8';
-        this.minimapTag.style.borderColor = 'rgba(56, 189, 248, 0.4)';
-        this.minimapTag.style.background = 'rgba(56, 189, 248, 0.15)';
+        this.minimapTag.classList.remove('is-static');
       } else {
         const trackTitle = this.currentTrackId.toUpperCase().replace('_', ' ');
         this.minimapTag.textContent = `${trackTitle} [STATIC]`;
-        this.minimapTag.style.color = '#94a3b8';
-        this.minimapTag.style.borderColor = 'rgba(148, 163, 184, 0.3)';
-        this.minimapTag.style.background = 'rgba(148, 163, 184, 0.1)';
+        this.minimapTag.classList.add('is-static');
       }
     }
     if (this.minimapTitleText) {
@@ -693,7 +789,7 @@ export class HostHud {
     ctx.clearRect(0, 0, cw, ch);
 
     // Dark motorsport cockpit glass background
-    ctx.fillStyle = '#060a12';
+    ctx.fillStyle = '#09090b';
     ctx.fillRect(0, 0, cw, ch);
 
     // Car position on screen: centered horizontally, lower-middle vertically for forward lookahead
@@ -721,7 +817,7 @@ export class HostHud {
       { r: 400 * scale, label: '400m' },
     ];
     for (const ring of rangeRings) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(carScreenX, carScreenY, ring.r, 0, Math.PI * 2);
@@ -734,7 +830,7 @@ export class HostHud {
     }
 
     // Ahead guide line
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.lineWidth = 1;
     ctx.setLineDash([2, 4]);
     ctx.beginPath();
@@ -749,7 +845,7 @@ export class HostHud {
       const maxDist = 500;
 
       // Project runway center and borders
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.strokeStyle = 'rgba(250, 250, 250, 0.38)';
       ctx.lineWidth = 3;
       ctx.beginPath();
       for (let z = Math.max(0, carZ - 100); z <= Math.min(5000, carZ + maxDist); z += 50) {
@@ -786,34 +882,16 @@ export class HostHud {
       const pts = this.cachedCenterlinePoints;
       if (pts.length > 0) {
         const step = Math.max(1, Math.floor(pts.length / 500));
-        const N = pts.length;
-        const s1End = Math.floor(N / 3);
-        const s2End = Math.floor((2 * N) / 3);
-
-        const sectors = [
-          {
-            name: 'S1',
-            start: 0,
-            end: s1End,
-            isYellow: flagStatus === 'SECTOR_1_YELLOW' || flagStatus === 'FULL_YELLOW',
-          },
-          {
-            name: 'S2',
-            start: s1End,
-            end: s2End,
-            isYellow: flagStatus === 'SECTOR_2_YELLOW' || flagStatus === 'FULL_YELLOW',
-          },
-          {
-            name: 'S3',
-            start: s2End,
-            end: N,
-            isYellow: flagStatus === 'SECTOR_3_YELLOW' || flagStatus === 'FULL_YELLOW',
-          },
-        ];
+        const sectors = this.minimapSectorRanges.map((range, index) => ({
+          start: range.start,
+          end: range.end,
+          isYellow:
+            flagStatus === `SECTOR_${index + 1}_YELLOW` || flagStatus === 'FULL_YELLOW',
+        }));
 
         for (const sec of sectors) {
-          let strokeColor = 'rgba(56, 189, 248, 0.85)';
-          let glowColor = 'rgba(56, 189, 248, 0.4)';
+          let strokeColor = 'rgba(250, 250, 250, 0.86)';
+          let glowColor = 'rgba(220, 38, 38, 0.45)';
           let lineWidth = 2.4;
 
           if (flagStatus === 'RED') {
@@ -831,7 +909,7 @@ export class HostHud {
           let isDrawing = false;
 
           for (let i = sec.start; i <= sec.end; i += step) {
-            const pt = pts[Math.min(N - 1, i)];
+            const pt = pts[Math.min(pts.length - 1, i)];
             const dx = pt.x - carX;
             const dz = pt.z - carZ;
             const fwd = dx * fwdX + dz * fwdZ;
@@ -870,7 +948,7 @@ export class HostHud {
 
         // Landmark Beacons in range
         const beaconFractions = [0.0, 0.25, 0.5, 0.75];
-        const beaconColors = ['#22c55e', '#c084fc', '#facc15', '#38bdf8'];
+        const beaconColors = ['#dc2626', '#f59e0b', '#fafafa', '#71717a'];
         for (let b = 0; b < beaconFractions.length; b++) {
           const sampleIdx = Math.floor(beaconFractions[b] * pts.length);
           const lmPt = pts[sampleIdx];
@@ -926,8 +1004,8 @@ export class HostHud {
 
     // 3. Player Vehicle Beacon: LOCKED FACING NORTH (Strictly UP along -Y axis)
     // Directional Pointer Arrow permanently points toward 12 o'clock / North
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#38bdf8';
+    ctx.fillStyle = '#fafafa';
+    ctx.strokeStyle = '#dc2626';
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(carScreenX, carScreenY - 11); // Tip strictly facing North
@@ -940,7 +1018,7 @@ export class HostHud {
 
     // Pulsing radar blip ring
     const pulse = 1 + 0.22 * Math.sin(performance.now() * 0.007);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.8)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(carScreenX, carScreenY, 6.0 * pulse, 0, Math.PI * 2);
@@ -1012,7 +1090,7 @@ export class HostHud {
       const pad = 20;
       const midY = ch / 2;
 
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
+      ctx.strokeStyle = 'rgba(250, 250, 250, 0.45)';
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(pad, midY);
@@ -1065,36 +1143,18 @@ export class HostHud {
 
     if (pts.length > 0) {
       const step = Math.max(1, Math.floor(pts.length / 450));
-      const N = pts.length;
-      const s1End = Math.floor(N / 3);
-      const s2End = Math.floor((2 * N) / 3);
-
-      const sectors = [
-        {
-          name: 'S1',
-          start: 0,
-          end: s1End,
-          isYellow: flagStatus === 'SECTOR_1_YELLOW' || flagStatus === 'FULL_YELLOW',
-        },
-        {
-          name: 'S2',
-          start: s1End,
-          end: s2End,
-          isYellow: flagStatus === 'SECTOR_2_YELLOW' || flagStatus === 'FULL_YELLOW',
-        },
-        {
-          name: 'S3',
-          start: s2End,
-          end: N,
-          isYellow: flagStatus === 'SECTOR_3_YELLOW' || flagStatus === 'FULL_YELLOW',
-        },
-      ];
+      const sectors = this.minimapSectorRanges.map((range, index) => ({
+        start: range.start,
+        end: range.end,
+        isYellow:
+          flagStatus === `SECTOR_${index + 1}_YELLOW` || flagStatus === 'FULL_YELLOW',
+      }));
 
       for (const sec of sectors) {
         ctx.beginPath();
         let isFirst = true;
         for (let i = sec.start; i <= sec.end; i += step) {
-          const pt = pts[Math.min(N - 1, i)];
+          const pt = pts[Math.min(pts.length - 1, i)];
           const sx = offsetX + (pt.x - minX) * scale;
           const sy = offsetY + (pt.z - minZ) * scale;
           if (isFirst) {
@@ -1116,7 +1176,7 @@ export class HostHud {
           ctx.shadowColor = '#facc15';
           ctx.shadowBlur = 6;
         } else {
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+          ctx.strokeStyle = 'rgba(220, 38, 38, 0.8)';
           ctx.lineWidth = 2.0;
           ctx.shadowColor = 'rgba(56, 189, 248, 0.5)';
           ctx.shadowBlur = 4;
@@ -1130,7 +1190,7 @@ export class HostHud {
     // Landmark Beacons
     if (pts.length > 0) {
       const beaconFractions = [0.0, 0.25, 0.5, 0.75];
-      const beaconColors = ['#22c55e', '#c084fc', '#facc15', '#38bdf8'];
+      const beaconColors = ['#dc2626', '#f59e0b', '#fafafa', '#71717a'];
       for (let b = 0; b < beaconFractions.length; b++) {
         const sampleIdx = Math.floor(beaconFractions[b] * pts.length);
         const lmPt = pts[sampleIdx];
@@ -1280,7 +1340,7 @@ export class HostHud {
     }
 
     if (urlText) {
-      urlText.innerHTML = `<a href="${controllerUrl}" target="_blank" rel="noopener" style="color: #38bdf8; text-decoration: underline; font-family: monospace; font-size: 10px; word-break: break-all;">${controllerUrl}</a>`;
+      urlText.innerHTML = `<a class="qr-url-link" href="${controllerUrl}" target="_blank" rel="noopener">${controllerUrl}</a>`;
     }
 
     try {
@@ -1288,7 +1348,7 @@ export class HostHud {
         width: 140,
         margin: 1,
         color: {
-          dark: '#0f172a',
+          dark: '#18181b',
           light: '#ffffff',
         },
       });
@@ -1339,6 +1399,16 @@ export class HostHud {
 
     this.camModeDisplay.innerText = `CAM: ${data.cameraMode.toUpperCase()}`;
 
+    const isManual = data.telemetry.isManual ?? false;
+    const clutchPressed = (data.telemetry.clutchInput ?? 0) > 0.5;
+    this.driveModeDisplay.innerText = isManual ? (clutchPressed ? 'MANUAL • CLUTCH' : 'MANUAL') : 'AUTO';
+    this.driveModeDisplay.style.color = isManual ? '#f87171' : '#a1a1aa';
+    this.driveModeDisplay.style.borderColor = isManual ? 'rgba(248, 113, 113, 0.55)' : 'rgba(255, 255, 255, 0.12)';
+    this.gearNumeral.style.color = isManual ? '#f87171' : '#eab308';
+    this.transmissionHint.innerText = isManual
+      ? 'Q/E SHIFT • SHIFT CLUTCH • Z N • R REVERSE @ STOP'
+      : '[F2] Enable manual';
+
     const dist = data.telemetry.distanceM ?? 0;
     if (dist >= 1000) {
       this.distanceDisplay.innerText = `${(dist / 1000).toFixed(2)} km`;
@@ -1346,7 +1416,7 @@ export class HostHud {
       this.distanceDisplay.innerText = `${Math.round(dist)} m`;
     }
 
-    if (data.trackName.toLowerCase().includes('nordschleife') || data.trackName.toLowerCase().includes('24h')) {
+    if (this.currentTrackId !== 'proving_ground') {
       this.distLabel.innerText = 'LAP DIST:';
       this.landmarkRow.style.display = 'flex';
       this.landmarkDisplay.innerText = data.landmarkName || '--';
@@ -1391,7 +1461,7 @@ export class HostHud {
       this.maxSpeedDisplay.innerText = `${maxSpeed} km/h`;
     }
 
-    // Phase 3.4: Live Delta Split (+/- delta HUD) & 9-Sector Timing Breakdown
+    // Live delta and circuit-specific sector timing breakdown
     const deltaMs = data.liveDeltaMs ?? data.telemetry.liveDeltaMs ?? null;
     if (deltaMs !== null && !isNaN(deltaMs)) {
       const sec = deltaMs / 1000.0;
@@ -1416,6 +1486,8 @@ export class HostHud {
       }
     }
 
+    this.updateTimingTower(data.raceTiming ?? null, data.localPeerId);
+
     // Phase 3.3: Environment & Weather Summary
     const weatherStr = data.weatherLabel || 'CLEAR';
     const timeStr = data.timeOfDayLabel || '14:00';
@@ -1427,15 +1499,11 @@ export class HostHud {
         : `${weatherStr} • ${timeStr}`;
     this.envSummaryEl.style.color = data.telemetry.isHydroplaning ? '#ef4444' : '#f4f4f5';
 
-    // Phase 5: Dedicated Pit Lane & Speed Limiter Status Indicator
+    // Dedicated Pit Lane & Service Status Indicator
     if (data.pitStatusLabel) {
       this.pitRow.style.display = 'flex';
       this.pitStatusDisplay.innerText = data.pitStatusLabel;
-      if (data.pitStatusLabel.includes('EXCEEDED')) {
-        this.pitStatusDisplay.style.background = 'rgba(239, 68, 68, 0.35)';
-        this.pitStatusDisplay.style.borderColor = '#ef4444';
-        this.pitStatusDisplay.style.color = '#fca5a5';
-      } else if (data.pitStatusLabel.includes('COMPLETE') || data.pitStatusLabel.includes('GO GO GO')) {
+      if (data.pitStatusLabel.includes('COMPLETE') || data.pitStatusLabel.includes('GO GO GO')) {
         this.pitStatusDisplay.style.background = 'rgba(34, 197, 94, 0.35)';
         this.pitStatusDisplay.style.borderColor = '#22c55e';
         this.pitStatusDisplay.style.color = '#86efac';
@@ -1447,6 +1515,55 @@ export class HostHud {
     } else {
       this.pitRow.style.display = 'none';
     }
+  }
+
+  private updateTimingTower(snapshot: RaceTimingSnapshot | null, localPeerId?: string): void {
+    if (!snapshot || snapshot.isFinal || snapshot.standings.length === 0) {
+      this.timingTowerEl.style.display = 'none';
+      this.lastTimingSnapshot = null;
+      return;
+    }
+    if (snapshot === this.lastTimingSnapshot) return;
+    this.lastTimingSnapshot = snapshot;
+    this.timingTowerEl.style.display = 'block';
+    this.timingTowerModeEl.textContent = `${snapshot.mode === 'qualifying' ? 'QUALIFYING' : 'RACE'} • ${snapshot.totalLaps} LAP${snapshot.totalLaps === 1 ? '' : 'S'}`;
+
+    const leader = snapshot.standings[0];
+    this.timingTowerRowsEl.innerHTML = snapshot.standings.slice(0, 10).map((entry, index) => {
+      const isLocal = entry.peerId === localPeerId;
+      let gap = '--';
+      if (index === 0) {
+        gap = entry.status === 'dnf' ? 'DNF' : 'LEADER';
+      } else if (entry.gapToLeaderMs !== null) {
+        gap = `+${(entry.gapToLeaderMs / 1000).toFixed(3)}`;
+      } else if (entry.completedLaps < leader.completedLaps) {
+        gap = `+${leader.completedLaps - entry.completedLaps} LAP`;
+      }
+      const total = entry.status === 'dnf' ? 'DNF' : formatRaceTimeMs(entry.totalRaceTimeMs);
+      const sector = entry.status === 'racing' && entry.currentSectorIndex !== null && entry.currentSectorIndex !== undefined
+        ? `S${entry.currentSectorIndex + 1}`
+        : '';
+      const status = entry.status === 'dnf'
+        ? 'DNF'
+        : entry.status === 'finished'
+        ? 'FINISHED'
+        : !entry.isConnected
+        ? 'OFFLINE'
+        : !entry.isLapValid
+        ? 'INVALID LAP'
+        : '';
+      return `
+        <div class="hud-timing-row ${isLocal ? 'timing-row-local' : ''}">
+          <span class="timing-pos">${entry.finishPosition ?? index + 1}</span>
+          <span class="timing-driver"><b>#${escapeHtml(entry.carNumber)}</b> ${escapeHtml(entry.driverTag)}${isLocal ? ' <em>YOU</em>' : ''}<small>${[gap, sector, status].filter(Boolean).join(' • ')}</small></span>
+          <span class="timing-total">${total}</span>
+          <span class="timing-best">${formatRaceTimeMs(entry.bestLapTimeMs)}</span>
+        </div>
+      `;
+    }).join('');
+
+    const fastest = snapshot.standings.find((entry) => entry.peerId === snapshot.overallFastestLapPeerId);
+    this.timingTowerFastestEl.textContent = `FASTEST ${formatRaceTimeMs(snapshot.overallFastestLapMs)}${fastest ? ` • #${fastest.carNumber} ${fastest.driverTag}` : ''}`;
   }
 
   public togglePerfOverlay(): boolean {

@@ -4,6 +4,7 @@ import {
   ControllerButtons,
   BridgeControlMessage,
   isLocalWebSocketHost,
+  isSequenceNewer,
 } from '../../common/protocol';
 import { ControllerInput } from '../../common/types';
 
@@ -29,6 +30,7 @@ export class HostNetworkBridge {
 
   // Emergency Phase II-A: Direct Phone-to-Desktop WebRTC Pairing
   private pairToken: string | null = null;
+  private pairingGeneration = 0;
   private rtcPc: RTCPeerConnection | null = null;
   private rtcDc: RTCDataChannel | null = null;
   private pairPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -49,6 +51,7 @@ export class HostNetworkBridge {
 
   private lastPingSeq = 0;
   private prevButtons = ControllerButtons.NONE;
+  private lastControllerSeq: number | null = null;
 
   constructor(callbacks: HostNetworkCallbacks = {}) {
     this.callbacks = callbacks;
@@ -72,7 +75,7 @@ export class HostNetworkBridge {
   }
 
   private connect(): void {
-    if (!this.canUseLocalWebSocket()) {
+    if (!this.pairToken || !this.canUseLocalWebSocket()) {
       return;
     }
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
@@ -90,15 +93,18 @@ export class HostNetworkBridge {
     }
 
     console.log(`Host connecting to ${wsUrl}...`);
-    this.ws = new WebSocket(wsUrl);
-    this.ws.binaryType = 'arraybuffer';
+    const ws = new WebSocket(wsUrl);
+    this.ws = ws;
+    ws.binaryType = 'arraybuffer';
 
-    this.ws.onopen = () => {
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
       console.log('Host connected to WebSocket bridge');
       this.isConnected = true;
     };
 
-    this.ws.onclose = () => {
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
       this.isConnected = false;
       this.ws = null;
       // Preserve active phone link if WebRTC DataChannel is open
@@ -113,20 +119,26 @@ export class HostNetworkBridge {
       }
     };
 
-    this.ws.onerror = () => {
+    ws.onerror = () => {
       // Ignored; WebRTC handles serverless Vercel transport cleanly
     };
 
-    this.ws.onmessage = (event) => {
+    ws.onmessage = (event) => {
+      if (this.ws !== ws) return;
       if (typeof event.data === 'string') {
         try {
           const msg = JSON.parse(event.data);
           if (msg.type === 'controller_connected') {
+            this.lastControllerSeq = null;
+            this.prevButtons = ControllerButtons.NONE;
             this.setControllerActive(true);
           } else if (msg.type === 'controller_disconnected') {
             if (!this.rtcDc || this.rtcDc.readyState !== 'open') {
               this.setControllerActive(false);
             }
+          } else if (msg.type === 'pair_rejected') {
+            this.setControllerActive(false);
+            console.warn('[Host] Pairing rejected:', msg.message || msg.reason);
           }
         } catch {
           // ignore
@@ -145,6 +157,13 @@ export class HostNetworkBridge {
   private processIncomingControllerBuffer(buffer: ArrayBuffer): void {
     this.setControllerActive(true);
     const data = this.decoder.decode(buffer);
+    if (
+      this.lastControllerSeq !== null &&
+      !isSequenceNewer(data.seq, this.lastControllerSeq, 16)
+    ) {
+      return;
+    }
+    this.lastControllerSeq = data.seq;
     this.lastPingSeq = data.seq & 0xff;
 
     const input: ControllerInput = {
@@ -189,16 +208,19 @@ export class HostNetworkBridge {
     this.pairToken = cleanToken;
 
     // On local LAN, reconnect WS so the bridge isolates by pairToken
-    if (tokenChanged && this.canUseLocalWebSocket() && this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (tokenChanged && this.canUseLocalWebSocket() && this.ws) {
       try { this.ws.close(); } catch {}
       this.ws = null;
       this.connect();
     }
 
     if (tokenChanged) {
+      this.pairingGeneration++;
       this.pendingIceCandidates = [];
       this.lastHandledOfferSdp = null;
       this.seenRemoteIce.clear();
+      this.lastControllerSeq = null;
+      this.prevButtons = ControllerButtons.NONE;
       if (this.rtcDc) {
         try { this.rtcDc.close(); } catch {}
         this.rtcDc = null;
@@ -233,23 +255,30 @@ export class HostNetworkBridge {
       this.rtcPc = null;
     }
 
+    const pairToken = this.pairToken;
+    const generation = this.pairingGeneration;
     const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+    const isCurrent = () =>
+      this.rtcPc === pc &&
+      this.pairToken === pairToken &&
+      this.pairingGeneration === generation;
 
     pc.ondatachannel = (ev) => {
-      this.bindRtcDataChannel(ev.channel);
+      if (isCurrent()) this.bindRtcDataChannel(ev.channel);
     };
 
     pc.onicecandidate = (ev) => {
-      if (ev.candidate && this.pairToken) {
+      if (ev.candidate && pairToken && isCurrent()) {
         void this.sendPairSignal('ice', ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate);
       }
     };
 
     pc.onicegatheringstatechange = () => {
       if (
+        isCurrent() &&
         pc.iceGatheringState === 'complete' &&
         pc.localDescription &&
-        this.pairToken &&
+        pairToken &&
         (!this.rtcDc || this.rtcDc.readyState !== 'open')
       ) {
         void this.sendPairSignal('answer', pc.localDescription);
@@ -257,6 +286,7 @@ export class HostNetworkBridge {
     };
 
     pc.onconnectionstatechange = () => {
+      if (!isCurrent()) return;
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         this.lastHandledOfferSdp = null;
         this.seenRemoteIce.clear();
@@ -270,27 +300,36 @@ export class HostNetworkBridge {
   }
 
   private bindRtcDataChannel(dc: RTCDataChannel): void {
+    const pairToken = this.pairToken;
+    const generation = this.pairingGeneration;
+    const isCurrent = () =>
+      this.rtcDc === dc &&
+      this.pairToken === pairToken &&
+      this.pairingGeneration === generation;
     this.rtcDc = dc;
     dc.binaryType = 'arraybuffer';
 
     dc.onopen = () => {
+      if (!isCurrent()) return;
       console.log('[Host] Phone paired over WebRTC DataChannel!');
+      this.lastControllerSeq = null;
+      this.prevButtons = ControllerButtons.NONE;
       this.setControllerActive(true);
     };
 
     dc.onclose = () => {
+      if (!isCurrent()) return;
       console.warn('[Host] WebRTC DataChannel closed');
-      if (this.rtcDc === dc) {
-        this.rtcDc = null;
-        this.lastHandledOfferSdp = null;
-        this.seenRemoteIce.clear();
-      }
+      this.rtcDc = null;
+      this.lastHandledOfferSdp = null;
+      this.seenRemoteIce.clear();
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         this.setControllerActive(false);
       }
     };
 
     dc.onmessage = (event) => {
+      if (!isCurrent()) return;
       if (event.data instanceof ArrayBuffer) {
         this.processIncomingControllerBuffer(event.data);
       } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
@@ -328,7 +367,9 @@ export class HostNetworkBridge {
   }
 
   private async pollPairSignals(): Promise<void> {
-    if (!this.pairToken || typeof fetch === 'undefined') return;
+    const pairToken = this.pairToken;
+    const generation = this.pairingGeneration;
+    if (!pairToken || typeof fetch === 'undefined') return;
     if (this.isPollingSignals) return;
     // Pause polling while the live DataChannel is open; resumes immediately if phone reloads
     if (this.rtcDc && this.rtcDc.readyState === 'open') return;
@@ -336,14 +377,30 @@ export class HostNetworkBridge {
     this.isPollingSignals = true;
     try {
       const res = await fetch(
-        `/api/pair/signal/poll?token=${encodeURIComponent(this.pairToken)}&role=host&_t=${Date.now()}`,
+        `/api/pair/signal/poll?token=${encodeURIComponent(pairToken)}&role=host&_t=${Date.now()}`,
         { cache: 'no-store' }
       );
+      if (
+        this.pairToken !== pairToken ||
+        this.pairingGeneration !== generation ||
+        this.rtcPc?.connectionState === 'closed'
+      ) {
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json();
-      if (!data || !data.success || !Array.isArray(data.messages)) return;
+      if (
+        this.pairToken !== pairToken ||
+        this.pairingGeneration !== generation ||
+        !data ||
+        !data.success ||
+        !Array.isArray(data.messages)
+      ) {
+        return;
+      }
 
       for (const msg of data.messages) {
+        if (this.pairToken !== pairToken || this.pairingGeneration !== generation) return;
         if (msg.type === 'offer' && msg.payload) {
           const offerSdp = typeof msg.payload.sdp === 'string' ? msg.payload.sdp : '';
           if (
@@ -394,6 +451,10 @@ export class HostNetworkBridge {
   private setControllerActive(active: boolean): void {
     if (this.isControllerActive !== active) {
       this.isControllerActive = active;
+      if (!active) {
+        this.lastControllerSeq = null;
+        this.prevButtons = ControllerButtons.NONE;
+      }
       if (this.callbacks.onControllerStatusChange) {
         this.callbacks.onControllerStatusChange(active);
       }

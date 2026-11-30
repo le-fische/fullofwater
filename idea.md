@@ -4,8 +4,8 @@
 > Technical review, spec sheet and open questions are in [spec.md](spec.md).
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
-**Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Paused (physics merged into Phase 5); Phase 4 Paused (moved to Phase 6); Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Private Multiplayer Planned; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
-**Last updated:** 2026-11-29 (Vercel Serverless POST Body Hang, Rewrite Path Recovery & Runtime Cache WebRTC Pairing Store Fix)
+**Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
+**Last updated:** 2026-11-29 (Multiplayer Refinement, Accounts, Track-Specific Sectors, Leaderboards, Premium Secondary UI, Pit-Limiter Removal, Free-Look Camera, Keyboard Manual Gearbox & Auth Hardening)
 
 ---
 
@@ -21,6 +21,7 @@ Grounded, planted, and heavy. Calibrated directly against real 1:1 Porsche 911 R
 - **Low-Speed Trail-Braking Understeer Elimination:** Rebalanced brake bias from 57% to 52% front, matching the rear-mid engine mass distribution. Steer-aware motorsport ABS pressure modulation relieves front brake line pressure down to 35% during corner entry, preserving up to 71% of the front tires' lateral friction circle ($F_y$) for crisp turn-in bite while braking.
 - **Front Mechanical Grip & Steering Lock Authority:** Upgraded front tire lateral Pacejka friction $D$ from 1.68 to 1.78 and extended full-lock steering sensitivity threshold to 85.0 km/h with 42% high-speed lock authority.
 - **Gradual Speed-Sensitive Keyboard Steering, Asymmetric Unwinding & Instant Slide Correction:** Eliminates binary full-lock snaps while providing ample cornering lock (8.5°–9.5° front wheel authority at 200+ km/h). Implements asymmetric steering kinematics: progressive turn-in build-up (3.2/s low down to 2.0/s at 240 km/h for micro-tap precision), ultra-fast return-to-center upon key release (12.0/s, unwinding in ~0.04s to eliminate the "locked in turn" sensation), instant counter-steer correction upon pressing the opposite key (16.0/s, crossing zero in <50ms to immediately catch slides), 480°/s physical steering rack slew speed, and 14.0x ESP active counter-torque (delivering 2,000–6,000 Nm) that stops oversteer yaw rate divergence in <100ms.
+- **Independent 1:1 Wheel Steering:** Phone/wheel steering is authoritative whenever connected, including centered input, and maps directly to the car's full steering lock without WASD filtering, speed-sensitive lock reduction, velocity-referenced counter-steering, or rack slew limiting. WASD keeps its own keyboard-specific response.
 
 Simple gas and brake must be enough to drive fast, like driftmas.io (WASD/arrow keys only) and Monoposto. The physics has to be intuitive enough that on/off pedals plus assists work cleanly.
 
@@ -197,7 +198,7 @@ User request & directive:
    - **Layer 2 — HDR Post-Processing Pipeline (`EffectComposer` + `HalfFloatType` MSAA):** Selective HDR mipmap bloom (golden sun bleeding over pine treelines, LED taillight halation, night floodlight flare), CSP/Pure-style filmic S-curve grading (deep crushed shadows with punchy exterior highlights), and subtle lens vignette.
    - **Layer 3 — Cascaded Shadow Maps (`CSM`) & Cockpit Exposure Contrast:** Lower ambient wash (`0.22–0.32`) paired with 3-cascade shadows: tight cockpit roll-cage/wheel shadows (`0–30 m`), medium trackside detail (`30–180 m`), and silhouetted Eifel pine ridges (`180–550 m`).
    - **Layer 4 — PBR Material Contrast Overhaul:** Dual-layer `MeshPhysicalMaterial` clearcoat (`clearcoat: 1.0`, `clearcoatRoughness: 0.06`) on car paint, matte Alcantara dash (`roughness: 0.92`), woven carbon steering wheel, and subtle windshield specular glare + dust catching low sun.
-   - **Layer 5 — High-Contrast Asphalt, Kerbs & Trackside Atmosphere:** Dark weathered asphalt with roughness/specular map (rubbered racing groove, grazing low-sun sheen, night wet reflections), crisp ribbed red/white kerbs, overhead night gantry floodlight pools, and golden-hour backlit rear-tire dust/spray plumes.
+   - **Layer 5 — High-Contrast Asphalt, Kerbs & Trackside Atmosphere:** Dark weathered asphalt with roughness/specular map (rubbered racing groove, grazing low-sun sheen, night wet reflections), crisp ribbed red/white kerbs, overhead night gantry floodlight pools, and genuine car-fixed red taillight blades with no trailing light pulses.
    - **Layer 6 — Velocity Motion Blur & Clean Onboard Mode:** Speed-coupled peripheral directional motion blur on passing asphalt/barriers at `180–300 km/h`, plus a toggleable clean No-HUD / Onboard camera matching the reference clips.
 5. **Phase 5C — Skybox Whiteout Fix, 60–120 FPS Recovery & Photoreal Trackside Overhaul (2026-11-29):**
    - User feedback on live Phase 5B capture (`21 FPS`, `CLEAR • 12:00`, `184 m / T13`):
@@ -729,6 +730,68 @@ User request: *"also a lot of the banking is off and around the carousel im stil
   - An invalid lap time is retained for sector reference but rejected from `bestLapTime`.
   - Crossing the Start/Finish line resets `isLapValid = true` for the subsequent lap.
 
+### 3.21 Multiplayer Input Isolation & Always-Smooth Chase/Remote Rendering
+User request: *"can you just verify in multiplayer, everyone binds to their own code and wheel right? also i need smoother camera in chase cam. i cant notice stuttering its buttery smooth in cockpit view but i notice the interpolating etc and buffering in chase cam. can we get it buttery smooth in both. and also even in multiplayer so i dont see otehrs just buffering. always smooth"*
+
+- **Per-Player Binding Guarantee:** Every paired phone/controller must remain bound to its own host session, driver identity, and racer; one player's wheel input must never control another player's car or leak into the host keyboard path.
+- **Always-Smooth Local Chase Camera:** Chase view must match cockpit-view smoothness with no visible interpolation steps, buffering, double-smoothing, or added camera lag.
+- **Always-Smooth Remote Players:** Other racers must render continuously through packet jitter and loss using pose interpolation plus bounded dead reckoning, without visible stepping, snap-back, or buffering pauses.
+- **Multiplayer Parity:** The same smoothness and input-isolation guarantees apply in solo and multiplayer sessions.
+
+Implemented and validated on 2026-11-29:
+- **Strict 1:1 pairing:** The LAN bridge keeps one host and one controller per verified pairing token, rejects missing/invalid/duplicate bindings, and routes packets only within that token. Serverless pair signaling now requires a verified session, and stale socket/WebRTC generations cannot affect a replacement connection.
+- **Direct chase pose:** Chase camera copies the same interpolated chassis pose used by cockpit view with no second position/rotation filter. Wheels are chassis-local and interpolate suspension compression between 240 Hz physics ticks, eliminating chase-only lag and wheel float.
+- **Smooth remote motion:** V3 68-byte pose packets add wrap-aware sequence numbers and sender timestamps. Remote peers use a stable clock, 60 Hz sends, adaptive 60–100 ms Hermite buffering, bounded decaying-velocity dead reckoning, teleport/gap resets, and allocation-free per-frame evaluation.
+- **Validation:** Automated pairing, protocol, interpolation, paddock, steering, camera, and production-build suites pass. Live browser checks confirmed isolated packet routing, zero chase-camera pose error, aligned interpolated wheels, and continuous remote pace-car motion without snap-back.
+
+### 3.22 Multiplayer Gameplay, Session UX, Timing & Loading Refinement
+User request: *"next let us actually refine multiplayer gameplay. It looks smooth enough interpolation wise but I would like to see other people's wheels spinning and turning and not just update position so they can't float around they need to actually behave like a car too I feel like singleplayer is good enough. for multiplayer, I need intuituve great ui/ux for host and players, etc. easy setting up sessions, private or public etc. edge cases like players leaving and rejoining shouldnt crash session etc, good quali simulation. think of real racing games like f1. good implimentation of timing tower etc. a rendering screen while assest are all loading will be nice instead of having to watch it render and load incomplete stuff etc. all for sake of better ui/ux"*
+
+- **Remote Car Realism:** Remote cars must visibly steer, spin, and settle their wheels/suspension instead of only translating a static mesh through the world.
+- **Session UX:** Host and player flows must make creating, joining, configuring, and starting private or public sessions effortless and understandable.
+- **Lifecycle Resilience:** Leaving, disconnecting, and rejoining must clean up stale peers and preserve a healthy session without crashes or ghost cars.
+- **Racing Structure:** Qualifying and race sessions need coherent F1-style progression, clear state communication, and reliable timing.
+- **Post-Race Classification:** Show every player's total race time to thousandths, each player's fastest lap, the overall fastest lap, and a simple podium featuring the top three cars.
+- **Timing Tower:** Players need a readable live classification/timing tower with gaps, sectors, status, and results.
+- **Loading Presentation:** A dedicated loading/rendering screen must hide incomplete assets and scene construction until the experience is ready.
+
+### 3.23 Accounts, Track-Specific Sectors, Leaderboards, Admin Access & Pit-Limiter Removal
+User request: *"once multiplayer is done all buttons working etc please commit. then I want you to work on users and accounts. get everything working with accounts and leaderboards (make sure you also fix the sectors etc. every track has different sectors) right now everything has 9 because its modeled after nurburgring. the leaderboard should show all time, sector time and also usernames dates etc. similar to faceit ranking with first second place on like a podium) etc. make sure you give me an admin account. once you are done with accounts dont push it yet though for accounts just push the multiplayer stuff first. im also getting some pit limiter issues we should have 0 pit limiters for the whole track."*
+
+- **Multiplayer Release Gate:** Multiplayer must be functionally complete with working buttons, validated host/player flows, resilient lifecycle, qualifying/timing tower, remote car realism, and loading presentation before committing.
+- **Push Order:** Commit and push the completed multiplayer work first. The user explicitly authorized pit-limiter removal to ship in that multiplayer commit.
+- **Push Everything Authorization:** The user later instructed: *"push everything even those i asked you not to. we will complete everything tonight"*. This overrides the earlier accounts/leaderboards push boundary; all completed and validated work may be committed and pushed together.
+- **Track-Specific Timing:** Every circuit must use its own real sector layout and sector count instead of the Nordschleife-derived nine-sector assumption.
+- **Leaderboard UX:** Provide all-time and sector leaderboards with usernames, dates, track context, clean empty states, and a Faceit-style first/second/third podium.
+- **Admin Access:** Provision a usable admin account for the user without committing credentials or secrets.
+- **Zero Pit Limiters:** No pit speed limiter may activate on any track; remove the behavior and its conflicting UI/input paths rather than only changing the limit value.
+
+### 3.24 Final Multiplayer Flow, Branding & Absolute Steering Horizon
+User directives: *"no eifel gt branding at all"*, *"I need a horizon absolute 0 on the phone/ipad so no matter the orientation I load in it wont take initial state as the zero point"*, and *"none of these buttons work right now for multiplayer. can we get a clear flow of multiplayer gameplay?"*
+
+- **Branding:** Remove all visible EIFEL GT / Nürburgring event branding from the landing, loading, and menu presentation while retaining circuit names where they describe actual tracks.
+- **Absolute Steering Horizon:** Phone/iPad steering always uses absolute device level as zero; loading, calibrating, or resetting while tilted must not adopt the current pose as neutral.
+- **Paddock Flow:** Host and drivers ready up individually. Host launch controls remain disabled until every connected driver is ready, then the host chooses Qualifying or Race. Players see an explicit waiting-for-host state.
+- **Pointer/Input Gate:** Interactive paddock controls must override the non-interactive menu canvas layer so visible buttons receive pointer input.
+
+### 3.25 Premium Secondary UI/UX Unification
+User request: *"the ui/ux for all the advanced options/settings/profile/leaderboards are using old UI which doesnt really match the premium ui/ux we have right now. can we improve the ui/ux for the secondary pages that open up or come up?"*
+
+- **Shared Visual Language:** Settings, profile/account, leaderboards, advanced P2P, and other secondary surfaces must reuse the current studio/paddock design tokens, typography, spacing, borders, surfaces, and motion language.
+- **In-Race Extension:** The same visual language also applies to the driving HUD, GPS radar, phone-pairing QR card, timing tower, and grouped keyboard-control dock. These surfaces use obsidian panels, restrained white/zinc typography, red action accents, and responsive control grouping instead of legacy cyan/slate styling.
+- **Clear Hierarchy:** Secondary pages need concise headers, logical grouping, readable data density, and obvious primary/secondary actions rather than legacy form/dialog styling.
+- **Complete States:** Loading, empty, error, disabled, saved, and mobile layouts must be designed consistently across every secondary surface.
+- **Responsive & Accessible:** Cards, tables, tabs, and controls must remain usable on phone, tablet, and desktop with keyboard navigation and accessible labels.
+
+### 3.26 Free-Look Desktop Camera & Keyboard Manual Gearbox
+User request: *"for wasd controls and overall can we make so the cam is 'free' so their right hand can click, maybe right click and turn around and look around. How long owuld it take to get a manual system with clutch upshift and downshift on keyboard? can we do it? if yes impliment and add to things to push"*
+
+- **Free-Look Camera:** Right mouse drag rotates the view independently of steering, with pitch bounded to ±75°, no pointer-lock requirement, and no WASD or controller input interference. The offset composes onto the existing interpolated cockpit/chase orientation without moving the eye position; `X` recenters, and camera reset/view changes clear the offset.
+- **Keyboard Manual Gearbox:** `F2` selects manual mode while automatic remains the default. `Q` / `E` downshift/upshift in a compact left-hand cluster beside WASD, `Shift` holds the clutch, `Z` selects Neutral, and `R` selects Reverse at standstill or performs recovery while moving. Scene presets move to the right-hand `[` / `]` keys and weather remains on `U`, preventing weather controls from occupying the manual-driving cluster. The drivetrain owns queued sequential shifts, profile-derived gear limits, reverse lock, clutch-open free revving, and zero drive/engine-braking torque while decoupled.
+- **Feedback:** The HUD shows Auto/Manual, clutch state, gear, and context-sensitive control hints; gearbox/differential audio fades with clutch disengagement.
+- **Validation:** `npm run test:driving-controls` covers shift bounds, seven-speed profiles, reverse lock, clutch torque/RPM coupling, neutral behavior, free-look position isolation, pitch clamps, chase horizon preservation, and recenter/reset. Browser validation covered `F2`, clutch hold/release, manual upshift, right-drag look, `X` recenter, context-menu suppression, and a clean console.
+- **Release Scope:** Implemented, validated, documented, and included in the final authorized push.
+
 ---
 
 ## 4. Phase 3: Advanced Motorsport Systems (Paused & Merged into Phase 5)
@@ -753,9 +816,9 @@ Phase 3: Advanced Motorsport Systems
 │   ├── 40% surface friction reduction with slick-tire hydroplaning
 │   └── 2D dynamic drying line clearing water along the racing groove
 └── 3.4: Timing, Ghost Car & Multiplayer
-    ├── Full 9-sector timing breakdown with live delta splits (+/- delta HUD)
+    ├── Track-specific sector timing with live delta splits (+/- delta HUD)
     ├── Local ghost car recording & playback
-    └── WebRTC DataChannel peer-to-peer multiplayer lobby
+    └── WebRTC DataChannel peer-to-peer multiplayer lobby, qualifying, timing tower & results
 ```
 
 ### 4.1 Infinite Tyre & Fuel (Pit Lanes Scrapped) + Thermal Brake Fade
@@ -796,16 +859,20 @@ User decision: *"weather implimentation is bad, when it rains it shows up even i
   - Slick tires traveling above $145\text{ km/h}$ through standing water ($w > 0.32$) experience progressive wedge hydroplaning (dropping effective grip down to $0.18$), whereas grooved `wet` compound tires evacuate standing water and resist hydroplaning.
   - Rolling tires displace water along their exact $(s, d)$ trajectory, dynamically carving a visibly drier, higher-grip racing groove (`racingLineGrooveDryness`) over successive laps.
 
-### 4.4 9-Sector Timing, Ghost Car & WebRTC P2P Multiplayer (Phase 3.4)
-- **Full 9-Sector Timing Breakdown & Live `+/-` Delta HUD (`NordschleifeLapTimer` in `src/host/streaming/lap-timer.ts`):**
-  - Partitions the circuit into 9 official Nürburgring sectors (`S1 · Hatzenbach` through `S9 · Döttinger Höhe`), tracking individual sector durations, session-best purple sectors (`purple`), personal-best green sectors (`green`), and slower yellow sectors (`yellow`).
-  - Computes continuous distance-interpolated live delta (`liveDeltaMs`) against the reference best lap and displays a color-coded `+/-` delta bar and 9-sector split table on the Host HUD and Porsche 911 RSR LCD steering wheel screen.
+### 4.4 Track-Specific Sector Timing, Ghost Car & WebRTC P2P Multiplayer (Phase 3.4)
+- **Shared Circuit Sector Layouts (`src/common/track-sectors.ts`):**
+  - Canonical checkpoint definitions drive timer allocation, HUD sector cells, radar coloring, server homologation, leaderboard persistence, and validation: Nordschleife `9`, 24h Gesamtkurs `9`, GP-Strecke `3`, Proving Ground `0` (untimed).
+  - Layout version `2` is persisted with personal records and leaderboard entries; legacy wrong-count or non-positive sector arrays are cleared during migration rather than displayed as valid results.
+- **Generic Track Lap Timer (`TrackLapTimer` in `src/host/streaming/lap-timer.ts`):**
+  - Allocates sector arrays from the active circuit layout, advances at measured checkpoints, computes distance-interpolated live deltas, and emits every completed sector with circuit-specific names.
+  - Displays color-coded session-best/personal-best/slower sectors and the corresponding dynamic sector strip on the Host HUD and Porsche 911 RSR LCD steering wheel screen.
 - **Local Ghost Car Recording & Playback (`GhostCarManager` in `src/host/gameplay/ghost-car.ts`):**
   - Samples player chassis pose (`pos`, `quat`, `steerAngle`, `wheelSpin`, `distanceM`) at $30\text{ Hz}$ during valid laps, automatically promoting faster laps to the persistent `localStorage` best ghost.
   - Interpolates keyframes via `Vector3.lerp` and `Quaternion.slerp` and renders a translucent cyan holographic 3D Porsche 911 RSR ghost car on track (`[K]` toggle).
-- **WebRTC DataChannel Peer-to-Peer Multiplayer Lobby (`WebRTCMultiplayerLobby` in `src/host/net/webrtc-lobby.ts`):**
-  - Native `<dialog>` modal lobby (`[O]` key or HUD `P2P LOBBY` button) supporting automatic room signaling over `/ws?role=peer`, manual copy/paste SDP Offer/Answer tokens for serverless P2P connection, and a 1-click **Loopback P2P Pace Peer** (`RTCPeerConnection` $\leftrightarrow$ `RTCPeerConnection` in-browser) for immediate local verification.
-  - Streams compact 44-byte binary vehicle pose packets (`0x5032` magic header) over unordered `RTCDataChannel` (`maxRetransmits: 0`) at $60\text{ Hz}$ and renders 3D remote peer cars with roof callsign beacons in the Three.js scene.
+- **WebRTC DataChannel Peer-to-Peer Multiplayer (`WebRTCMultiplayerLobby` in `src/host/net/webrtc-lobby.ts`):**
+  - Premium private/public lobby flow with host configuration, readiness, qualifying, race launch, disconnect/rejoin handling, and strict per-player pairing.
+  - Streams sequenced V4 120-byte pose packets including four-wheel visual state at $60\text{ Hz}$; remote cars interpolate chassis motion, steering, wheel spin, and suspension contact instead of translating static meshes.
+  - Host-authoritative qualifying and race timing feed a live classification tower and post-race results with per-driver total time to `0.001s`, fastest laps, overall fastest lap, and a top-three podium.
 
 ### 4.5 Multi-Class Sandbox Roster & Variables Database
 - Maintained in [`docs/variables-database.csv`](docs/variables-database.csv) and [`src/common/variables-dictionary.ts`](src/common/variables-dictionary.ts).
@@ -874,11 +941,9 @@ User request:
   - **Team Pit Boxes:** Marked individual pit stalls ($6.5\text{ m} \times 3.2\text{ m}$) with bright yellow/white perimeter lines, overhead fuel and air hose gantry lollipop rigs, and team tool chests.
   - **Multi-Stall Multiplayer Support:** Engineered with $N \ge 10$ distinct sequential pit stalls, ready for multi-car multiplayer pit allocations.
   - **Acceleration Exit Merge Lane:** Extended blend lane separated by a solid white boundary line running down the main straight, preventing unsafe merges into high-speed traffic.
-- **Pit Lane Speed Limiter & Service Logic:**
-  - Automated entry trigger volume engages mandatory pit lane speed limiter ($60\text{ km/h}$).
-  - Driver can toggle pit limiter via mobile controller button or keyboard shortcut `[L]`.
-  - Staccato audio engine governor cut sound when limiter is active.
-  - Bringing car to a complete stop inside the designated pit box triggers stationary service sequence (tire change, refueling, damage repair) with pit crew timer.
+- **Pit Lane Service Logic (Speed Limiter Removed):**
+  - No pit lane speed limiter exists on any track; there is no limiter threshold, toggle, hotkey, controller action, audio governor, or HUD state.
+  - Pit lane geometry and stationary service behavior may remain where already implemented, but drivers are never forced or allowed to enable a pit speed limiter.
 
 ### 5.6 HUD Radar & Flag Cleanup
 - **Removal of Broken Placeholder Yellow Flag System:**
@@ -1386,8 +1451,11 @@ User inquiry: *"are roman numeral branches okay to work in parallel to regular b
   - Strictly rejects homophobic slurs, racist slurs, hate speech, and explicit profanity.
 - **Frictionless Passwordless Email OTP Verification & Optional Passwords:**
   - Password entry is completely optional. Drivers who prefer a passwordless, frictionless flow can leave passwords empty.
-  - Email verification is handled via 6-digit one-time codes (OTP) sent through `/api/auth/send-code`. In local/dev environments, the OTP is printed directly to the console with a master developer bypass code `777777`.
-  - Dual login modes: Drivers can log in with a traditional password OR with an email OTP code (one-click magic verification).
+  - Passwords are stored only as salted `scrypt` hashes; legacy plaintext values are migrated on load. Email verification uses single-use 6-digit one-time codes with a 10-minute expiry and no universal bypass.
+  - Local/dev environments return the OTP for testing. Production requires password authentication until a real email delivery provider is configured.
+  - Dual login modes: Drivers can log in with a traditional password OR with a valid email OTP code; requests without either credential are rejected.
+- **Stateless Session Signing:**
+  - Production deployments must set a long random `SESSION_SECRET`. If omitted, the server generates an ephemeral per-process key so no signing secret is committed to git; sessions then do not survive cold starts.
 - **Expanded International Country Roster & "Global Racer" Option:**
   - Expanded country roster with 40+ international flags (Germany, USA, UK, France, Italy, Japan, Netherlands, Australia, Canada, Switzerland, Brazil, etc.).
   - Added dedicated default option `GLOBAL` (`🌐 Global Racer (No Country)`), allowing drivers worldwide to compete under a neutral global banner without picking a national flag. Formatted cleanly as `🌐 GLOBAL` or with respective country flags (e.g. `🇩🇪 DE`, `🇺🇸 US`).
@@ -1442,7 +1510,7 @@ User inquiry: *"are roman numeral branches okay to work in parallel to regular b
   4. Serverless anti-cheat monotonic sector timing verification, clean lap rule, and homologation boundaries.
   5. Multi-dimensional leaderboard queries (filtered by circuit, class, weather, and input device).
   6. World Record 30 Hz ghost trajectory generation, retrieval, and `GhostCarManager` interpolation.
-  7. Standard 4-character minimum tag enforcement, banned words/hate-speech filter rejection, lead developer tag `"le"` (`hzguo117@gmail.com`) with `[DEV]` privileges, developer short-tag grant authority (`grantShortTagAccess`), email OTP generation and passwordless login (including master code `777777`), and 40+ country catalog with `GLOBAL` badge rendering.
+  7. Standard 4-character minimum tag enforcement, banned words/hate-speech filter rejection, lead developer tag `"le"` (`hzguo117@gmail.com`) with `[DEV]` privileges, developer short-tag grant authority (`grantShortTagAccess`), single-use email OTP generation and passwordless login, rejection of credential-less login and the retired master bypass, salted scrypt password persistence, and 40+ country catalog with `GLOBAL` badge rendering.
 
 ### 8.3 Future Roman Numeral Roadmap (Phases II–V)
 
@@ -1686,10 +1754,80 @@ Answers to project design questions.
 | 2026-11-29 | Phase 5C Skybox Replacement, 60–120 FPS Recovery & Trackside Grounding | User feedback: *"like the skybox is just pure white and its not what i envisioned. write new instructions to fix. also its feels veryy laggy not smooth 60 fps. very sluggish"*. Decided to: 1) remove `THREE.Sky` completely in favor of a calibrated custom sky+cloud shader with `[0.04, 0.92]` ambient luminance bounds; 2) cap Retina DPR (`1.5`/`1.25`/`1.0`), replace 3-cascade CSM + per-frame `scene.traverse()` with a single texel-snapped directional shadow map, and run `UnrealBloomPass` at half resolution (`High` default); 3) replace bright cone trees with alpha-tested (`alphaTest: 0.45`) crossed-card Eifel spruce sprites and `3×3` frustum-culled mountain sectors (`<= 3,600` trees); 4) darken Armco/asphalt/grass/grid markings to eliminate the left-lane white bloom smear and default non-Time-Trial races to `18:30` Golden Hour (Time Trial locked at `12:00` Noon). |
 | 2026-11-29 | Driftmas Benchmark & Phase 5D Implementation (No Snow, Crisp AA/Kerbs/Mirror, Zero On-Track Trees & `[Space]` Slip) | User directives: *"no need for snow etc. yes impliment phase 5d. id like to also mention how things seem reallu pixelated in the game, especially kerb lines and rearview mirrors. some parts of the track dont have any vegitaion and also some tress still on track. look at driftmas.io trees its very light assets"*. Decided to: 1) restore 4x WebGL2 MSAA on `High`/`Ultra`, add `Render Scale` (`70%–100%`) + `Native Retina DPR` toggle in Settings, upgrade `RearViewMirrorRenderer` to `1024×512` 4x MSAA, and build a `512×512` anisotropic mipmapped kerb/edge `DataTexture` with clean straight-grass UV remapping; 2) switch trees to 6-triangle crossed conifer sprites, push roadside Tier 1 behind `canopyRadius + 2.0 m` and Start-Ziel pit apron (`>= 22.5 m`) so `0` trees encroach track or pit lane, lift 900-tree truncation on `24h`, forest GP Chunk 0 (`267` trees), and lower terrain valley tree floor to `240 m`; 3) wire 8 non-snow `[Q]`/`[E]` `EIFEL_SCENE_PRESETS` with horizon-synced fog; 4) add `[Space]` handbrake slip feel compatible with WASD & phone steering, Chase speed FoV (`60° -> 72°`) + spring slip swing, car ground contact shadow, default wireframe ghost car, and `F4` live perf overlay. |
 | 2026-11-29 | Phase 5E Visual/FPS Wins, Tear-Free Turning, Cookie Auth, 1-Click P2P & Studio UI | User directives (`1–5`): 1) adopt top Slow Roads visual/FPS techniques (`anslo.medium.com/slow-roads-tl-dr`): 4-variant conifer atlas (`1024×512`, `aTreeVariant`), baked forest-floor AO, world-space Eifel terrain + slate detail shader, and shared altitude-weighted + sun-scattered distance fog; 2) fix sideways turning tearing/judder via 240 Hz accumulator pose LERP/SLERP, zero per-frame allocations, Chase world-up `(0, 1, 0)` horizon lock, and `1.0x` `High` DPR; 3) harden Vercel serverless accounts with stateless HMAC-SHA256 30-day session cookies and instant Create Room / `?room=` auto-join multiplayer; 4) replace verbose 5-step landing/wizard cards and emojis with a low-text obsidian studio menu; 5) commit, push `origin/main`, and launch to Vercel. |
+| 2026-11-29 | Multiplayer Refinement Release Gate & Push Order | User directives: *"once multiplayer is done all buttons working etc please commit"*, *"once you are done with accounts dont push it yet though for accounts just push the multiplayer stuff first"*, then *"push everything even those i asked you not to. we will complete everything tonight"*. Final authority is to commit and push all completed, validated work together; the earlier accounts/leaderboards push restriction is superseded. |
+| 2026-11-29 | Zero Pit Limiters & Multiplayer Commit Scope | User directives: *"we should have 0 pit limiters for the whole track"* and *"you can commit pit limiter that can go along with multiplayer"*. Remove pit speed limiter behavior and controls across all tracks and include this removal in the multiplayer commit/push. |
+| 2026-11-29 | Multiplayer Post-Race Classification & Podium | User directive: *"after a race like total time for each player down to thousandths and also each players fastest lap and also the overall fasteest lap... have a simple podium with the top 3 cars"*. Multiplayer results must show per-driver total time to 0.001s, per-driver fastest lap, overall fastest lap, and a top-three car podium; include this in the multiplayer commit. |
+| 2026-11-29 | Track-Specific Sectors, Leaderboard Modes & Admin | User directive: *"every track has different sectors... leaderboard should show all time, sector time and also usernames dates... similar to faceit ranking with first second place on like a podium... make sure you give me an admin account"*. Use per-circuit sector definitions and counts; provide all-time and sector leaderboards with usernames/dates and a top-three podium; provision a user admin account without committing credentials. |
+| 2026-11-29 | Free-Look Camera & Keyboard Manual Gearbox | User directive: *"for wasd controls and overall can we make so the cam is 'free' so their right hand can click, maybe right click and turn around and look around. How long owuld it take to get a manual system with clutch upshift and downshift on keyboard? can we do it? if yes impliment and add to things to push"*. Add non-conflicting right-drag free look for desktop/WASD and a keyboard clutch/manual gearbox with upshift/downshift, preserve automatic mode, validate both, and include them in the final push. |
 
 ---
 
 ## 11. Changelog
+
+- **2026-11-29** - Authentication Secret & Credential Hardening (Implemented & Validated):
+  - Removed the committed session-signing fallback and universal `777777` OTP bypass; production now requires `SESSION_SECRET` for stable cross-instance sessions and password login.
+  - Passwords are persisted as salted `scrypt` hashes with automatic legacy plaintext migration; login requests without a password or valid single-use OTP are rejected.
+  - Local/dev OTP responses remain available for testing, while production does not expose verification codes.
+
+- **2026-11-29** - Track-Specific Sector Timing & Persistence Migration (Implemented & Validated):
+  - **Shared Layouts:** Added canonical circuit definitions driving Nordschleife `9`, 24h Gesamtkurs `9`, GP-Strecke `3`, and Proving Ground `0` sectors across the timer, HUD, radar, homologation, server validation, and leaderboard storage.
+  - **Migration:** Bumped persisted timing data to sector layout version `2`; legacy wrong-count or non-positive sector arrays are cleared instead of appearing as verified results.
+  - **Validation:** Added `npm run test:track-sectors`; browser checks confirm GP-Strecke renders exactly `S1`–`S3` and Nordschleife qualifying renders `S1`–`S9`.
+
+- **2026-11-29** - Multiplayer Qualifying, Timing Tower & Results (Implemented & Validated):
+  - **Session Flow:** Verified host/player readiness, qualifying launch, Nordschleife flying-lap communication, live timing tower, and transition into race staging.
+  - **Timing Tower:** Shows classification, leader gaps, total/best lap, current sector, connection state, invalid-lap state, and overall fastest lap.
+  - **Results:** Per-driver total time is rendered to thousandths alongside each driver's fastest lap, the overall fastest lap, and a top-three podium.
+
+- **2026-11-29** - Premium In-Race UI & Ergonomic Manual Controls (Implemented):
+  - **Control Layout:** Moved manual downshift/upshift to `Q` / `E` beside WASD, kept `Shift` as the clutch, moved scene presets to the right-hand `[` / `]` keys, and retained `U` for weather. The HUD now groups DRIVE, MANUAL, and SYSTEM hints and prioritizes the manual cluster on smaller screens.
+  - **Visual Unification:** Restyled the HUD, GPS radar canvas, phone QR pairing card, settings, profile, leaderboard, advanced P2P lobby, and race results with shared obsidian/red studio tokens, refined borders, typography, focus states, and responsive layouts.
+  - **User Feedback:** Incorporates the request to make manual controls closer to left-hand WASD and remove legacy cyan/slate UI from the in-race HUD, radar, and QR surfaces.
+
+- **2026-11-29** - Free-Look Desktop Camera & Keyboard Manual Gearbox (Implemented & Validated):
+  - **Free Look:** Added right-drag desktop look controls with ±75° pitch clamp, context-menu suppression, pointer capture cleanup, `X` recenter, and reset/view-change clearing. The camera remains locked to the interpolated chassis pose and never writes mouse deltas into steering.
+  - **Manual Gearbox:** Added `F2` mode selection, `Q` / `E` sequential shifts, `Shift` clutch, `Z` Neutral, and standstill `R` Reverse. Clutch-open operation removes drive and engine-braking torque while allowing independent RPM; gear limits follow the active profile and race-start reverse lock remains authoritative.
+  - **Feedback & Audio:** Added Auto/Manual/clutch HUD state, contextual control hints, manual gear coloring, and clutch-dependent gearbox/differential audio attenuation.
+  - **Validation:** Added `npm run test:driving-controls`; all focused tests, TypeScript checks, existing keyboard/wheel tests, and browser interaction checks pass with no console errors.
+  - **Release:** Included in the final authorized push.
+
+- **2026-11-29** - Premium Secondary UI/UX Unification (Requested):
+  - **Surfaces:** Upgrade advanced options/P2P, settings, profile/account, leaderboards, and other secondary pages to match the premium studio/paddock presentation.
+  - **Design System:** Reuse shared colors, typography, spacing, surfaces, borders, focus states, and motion instead of legacy modal styling.
+  - **States & Responsiveness:** Provide consistent loading, empty, error, saved, disabled, keyboard, touch, and mobile behaviors.
+
+- **2026-11-29** - Accounts, Track-Specific Sectors, Leaderboards, Admin Access & Pit-Limiter Removal (Requested):
+  - **Release Order:** Finish and validate multiplayer, then commit and push multiplayer plus the explicitly authorized pit-limiter removal before account work.
+  - **Accounts:** Complete account/session/profile flows and provision a user admin account without committing credentials.
+  - **Timing:** Replace the global nine-sector Nordschleife assumption with track-specific sector definitions, validation, persistence, and display.
+  - **Leaderboards:** Add all-time and per-sector rankings with usernames, dates, track context, empty states, and a Faceit-style top-three podium.
+  - **Pit Limiters:** Remove pit speed limiter behavior and conflicting controls across every track.
+  - **Push Authorization:** The user subsequently authorized pushing all work, including accounts and leaderboards: *"push everything even those i asked you not to. we will complete everything tonight"*.
+
+- **2026-11-29** - Multiplayer Paddock Controls, Branding Removal & Absolute Mobile Horizon (Implemented & Validated):
+  - **Paddock Controls:** Fixed `.paddock-action-cluster` inheriting `pointer-events: none`, which made `READY UP`, `QUALIFYING`, and `START RACE` visible but unclickable. Launch controls now disable until every connected driver is ready and show explicit next-step guidance.
+  - **Browser Validation:** Verified host `READY UP` → `START RACE` → race HUD and `READY UP` → `QUALIFYING` → qualifying HUD on GP-Strecke with no console errors.
+  - **Branding:** Removed EIFEL GT event branding from the menu and loading presentation.
+  - **Absolute Mobile Horizon:** Phone/iPad steering now resets to absolute device level instead of capturing the current tilted pose; all mobile steering tests pass, including the Vercel pairing smoke test.
+
+- **2026-11-29** - Multiplayer Gameplay, Session UX, Timing & Loading Refinement (Requested):
+  - **Remote Car Realism:** Show remote wheels steering, spinning, and settling with the car instead of translating a static mesh.
+  - **Session UX:** Make host/player setup intuitive for private and public sessions, including clear readiness, launch, and connection states.
+  - **Lifecycle Resilience:** Handle leaves, disconnects, and rejoins without crashing the session or leaving ghost peers.
+  - **Racing Structure:** Improve qualifying and race flow with F1-style session communication and reliable timing.
+  - **Post-Race Classification:** Show every player's total time to thousandths, each player's fastest lap, the overall fastest lap, and a simple top-three car podium.
+  - **Timing Tower:** Add a readable live classification tower with gaps, sectors, status, and results.
+  - **Loading Presentation:** Add a dedicated loading screen that hides incomplete assets and scene construction.
+
+- **2026-11-29** - Multiplayer Input Isolation & Always-Smooth Chase/Remote Rendering (Implemented & Validated):
+  - **Per-Player Binding:** Enforced one verified host and one controller per pairing token across LAN WebSocket and serverless signaling; duplicate, missing, invalid, mismatched, and stale connections are rejected without cross-player packet leakage.
+  - **Local Chase Smoothness:** Removed chase-only position/rotation smoothing and slip-yaw filtering so chase directly follows the interpolated chassis pose; wheels now inherit that pose and interpolate suspension compression between physics ticks.
+  - **Remote Multiplayer Smoothness:** Added V3 68-byte sequenced/timestamped pose packets, stable peer clock mapping, fixed 60 Hz sends, adaptive Hermite buffering, bounded dead reckoning, teleport/gap resets, and allocation-free remote evaluation.
+  - **Verification:** Passed `test:phase-II-A`, `test:phase5e`, `test:paddock`, `test:keyboard`, live `test-ws`, and `build`; browser validation confirmed isolated routing, zero chase-pose error, aligned wheels, and smooth loopback WebRTC remote motion.
+
+- **2026-11-29** - Trailing Light Plume Removal & Independent 1:1 Wheel Steering (`main.ts`, `dust-plumes.ts`, `graphics-settings.ts`, `assists.ts`, `raycast-vehicle.ts`, `test-keyboard-steering.ts`, `test-phase5b.ts`):
+  - **Fixed Car Lights Only:** Removed the rear-tire dust/smoke/spray particle system whose golden-hour bloom appeared as round lights trailing the Porsche on the Nordschleife. Genuine GLB taillight strips and brake lights remain attached to the car with no trailing pulses; retired dust graphics settings and tests were removed.
+  - **Separated Wheel and WASD Steering:** Phone/wheel input is now authoritative whenever connected, including zero/centered steering, and maps directly to ±full steering lock with no keyboard filtering, speed-sensitive lock reduction, velocity-referenced counter-steering, or rack slew limiting. WASD retains `KeyboardSteeringFilter` and the existing `DrivingAssists.processSteering()` behavior; switching sources resets the keyboard filter to prevent state bleed.
 
 - **2026-11-29** - Vercel Serverless POST Body Hang, API Rewrite Path Recovery & Cross-Instance Runtime Cache Pairing (`api-dispatcher.ts`, `pair-signal-store.ts`, `vercel.json`, `host-server.ts`, `controller.ts`, `dash-display.ts`):
   - **Vercel `POST` 504 Hang Fix (`api-dispatcher.ts`):** `readJsonBody()` now inspects pre-parsed `req.body` and `req.readableEnded` before waiting on Node stream events (`data`/`end`), stopping `/api/pair/create`, `/api/pair/verify`, and `/api/pair/signal/send` from timing out on Vercel.

@@ -1,9 +1,11 @@
 import { KeyboardSteeringFilter } from '../src/host/physics/keyboard-steering';
 import { DrivingAssists } from '../src/host/physics/assists';
 import { VehicleRegistry } from '../src/common/vehicle-registry';
+import { PhysicsWorld } from '../src/host/physics/world';
+import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
 
 async function runTests() {
-  console.log('🧪 Starting Keyboard Steering & Anti-Spin Physics Validation Tests...\n');
+  console.log('🧪 Starting Keyboard/Wheel Steering & Anti-Spin Physics Validation Tests...\n');
 
   const filter = new KeyboardSteeringFilter();
   const dt = 1.0 / 60.0; // 60 Hz frame delta (~16.6ms)
@@ -181,7 +183,50 @@ async function runTests() {
   }
   console.log('  ✅ ESP generates powerful stabilizing torque (>= 2000 Nm) to immediately catch high-speed oversteer.\n');
 
-  console.log('🎉 All Keyboard Steering & Anti-Spin Physics Validation Tests Passed Successfully!');
+  // -------------------------------------------------------------
+  // Test 7: Direct 1:1 Wheel Steering (Independent from WASD)
+  // -------------------------------------------------------------
+  console.log('Test 7: Direct 1:1 Wheel Steering (No Keyboard Filter, Speed Lock, or Slew)...');
+  const maxSteerRad = (carProfile.steering.maxWheelAngleDeg * Math.PI) / 180.0;
+  const wheelAssists = new DrivingAssists(carProfile);
+
+  const halfLockRad = wheelAssists.processWheelSteering(0.5);
+  if (Math.abs(halfLockRad + maxSteerRad * 0.5) > 1e-9) {
+    throw new Error(`Wheel half-lock mapping is not 1:1: ${halfLockRad}`);
+  }
+
+  const fullRightRad = wheelAssists.processWheelSteering(1.0);
+  const fullLeftRad = wheelAssists.processWheelSteering(-1.0);
+  const centeredRad = wheelAssists.processWheelSteering(0.0);
+  if (
+    Math.abs(fullRightRad + maxSteerRad) > 1e-9 ||
+    Math.abs(fullLeftRad - maxSteerRad) > 1e-9 ||
+    Math.abs(centeredRad) > 1e-9
+  ) {
+    throw new Error('Wheel steering must reach full lock and center immediately without smoothing');
+  }
+
+  const physicsWorld = new PhysicsWorld();
+  await physicsWorld.init();
+  const vehicle = new RaycastVehicle(physicsWorld.world, physicsWorld.rapier, carProfile);
+  vehicle.step(1.0 / 240.0, 0.5, 0.0, 0.0, false, 'wheel');
+  if (Math.abs(vehicle.wheels[0].steerAngleRad + maxSteerRad * 0.5) > 1e-9) {
+    throw new Error('RaycastVehicle did not apply direct wheel steering to the front wheels');
+  }
+
+  vehicle.step(1.0 / 240.0, -1.0, 0.0, 0.0, false, 'wheel');
+  if (Math.abs(vehicle.wheels[0].steerAngleRad - maxSteerRad) > 1e-9) {
+    throw new Error('Wheel steering reversal must apply full opposite lock in one physics tick');
+  }
+
+  vehicle.step(1.0 / 240.0, 1.0, 0.0, 0.0, false, 'keyboard');
+  if (Math.abs(vehicle.wheels[0].steerAngleRad) >= maxSteerRad) {
+    throw new Error('Keyboard steering lost its independent rack slew limiting');
+  }
+  physicsWorld.world.free();
+  console.log('  ✅ Wheel input maps directly to ±full lock while WASD retains its own filtered response.\n');
+
+  console.log('🎉 All Keyboard/Wheel Steering & Anti-Spin Physics Validation Tests Passed Successfully!');
 }
 
 runTests().catch((err) => {

@@ -118,9 +118,9 @@ function webSocketBridgePlugin(): Plugin {
       });
 
       const wss = new WebSocketServer({ noServer: true });
-      // Per-device isolated pairing sets: pairToken -> Set<WebSocket>
-      const hostsByToken = new Map<string, Set<WebSocket>>();
-      const controllersByToken = new Map<string, Set<WebSocket>>();
+      // Strict 1:1 pairing: one host and one controller per token.
+      const hostsByToken = new Map<string, WebSocket>();
+      const controllersByToken = new Map<string, WebSocket>();
       // WebRTC P2P Signaling rooms: roomId -> Map<peerId, WebSocket>
       const peerRooms = new Map<string, Map<string, WebSocket>>();
       const roomStages = new Map<string, string>();
@@ -138,106 +138,90 @@ function webSocketBridgePlugin(): Plugin {
         const url = new URL(req.url || '', `http://${req.headers.host}`);
         const role = url.searchParams.get('role');
 
-        if (role === 'host') {
-          const pairToken = (url.searchParams.get('pairToken') || 'default').trim();
-          let tokenHosts = hostsByToken.get(pairToken);
-          if (!tokenHosts) {
-            tokenHosts = new Set();
-            hostsByToken.set(pairToken, tokenHosts);
+        const rejectPairing = (reason: string, message: string) => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'pair_rejected', reason, message }));
           }
-          tokenHosts.add(ws);
-          console.log(`[WebSocket Bridge] Host connected for token "${pairToken}" (${tokenHosts.size} active)`);
+          setTimeout(() => {
+            try { ws.close(); } catch {}
+          }, 50);
+        };
 
-          // Inform this host if its specific paired controller is already linked
-          const tokenControllers = controllersByToken.get(pairToken);
-          if (tokenControllers && tokenControllers.size > 0) {
-            ws.send(JSON.stringify({ type: 'controller_connected' }));
+        if (role === 'host' || role === 'controller') {
+          const pairToken = (url.searchParams.get('pairToken') || '').trim();
+          const driverTag = url.searchParams.get('driverTag') || undefined;
+          if (!pairToken || pairToken === 'default') {
+            rejectPairing('missing_token', 'A pairing code is required.');
+            return;
           }
 
-          ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
-            // Forward host telemetry ONLY to its specifically paired controllers
-            const targets = controllersByToken.get(pairToken);
-            if (targets) {
-              for (const ctrl of targets) {
-                if (ctrl.readyState === WebSocket.OPEN) {
-                  ctrl.send(data, { binary: isBinary });
+          const verification = globalDriverDatabase.verifyPairingSession(pairToken, driverTag);
+          if (!verification.success) {
+            rejectPairing('invalid_pairing', verification.message || 'Invalid pairing code.');
+            return;
+          }
+
+          if (role === 'host') {
+            if (hostsByToken.has(pairToken)) {
+              rejectPairing('host_in_use', 'This pairing code already has a host.');
+              return;
+            }
+            hostsByToken.set(pairToken, ws);
+            console.log(`[WebSocket Bridge] Host connected for token "${pairToken}"`);
+
+            const controller = controllersByToken.get(pairToken);
+            if (controller && controller.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'controller_connected' }));
+            }
+
+            ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
+              const target = controllersByToken.get(pairToken);
+              if (target && target.readyState === WebSocket.OPEN) {
+                target.send(data, { binary: isBinary });
+              }
+            });
+
+            ws.on('close', () => {
+              if (hostsByToken.get(pairToken) === ws) {
+                hostsByToken.delete(pairToken);
+                const target = controllersByToken.get(pairToken);
+                if (target && target.readyState === WebSocket.OPEN) {
+                  target.send(JSON.stringify({ type: 'controller_disconnected' }));
                 }
               }
+              console.log(`[WebSocket Bridge] Host disconnected for token "${pairToken}"`);
+            });
+          } else {
+            if (controllersByToken.has(pairToken)) {
+              rejectPairing('controller_in_use', 'This pairing code already has a controller.');
+              return;
             }
-          });
+            controllersByToken.set(pairToken, ws);
+            console.log(`[WebSocket Bridge] Controller connected for token "${pairToken}"`);
 
-          ws.on('close', () => {
-            const tokenHosts = hostsByToken.get(pairToken);
-            if (tokenHosts) {
-              tokenHosts.delete(ws);
-              if (tokenHosts.size === 0) hostsByToken.delete(pairToken);
+            const host = hostsByToken.get(pairToken);
+            if (host && host.readyState === WebSocket.OPEN) {
+              host.send(JSON.stringify({ type: 'controller_connected' }));
             }
-            console.log(`[WebSocket Bridge] Host disconnected for token "${pairToken}"`);
-          });
-        } else if (role === 'controller') {
-          let pairToken = (url.searchParams.get('pairToken') || 'default').trim();
-          // Smart fallback: If controller connected without specific token or as 'default', but exactly one host is active, link to that host
-          if ((!pairToken || pairToken === 'default') && hostsByToken.size === 1) {
-            const soleHostToken = hostsByToken.keys().next().value;
-            if (soleHostToken) {
-              pairToken = soleHostToken;
-              console.log(`[WebSocket Bridge] Auto-associated unpinned controller to active host token: "${pairToken}"`);
-            }
-          }
-          const driverTag = url.searchParams.get('driverTag');
-          if (pairToken && pairToken !== 'default') {
-            globalDriverDatabase.verifyPairingSession(pairToken, driverTag || undefined);
-            console.log(`[WebSocket Bridge] Controller paired via session token: ${pairToken} (Driver: ${driverTag || 'unknown'})`);
-          }
 
-          let tokenControllers = controllersByToken.get(pairToken);
-          if (!tokenControllers) {
-            tokenControllers = new Set();
-            controllersByToken.set(pairToken, tokenControllers);
-          }
-          tokenControllers.add(ws);
-          console.log(`[WebSocket Bridge] Controller connected for token "${pairToken}" (${tokenControllers.size} active)`);
-
-          // Notify ONLY the matching host for this pairToken that its controller is linked
-          const tokenHosts = hostsByToken.get(pairToken);
-          if (tokenHosts) {
-            for (const h of tokenHosts) {
-              if (h.readyState === WebSocket.OPEN) {
-                h.send(JSON.stringify({ type: 'controller_connected' }));
+            ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
+              const target = hostsByToken.get(pairToken);
+              if (target && target.readyState === WebSocket.OPEN) {
+                target.send(data, { binary: isBinary });
               }
-            }
-          }
+            });
 
-          ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
-            // Forward controller inputs ONLY to the matching host for this pairToken
-            const targets = hostsByToken.get(pairToken);
-            if (targets) {
-              for (const h of targets) {
-                if (h.readyState === WebSocket.OPEN) {
-                  h.send(data, { binary: isBinary });
-                }
-              }
-            }
-          });
-
-          ws.on('close', () => {
-            const tokenControllers = controllersByToken.get(pairToken);
-            if (tokenControllers) {
-              tokenControllers.delete(ws);
-              if (tokenControllers.size === 0) {
+            ws.on('close', () => {
+              if (controllersByToken.get(pairToken) === ws) {
                 controllersByToken.delete(pairToken);
-                const targets = hostsByToken.get(pairToken);
-                if (targets) {
-                  for (const h of targets) {
-                    if (h.readyState === WebSocket.OPEN) {
-                      h.send(JSON.stringify({ type: 'controller_disconnected' }));
-                    }
-                  }
+                const target = hostsByToken.get(pairToken);
+                if (target && target.readyState === WebSocket.OPEN) {
+                  target.send(JSON.stringify({ type: 'controller_disconnected' }));
                 }
               }
-            }
-            console.log(`[WebSocket Bridge] Controller disconnected for token "${pairToken}"`);
-          });
+              console.log(`[WebSocket Bridge] Controller disconnected for token "${pairToken}"`);
+            });
+          }
         } else if (role === 'peer') {
           const roomId = (url.searchParams.get('room') || 'NORDSCHLEIFE-1').toUpperCase();
           const peerId = url.searchParams.get('peerId') || `peer-${Math.random().toString(36).slice(2, 8)}`;

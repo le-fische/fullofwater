@@ -168,7 +168,7 @@ export class DashDisplay {
                   <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
                 </svg>
               </button>
-              <button id="btn-center" class="ctrl-btn icon-btn" type="button" aria-label="Recenter Steering" title="Recenter Wheel">
+              <button id="btn-center" class="ctrl-btn icon-btn" type="button" aria-label="Reset Absolute Steering Horizon" title="Reset Absolute Horizon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="8"/>
                   <circle cx="12" cy="12" r="2"/>

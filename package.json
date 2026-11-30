@@ -18,6 +18,8 @@
     "test:phase-II-A": "tsx scripts/test-phase-II-A.ts",
     "test:input-guard": "tsx scripts/test-input-focus-hotkeys.ts",
     "test:keyboard": "tsx scripts/test-keyboard-steering.ts",
+    "test:driving-controls": "tsx scripts/test-driving-controls.ts",
+    "test:track-sectors": "tsx scripts/test-track-sectors.ts",
     "test:mobile-steer": "tsx scripts/test-mobile-steering.ts",
     "test:paddock": "tsx scripts/test-paddock-lobby-flow.ts",
     "test:cookie-auth": "tsx scripts/test-cookie-auth.ts",

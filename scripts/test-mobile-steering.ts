@@ -121,7 +121,7 @@ async function runTests(): Promise<void> {
   console.log('  ✅ iPad Native Landscape: Level (0.0°), Right (+20.0°), Left (-20.0°)\n');
 
   // ==========================================
-  // Test 3b: iPad Landscape (orientAngle=0) with Portrait-Native Accelerometer + Recenter
+  // Test 3b: iPad Landscape (orientAngle=0) with Portrait-Native Accelerometer + Absolute Horizon
   // ==========================================
   console.log('Test 3b: iPad Landscape (orientAngle=0) Portrait-Native Sensor & Recenter...');
   (global as any).window.innerWidth = 1180;
@@ -167,15 +167,23 @@ async function runTests(): Promise<void> {
   tel = appleIpadMgr.getTelemetry();
   assert(Math.abs(tel.angleDeg - 20.0) < 1.0, `Apple iPad inverted tilt right should be +20.0 deg, got ${tel.angleDeg}`);
 
-  // Slight resting bias (+5 deg) recentered to zero
+  // Loading or resetting while already tilted must not adopt that pose as zero.
+  appleIpadMgr.calibrate();
+  pumpAppleMotion(9.2, 3.35, 10);
+  appleIpadMgr.resetHorizon();
+  pumpAppleMotion(9.2, 3.35, 15);
+  tel = appleIpadMgr.getTelemetry();
+  assert(Math.abs(tel.angleDeg - 20.0) < 1.0, `Absolute horizon must preserve a +20 deg load tilt, got ${tel.angleDeg}`);
+  assert(tel.steer > 0.1, 'A device loaded at +20 deg must steer right until held level');
+
   appleIpadMgr.calibrate();
   pumpAppleMotion(9.77, 0.85, 10);
-  appleIpadMgr.recenter();
+  appleIpadMgr.resetHorizon();
   pumpAppleMotion(9.77, 0.85, 15);
   tel = appleIpadMgr.getTelemetry();
-  assert(Math.abs(tel.angleDeg) < 0.3, `Recentered iPad resting tilt should read ~0.0 deg, got ${tel.angleDeg}`);
+  assert(Math.abs(tel.angleDeg - 5.0) < 0.5, `Absolute horizon must keep a +5 deg resting bias instead of zeroing it, got ${tel.angleDeg}`);
   (performance as any).now = origPerfNow;
-  console.log('  ✅ iPad Landscape (orientAngle=0) Portrait-Native Sensor & Recenter verified\n');
+  console.log('  ✅ iPad Landscape (orientAngle=0) Portrait-Native Sensor & Absolute Horizon verified\n');
 
   // ==========================================
   // Test 4: Permission Prompt Sequence on iOS Safari
@@ -512,7 +520,16 @@ async function runTests(): Promise<void> {
   const pairPin = createRes.json.pairing.pairToken;
   assert(typeof pairPin === 'string' && pairPin.length === 6, `Expected 6-digit PIN, got ${pairPin}`);
 
-  // 3. POST /api/pair/signal/send (controller offer) via rewrite
+  // 3. POST /api/pair/verify before signaling via rewrite
+  const verifyRes = await invokeVercel({
+    method: 'POST',
+    url: '/api/[...route].js?__apiPath=pair/verify',
+    body: { pairToken: pairPin, driverTag: 'LE' },
+    readableEnded: true,
+  });
+  assert(verifyRes.statusCode === 200 && verifyRes.json?.success === true, 'POST /api/pair/verify must succeed');
+
+  // 4. POST /api/pair/signal/send (controller offer) via rewrite
   const sendRes = await invokeVercel({
     method: 'POST',
     url: '/api/[...route].js?__apiPath=pair/signal/send',
@@ -521,7 +538,7 @@ async function runTests(): Promise<void> {
   });
   assert(sendRes.statusCode === 200 && sendRes.json?.success === true, 'POST /api/pair/signal/send must return 200');
 
-  // 4. GET /api/pair/signal/poll with no-store header check
+  // 5. GET /api/pair/signal/poll with no-store header check
   const pollRes = await invokeVercel({
     method: 'GET',
     url: `/api/[...route].js?__apiPath=pair/signal/poll&token=${pairPin}&role=host`,

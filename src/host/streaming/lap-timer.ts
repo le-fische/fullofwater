@@ -1,187 +1,207 @@
-import { SectorSplit } from '../../common/types';
+import { SectorSplit, TrackMode } from '../../common/types';
+import {
+  TrackSectorDefinition,
+  getSectorIndexAtDistance,
+  getTrackSectorDefinitions,
+} from '../../common/track-sectors';
 
-export const SECTOR_COUNT = 9;
-
-export const NORDSCHLEIFE_9_SECTOR_NAMES: string[] = [
-  'S1 · Hatzenbach',
-  'S2 · Flugplatz',
-  'S3 · Fuchsröhre',
-  'S4 · Adenauer Forst',
-  'S5 · Breidscheid',
-  'S6 · Kesselchen',
-  'S7 · Karussell',
-  'S8 · Pflanzgarten',
-  'S9 · Döttinger Höhe',
-];
+export interface CompletedLap {
+  timeMs: number;
+  isValid: boolean;
+  sectorTimesMs: (number | null)[];
+  completedAtMs: number;
+}
 
 export interface LapTelemetry {
   currentLapTimeMs: number;
   lastLapTimeMs: number | null;
   bestLapTimeMs: number | null;
   lapCount: number;
+  completedLapCount: number;
+  lastCompletedLap: CompletedLap | null;
   isLapValid: boolean;
-  lapProgressRatio: number; // 0.0 to 1.0
+  lapProgressRatio: number;
   trackDistanceM: number;
-  currentSectorIndex: number; // 0..8 (S1..S9)
+  currentSectorIndex: number;
   currentSectorName: string;
-  // Phase 3.4: Full 9-sector timing breakdown & live +/- delta splits
   sectors: SectorSplit[];
   sectorSplits: SectorSplit[];
   currentSectorTimesMs: (number | null)[];
   bestLapSectorTimesMs: (number | null)[];
   purpleSectorTimesMs: (number | null)[];
-  liveDeltaMs: number | null; // Live continuous +/- delta vs best lap (negative = faster/green, positive = slower/red)
+  liveDeltaMs: number | null;
   lastSectorDeltaMs: number | null;
   theoreticalBestLapMs: number | null;
 }
 
-/**
- * 9-Sector Lap Timing & Live Delta Split Engine.
- * Manages start/finish line crossings, 9-sector splits, purple/green/yellow status,
- * continuous distance-interpolated live delta (+/-), and lap invalidations.
- */
-export class NordschleifeLapTimer {
+export class TrackLapTimer {
   private lapStartTime: number | null = null;
   private currentLapTime = 0;
   private lastLapTime: number | null = null;
   private bestLapTime: number | null = null;
   private lapCount = 0;
+  private completedLapCount = 0;
+  private lastCompletedLap: CompletedLap | null = null;
   private isLapValid = true;
 
   private prevDistance = 0;
   private hasPassedHalfway = false;
   private totalLengthM: number;
+  private sectorDefinitions: TrackSectorDefinition[];
+  private sectorCount: number;
 
-  // 9-Sector Timing State
   private currentSectorIndex = 0;
-  private currentSectorTimesMs: (number | null)[] = new Array(SECTOR_COUNT).fill(null);
-  private bestLapSectorTimesMs: (number | null)[] = new Array(SECTOR_COUNT).fill(null);
-  private bestLapCumulativeMs: (number | null)[] = new Array(SECTOR_COUNT).fill(null);
-  private purpleSectorTimesMs: (number | null)[] = new Array(SECTOR_COUNT).fill(null);
-  private sectorDeltasMs: (number | null)[] = new Array(SECTOR_COUNT).fill(null);
-  private sectorStatuses: ('pending' | 'purple' | 'green' | 'yellow')[] = new Array(SECTOR_COUNT).fill('pending');
+  private currentSectorTimesMs: (number | null)[] = [];
+  private bestLapSectorTimesMs: (number | null)[] = [];
+  private bestLapCumulativeMs: (number | null)[] = [];
+  private purpleSectorTimesMs: (number | null)[] = [];
+  private sectorDeltasMs: (number | null)[] = [];
+  private sectorStatuses: ('pending' | 'purple' | 'green' | 'yellow')[] = [];
   private lastSectorDeltaMs: number | null = null;
 
-  constructor(totalLengthM = 20710) {
+  constructor(totalLengthM = 20710, private trackMode: TrackMode = TrackMode.NORDSCHLEIFE) {
     this.totalLengthM = Math.max(100, totalLengthM);
+    this.sectorDefinitions = getTrackSectorDefinitions(trackMode, this.totalLengthM);
+    this.sectorCount = this.sectorDefinitions.length;
+    this.allocateSectorArrays();
   }
 
   public setTotalLength(totalLengthM: number): void {
     this.totalLengthM = Math.max(100, totalLengthM);
+    this.sectorDefinitions = getTrackSectorDefinitions(this.trackMode, this.totalLengthM);
+    this.sectorCount = this.sectorDefinitions.length;
+    this.allocateSectorArrays();
     this.reset();
   }
 
-  /**
-   * Phase 4.5: Latches lap invalidation on crash / recovery respawn.
-   */
+  private allocateSectorArrays(): void {
+    this.currentSectorTimesMs = new Array(this.sectorCount).fill(null);
+    this.bestLapSectorTimesMs = new Array(this.sectorCount).fill(null);
+    this.bestLapCumulativeMs = new Array(this.sectorCount).fill(null);
+    this.purpleSectorTimesMs = new Array(this.sectorCount).fill(null);
+    this.sectorDeltasMs = new Array(this.sectorCount).fill(null);
+    this.sectorStatuses = new Array(this.sectorCount).fill('pending');
+  }
+
   public invalidateCurrentLap(): void {
     this.isLapValid = false;
   }
 
-  /**
-   * Seeds a reference best lap (and 9-sector splits) for immediate delta comparison if desired.
-   */
   public seedReferenceBestLap(totalMs: number, sectorSplitsMs?: number[]): void {
     this.bestLapTime = totalMs;
-    if (sectorSplitsMs && sectorSplitsMs.length === SECTOR_COUNT) {
+    const hasValidSplits =
+      sectorSplitsMs &&
+      sectorSplitsMs.length === this.sectorCount &&
+      sectorSplitsMs.every((value) => Number.isFinite(value) && value > 0);
+
+    if (hasValidSplits) {
       this.bestLapSectorTimesMs = [...sectorSplitsMs];
     } else {
-      const avgSec = totalMs / SECTOR_COUNT;
-      this.bestLapSectorTimesMs = new Array(SECTOR_COUNT).fill(avgSec);
+      const totalSectorDistance = this.sectorDefinitions.reduce(
+        (sum, sector) => sum + (sector.endDistanceM - sector.startDistanceM),
+        0
+      );
+      this.bestLapSectorTimesMs = this.sectorDefinitions.map((sector) =>
+        totalSectorDistance > 0
+          ? (totalMs * (sector.endDistanceM - sector.startDistanceM)) / totalSectorDistance
+          : totalMs / Math.max(1, this.sectorCount)
+      );
     }
 
-    let cum = 0;
-    for (let i = 0; i < SECTOR_COUNT; i++) {
-      const sTime = this.bestLapSectorTimesMs[i]!;
-      cum += sTime;
-      this.bestLapCumulativeMs[i] = cum;
-      if (this.purpleSectorTimesMs[i] === null || sTime < this.purpleSectorTimesMs[i]!) {
-        this.purpleSectorTimesMs[i] = sTime;
+    let cumulative = 0;
+    for (let i = 0; i < this.sectorCount; i++) {
+      const sectorTime = this.bestLapSectorTimesMs[i]!;
+      cumulative += sectorTime;
+      this.bestLapCumulativeMs[i] = cumulative;
+      if (this.purpleSectorTimesMs[i] === null || sectorTime < this.purpleSectorTimesMs[i]!) {
+        this.purpleSectorTimesMs[i] = sectorTime;
       }
     }
   }
 
-  /**
-   * Computes continuous live delta (ms) at current trackDistanceM against best lap profile.
-   */
   private computeLiveDeltaMs(trackDistanceM: number, currentLapTimeMs: number): number | null {
-    if (this.bestLapTime === null || this.lapStartTime === null || currentLapTimeMs <= 0) {
+    if (
+      this.bestLapTime === null ||
+      this.lapStartTime === null ||
+      currentLapTimeMs <= 0 ||
+      this.sectorCount === 0
+    ) {
       return null;
     }
 
-    const sectorLength = this.totalLengthM / SECTOR_COUNT;
-    const clampedDist = Math.max(0, Math.min(this.totalLengthM, trackDistanceM));
-    const exactSectorFloat = clampedDist / sectorLength;
-    const secIdx = Math.min(SECTOR_COUNT - 1, Math.floor(exactSectorFloat));
-    const secFrac = exactSectorFloat - secIdx;
+    const clampedDistance = Math.max(0, Math.min(this.totalLengthM, trackDistanceM));
+    const sectorIndex = getSectorIndexAtDistance(this.sectorDefinitions, clampedDistance);
+    const sector = this.sectorDefinitions[sectorIndex];
+    const sectorLength = Math.max(1, sector.endDistanceM - sector.startDistanceM);
+    const sectorFraction = Math.max(
+      0,
+      Math.min(1, (clampedDistance - sector.startDistanceM) / sectorLength)
+    );
 
-    // Interpolate expected best lap elapsed time at this exact distance
-    const prevCum = secIdx === 0 ? 0 : (this.bestLapCumulativeMs[secIdx - 1] ?? (this.bestLapTime * (secIdx / SECTOR_COUNT)));
-    const nextCum = this.bestLapCumulativeMs[secIdx] ?? (this.bestLapTime * ((secIdx + 1) / SECTOR_COUNT));
-    const expectedTimeAtDist = prevCum + (nextCum - prevCum) * secFrac;
+    const previousCumulative =
+      this.bestLapCumulativeMs[sectorIndex - 1] ??
+      (this.bestLapTime * sector.startDistanceM) / this.totalLengthM;
+    const nextCumulative =
+      this.bestLapCumulativeMs[sectorIndex] ??
+      (this.bestLapTime * sector.endDistanceM) / this.totalLengthM;
+    const expectedTimeAtDistance =
+      previousCumulative + (nextCumulative - previousCumulative) * sectorFraction;
 
-    if (expectedTimeAtDist <= 50) return null;
-    return currentLapTimeMs - expectedTimeAtDist;
+    if (expectedTimeAtDistance <= 50) return null;
+    return currentLapTimeMs - expectedTimeAtDistance;
   }
 
-  private recordSectorCompletion(sectorIdx: number, elapsedLapTimeMs: number): void {
-    if (sectorIdx < 0 || sectorIdx >= SECTOR_COUNT) return;
+  private recordSectorCompletion(sectorIndex: number, elapsedLapTimeMs: number): void {
+    if (sectorIndex < 0 || sectorIndex >= this.sectorCount) return;
 
-    // Compute previous cumulative elapsed time up to sectorIdx - 1
-    let prevCumElapsed = 0;
-    for (let i = 0; i < sectorIdx; i++) {
-      if (this.currentSectorTimesMs[i] !== null) {
-        prevCumElapsed += this.currentSectorTimesMs[i]!;
-      }
+    let previousCumulativeElapsed = 0;
+    for (let i = 0; i < sectorIndex; i++) {
+      previousCumulativeElapsed += this.currentSectorTimesMs[i] ?? 0;
     }
 
-    const sectorDurationMs = Math.max(1, elapsedLapTimeMs - prevCumElapsed);
-    this.currentSectorTimesMs[sectorIdx] = sectorDurationMs;
+    const sectorDurationMs = Math.max(1, elapsedLapTimeMs - previousCumulativeElapsed);
+    this.currentSectorTimesMs[sectorIndex] = sectorDurationMs;
 
-    const refBestSector = this.bestLapSectorTimesMs[sectorIdx];
-    const refPurpleSector = this.purpleSectorTimesMs[sectorIdx];
+    const referenceBestSector = this.bestLapSectorTimesMs[sectorIndex];
+    const referencePurpleSector = this.purpleSectorTimesMs[sectorIndex];
 
-    if (refBestSector !== null) {
-      const delta = sectorDurationMs - refBestSector;
-      this.sectorDeltasMs[sectorIdx] = delta;
+    if (referenceBestSector !== null) {
+      const delta = sectorDurationMs - referenceBestSector;
+      this.sectorDeltasMs[sectorIndex] = delta;
       this.lastSectorDeltaMs = delta;
     } else {
-      this.sectorDeltasMs[sectorIdx] = 0;
+      this.sectorDeltasMs[sectorIndex] = 0;
       this.lastSectorDeltaMs = 0;
     }
 
     if (this.isLapValid) {
-      if (refPurpleSector === null || sectorDurationMs <= refPurpleSector) {
-        this.purpleSectorTimesMs[sectorIdx] = sectorDurationMs;
-        this.sectorStatuses[sectorIdx] = 'purple';
-      } else if (refBestSector !== null && sectorDurationMs <= refBestSector) {
-        this.sectorStatuses[sectorIdx] = 'green';
+      if (referencePurpleSector === null || sectorDurationMs <= referencePurpleSector) {
+        this.purpleSectorTimesMs[sectorIndex] = sectorDurationMs;
+        this.sectorStatuses[sectorIndex] = 'purple';
+      } else if (referenceBestSector !== null && sectorDurationMs <= referenceBestSector) {
+        this.sectorStatuses[sectorIndex] = 'green';
       } else {
-        this.sectorStatuses[sectorIdx] = 'yellow';
+        this.sectorStatuses[sectorIndex] = 'yellow';
       }
     } else {
-      this.sectorStatuses[sectorIdx] =
-        refBestSector !== null && sectorDurationMs <= refBestSector ? 'green' : 'yellow';
+      this.sectorStatuses[sectorIndex] =
+        referenceBestSector !== null && sectorDurationMs <= referenceBestSector ? 'green' : 'yellow';
     }
   }
 
-  /**
-   * Updates lap & 9-sector timing based on projected track distance.
-   */
   public update(trackDistanceM: number, isOffTrack: boolean, nowMs = performance.now()): LapTelemetry {
-    // Invalidate lap if driver cuts track excessively
     if (isOffTrack && this.lapStartTime !== null) {
       this.isLapValid = false;
     }
 
-    const sectorLength = this.totalLengthM / SECTOR_COUNT;
-    const newSectorIdx = Math.min(
-      SECTOR_COUNT - 1,
-      Math.max(0, Math.floor(trackDistanceM / sectorLength))
-    );
+    const newSectorIndex = getSectorIndexAtDistance(this.sectorDefinitions, trackDistanceM);
 
-    // Start timer on first movement past start line
-    if (this.lapStartTime === null && trackDistanceM > 10 && trackDistanceM < 250) {
+    if (
+      this.sectorCount > 0 &&
+      this.lapStartTime === null &&
+      trackDistanceM > 10 &&
+      trackDistanceM < Math.min(250, this.totalLengthM * 0.1)
+    ) {
       this.lapStartTime = nowMs;
       this.lapCount = 1;
       this.isLapValid = true;
@@ -193,35 +213,36 @@ export class NordschleifeLapTimer {
       this.lastSectorDeltaMs = null;
     }
 
-    // Update running timer
     if (this.lapStartTime !== null) {
       this.currentLapTime = nowMs - this.lapStartTime;
 
-      // Detect forward progression across sector gates (S1 -> S2 -> ... -> S9)
-      if (newSectorIdx > this.currentSectorIndex && newSectorIdx - this.currentSectorIndex <= 4) {
-        // Fill any intermediate crossed sectors proportionally
-        const steps = newSectorIdx - this.currentSectorIndex;
-        let prevCum = 0;
+      if (
+        newSectorIndex > this.currentSectorIndex &&
+        newSectorIndex - this.currentSectorIndex <= Math.max(4, this.sectorCount)
+      ) {
+        const steps = newSectorIndex - this.currentSectorIndex;
+        let previousCumulative = 0;
         for (let i = 0; i < this.currentSectorIndex; i++) {
-          prevCum += this.currentSectorTimesMs[i] ?? 0;
+          previousCumulative += this.currentSectorTimesMs[i] ?? 0;
         }
-        const totalSpanMs = Math.max(1, this.currentLapTime - prevCum);
+        const totalSpanMs = Math.max(1, this.currentLapTime - previousCumulative);
         const perStepMs = totalSpanMs / steps;
 
-        for (let s = 0; s < steps; s++) {
-          const idx = this.currentSectorIndex + s;
-          this.recordSectorCompletion(idx, prevCum + perStepMs * (s + 1));
+        for (let step = 0; step < steps; step++) {
+          const sectorIndex = this.currentSectorIndex + step;
+          this.recordSectorCompletion(
+            sectorIndex,
+            previousCumulative + perStepMs * (step + 1)
+          );
         }
-        this.currentSectorIndex = newSectorIdx;
+        this.currentSectorIndex = newSectorIndex;
       }
     }
 
-    // Check halfway gate (e.g. past Breidscheid at ~10,000m)
     if (trackDistanceM > this.totalLengthM * 0.45 && trackDistanceM < this.totalLengthM * 0.75) {
       this.hasPassedHalfway = true;
     }
 
-    // Detect Start/Finish crossing (from near end of circuit to start)
     const finishGateThreshold = Math.min(400, this.totalLengthM * 0.15);
     const crossedFinishLine =
       this.prevDistance > this.totalLengthM - finishGateThreshold &&
@@ -229,22 +250,34 @@ export class NordschleifeLapTimer {
 
     if (crossedFinishLine && this.hasPassedHalfway && this.lapStartTime !== null) {
       this.lastLapTime = this.currentLapTime;
+      const completedLapValidity = this.isLapValid;
 
-      // Complete remaining sectors up to S9 (index 8)
-      let prevCum = 0;
-      let missingStart = SECTOR_COUNT - 1;
-      for (let i = 0; i < SECTOR_COUNT; i++) {
-        if (this.currentSectorTimesMs[i] !== null) {
-          prevCum += this.currentSectorTimesMs[i]!;
+      let previousCumulative = 0;
+      let firstMissingSector = -1;
+      for (let i = 0; i < this.sectorCount; i++) {
+        const sectorTime = this.currentSectorTimesMs[i];
+        if (sectorTime === null) {
+          if (firstMissingSector === -1) firstMissingSector = i;
         } else {
-          missingStart = Math.min(missingStart, i);
+          previousCumulative += sectorTime;
         }
       }
-      const missingCount = SECTOR_COUNT - missingStart;
-      const remMs = Math.max(1, this.lastLapTime - prevCum);
-      for (let i = missingStart; i < SECTOR_COUNT; i++) {
-        const stepNum = i - missingStart + 1;
-        this.recordSectorCompletion(i, prevCum + (remMs * stepNum) / missingCount);
+
+      if (firstMissingSector !== -1) {
+        const remainingMs = Math.max(1, this.lastLapTime - previousCumulative);
+        const remainingDistance = Math.max(
+          1,
+          this.totalLengthM - this.sectorDefinitions[firstMissingSector].startDistanceM
+        );
+        let completedDistance = 0;
+        for (let i = firstMissingSector; i < this.sectorCount; i++) {
+          const sector = this.sectorDefinitions[i];
+          completedDistance += sector.endDistanceM - sector.startDistanceM;
+          this.recordSectorCompletion(
+            i,
+            previousCumulative + remainingMs * (completedDistance / remainingDistance)
+          );
+        }
       }
 
       if (this.isLapValid) {
@@ -252,16 +285,27 @@ export class NordschleifeLapTimer {
           this.bestLapTime = this.lastLapTime;
           this.bestLapSectorTimesMs = [...this.currentSectorTimesMs];
 
-          let cum = 0;
-          for (let i = 0; i < SECTOR_COUNT; i++) {
-            const st = this.bestLapSectorTimesMs[i] ?? this.bestLapTime / SECTOR_COUNT;
-            cum += st;
-            this.bestLapCumulativeMs[i] = cum;
+          let cumulative = 0;
+          for (let i = 0; i < this.sectorCount; i++) {
+            const sector = this.sectorDefinitions[i];
+            const sectorDistance = sector.endDistanceM - sector.startDistanceM;
+            const sectorTime =
+              this.bestLapSectorTimesMs[i] ??
+              (this.bestLapTime * sectorDistance) / this.totalLengthM;
+            cumulative += sectorTime;
+            this.bestLapCumulativeMs[i] = cumulative;
           }
         }
       }
 
-      // Reset for next lap
+      this.completedLapCount++;
+      this.lastCompletedLap = {
+        timeMs: this.lastLapTime,
+        isValid: completedLapValidity,
+        sectorTimesMs: [...this.currentSectorTimesMs],
+        completedAtMs: nowMs,
+      };
+
       this.lapCount++;
       this.lapStartTime = nowMs;
       this.currentLapTime = 0;
@@ -271,27 +315,28 @@ export class NordschleifeLapTimer {
       this.currentSectorTimesMs.fill(null);
       this.sectorDeltasMs.fill(null);
       this.sectorStatuses.fill('pending');
+      this.lastSectorDeltaMs = null;
     }
 
     this.prevDistance = trackDistanceM;
-
     const liveDeltaMs = this.computeLiveDeltaMs(trackDistanceM, this.currentLapTime);
 
     const sectors: SectorSplit[] = [];
     let theoreticalBest: number | null = 0;
-    for (let i = 0; i < SECTOR_COUNT; i++) {
-      if (this.purpleSectorTimesMs[i] === null) {
+    for (let i = 0; i < this.sectorCount; i++) {
+      const purpleSectorTime = this.purpleSectorTimesMs[i];
+      if (purpleSectorTime === null) {
         theoreticalBest = null;
       } else if (theoreticalBest !== null) {
-        theoreticalBest += this.purpleSectorTimesMs[i]!;
+        theoreticalBest += purpleSectorTime;
       }
 
       sectors.push({
         sectorIndex: i,
-        sectorName: NORDSCHLEIFE_9_SECTOR_NAMES[i] || `S${i + 1}`,
+        sectorName: `S${i + 1} · ${this.sectorDefinitions[i].name}`,
         currentMs: this.currentSectorTimesMs[i],
         bestMs: this.bestLapSectorTimesMs[i],
-        sessionBestMs: this.purpleSectorTimesMs[i],
+        sessionBestMs: purpleSectorTime,
         deltaMs: this.sectorDeltasMs[i],
         status: this.sectorStatuses[i],
       });
@@ -302,11 +347,15 @@ export class NordschleifeLapTimer {
       lastLapTimeMs: this.lastLapTime,
       bestLapTimeMs: this.bestLapTime,
       lapCount: this.lapCount,
+      completedLapCount: this.completedLapCount,
+      lastCompletedLap: this.lastCompletedLap,
       isLapValid: this.isLapValid,
-      lapProgressRatio: Math.min(1.0, Math.max(0.0, trackDistanceM / this.totalLengthM)),
+      lapProgressRatio: Math.min(1, Math.max(0, trackDistanceM / this.totalLengthM)),
       trackDistanceM,
       currentSectorIndex: this.currentSectorIndex,
-      currentSectorName: NORDSCHLEIFE_9_SECTOR_NAMES[this.currentSectorIndex] || `S${this.currentSectorIndex + 1}`,
+      currentSectorName: this.sectorDefinitions[this.currentSectorIndex]
+        ? `S${this.currentSectorIndex + 1} · ${this.sectorDefinitions[this.currentSectorIndex].name}`
+        : '—',
       sectors,
       sectorSplits: sectors,
       currentSectorTimesMs: [...this.currentSectorTimesMs],
@@ -318,17 +367,22 @@ export class NordschleifeLapTimer {
     };
   }
 
-  /**
-   * Resets timer state (e.g., when car respawns).
-   */
   public reset(): void {
     this.lapStartTime = null;
     this.currentLapTime = 0;
+    this.lastLapTime = null;
+    this.bestLapTime = null;
+    this.lapCount = 0;
+    this.completedLapCount = 0;
+    this.lastCompletedLap = null;
     this.isLapValid = true;
     this.hasPassedHalfway = false;
     this.prevDistance = 0;
     this.currentSectorIndex = 0;
     this.currentSectorTimesMs.fill(null);
+    this.bestLapSectorTimesMs.fill(null);
+    this.bestLapCumulativeMs.fill(null);
+    this.purpleSectorTimesMs.fill(null);
     this.sectorDeltasMs.fill(null);
     this.sectorStatuses.fill('pending');
     this.lastSectorDeltaMs = null;

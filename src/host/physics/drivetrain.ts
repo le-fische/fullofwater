@@ -13,6 +13,9 @@ export class Drivetrain {
   private reverseLock = false;
   private finalDriveOverride: number | null = null;
   private upshiftRpmOverride: number | null = null;
+  private manualMode = false;
+  private clutchInput = 0;
+  private pendingGearCommand: 'up' | 'down' | 'neutral' | 'reverse' | null = null;
 
   constructor(profile: CarProfile) {
     this.profile = profile;
@@ -29,6 +32,41 @@ export class Drivetrain {
 
   public isReverseLocked(): boolean {
     return this.reverseLock;
+  }
+
+  public setManualMode(enabled: boolean): void {
+    this.manualMode = enabled;
+    this.clutchInput = 0;
+    this.pendingGearCommand = null;
+    if (enabled) {
+      this.isShifting = false;
+      this.isDownshiftBlip = false;
+      this.shiftTimer = 0;
+      if (this.currentGear <= 0 || this.currentGear > this.profile.transmission.ratios.length) {
+        this.currentGear = 1;
+      }
+    }
+  }
+
+  public isManualMode(): boolean {
+    return this.manualMode;
+  }
+
+  public setClutchInput(value: number): void {
+    this.clutchInput = this.manualMode ? clamp(value, 0, 1) : 0;
+  }
+
+  public requestShift(direction: -1 | 1): void {
+    if (!this.manualMode) return;
+    this.pendingGearCommand = direction > 0 ? 'up' : 'down';
+  }
+
+  public requestNeutral(): void {
+    if (this.manualMode) this.pendingGearCommand = 'neutral';
+  }
+
+  public requestReverse(): void {
+    if (this.manualMode) this.pendingGearCommand = 'reverse';
   }
 
   public setFinalDriveRatio(ratio: number): void {
@@ -74,7 +112,8 @@ export class Drivetrain {
     brake: number,
     rearWheelAvgSpeed: number,
     carSpeedKmh: number,
-    tcTorqueFactor = 1.0
+    tcTorqueFactor = 1.0,
+    clutchInput = 0
   ): {
     wheelTorqueNm: number;
     rpm: number;
@@ -83,6 +122,8 @@ export class Drivetrain {
     isShifting: boolean;
     isDownshiftBlip: boolean;
     shiftLight: boolean;
+    isManual: boolean;
+    clutchInput: number;
   } {
     const { idleRpm, redlineRpm, limiterRpm, engineBrakeNm } = this.profile.engine;
     const { ratios, reverse, shiftTimeS, downshiftRpm } = this.profile.transmission;
@@ -98,6 +139,45 @@ export class Drivetrain {
       }
     }
 
+    this.setClutchInput(clutchInput);
+    if (this.manualMode) {
+      if (this.reverseLock && this.currentGear <= 0) {
+        this.currentGear = 1;
+      }
+      if (!this.isShifting && this.pendingGearCommand) {
+        const command = this.pendingGearCommand;
+        this.pendingGearCommand = null;
+        const gearCount = ratios.length;
+        if (command === 'up') {
+          const nextGear = this.currentGear < 0 ? 1 : this.currentGear + 1;
+          if (nextGear >= 1 && nextGear <= gearCount) {
+            this.currentGear = nextGear;
+            this.isShifting = true;
+            this.shiftTimer = shiftTimeS;
+          }
+        } else if (command === 'down') {
+          if (this.currentGear > 1) {
+            this.currentGear--;
+            this.isShifting = true;
+            this.shiftTimer = shiftTimeS;
+            this.isDownshiftBlip = true;
+            this.targetBlipRpm = clamp(this.currentRpm + 1200, idleRpm, redlineRpm * 0.98);
+          } else if (this.currentGear === 1 && Math.abs(carSpeedKmh) < 2.0) {
+            this.currentGear = 0;
+          } else if (this.currentGear === 0 && Math.abs(carSpeedKmh) < 0.6 && !this.reverseLock) {
+            this.currentGear = -1;
+          }
+        } else if (command === 'neutral' && Math.abs(carSpeedKmh) < 3.0) {
+          this.currentGear = 0;
+        } else if (command === 'reverse' && Math.abs(carSpeedKmh) < 0.6 && !this.reverseLock) {
+          this.currentGear = -1;
+        }
+        if (this.reverseLock && this.currentGear <= 0) {
+          this.currentGear = 1;
+        }
+      }
+    }
+
     // In reverse, the brake pedal acts as reverse throttle, and throttle pedal acts as brake
     const inReverse = this.currentGear === -1;
     const effectiveThrottle = inReverse ? brake : throttle;
@@ -107,45 +187,47 @@ export class Drivetrain {
     // While rolling forward (>= 0.6 km/h), vehicle stays in 1st gear (1), never prematurely dropping to Neutral.
     // At true standstill (< 0.6 km/h), vehicle sits in Neutral (N = 0) with clutch open.
     // Pressing throttle drops into 1st gear (1) to launch; holding brake engages Reverse (-1).
-    if (Math.abs(carSpeedKmh) < 0.6) {
-      if (this.currentGear === -1) {
-        // Was reversing and now stopped at standstill (< 0.6 km/h):
-        if (throttle > 0.05) {
-          // Driver tapped/pressed throttle: immediately engage 1st gear forward
-          this.currentGear = 1;
-          this.reverseHoldTimer = 0;
-        } else if (brake <= 0.05) {
-          // Driver released pedals: car is at rest, return to Neutral (N = 0)
-          this.currentGear = 0;
-          this.reverseHoldTimer = 0;
-        } else {
-          // Driver is actively holding brake to continue reverse drive
-          // Keep currentGear = -1
-        }
-      } else {
-        // Forward or neutral at standstill:
-        if (throttle > 0.05) {
-          this.currentGear = 1; // Engage 1st gear on throttle to launch
-          this.reverseHoldTimer = 0;
-        } else if (brake > 0.25 && !this.reverseLock) {
-          // Holding brake while stopped: count hold timer to shift into reverse
-          this.reverseHoldTimer += dt;
-          if (this.reverseHoldTimer > 0.30) {
-            this.currentGear = -1; // Switch to reverse after holding brake
+    if (!this.manualMode) {
+      if (Math.abs(carSpeedKmh) < 0.6) {
+        if (this.currentGear === -1) {
+          // Was reversing and now stopped at standstill (< 0.6 km/h):
+          if (throttle > 0.05) {
+            // Driver tapped/pressed throttle: immediately engage 1st gear forward
+            this.currentGear = 1;
+            this.reverseHoldTimer = 0;
+          } else if (brake <= 0.05) {
+            // Driver released pedals: car is at rest, return to Neutral (N = 0)
+            this.currentGear = 0;
             this.reverseHoldTimer = 0;
           } else {
-            this.currentGear = 0; // Neutral while waiting for reverse hold threshold
+            // Driver is actively holding brake to continue reverse drive
+            // Keep currentGear = -1
           }
         } else {
-          this.currentGear = this.reverseLock ? 1 : 0; // Lock to 1st gear if reverse locked (race starts)
-          this.reverseHoldTimer = 0;
+          // Forward or neutral at standstill:
+          if (throttle > 0.05) {
+            this.currentGear = 1; // Engage 1st gear on throttle to launch
+            this.reverseHoldTimer = 0;
+          } else if (brake > 0.25 && !this.reverseLock) {
+            // Holding brake while stopped: count hold timer to shift into reverse
+            this.reverseHoldTimer += dt;
+            if (this.reverseHoldTimer > 0.30) {
+              this.currentGear = -1; // Switch to reverse after holding brake
+              this.reverseHoldTimer = 0;
+            } else {
+              this.currentGear = 0; // Neutral while waiting for reverse hold threshold
+            }
+          } else {
+            this.currentGear = this.reverseLock ? 1 : 0; // Lock to 1st gear if reverse locked (race starts)
+            this.reverseHoldTimer = 0;
+          }
         }
-      }
-    } else {
-      this.reverseHoldTimer = 0;
-      // While moving forward (>= 0.6 km/h), transmission is in 1st gear minimum
-      if (this.currentGear === 0 && carSpeedKmh >= 0.6) {
-        this.currentGear = 1;
+      } else {
+        this.reverseHoldTimer = 0;
+        // While moving forward (>= 0.6 km/h), transmission is in 1st gear minimum
+        if (this.currentGear === 0 && carSpeedKmh >= 0.6) {
+          this.currentGear = 1;
+        }
       }
     }
 
@@ -153,7 +235,7 @@ export class Drivetrain {
     let currentRatio = 0;
     if (this.currentGear === -1) {
       currentRatio = -reverse;
-    } else if (this.currentGear >= 1 && this.currentGear <= 6) {
+    } else if (this.currentGear >= 1 && this.currentGear <= ratios.length) {
       currentRatio = ratios[this.currentGear - 1];
     }
 
@@ -173,6 +255,12 @@ export class Drivetrain {
       targetRpm = Math.max(targetRpm, lerp(launchSlipRpm, coupledRpm, lockupFraction));
     } else if (this.currentGear === 0) {
       targetRpm = Math.max(targetRpm, idleRpm + effectiveThrottle * (redlineRpm - idleRpm));
+    }
+
+    if (this.manualMode) {
+      const freeRevRpm = idleRpm + effectiveThrottle * (redlineRpm - idleRpm);
+      targetRpm = lerp(targetRpm, freeRevRpm, this.clutchInput);
+      if (this.currentGear === 0) targetRpm = freeRevRpm;
     }
 
     // Limiter bounce
@@ -197,13 +285,13 @@ export class Drivetrain {
     };
 
     // Automatic sequential shifting logic (when not already shifting)
-    if (!this.isShifting && this.currentGear > 0) {
+    if (!this.manualMode && !this.isShifting && this.currentGear > 0) {
       const currentRatio = ratios[this.currentGear - 1];
       const speedAtUpshift = speedAtRpm(upshiftRpm, currentRatio);
 
       // Upshift: triggered when engine reaches upshift RPM (8800) and ground speed is mechanically matched
       if (
-        this.currentGear < 6 &&
+        this.currentGear < ratios.length &&
         throttle > 0.35 &&
         this.currentRpm >= upshiftRpm &&
         carSpeedKmh >= speedAtUpshift * 0.88
@@ -239,6 +327,7 @@ export class Drivetrain {
 
     // Compute wheel drive torque
     let driveTorque = 0;
+    const clutchTorqueFactor = this.manualMode ? 1.0 - this.clutchInput : 1.0;
 
     if (!this.isShifting && currentRatio !== 0) {
       if (effectiveThrottle > 0.01) {
@@ -258,10 +347,10 @@ export class Drivetrain {
 
         // Mechanical coupling: if wheels are spinning faster than limiter RPM, engine provides compression drag
         if (coupledRpm > limiterRpm && this.currentGear > 0) {
-          driveTorque = -engineBrakeNm * Math.abs(totalRatio) * 2.0;
+          driveTorque = -engineBrakeNm * Math.abs(totalRatio) * 2.0 * clutchTorqueFactor;
         } else {
           // Total wheel torque = engineTorque * gearRatio * finalDrive * efficiency (~94%)
-          driveTorque = engineTorque * totalRatio * 0.94;
+          driveTorque = engineTorque * totalRatio * 0.94 * clutchTorqueFactor;
         }
       } else {
         // Engine braking / coasting (effectiveThrottle <= 0.01)
@@ -295,7 +384,7 @@ export class Drivetrain {
             clutchEngagement = clamp((Math.abs(carSpeedKmh) - 0.3) / 3.5, 0.20, 1.0);
           }
 
-          driveTorque = -Math.sign(rearWheelAvgSpeed) * totalRetardationNm * Math.abs(totalRatio) * clutchEngagement;
+          driveTorque = -Math.sign(rearWheelAvgSpeed) * totalRetardationNm * Math.abs(totalRatio) * clutchEngagement * clutchTorqueFactor;
         } else {
           driveTorque = 0;
         }
@@ -313,21 +402,25 @@ export class Drivetrain {
       isShifting: this.isShifting,
       isDownshiftBlip: this.isDownshiftBlip,
       shiftLight,
+      isManual: this.manualMode,
+      clutchInput: this.clutchInput,
     };
   }
 
   reset(): void {
-    this.currentGear = 0; // Neutral at standstill
+    this.currentGear = this.manualMode ? 1 : 0; // Manual launches in first; automatic waits in Neutral
     this.currentRpm = this.profile.engine.idleRpm;
     this.shiftTimer = 0;
     this.isShifting = false;
     this.isDownshiftBlip = false;
     this.targetBlipRpm = this.profile.engine.idleRpm;
     this.reverseHoldTimer = 0;
+    this.clutchInput = 0;
+    this.pendingGearCommand = null;
   }
 
   setGearAndRpm(gear: number, rpm: number): void {
-    this.currentGear = gear;
+    this.currentGear = clamp(Math.trunc(gear), -1, this.profile.transmission.ratios.length);
     this.currentRpm = Math.min(this.profile.engine.limiterRpm, Math.max(this.profile.engine.idleRpm, rpm));
   }
 }

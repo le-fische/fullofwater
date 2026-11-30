@@ -19,12 +19,19 @@ import { handleApiRequest } from '../src/server/api-dispatcher';
 import {
   encodePeerPoseBinary,
   encodePeerPoseBinary56,
+  encodePeerPoseBinaryV3,
+  encodePeerPoseBinaryV4,
   decodePeerPoseBinary,
   HermiteTrajectoryInterpolator,
+  StablePeerClock,
   WebRTCMultiplayerLobby,
   PEER_POSE_MAGIC_V2,
+  PEER_POSE_MAGIC_V3,
+  PEER_POSE_MAGIC_V4,
   PEER_POSE_V1_SIZE,
   PEER_POSE_V2_SIZE,
+  PEER_POSE_V3_SIZE,
+  PEER_POSE_V4_SIZE,
 } from '../src/host/net/webrtc-lobby';
 import {
   ControllerPacketEncoder,
@@ -32,11 +39,25 @@ import {
   TelemetryPacketEncoder,
   TelemetryPacketDecoder,
   ControllerButtons,
+  isSequenceNewer,
+  DriverRaceTimingUpdate,
 } from '../src/common/protocol';
+import { HostNetworkBridge } from '../src/host/net/host-server';
+import { RemoteCarRig, createEmptyRemoteWheelState } from '../src/host/render/remote-car-rig';
 import { TrackMode } from '../src/common/types';
 import { RaceProcedureDirector } from '../src/host/gameplay/race-start';
+import {
+  buildRaceTimingSnapshot,
+  createDriverRaceTiming,
+  formatRaceTimeMs,
+  mergeTimingUpdate,
+  sanitizeTimingUpdate,
+  shouldFinalizeTiming,
+} from '../src/host/gameplay/race-timing';
 import { IncomingMessage, ServerResponse } from 'http';
 import { Socket } from 'net';
+import type { RuntimeCache } from '@vercel/functions';
+import { SharedSignalRoomStore } from '../src/server/signal-room-store';
 
 function assert(condition: boolean, msg: string): void {
   if (!condition) {
@@ -206,6 +227,13 @@ async function runPhaseIIASuite(): Promise<void> {
     const pairToken = pairCreate.data.pairing.pairToken;
     assert(/^\d{6}$/.test(pairToken), `Session pairing token "${pairToken}" is valid 6-digit numeric PIN`);
 
+    const pairVerify = await mockFetchApi('/api/pair/verify', 'POST', {
+      pairToken,
+      driverTag: 'LE_DEV',
+    }, {}, db);
+    assert(pairVerify.status === 200 && pairVerify.data.success,
+      'Pairing token verifies before signaling');
+
     // 2. Controller posts SDP offer to host over /api/pair/signal/send
     const ctrlOffer = { type: 'offer', sdp: 'v=0\r\no=MOBILE-CONTROLLER 9999...' };
     const sendCtrlOffer = await mockFetchApi('/api/pair/signal/send', 'POST', {
@@ -298,6 +326,75 @@ async function runPhaseIIASuite(): Promise<void> {
       assertApprox(decoded56.wheelSpinRad, wheelSpinRad, 0.01, 'Wheel spin rad');
     }
 
+    const sequence = 0xffffffff;
+    const senderTimestampMs = 1794292000123.5;
+    const buf68 = encodePeerPoseBinaryV3(
+      pos,
+      quat,
+      vel,
+      speedKmh,
+      steerAngleRad,
+      wheelSpinRad,
+      senderTimestampMs,
+      sequence
+    );
+    assert(buf68.byteLength === PEER_POSE_V3_SIZE, 'V3 pose buffer is exactly 68 bytes');
+    assert(
+      new DataView(buf68).getUint32(0, true) === PEER_POSE_MAGIC_V3,
+      'V3 magic header is P2P3'
+    );
+    const decoded68 = decodePeerPoseBinary(buf68);
+    assert(decoded68?.version === 3, 'V3 packet decodes with version metadata');
+    assert(decoded68?.sequence === sequence, 'V3 sequence survives the binary round trip');
+    assertApprox(
+      decoded68?.senderTimestampMs ?? 0,
+      senderTimestampMs,
+      0.001,
+      'V3 sender timestamp survives the binary round trip'
+    );
+
+    const wheelState = {
+      steerRad: [-0.11, 0.07, 0, 0] as [number, number, number, number],
+      spinRad: [11.25, 12.5, 13.75, 14.0] as [number, number, number, number],
+      compression: [0.012, -0.008, 0.04, 0] as [number, number, number, number],
+      contactMask: 0b0101,
+    };
+    const buf120 = encodePeerPoseBinaryV4(
+      pos,
+      quat,
+      vel,
+      speedKmh,
+      steerAngleRad,
+      wheelSpinRad,
+      wheelState,
+      senderTimestampMs,
+      sequence
+    );
+    assert(buf120.byteLength === PEER_POSE_V4_SIZE, 'V4 pose buffer is exactly 120 bytes');
+    assert(
+      new DataView(buf120).getUint32(0, true) === PEER_POSE_MAGIC_V4,
+      'V4 magic header is P2P4'
+    );
+    const decoded120 = decodePeerPoseBinary(buf120);
+    assert(decoded120?.version === 4, 'V4 packet decodes with version metadata');
+    assert(decoded120?.sequence === sequence, 'V4 sequence survives the binary round trip');
+    assertApprox(
+      decoded120?.senderTimestampMs ?? 0,
+      senderTimestampMs,
+      0.001,
+      'V4 sender timestamp survives the binary round trip'
+    );
+    for (let i = 0; i < 4; i++) {
+      assertApprox(decoded120?.wheelState?.steerRad[i] ?? 99, wheelState.steerRad[i], 0.0001,
+        `V4 wheel ${i} steering angle survives the binary round trip`);
+      assertApprox(decoded120?.wheelState?.spinRad[i] ?? 99, wheelState.spinRad[i], 0.001,
+        `V4 wheel ${i} spin angle survives the binary round trip`);
+      assertApprox(decoded120?.wheelState?.compression[i] ?? 99, wheelState.compression[i], 0.0001,
+        `V4 wheel ${i} suspension compression survives the binary round trip`);
+    }
+    assert(decoded120?.wheelState?.contactMask === wheelState.contactMask,
+      'V4 contact mask preserves independent wheel contact state');
+
     // 3. Backwards compatibility test with 44-byte legacy frame
     const buf44 = encodePeerPoseBinary(pos, quat, speedKmh, steerAngleRad, wheelSpinRad, timestampMs);
     assert(buf44.byteLength === PEER_POSE_V1_SIZE, `Legacy packet is 44 bytes`);
@@ -358,13 +455,140 @@ async function runPhaseIIASuite(): Promise<void> {
     if (evalLate) {
       const dtLate = 80 * 0.001; // 0.080s
       const lambda = 1.8;
-      const decay = Math.exp(-lambda * dtLate); // ~0.8659
+      const decay = Math.exp(-lambda * dtLate);
       const latestX = 5 * 16.666 * 0.001 * vX; // 4.1665m
-      const expectedLateX = latestX + vX * dtLate * decay;
+      const expectedLateX = latestX + (vX * (1 - decay)) / lambda;
       assertApprox(evalLate.pos.x, expectedLateX, 0.05,
-        'Forward extrapolation projects along linear velocity vector with exponential damping');
+        'Forward extrapolation integrates decaying velocity without reversing direction');
       assert(evalLate.speedKmh < 180.0, 'Speed smoothly damps under packet loss without sudden snap');
     }
+
+    const wheelInterpolator = new HermiteTrajectoryInterpolator();
+    const wheelStart = createEmptyRemoteWheelState();
+    wheelStart.steerRad = [0, 0, 0, 0];
+    wheelStart.spinRad = [0, 1, 2, 3];
+    wheelStart.compression = [0, 0, 0, 0];
+    wheelStart.contactMask = 0b0011;
+    const wheelEnd = createEmptyRemoteWheelState();
+    wheelEnd.steerRad = [0.2, 0.3, 0, 0];
+    wheelEnd.spinRad = [2, 3, 4, 5];
+    wheelEnd.compression = [0.02, 0.03, 0.04, 0.05];
+    wheelEnd.contactMask = 0b1100;
+    wheelInterpolator.pushSnapshot(
+      2000, [0, 0, 0], [0, 0, 0, 1], [0, 0, 0], 0, 0, 0, wheelStart
+    );
+    wheelInterpolator.pushSnapshot(
+      2020, [1, 0, 0], [0, 0, 0, 1], [50, 0, 0], 180, 0.2, 4, wheelEnd
+    );
+    wheelInterpolator.bufferDelayMs = 0;
+    const wheelMid = wheelInterpolator.evaluate(2010);
+    assert(wheelMid !== null, 'Wheel-state interpolation succeeded at midpoint');
+    if (wheelMid) {
+      assertApprox(wheelMid.wheelState.steerRad[0], 0.1, 0.0001,
+        'Hermite interpolator blends per-wheel steering');
+      assertApprox(wheelMid.wheelState.spinRad[3], 4, 0.0001,
+        'Hermite interpolator blends per-wheel spin');
+      assertApprox(wheelMid.wheelState.compression[2], 0.02, 0.0001,
+        'Hermite interpolator blends per-wheel suspension compression');
+      assert(wheelMid.wheelState.contactMask === 0b0011 || wheelMid.wheelState.contactMask === 0b1100,
+        'Hermite interpolator uses a valid nearby contact mask');
+    }
+
+    const rig = new RemoteCarRig('TEST-1');
+    const fakePorsche = new THREE.Group();
+    fakePorsche.name = 'Fake_Porsche';
+    const dynamics = new THREE.Group();
+    dynamics.name = 'Group_Dynamics';
+    fakePorsche.add(dynamics);
+    for (const side of ['FL', 'FR']) {
+      const wheelNode = new THREE.Group();
+      wheelNode.name = `Wheel_Node_${side}`;
+      const spinNode = new THREE.Group();
+      spinNode.name = `Spin_Node_${side}`;
+      spinNode.add(new THREE.Mesh(
+        new THREE.CylinderGeometry(0.34, 0.34, 0.3, 12),
+        new THREE.MeshStandardMaterial()
+      ));
+      wheelNode.add(spinNode);
+      dynamics.add(wheelNode);
+    }
+    rig.mountPorscheModel(fakePorsche);
+    assert(!rig.root.getObjectByName('Peer_Proxy_Fallback')?.visible,
+      'Remote rig hides the proxy body after mounting the real vehicle');
+    assert(dynamics.visible === false, 'Remote rig disables static GLB wheel dynamics');
+    assert(rig.root.getObjectByName('Remote_Spin_0')?.children.length === 1,
+      'Remote rig extracts an independent front-left wheel spin hierarchy');
+    rig.setState({
+      steerRad: [0.25, -0.15, 0, 0],
+      spinRad: [5, 6, 7, 8],
+      compression: [0.02, 0.03, 0.04, 0.05],
+      contactMask: 0b0101,
+    });
+    rig.update();
+    const frontLeftWheel = rig.root.getObjectByName('Remote_Wheel_0');
+    const rearRightWheel = rig.root.getObjectByName('Remote_Wheel_3');
+    assertApprox(frontLeftWheel?.position.y ?? 99, -0.06, 0.0001,
+      'Remote suspension applies compression while a wheel is in contact');
+    assertApprox(rearRightWheel?.position.y ?? 99, -0.07, 0.0001,
+      'Remote suspension ignores compression while a wheel is airborne');
+    assert(rig.root.getObjectByName('Remote_Steer_0')?.rotation.y === 0.25 &&
+      rig.root.getObjectByName('Remote_Steer_1')?.rotation.y === -0.15 &&
+      rig.root.getObjectByName('Remote_Steer_2')?.rotation.y === 0,
+      'Remote steering applies only to the front wheels');
+    assert(rig.root.getObjectByName('Remote_Spin_0')?.rotation.x === 5 &&
+      rig.root.getObjectByName('Remote_Spin_3')?.rotation.x === 8,
+      'Remote wheel spin is applied independently to all four wheels');
+    rig.dispose();
+
+    const stalled = new HermiteTrajectoryInterpolator();
+    stalled.pushSnapshot(1000, [0, 0, 0], [0, 0, 0, 1], [50, 0, 0], 180, 0, 0);
+    const stalledPose = stalled.evaluate(3000);
+    assert(stalledPose !== null && stalledPose.pos.x > 0, 'Long stalls keep dead reckoning monotonic');
+
+    const teleport = new HermiteTrajectoryInterpolator();
+    teleport.pushSnapshot(1000, [0, 0, 0], [0, 0, 0, 1], [50, 0, 0], 180, 0, 0);
+    teleport.pushSnapshot(1016, [500, 0, 0], [0, 0, 0, 1], [50, 0, 0], 180, 0, 0);
+    assert(teleport.getSnapshotCount() === 1, 'Respawn teleports reset history instead of spline across the map');
+    const teleportPose = teleport.evaluate(1086);
+    assertApprox(teleportPose?.pos.x ?? -1, 500, 0.001, 'Reset interpolator starts from the new pose');
+  }
+
+  console.log('\n--- Step II-A.4B: Stable Peer Clock, Sequence Ordering & Input Dedupe ---');
+  {
+    const clock = new StablePeerClock();
+    const first = clock.map(1000, 1100);
+    const second = clock.map(1016, 1116);
+    const burstA = clock.map(1032, 1200);
+    const burstB = clock.map(1048, 1200);
+    const burstC = clock.map(1064, 1200);
+    assertApprox(first, 1100, 0.001, 'Peer clock anchors the first sender timestamp');
+    assertApprox(second, 1116, 0.001, 'Peer clock preserves steady sender cadence');
+    assert(
+      burstA < burstB && burstB < burstC && burstC - burstA > 30,
+      'Burst delivery retains distinct sender times instead of collapsing to arrival time'
+    );
+    assert(
+      isSequenceNewer(0, 0xffffffff, 32) && isSequenceNewer(0, 0xffff, 16),
+      'Wrap-aware sequence comparison accepts rollover'
+    );
+    assert(
+      !isSequenceNewer(0xffffffff, 0, 32) && !isSequenceNewer(5, 5, 32),
+      'Wrap-aware sequence comparison rejects stale and duplicate packets'
+    );
+
+    const received: number[] = [];
+    const bridge = new HostNetworkBridge({
+      onControllerInput: (input) => received.push(input.seq),
+    }) as any;
+    const encoder = new ControllerPacketEncoder();
+    bridge.processIncomingControllerBuffer(encoder.encode(0xffff, 0.1, 0.2, 0, 0));
+    bridge.processIncomingControllerBuffer(encoder.encode(0, 0.3, 0.4, 0, 0));
+    bridge.processIncomingControllerBuffer(encoder.encode(0, 0.5, 0.6, 0, 0));
+    bridge.processIncomingControllerBuffer(encoder.encode(0xffff, 0.7, 0.8, 0, 0));
+    assert(
+      received.length === 2 && received[0] === 0xffff && received[1] === 0,
+      'Phone input rejects duplicate and stale packets across 16-bit sequence rollover'
+    );
   }
 
   // =========================================================================
@@ -439,7 +663,7 @@ async function runPhaseIIASuite(): Promise<void> {
     assert(raceDirector.getFormat() === 'standing_f1_5lights', '24h Gesamtkurs enforces Standing F1 5-Red-Light sequence');
 
     const startPos = new THREE.Vector3(0, 0.6, 0);
-    raceDirector.startProcedure(startPos);
+    raceDirector.startProcedure(startPos, 0.1);
 
     let state = raceDirector.getState();
     assert(state.phase === 'GRID_FORMED' && state.controlsLocked && state.lightsCount === 0,
@@ -454,11 +678,187 @@ async function runPhaseIIASuite(): Promise<void> {
     assert((state.phase === 'LIGHT_5' || state.phase === 'HOLD_DELAY') && state.lightsCount === 5,
       'All 5 red lights illuminated (Hold Delay active)');
 
-    state = raceDirector.update(3.5, startPos, 0, 0);
+    state = raceDirector.update(0.1, startPos, 0, 0);
     assert(state.phase === 'LIGHTS_OUT' && state.isLightsOut && state.lightsCount === 0 && !state.controlsLocked,
       'LIGHTS OUT! All 5 red lights extinguished simultaneously -> Race START!');
     assert(raceDirector.filterInputs(1.0, 0.0, 0.0).isGoverned === false,
       'Launch clamp released, all 3 drivers launch together cleanly');
+  }
+
+  console.log('\n--- Step II-A.7: Race Timing, Classification & Qualifying ---');
+  {
+    const identity = (peerId: string, carNumber: string) => ({
+      peerId,
+      driverTag: `DRIVER-${peerId}`,
+      carNumber,
+      liveryIndex: 0,
+    });
+    const update = (overrides: Partial<DriverRaceTimingUpdate> = {}): DriverRaceTimingUpdate => ({
+      completedLaps: 0,
+      currentLapTimeMs: 0,
+      lastLapTimeMs: null,
+      bestLapTimeMs: null,
+      totalRaceTimeMs: null,
+      lapProgressRatio: 0,
+      isLapValid: true,
+      status: 'racing',
+      updatedAtMs: 1000,
+      ...overrides,
+    });
+
+    const sanitized = sanitizeTimingUpdate(update({
+      completedLaps: -4,
+      currentLapTimeMs: Number.NaN,
+      bestLapTimeMs: Number.POSITIVE_INFINITY,
+      lapProgressRatio: 4,
+      currentSectorIndex: -3,
+    }));
+    assert(sanitized.completedLaps === 0 && sanitized.currentLapTimeMs === 0 &&
+      sanitized.bestLapTimeMs === null && sanitized.lapProgressRatio === 1 &&
+      sanitized.currentSectorIndex === 0,
+      'Timing updates sanitize invalid network values');
+
+    const alice = mergeTimingUpdate(createDriverRaceTiming(identity('A', '07')), update({
+      completedLaps: 3,
+      bestLapTimeMs: 90123,
+      totalRaceTimeMs: 282345,
+      status: 'finished',
+    }));
+    const bob = mergeTimingUpdate(createDriverRaceTiming(identity('B', '11')), update({
+      completedLaps: 3,
+      bestLapTimeMs: 91123,
+      totalRaceTimeMs: 282595,
+      status: 'finished',
+    }));
+    const cara = createDriverRaceTiming(identity('C', '23'));
+
+    const race = buildRaceTimingSnapshot([bob, cara, alice], 'RACE-TEST', 'race', 3, false, 2000);
+    assert(race.standings.map((entry) => entry.peerId).join(',') === 'A,B,C',
+      'Race classification orders finishers by total time');
+    assert(race.standings[1].gapToLeaderMs === 250 && race.standings[1].intervalMs === 250,
+      'Live timing calculates leader gap and interval');
+    assert(race.overallFastestLapMs === 90123 && race.overallFastestLapPeerId === 'A',
+      'Classification tracks the overall fastest lap');
+
+    const finalRace = buildRaceTimingSnapshot([bob, cara, alice], 'RACE-TEST', 'race', 3, true, 3000);
+    assert(finalRace.standings[2].status === 'dnf' && finalRace.standings[2].totalRaceTimeMs === null,
+      'Final classification marks unfinished drivers DNF without a fake total');
+    assert(finalRace.standings[2].finishPosition === 3,
+      'Final classification assigns every driver a position');
+
+    const qualiAlice = mergeTimingUpdate(createDriverRaceTiming(identity('QA', '07')), update({
+      completedLaps: 3,
+      bestLapTimeMs: 89000,
+      totalRaceTimeMs: 270000,
+      status: 'finished',
+    }));
+    const qualiBob = mergeTimingUpdate(createDriverRaceTiming(identity('QB', '11')), update({
+      completedLaps: 3,
+      bestLapTimeMs: 90000,
+      totalRaceTimeMs: 271000,
+      status: 'finished',
+    }));
+    const qualiCara = mergeTimingUpdate(createDriverRaceTiming(identity('QC', '23')), update({
+      completedLaps: 2,
+      bestLapTimeMs: 92000,
+      totalRaceTimeMs: 184000,
+    }));
+    const qualifying = buildRaceTimingSnapshot(
+      [qualiBob, qualiCara, qualiAlice], 'QUALI-TEST', 'qualifying', 3, false, 4000
+    );
+    assert(qualifying.standings.map((entry) => entry.peerId).join(',') === 'QA,QB,QC',
+      'Qualifying classification prioritizes the best lap');
+    assert(shouldFinalizeTiming([qualiAlice, qualiCara], 'qualifying', 3, 0, null, 359999) === false,
+      'Qualifying remains active before the required laps and time limit');
+    assert(shouldFinalizeTiming([qualiAlice, qualiCara], 'qualifying', 3, 0, null, 360000),
+      'Qualifying ends at the six-minute session limit');
+    assert(shouldFinalizeTiming([alice, bob], 'race', 3, 0, 1000, 90999) === true,
+      'Race finalizes when all connected drivers finish');
+    assert(shouldFinalizeTiming([alice, cara], 'race', 3, 0, 1000, 91000),
+      'Race finalizes stalled fields 90 seconds after the first finisher');
+    assert(formatRaceTimeMs(282345) === '04:42.345',
+      'Total race times render to thousandths');
+    assert(formatRaceTimeMs(null) === '--:--.---',
+      'Missing times render as an empty classification time');
+  }
+
+  console.log('\n--- Step II-A.8: Cross-Instance Shared Signaling Store ---');
+  {
+    const entries = new Map<string, { value: unknown; expiresAt: number }>();
+    const cache: RuntimeCache = {
+      async get(key) {
+        const entry = entries.get(key);
+        if (!entry) return null;
+        if (entry.expiresAt <= Date.now()) {
+          entries.delete(key);
+          return null;
+        }
+        return structuredClone(entry.value);
+      },
+      async set(key, value, options) {
+        entries.set(key, {
+          value: structuredClone(value),
+          expiresAt: Date.now() + (options?.ttl ?? 60) * 1000,
+        });
+      },
+      async delete(key) {
+        entries.delete(key);
+      },
+      async expireTag() {},
+    };
+    const instanceA = new SharedSignalRoomStore(cache);
+    const instanceB = new SharedSignalRoomStore(cache);
+    const roomCode = 'SHARED';
+    const hostId = 'SHARED-HOST';
+    const guestId = 'SHARED-GUEST';
+
+    const hostJoin = await instanceA.join(roomCode, hostId, 'HOST_TAG', true);
+    assert(hostJoin.success && hostJoin.isHost, 'Shared host creates a room on the first serverless instance');
+    const guestJoin = await instanceB.join(roomCode, guestId, 'GUEST_TAG', false);
+    assert(guestJoin.success && guestJoin.activePeers.includes(hostId),
+      'A different serverless instance sees the shared host membership');
+
+    const sentConfig = await instanceA.send(roomCode, hostId, undefined, 'lobby_config_update', {
+      config: { circuit: 'spa', lapCount: 4, isPublic: true, maxDrivers: 1 },
+    });
+    assert(sentConfig.success && sentConfig.deliveredTo === 1, 'Shared host configuration reaches the guest instance');
+    const guestConfigPoll = await instanceB.poll(roomCode, guestId);
+    assert(guestConfigPoll.success && guestConfigPoll.messages.some((message) => message.type === 'lobby_config_update'),
+      'Guest receives host configuration through the shared mailbox');
+    assert(guestConfigPoll.circuit === 'spa' && guestConfigPoll.lapCount === 4 && guestConfigPoll.isPublic === true,
+      'Poll returns authoritative shared room configuration');
+
+    const publicRooms = await instanceB.listPublic();
+    assert(publicRooms.length === 1 && publicRooms[0].roomCode === roomCode && publicRooms[0].hostTag === 'HOST_TAG',
+      'Public discovery works from an instance that did not create the room');
+    const thirdJoin = await instanceB.join(roomCode, 'SHARED-THIRD', 'THIRD', false);
+    assert(!thirdJoin.success && thirdJoin.message?.includes('full') === true,
+      'Shared room capacity is enforced across instances');
+    const hostCollision = await instanceB.join(roomCode, 'SHARED-OTHER-HOST', 'OTHER', true);
+    assert(!hostCollision.success && hostCollision.message?.includes('already in use') === true,
+      'A second host cannot hijack an existing shared room');
+
+    const offer = await instanceB.send(roomCode, guestId, hostId, 'webrtc_offer', { sdp: { type: 'offer', sdp: 'guest-offer' } });
+    assert(offer.success && offer.deliveredTo === 1, 'Guest sends WebRTC signaling to the host instance');
+    const hostOfferPoll = await instanceA.poll(roomCode, hostId);
+    assert(hostOfferPoll.messages.some((message) => message.type === 'webrtc_offer'),
+      'Host drains guest signaling from the shared store');
+    const hostOfferPollAgain = await instanceB.poll(roomCode, hostId);
+    assert(hostOfferPollAgain.messages.length === 0, 'Shared mailboxes drain without duplicate delivery');
+
+    const leaveHost = await instanceA.leave(roomCode, hostId);
+    assert(leaveHost.success && leaveHost.remainingPeers === 1, 'Host departure preserves the remaining shared guest');
+    const guestMigrationPoll = await instanceB.poll(roomCode, guestId);
+    assert(guestMigrationPoll.messages.some((message) => message.type === 'webrtc_peer_left') &&
+      guestMigrationPoll.messages.some((message) => message.type === 'host_changed'),
+      'Guest receives departure and host-migration notifications');
+    const guestRoomPoll = await instanceA.poll(roomCode, guestId);
+    assert(guestRoomPoll.success && guestRoomPoll.activePeers.length === 0,
+      'Promoted guest remains a valid shared room member');
+
+    await instanceB.leave(roomCode, guestId);
+    const emptyRooms = await instanceA.listPublic();
+    assert(emptyRooms.length === 0, 'Last departure removes the room from public discovery');
   }
 
   console.log('\n==========================================================');

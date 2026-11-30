@@ -8,6 +8,7 @@ import {
   VehicleModelAdapter,
 } from './livery-system';
 import { clonePorscheModel, loadPorscheTemplate } from './porsche-model-cache';
+import type { RemoteWheelVisualState } from './remote-car-rig';
 
 export class CarMeshRig {
   public rootGroup = new THREE.Group();
@@ -489,7 +490,7 @@ export class CarMeshRig {
       this.wheelMeshes.push(wheelGroup);
       this.steerGroups.push(steerGroup);
       this.spinGroups.push(spinGroup);
-      this.rootGroup.add(wheelGroup);
+      this.chassisGroup.add(wheelGroup);
     }
   }
 
@@ -666,13 +667,13 @@ export class CarMeshRig {
   /**
    * Sync visual meshes and modular cockpit with Rapier physics states every frame.
    */
-  private readonly scratchWheelLocal = new THREE.Vector3();
   private readonly scratchUpAxis = new THREE.Vector3(0, 1, 0);
 
   update(
     dt: number = 0.016,
     overridePos?: THREE.Vector3,
-    overrideQuat?: THREE.Quaternion
+    overrideQuat?: THREE.Quaternion,
+    interpAlpha: number = 1
   ): void {
     const chassisPos = overridePos ?? this.vehicle.chassisBody.translation();
     const chassisRot = overrideQuat ?? this.vehicle.chassisBody.rotation();
@@ -724,26 +725,13 @@ export class CarMeshRig {
       const steerGroup = this.steerGroups[i];
       const spinGroup = this.spinGroups[i];
 
-      // Contact point positioning
-      if (w.isInContact) {
-        wheelGroup.position.set(
-          w.contactPointWorld[0],
-          w.contactPointWorld[1] + w.radius,
-          w.contactPointWorld[2]
-        );
-      } else {
-        const hp = w.hardpoint;
-        this.scratchWheelLocal.set(hp[0], hp[1] - 0.35, hp[2]);
-        this.scratchWheelLocal.applyQuaternion(this.chassisGroup.quaternion);
-        wheelGroup.position.set(
-          chassisPos.x + this.scratchWheelLocal.x,
-          chassisPos.y + this.scratchWheelLocal.y,
-          chassisPos.z + this.scratchWheelLocal.z
-        );
-      }
-
-      // Wheel base orientation tracks chassis
-      wheelGroup.quaternion.copy(this.chassisGroup.quaternion);
+      const hp = w.hardpoint;
+      const restLength = i < 2 ? 0.13 : 0.12;
+      const compression = w.isInContact
+        ? THREE.MathUtils.lerp(w.renderPrevCompression, w.suspensionCompression, interpAlpha)
+        : 0;
+      wheelGroup.position.set(hp[0], hp[1] - restLength + compression, hp[2]);
+      wheelGroup.quaternion.identity();
 
       // Steering angle on front wheels
       if (w.isSteered) {
@@ -759,6 +747,33 @@ export class CarMeshRig {
       this.wheelSpinAngles[i] += w.angularVelocity * dt;
       spinGroup.rotation.x = this.wheelSpinAngles[i];
     }
+  }
+
+  public getWheelSpinRad(index = 0): number {
+    return this.wheelSpinAngles[index] ?? 0;
+  }
+
+  public getWheelVisualState(interpAlpha: number = 1): RemoteWheelVisualState {
+    const state: RemoteWheelVisualState = {
+      steerRad: [0, 0, 0, 0],
+      spinRad: [0, 0, 0, 0],
+      compression: [0, 0, 0, 0],
+      contactMask: 0,
+    };
+    for (let i = 0; i < 4; i++) {
+      const wheel = this.vehicle.wheels[i];
+      state.steerRad[i] = wheel.steerAngleRad;
+      state.spinRad[i] = this.wheelSpinAngles[i];
+      if (wheel.isInContact) {
+        state.contactMask |= 1 << i;
+        state.compression[i] = THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(wheel.renderPrevCompression, wheel.suspensionCompression, interpAlpha),
+          0,
+          0.095
+        );
+      }
+    }
+    return state;
   }
 
   /**

@@ -11,6 +11,7 @@
  * 7. Flying Lap Qualifying Spawn (1 sector run-up with rolling momentum)
  */
 
+import { readFileSync } from 'node:fs';
 import { globalDriverDatabase } from '../src/server/db/driver-database';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
 import { TrackMode } from '../src/common/types';
@@ -84,9 +85,23 @@ async function runTests() {
   assert(rejoins.success, 'Joiner successfully enters once host returns room to paddock');
 
   // ---------------------------------------------------------
-  // 3. Flying Lap Qualifying Spawn Run-Up
+  // 3. Paddock Controls Must Receive Pointer Input
   // ---------------------------------------------------------
-  console.log('\n--- Step 3: Flying Lap Qualifying Run-Up Geometry ---');
+  console.log('\n--- Step 3: Paddock Control Input Gate ---');
+  const hostCss = readFileSync(new URL('../src/host/host.css', import.meta.url), 'utf8');
+  const actionClusterRule = hostCss.match(/\.paddock-action-cluster\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert(
+    actionClusterRule.includes('pointer-events: auto'),
+    'Paddock action cluster overrides the non-interactive menu canvas layer'
+  );
+  const mainMenuSource = readFileSync(new URL('../src/host/ui/main-menu.ts', import.meta.url), 'utf8');
+  assert(mainMenuSource.includes('paddock-flow-hint'), 'Paddock exposes explicit host/player flow guidance');
+  assert(mainMenuSource.includes('button.disabled = !canLaunch'), 'Host launch controls wait for all connected drivers to ready up');
+
+  // ---------------------------------------------------------
+  // 4. Flying Lap Qualifying Spawn Run-Up
+  // ---------------------------------------------------------
+  console.log('\n--- Step 4: Flying Lap Qualifying Run-Up Geometry ---');
 
   // Test Nordschleife qualifying geometry
   const nordSpline = new NordschleifeCenterline(TrackMode.NORDSCHLEIFE);

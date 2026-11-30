@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { CarProfile, CarSetup, DEFAULT_CAR_SETUP, VehicleTelemetry } from '../../common/types';
+import { CarProfile, CarSetup, DEFAULT_CAR_SETUP, SteeringInputMode, VehicleTelemetry } from '../../common/types';
 import { clamp, lerp } from '../../common/math';
 import { PacejkaTireModel } from './tire-model';
 import { Drivetrain } from './drivetrain';
@@ -21,6 +21,7 @@ export interface WheelState {
   angularVelocity: number; // rad/s
   suspensionCompression: number; // m
   prevCompression: number;
+  renderPrevCompression: number;
   suspVel: number; // m/s (2nd-order pneumatic low-pass filtered damper velocity)
   normalForce: number; // N
   slipRatio: number;
@@ -52,7 +53,6 @@ export class RaycastVehicle {
   public consumablesEnabled = false; // Enabled dynamically in Phase 5 simulation
   public wearRateMultiplier = 0.0;
   public fuelBurnMultiplier = 0.0;
-  public pitLimiterActive = false; // Phase 5: Automated 60 km/h pit speed limiter
   private lastBrakeInput = 0;
 
   // Phase 3: Weather & 2D Drying Line link
@@ -85,6 +85,8 @@ export class RaycastVehicle {
     isShifting: false,
     isDownshiftBlip: false,
     shiftLight: false,
+    isManual: false,
+    clutchInput: 0,
   };
 
   constructor(world: RAPIER.World, rapier: typeof RAPIER, profile: CarProfile, spawnPos = { x: 0, y: 0.8, z: 0 }, spawnYaw = 0) {
@@ -185,6 +187,7 @@ export class RaycastVehicle {
         angularVelocity: 0,
         suspensionCompression: 0,
         prevCompression: 0,
+        renderPrevCompression: 0,
         suspVel: 0,
         normalForce: (massKg * 9.81 * frontWeightFraction) / 2,
         slipRatio: 0,
@@ -207,6 +210,7 @@ export class RaycastVehicle {
         angularVelocity: 0,
         suspensionCompression: 0,
         prevCompression: 0,
+        renderPrevCompression: 0,
         suspVel: 0,
         normalForce: (massKg * 9.81 * frontWeightFraction) / 2,
         slipRatio: 0,
@@ -229,6 +233,7 @@ export class RaycastVehicle {
         angularVelocity: 0,
         suspensionCompression: 0,
         prevCompression: 0,
+        renderPrevCompression: 0,
         suspVel: 0,
         normalForce: (massKg * 9.81 * (1 - frontWeightFraction)) / 2,
         slipRatio: 0,
@@ -251,6 +256,7 @@ export class RaycastVehicle {
         angularVelocity: 0,
         suspensionCompression: 0,
         prevCompression: 0,
+        renderPrevCompression: 0,
         suspVel: 0,
         normalForce: (massKg * 9.81 * (1 - frontWeightFraction)) / 2,
         slipRatio: 0,
@@ -353,18 +359,6 @@ export class RaycastVehicle {
   }
 
   /**
-   * Phase 5: Toggles or sets the automated 60 km/h pit speed limiter.
-   */
-  public setPitLimiter(active: boolean): void {
-    this.pitLimiterActive = active;
-  }
-
-  public togglePitLimiter(): boolean {
-    this.pitLimiterActive = !this.pitLimiterActive;
-    return this.pitLimiterActive;
-  }
-
-  /**
    * Pit stop service: fits fresh tires (0% wear), resets brake temps, and refuels to target load.
    */
   public serviceCar(freshTires = true, targetFuelLiters?: number): void {
@@ -422,12 +416,17 @@ export class RaycastVehicle {
     rawSteerInput: number,
     rawThrottleInput: number,
     rawBrakeInput: number,
-    handbrake = false
+    handbrake = false,
+    steeringInputMode: SteeringInputMode = 'keyboard',
+    clutchInput = 0
   ): void {
     // Reset forces & torques from previous tick before applying new tick forces
     this.chassisBody.resetForces(true);
     this.chassisBody.resetTorques(true);
     this.isHydroplaningNow = false;
+    for (const w of this.wheels) {
+      w.renderPrevCompression = w.suspensionCompression;
+    }
 
     const chassisPos = this.chassisBody.translation();
     const chassisRot = this.chassisBody.rotation();
@@ -477,12 +476,6 @@ export class RaycastVehicle {
 
     // 1. Process driver assists & pedal ramps with Counter-Steer Assist
     let { throttle, brake } = this.assists.processPedalRamps(dt, rawThrottleInput, rawBrakeInput);
-
-    // Phase 5: Automated 60 km/h Pit Lane Speed Limiter Governor
-    if (this.pitLimiterActive && this.currentSpeedKmh > 59.5) {
-      const overspeedKmh = this.currentSpeedKmh - 59.5;
-      throttle = Math.max(0, throttle - overspeedKmh * 0.35);
-    }
     this.lastBrakeInput = brake;
 
     // Front axle velocity direction in the chassis frame (same convention as the steer angle:
@@ -495,13 +488,16 @@ export class RaycastVehicle {
     const vFrontRight = vFrontX * rightX + vFrontY * rightY + vFrontZ * rightZ;
     const frontAxleVelAngleRad = vFrontFwd > 2.0 ? Math.atan2(vFrontRight, vFrontFwd) : null;
 
-    const steerAngleRad = this.assists.processSteering(
-      dt,
-      rawSteerInput,
-      this.currentSpeedKmh,
-      chassisSideslipRad,
-      frontAxleVelAngleRad
-    );
+    const steerAngleRad =
+      steeringInputMode === 'wheel'
+        ? this.assists.processWheelSteering(rawSteerInput)
+        : this.assists.processSteering(
+            dt,
+            rawSteerInput,
+            this.currentSpeedKmh,
+            chassisSideslipRad,
+            frontAxleVelAngleRad
+          );
 
     // 2. Active Stability Control (ESP): Apply yaw damping moment (relaxed during handbrake initiation)
     const chassisYawRateRadPerS = chassisAngvel.x * upX + chassisAngvel.y * upY + chassisAngvel.z * upZ;
@@ -570,7 +566,8 @@ export class RaycastVehicle {
       brake,
       rearAvgSpeed,
       this.currentSpeedKmh,
-      tcFactor
+      tcFactor,
+      clutchInput
     );
     this.lastDrivetrainInfo = dtInfo;
 
@@ -1040,6 +1037,8 @@ export class RaycastVehicle {
       surfaceWetness: this.currentSurfaceWetness,
       isDownshiftBlip: dtInfo.isDownshiftBlip,
       isShifting: dtInfo.isShifting,
+      isManual: dtInfo.isManual,
+      clutchInput: dtInfo.clutchInput,
       lapTimeSeconds: 0,
       bestLapSeconds: null,
       sprint0to100Time: null,
@@ -1067,12 +1066,15 @@ export class RaycastVehicle {
       isShifting: false,
       isDownshiftBlip: false,
       shiftLight: false,
+      isManual: this.drivetrain.isManualMode(),
+      clutchInput: 0,
     };
 
     for (const w of this.wheels) {
       w.angularVelocity = 0;
       w.suspensionCompression = 0;
       w.prevCompression = 0;
+      w.renderPrevCompression = 0;
       w.suspVel = 0;
       w.slipRatio = 0;
       w.slipAngleRad = 0;
@@ -1087,6 +1089,24 @@ export class RaycastVehicle {
 
   public setReverseLock(locked: boolean): void {
     this.drivetrain.setReverseLock(locked);
+  }
+
+  public setManualMode(enabled: boolean): void {
+    this.drivetrain.setManualMode(enabled);
+    this.lastDrivetrainInfo.isManual = enabled;
+    this.lastDrivetrainInfo.clutchInput = 0;
+  }
+
+  public requestShift(direction: -1 | 1): void {
+    this.drivetrain.requestShift(direction);
+  }
+
+  public requestNeutral(): void {
+    this.drivetrain.requestNeutral();
+  }
+
+  public requestReverse(): void {
+    this.drivetrain.requestReverse();
   }
 
   public setRollingVelocity(vel: { x: number; y: number; z: number }, gear = 4, rpm = 6500): void {

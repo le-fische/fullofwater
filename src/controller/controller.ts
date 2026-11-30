@@ -137,7 +137,7 @@ class MobileControllerApp {
     });
 
     bindActionButton('btn-center', () => {
-      this.orientationMgr.recenter();
+      this.orientationMgr.resetHorizon();
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate(25);
       }
@@ -248,7 +248,12 @@ class MobileControllerApp {
       if (enteredPin && enteredPin.length >= 4) {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('fullofwater_pair_token', enteredPin);
+          localStorage.removeItem('fullofwater_driver_tag');
         }
+        const updatedUrl = new URL(window.location.href);
+        updatedUrl.searchParams.set('pairToken', enteredPin);
+        updatedUrl.searchParams.delete('driverTag');
+        window.history.replaceState({}, '', updatedUrl.toString());
         this.manualPinEditMode = false;
         this.connectTransports(true);
         updatePairUI();
@@ -287,8 +292,8 @@ class MobileControllerApp {
         console.warn('Motion permission request error:', err);
       }
       this.orientationMgr.start();
-      // Latch landscape horizontal neutral & dominant gravity axis as engine starts
-      this.orientationMgr.recenter();
+      // Lock the detected gravity axis while keeping absolute level as zero.
+      this.orientationMgr.resetHorizon();
 
       // Tactile button depression feedback
       btnStart?.classList.add('is-pressed');
@@ -380,24 +385,19 @@ class MobileControllerApp {
 
     console.log(`Connecting local LAN WebSocket to ${wsUrl}...`);
     try {
-      this.ws = new WebSocket(wsUrl);
-      this.ws.binaryType = 'arraybuffer';
+      const ws = new WebSocket(wsUrl);
+      this.ws = ws;
+      ws.binaryType = 'arraybuffer';
 
-      this.ws.onopen = () => {
+      ws.onopen = () => {
+        if (this.ws !== ws) return;
         console.log('Controller WebSocket connected');
         this.isConnected = true;
         this.onPairStatusChange?.();
-
-        if (pairToken) {
-          fetch('/api/pair/verify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pairToken, driverTag: driverTag || undefined }),
-          }).catch(() => {});
-        }
       };
 
-      this.ws.onclose = () => {
+      ws.onclose = () => {
+        if (this.ws !== ws) return;
         if (!this.rtcDc || this.rtcDc.readyState !== 'open') {
           this.isConnected = false;
         }
@@ -412,11 +412,12 @@ class MobileControllerApp {
         }
       };
 
-      this.ws.onerror = () => {
+      ws.onerror = () => {
         // Local WS error; WebRTC provides fallback when available.
       };
 
-      this.ws.onmessage = (event) => {
+      ws.onmessage = (event) => {
+        if (this.ws !== ws) return;
         if (event.data instanceof ArrayBuffer) {
           this.handleIncomingTelemetry(event.data);
         } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
@@ -499,12 +500,26 @@ class MobileControllerApp {
       this.rtcPc = null;
     }
 
-    // Verify PIN with backend immediately so desktop menu updates even on serverless HTTPS (no WS)
-    fetch('/api/pair/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pairToken, driverTag: driverTag || undefined }),
-    }).catch(() => {});
+    // Require a verified, unexpired pairing session before creating an offer.
+    try {
+      const verifyRes = await fetch('/api/pair/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairToken, driverTag: driverTag || undefined }),
+      });
+      const verifyData = await verifyRes.json();
+      if (!verifyRes.ok || !verifyData?.success) {
+        this.pairingPhase = 'ERR';
+        this.lastSignalError = verifyData?.message || `API ERR ${verifyRes.status}`;
+        this.onPairStatusChange?.();
+        return;
+      }
+    } catch (_err) {
+      this.pairingPhase = 'ERR';
+      this.lastSignalError = 'NETWORK ERR';
+      this.onPairStatusChange?.();
+      return;
+    }
 
     try {
       const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });

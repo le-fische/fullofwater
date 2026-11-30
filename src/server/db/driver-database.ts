@@ -24,6 +24,7 @@ import {
   validateDisplayName,
   DEVELOPER_EMAIL,
 } from '../../common/auth/moderation';
+import { SECTOR_LAYOUT_VERSION } from '../../common/track-sectors';
 
 export interface ServerlessSignalMessage {
   id: string;
@@ -42,6 +43,7 @@ export interface ServerlessSignalRoom {
   lapCount: number;
   maxDrivers: number;
   collisionEnabled: boolean;
+  isPublic: boolean;
   peers: Map<string, { peerId: string; driverTag: string; isHost: boolean; lastSeen: number }>;
   peerInboxes: Map<string, ServerlessSignalMessage[]>;
   lastActivity: number;
@@ -95,7 +97,37 @@ export class DriverDatabase {
   private authorizedShortTags = new Set<string>(['le']);
   private revokedTokens = new Set<string>();
   private readonly sessionSecret =
-    process.env.SESSION_SECRET || 'fullofwater_eifel_stateless_passport_v1';
+    process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+  private hashPassword(password: string): string {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+    return `scrypt$${salt}$${hash}`;
+  }
+
+  private verifyPassword(password: string, stored: string): boolean {
+    if (stored.startsWith('scrypt$')) {
+      const [, salt, expectedHex] = stored.split('$');
+      if (!salt || !expectedHex) return false;
+      const expected = Buffer.from(expectedHex, 'hex');
+      const actual = crypto.scryptSync(password, salt, expected.length);
+      return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    }
+    const expected = Buffer.from(stored);
+    const actual = Buffer.from(password);
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  }
+
+  private migratePasswordHashes(): void {
+    let changed = false;
+    for (const [userId, stored] of this.passwords.entries()) {
+      if (!stored.startsWith('scrypt$')) {
+        this.passwords.set(userId, this.hashPassword(stored));
+        changed = true;
+      }
+    }
+    if (changed) this.saveToDisk();
+  }
 
   private createSignedSessionToken(account: UserAccount): string {
     const rand = Math.random().toString(36).substring(2, 10);
@@ -166,7 +198,7 @@ export class DriverDatabase {
     if (!this.enablePersistence || !this.persistPath) return;
     try {
       const data = {
-        version: 1,
+        version: 2,
         users: Array.from(this.users.entries()),
         passwords: Array.from(this.passwords.entries()),
         sessions: Array.from(this.sessions.entries()),
@@ -186,7 +218,7 @@ export class DriverDatabase {
         try {
           this.persistPath = '/tmp/fullofwater-driver-database.json';
           const data = {
-            version: 1,
+            version: 2,
             users: Array.from(this.users.entries()),
             passwords: Array.from(this.passwords.entries()),
             sessions: Array.from(this.sessions.entries()),
@@ -255,9 +287,38 @@ export class DriverDatabase {
           this.authorizedShortTags.add(tag.trim().toLowerCase());
         }
       }
+      this.migratePasswordHashes();
+      this.migrateSectorLayouts();
     } catch (err) {
       console.warn('[DriverDatabase] Error reading persisted state:', err);
     }
+  }
+
+  private migrateSectorLayouts(): void {
+    let changed = false;
+    const migrate = (record: PersonalRecord | LeaderboardEntry): void => {
+      const circuitId = String(record.circuitId || '').toLowerCase();
+      const expectedCount = CIRCUIT_HOMOLOGATION[circuitId]?.sectorCount ?? -1;
+      const splits = record.sectorSplitsMs;
+      const isValid =
+        Array.isArray(splits) &&
+        splits.length === expectedCount &&
+        splits.every((value) => Number.isFinite(value) && value > 0);
+
+      if (record.sectorLayoutVersion !== SECTOR_LAYOUT_VERSION || !isValid) {
+        record.sectorSplitsMs = isValid ? [...splits] : [];
+        record.sectorLayoutVersion = SECTOR_LAYOUT_VERSION;
+        changed = true;
+      }
+    };
+
+    for (const records of this.personalRecords.values()) {
+      records.forEach(migrate);
+    }
+    for (const entries of this.leaderboards.values()) {
+      entries.forEach(migrate);
+    }
+    if (changed) this.saveToDisk();
   }
 
   public deleteSession(token: string): boolean {
@@ -301,14 +362,19 @@ export class DriverDatabase {
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return { success: false, message: 'Please provide a valid email address.' };
     }
+    if (process.env.NODE_ENV === 'production') {
+      return {
+        success: false,
+        message: 'Email verification is not configured in production. Please use a password.',
+      };
+    }
     const code = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
     this.emailVerificationCodes.set(cleanEmail, { code, expiresAt });
-    console.log(`[Auth Email Service] 📧 Verification OTP for ${cleanEmail}: ${code} (Expires in 10m)`);
     return {
       success: true,
       code,
-      message: `Verification code sent to ${cleanEmail}. In development, use code ${code} or dev bypass 777777.`,
+      message: `Development verification code for ${cleanEmail}: ${code}`,
     };
   }
 
@@ -316,7 +382,6 @@ export class DriverDatabase {
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanCode = (code || '').trim();
     if (!cleanCode) return false;
-    if (cleanCode === '777777') return true; // Master developer test code
     const stored = this.emailVerificationCodes.get(cleanEmail);
     if (!stored) return false;
     if (Date.now() > stored.expiresAt) {
@@ -417,7 +482,7 @@ export class DriverDatabase {
       this.emailToUserId.set(emailKey, userId);
     }
     if (payload.password) {
-      this.passwords.set(userId, payload.password.trim());
+      this.passwords.set(userId, this.hashPassword(payload.password.trim()));
     }
 
     this.profiles.set(userId, profile);
@@ -466,28 +531,23 @@ export class DriverDatabase {
     }
 
     const storedPassword = this.passwords.get(userId);
+    let authenticated = false;
 
-    // If verification code is provided, verify email OTP (Passwordless Login)
     if (payload.verificationCode) {
-      const ok = this.verifyEmail(account.email, payload.verificationCode);
-      if (!ok) {
-        return { success: false, message: 'Invalid or expired email verification code.' };
+      authenticated = this.verifyEmail(account.email, payload.verificationCode);
+      if (authenticated) {
+        account.emailVerified = true;
       }
-      account.emailVerified = true;
-    } else if (storedPassword) {
-      // If user set a password, verify it
-      const inputPassword = (payload.password || '').trim();
-      const stored = storedPassword.trim();
-      if (!inputPassword || (stored !== payload.password && stored !== inputPassword)) {
-        return {
-          success: false,
-          message: 'Invalid password. (Or log in with a 6-digit email verification code)',
-        };
-      }
-    } else if (payload.password && !storedPassword) {
+    } else if (storedPassword && payload.password) {
+      authenticated = this.verifyPassword(payload.password.trim(), storedPassword);
+    }
+
+    if (!authenticated) {
       return {
         success: false,
-        message: 'This account was claimed without a password. Please sign in using an email verification code.',
+        message: storedPassword
+          ? 'Invalid password. (Or log in with a 6-digit email verification code)'
+          : 'Invalid or expired email verification code.',
       };
     }
 
@@ -663,7 +723,7 @@ export class DriverDatabase {
     this.tagToUserId.set(newTagKey, userId);
     this.emailToUserId.set(emailKey, userId);
     if (payload.password) {
-      this.passwords.set(userId, payload.password.trim());
+      this.passwords.set(userId, this.hashPassword(payload.password.trim()));
     }
 
     this.profiles.set(userId, profile);
@@ -808,6 +868,14 @@ export class DriverDatabase {
     const account = this.users.get(userId)!;
     const circuitId = (submission.circuitId || 'nordschleife').toLowerCase();
     const bounds = CIRCUIT_HOMOLOGATION[circuitId];
+    if (!bounds) {
+      return {
+        accepted: false,
+        reason: 'Anti-Cheat: Unknown circuit.',
+        newPersonalBest: false,
+        newWorldRecord: false,
+      };
+    }
 
     // 1. Clean Lap Integrity Check
     if (!submission.isLapValid) {
@@ -819,11 +887,23 @@ export class DriverDatabase {
       };
     }
 
-    // 2. Monotonic Sector Timing Verification
-    if (!submission.sectorSplitsMs || submission.sectorSplitsMs.length === 0) {
+    // 2. Circuit-specific monotonic sector timing verification
+    if (bounds.sectorCount === 0) {
       return {
         accepted: false,
-        reason: 'Anti-Cheat: Missing intermediate sector checkpoint splits.',
+        reason: 'Anti-Cheat: This circuit does not support timed lap submissions.',
+        newPersonalBest: false,
+        newWorldRecord: false,
+      };
+    }
+    if (
+      !submission.sectorSplitsMs ||
+      submission.sectorSplitsMs.length !== bounds.sectorCount ||
+      submission.sectorSplitsMs.some((sectorMs) => !Number.isFinite(sectorMs) || sectorMs <= 0)
+    ) {
+      return {
+        accepted: false,
+        reason: `Anti-Cheat: Expected ${bounds.sectorCount} positive sector checkpoint splits for ${bounds.name}.`,
         newPersonalBest: false,
         newWorldRecord: false,
       };
@@ -914,6 +994,7 @@ export class DriverDatabase {
       if (submission.totalLapTimeMs < userRecords[existingRecIdx].bestLapTimeMs) {
         userRecords[existingRecIdx].bestLapTimeMs = submission.totalLapTimeMs;
         userRecords[existingRecIdx].sectorSplitsMs = submission.sectorSplitsMs;
+        userRecords[existingRecIdx].sectorLayoutVersion = SECTOR_LAYOUT_VERSION;
         userRecords[existingRecIdx].topSpeedKmh = Math.max(userRecords[existingRecIdx].topSpeedKmh, submission.topSpeedKmh);
         userRecords[existingRecIdx].achievedAt = Date.now();
         newPersonalBest = true;
@@ -925,6 +1006,7 @@ export class DriverDatabase {
         weather: submission.weather,
         bestLapTimeMs: submission.totalLapTimeMs,
         sectorSplitsMs: submission.sectorSplitsMs,
+        sectorLayoutVersion: SECTOR_LAYOUT_VERSION,
         topSpeedKmh: submission.topSpeedKmh,
         achievedAt: Date.now(),
       });
@@ -960,6 +1042,7 @@ export class DriverDatabase {
       lapTimeFormatted: formatLapTime(submission.totalLapTimeMs),
       deltaToLeaderMs: 0,
       sectorSplitsMs: submission.sectorSplitsMs,
+      sectorLayoutVersion: SECTOR_LAYOUT_VERSION,
       topSpeedKmh: submission.topSpeedKmh,
       timestamp: Date.now(),
       hasGhostTrajectory: !!(submission.ghostTrajectory && submission.ghostTrajectory.length > 0),
@@ -1109,7 +1192,17 @@ export class DriverDatabase {
 
   public createPairingSession(driverTag: string, hostIp = 'localhost'): SessionPairingToken {
     const cleanTag = driverTag.trim().toUpperCase();
-    const pairToken = Math.floor(100000 + Math.random() * 900000).toString(); // 6-digit numeric token
+    let pairToken = '';
+    for (let attempt = 0; attempt < 1000; attempt++) {
+      const candidate = Math.floor(100000 + Math.random() * 900000).toString();
+      if (!this.pairingTokens.has(candidate)) {
+        pairToken = candidate;
+        break;
+      }
+    }
+    if (!pairToken) {
+      throw new Error('Unable to allocate a unique pairing token.');
+    }
     const now = Date.now();
     const tokenObj: SessionPairingToken = {
       pairToken,
@@ -1187,6 +1280,8 @@ export class DriverDatabase {
     sessionStage: string;
     lapCount: number;
     collisionEnabled: boolean;
+    maxDrivers: number;
+    isPublic: boolean;
   } {
     const code = (roomCode || '4821').trim().toUpperCase();
     let room = this.signalRooms.get(code);
@@ -1200,6 +1295,7 @@ export class DriverDatabase {
         lapCount: 3,
         maxDrivers: 10,
         collisionEnabled: false,
+        isPublic: false,
         peers: new Map(),
         peerInboxes: new Map(),
         lastActivity: now,
@@ -1223,6 +1319,8 @@ export class DriverDatabase {
         sessionStage: room.sessionStage,
         lapCount: room.lapCount,
         collisionEnabled: room.collisionEnabled,
+        maxDrivers: room.maxDrivers,
+        isPublic: room.isPublic,
       };
     }
 
@@ -1235,8 +1333,44 @@ export class DriverDatabase {
     }
 
     // Determine host status: if no host exists or caller isHost, establish host
+    const hostPeer = Array.from(room.peers.values()).find((p) => p.isHost);
+    const existingPeer = room.peers.get(peerId);
+    if (isHost && hostPeer && hostPeer.peerId !== peerId) {
+      return {
+        success: false,
+        message: 'That room code is already in use. Generate another room or join as a driver.',
+        roomCode: code,
+        peerId,
+        isHost: false,
+        activePeers: Array.from(room.peers.keys()),
+        circuit: room.circuit,
+        sessionStage: room.sessionStage,
+        lapCount: room.lapCount,
+        collisionEnabled: room.collisionEnabled,
+        maxDrivers: room.maxDrivers,
+        isPublic: room.isPublic,
+      };
+    }
+    if (!existingPeer && room.peers.size >= room.maxDrivers) {
+      return {
+        success: false,
+        message: `This room is full (${room.maxDrivers} drivers).`,
+        roomCode: code,
+        peerId,
+        isHost: false,
+        activePeers: Array.from(room.peers.keys()),
+        circuit: room.circuit,
+        sessionStage: room.sessionStage,
+        lapCount: room.lapCount,
+        collisionEnabled: room.collisionEnabled,
+        maxDrivers: room.maxDrivers,
+        isPublic: room.isPublic,
+      };
+    }
+
+    // Determine host status: if no host exists or caller isHost, establish host
     const hostExists = Array.from(room.peers.values()).some((p) => p.isHost);
-    const actualHost = isHost || !hostExists;
+    const actualHost = existingPeer?.isHost || isHost || !hostExists;
 
     room.peers.set(peerId, {
       peerId,
@@ -1279,6 +1413,8 @@ export class DriverDatabase {
       sessionStage: room.sessionStage,
       lapCount: room.lapCount,
       collisionEnabled: room.collisionEnabled,
+      maxDrivers: room.maxDrivers,
+        isPublic: room.isPublic,
     };
   }
 
@@ -1299,6 +1435,7 @@ export class DriverDatabase {
         lapCount: 3,
         maxDrivers: 10,
         collisionEnabled: false,
+        isPublic: false,
         peers: new Map(),
         peerInboxes: new Map(),
         lastActivity: Date.now(),
@@ -1309,17 +1446,25 @@ export class DriverDatabase {
     const now = Date.now();
     room.lastActivity = now;
 
+    const sender = room.peers.get(from);
+    const canControlSession = !!sender?.isHost;
+    const config = payload?.config ?? payload;
+
     // Update room configuration state if config payload
-    if (type === 'lobby_config_update' && payload) {
-      if (payload.circuit) room.circuit = payload.circuit;
-      if (typeof payload.lapCount === 'number') room.lapCount = payload.lapCount;
-      if (typeof payload.collisionEnabled === 'boolean') room.collisionEnabled = payload.collisionEnabled;
-      if (payload.sessionStage) room.sessionStage = payload.sessionStage;
-    } else if (type === 'race_start_qualifying') {
+    if (type === 'lobby_config_update' && config && canControlSession) {
+      if (config.circuit) room.circuit = config.circuit;
+      if (typeof config.lapCount === 'number') room.lapCount = config.lapCount;
+      if (typeof config.collisionEnabled === 'boolean') room.collisionEnabled = config.collisionEnabled;
+      if (typeof config.isPublic === 'boolean') room.isPublic = config.isPublic;
+      if (typeof config.maxDrivers === 'number') {
+        room.maxDrivers = Math.max(room.peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
+      }
+      if (config.sessionStage) room.sessionStage = config.sessionStage;
+    } else if (type === 'race_start_qualifying' && canControlSession) {
       room.sessionStage = 'qualifying';
-    } else if (type === 'race_start_launch') {
+    } else if (type === 'race_start_launch' && canControlSession) {
       room.sessionStage = 'race';
-    } else if (type === 'lobby_stage_reset') {
+    } else if (type === 'lobby_stage_reset' && canControlSession) {
       room.sessionStage = 'lobby';
     }
 
@@ -1355,6 +1500,28 @@ export class DriverDatabase {
     return { success: true, deliveredTo: count };
   }
 
+  private ensureSignalHost(room: ServerlessSignalRoom): string | null {
+    const existingHost = Array.from(room.peers.values()).find((peer) => peer.isHost);
+    if (existingHost) return existingHost.peerId;
+
+    const nextHost = room.peers.values().next().value as { peerId: string; isHost: boolean } | undefined;
+    if (!nextHost) return null;
+    nextHost.isHost = true;
+    const now = Date.now();
+    for (const inbox of room.peerInboxes.values()) {
+      inbox.push({
+        id: `msg_${now}_${Math.random().toString(36).substring(2, 7)}`,
+        roomCode: room.roomCode,
+        from: nextHost.peerId,
+        to: '',
+        type: 'host_changed',
+        payload: { hostPeerId: nextHost.peerId },
+        timestamp: now,
+      });
+    }
+    return nextHost.peerId;
+  }
+
   public leaveSignalRoom(roomCode: string, peerId: string): { success: boolean; remainingPeers: number } {
     const code = (roomCode || '').trim().toUpperCase();
     const room = this.signalRooms.get(code);
@@ -1384,6 +1551,7 @@ export class DriverDatabase {
       return { success: true, remainingPeers: 0 };
     }
 
+    this.ensureSignalHost(room);
     return { success: true, remainingPeers: room.peers.size };
   }
 
@@ -1398,6 +1566,8 @@ export class DriverDatabase {
     sessionStage?: string;
     lapCount?: number;
     collisionEnabled?: boolean;
+    maxDrivers?: number;
+    isPublic?: boolean;
   } {
     const code = (roomCode || '').trim().toUpperCase();
     let room = this.signalRooms.get(code);
@@ -1409,6 +1579,7 @@ export class DriverDatabase {
         lapCount: 3,
         maxDrivers: 10,
         collisionEnabled: false,
+        isPublic: false,
         peers: new Map(),
         peerInboxes: new Map(),
         lastActivity: Date.now(),
@@ -1420,12 +1591,14 @@ export class DriverDatabase {
     room.lastActivity = now;
 
     let peer = room.peers.get(peerId);
-    if (peer) {
-      peer.lastSeen = now;
-    } else {
-      peer = { peerId, driverTag: peerId, isHost: false, lastSeen: now };
-      room.peers.set(peerId, peer);
+    if (!peer) {
+      return {
+        success: false,
+        messages: [],
+        activePeers: Array.from(room.peers.keys()),
+      };
     }
+    peer.lastSeen = now;
 
     // Prune stale ghost peers who have not polled within 8000ms
     for (const [pid, p] of room.peers.entries()) {
@@ -1447,6 +1620,8 @@ export class DriverDatabase {
       }
     }
 
+    this.ensureSignalHost(room);
+
     let inbox = room.peerInboxes.get(peerId);
     if (!inbox) {
       inbox = [];
@@ -1465,12 +1640,44 @@ export class DriverDatabase {
       sessionStage: room.sessionStage,
       lapCount: room.lapCount,
       collisionEnabled: room.collisionEnabled,
+      maxDrivers: room.maxDrivers,
+      isPublic: room.isPublic,
     };
   }
 
   public getSignalRoomInfo(roomCode: string): ServerlessSignalRoom | null {
     const code = (roomCode || '').trim().toUpperCase();
     return this.signalRooms.get(code) || null;
+  }
+
+  public listPublicSignalRooms(): Array<{
+    roomCode: string;
+    hostTag: string;
+    circuit: string;
+    lapCount: number;
+    driverCount: number;
+    maxDrivers: number;
+  }> {
+    const now = Date.now();
+    return Array.from(this.signalRooms.values())
+      .filter((room) =>
+        room.isPublic &&
+        room.peers.size > 0 &&
+        now - room.lastActivity < 30000 &&
+        (room.sessionStage === 'lobby' || room.sessionStage === 'paddock')
+      )
+      .map((room) => {
+        const host = Array.from(room.peers.values()).find((peer) => peer.isHost);
+        return {
+          roomCode: room.roomCode,
+          hostTag: host?.driverTag || 'HOST',
+          circuit: room.circuit,
+          lapCount: room.lapCount,
+          driverCount: room.peers.size,
+          maxDrivers: room.maxDrivers,
+        };
+      })
+      .sort((a, b) => a.roomCode.localeCompare(b.roomCode));
   }
 
   // ==========================================

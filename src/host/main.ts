@@ -405,6 +405,29 @@ class HostApplication {
         this.selectedCarNumber = carNumber;
         this.showroomStage.setCarNumber(carNumber);
       },
+      onStageModeChanged: (mode) => {
+        this.showroomStage.setStageMode(mode);
+      },
+      onTrackPreviewChanged: (trackId) => {
+        this.showroomStage.setTrackPreview(trackId);
+      },
+      onModePreviewChanged: (modeId) => {
+        this.showroomStage.setModePreview(modeId);
+      },
+      onConditionsPreviewChanged: (weather, timeOfDayHours) => {
+        this.showroomStage.setConditionsPreview(weather, timeOfDayHours);
+      },
+      onTrackCameraControl: (action) => {
+        if (action === 'rotate_left') {
+          this.showroomStage.rotateTrackBy(-0.55);
+        } else if (action === 'rotate_right') {
+          this.showroomStage.rotateTrackBy(0.55);
+        } else if (action === 'reset') {
+          this.showroomStage.resetTrackView();
+        } else if (action === 'toggle_pause') {
+          this.showroomStage.setTrackMotionPaused(!this.showroomStage.isTrackMotionPaused());
+        }
+      },
       onOpenMultiplayer: () => {
         this.webrtcLobby.openModal();
       },
@@ -451,6 +474,17 @@ class HostApplication {
         this.webrtcLobby.openModal();
       },
     });
+
+    this.showroomStage.setOnTrackPinsProjected((pins) => {
+      this.mainMenu.updateTrackHologramPins(pins);
+    });
+    this.showroomStage.setTrackPreview(this.mainMenu.getSelectedTrack());
+    this.showroomStage.setModePreview(this.mainMenu.getSelectedMode());
+    this.showroomStage.setConditionsPreview(
+      this.mainMenu.getSelectedWeather(),
+      this.mainMenu.getSelectedTimeOfDay()
+    );
+    this.showroomStage.setStageMode(this.mainMenu.getActiveStageMode());
 
     // 7. HUD with Minimap Radar (Hidden during Showroom mode)
     const hudContainer = document.getElementById('hud-root');
@@ -1307,7 +1341,12 @@ class HostApplication {
           this.webrtcLobby.closeGridModal();
         }
         if (isQrOpen) this.mainMenu.closeQrModal();
-        if (!isAnyModalOpen) this.settingsModal.open();
+        if (!isAnyModalOpen) {
+          if (this.appState === AppState.SHOWROOM && this.mainMenu.handleEscapeBack()) {
+            return;
+          }
+          this.settingsModal.open();
+        }
         return;
       }
 
@@ -1357,10 +1396,10 @@ class HostApplication {
         return;
       }
 
-      // In Showroom mode: Enter launches race
+      // In Showroom mode: Enter advances stage or launches race on final stage
       if (this.appState === AppState.SHOWROOM) {
-        if (e.code === 'Enter') {
-          this.startRace(this.mainMenu.getSelectedTrack(), this.mainMenu.getSelectedLiveryIndex(), this.mainMenu.getSelectedCarNumber(), undefined, undefined, this.sessionLapCount, this.sessionMode, this.lastGridOrder, undefined, this.selectedVehicleId);
+        if (e.code === 'Enter' && !e.repeat) {
+          this.mainMenu.handleEnterKey();
         }
         return;
       }

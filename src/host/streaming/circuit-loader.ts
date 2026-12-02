@@ -26,6 +26,53 @@ const BUILTIN_OSM: Record<string, RawCenterlineData> = {
   gp_strecke: osmGp as RawCenterlineData,
 };
 
+const centerlineDataCache = new Map<string, RawCenterlineData>();
+
+function buildProvingGroundCenterlineData(): RawCenterlineData {
+  const straightHalf = 680;
+  const radius = 260;
+  const totalSamples = 180;
+  const straightLen = 2 * straightHalf;
+  const curveLen = Math.PI * radius;
+  const perimeter = 2 * straightLen + 2 * curveLen;
+  const points: number[][] = [];
+
+  for (let i = 0; i < totalSamples; i++) {
+    const d = (i / totalSamples) * perimeter;
+    let x = 0;
+    let z = 0;
+    if (d < straightLen) {
+      x = -straightHalf + d;
+      z = radius;
+    } else if (d < straightLen + curveLen) {
+      const a = -Math.PI / 2 + ((d - straightLen) / curveLen) * Math.PI;
+      x = straightHalf + Math.cos(a) * radius;
+      z = -Math.sin(a) * radius;
+    } else if (d < 2 * straightLen + curveLen) {
+      x = straightHalf - (d - straightLen - curveLen);
+      z = -radius;
+    } else {
+      const a = Math.PI / 2 + ((d - 2 * straightLen - curveLen) / curveLen) * Math.PI;
+      x = -straightHalf + Math.cos(a) * radius;
+      z = -Math.sin(a) * radius;
+    }
+    points.push([x, 0, z]);
+  }
+
+  return {
+    name: 'High-Speed Proving Ground',
+    step: perimeter / totalSamples,
+    total: 6000,
+    points,
+    segments: [
+      { name: 'Runway Straight', s: 0 },
+      { name: 'North Bowl', s: 1500 },
+      { name: 'Skidpad Return', s: 3000 },
+      { name: 'South Sweep', s: 4500 },
+    ],
+  };
+}
+
 declare global {
   interface ImportMeta {
     readonly glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -43,6 +90,43 @@ try {
 function unwrapJsonModule<T>(mod: unknown): T {
   const rec = mod as { default?: T };
   return (rec && 'default' in rec ? rec.default : mod) as T;
+}
+
+export async function loadCircuitCenterlineData(trackMode: string): Promise<RawCenterlineData> {
+  const circuitId = normalizeCircuitId(trackMode);
+  const cached = centerlineDataCache.get(circuitId);
+  if (cached) return cached;
+
+  const def = getCircuitDefinition(circuitId);
+  if (circuitId === 'proving_ground' || def.source === 'procedural') {
+    const procedural = buildProvingGroundCenterlineData();
+    centerlineDataCache.set(circuitId, procedural);
+    return procedural;
+  }
+
+  if (BUILTIN_OSM[circuitId]) {
+    centerlineDataCache.set(circuitId, BUILTIN_OSM[circuitId]);
+    return BUILTIN_OSM[circuitId];
+  }
+
+  const osmKey = `../../../tracks/${def.artifactDirectory}/osm_${def.osmFileId}.json`;
+  if (lazyTrackModules[osmKey]) {
+    const rawMod = await lazyTrackModules[osmKey]();
+    const rawData = unwrapJsonModule<RawCenterlineData>(rawMod);
+    centerlineDataCache.set(circuitId, rawData);
+    return rawData;
+  }
+
+  if (typeof window === 'undefined') {
+    const fs = await import('fs');
+    const path = await import('path');
+    const osmPath = path.resolve(process.cwd(), 'tracks', def.artifactDirectory, `osm_${def.osmFileId}.json`);
+    const rawData = JSON.parse(fs.readFileSync(osmPath, 'utf8')) as RawCenterlineData;
+    centerlineDataCache.set(circuitId, rawData);
+    return rawData;
+  }
+
+  throw new Error(`Circuit centerline asset missing for ${circuitId} (${osmKey}).`);
 }
 
 export async function loadCircuitRuntimeAssets(trackMode: string): Promise<LoadedCircuitAssets> {

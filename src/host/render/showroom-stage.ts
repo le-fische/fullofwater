@@ -7,14 +7,68 @@ import {
   isLiveryCompatibleWithVehicle,
 } from './livery-system';
 import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
+import { getCircuitDefinition, type RawCenterlineData } from '../../common/circuit-registry';
+import trackHologramPreviews from '../../common/track-hologram-previews.json';
+import type { WeatherCondition } from '../../common/types';
+import { loadCircuitCenterlineData } from '../streaming/circuit-loader';
+import { buildTrackHologramAsset, TrackHologramAsset } from './track-hologram';
 import { cloneVehicleModel, loadVehicleTemplate } from './vehicle-model-cache';
+
+export type ShowroomStageMode = 'car' | 'track' | 'mode' | 'conditions';
+
+export interface ProjectedTrackPin {
+  id: string;
+  code: string;
+  label?: string;
+  isStartFinish?: boolean;
+  anchorX: number;
+  anchorY: number;
+  topX: number;
+  topY: number;
+  visible: boolean;
+}
 
 export class ShowroomStage {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
+
+  private readonly carStudioGroup: THREE.Group;
   private readonly turntableGroup: THREE.Group;
   private readonly carPivot: THREE.Group;
+
+  private readonly trackBackdropGroup: THREE.Group;
+  private readonly trackPivot: THREE.Group;
+  private trackHologramAsset: TrackHologramAsset | null = null;
+  private trackPreviewGeneration = 0;
+  private trackMotionPaused = false;
+  private onTrackPinsProjected: ((pins: ProjectedTrackPin[]) => void) | null = null;
+  private trackFocalOffsetY = 0;
+
+  private readonly modeBackdropGroup: THREE.Group;
+  private modePreviewId = 'quick_race';
+  private modeGantryPods: THREE.Mesh[] = [];
+  private modeGantryMat!: THREE.MeshStandardMaterial;
+  private modeBeamMesh!: THREE.Mesh;
+  private modeBeamMat!: THREE.MeshBasicMaterial;
+  private modePointLight!: THREE.PointLight;
+
+  private readonly conditionsBackdropGroup: THREE.Group;
+  private conditionsWeather: WeatherCondition = 'clear';
+  private conditionsTimeHours = 19.5;
+  private skyMat!: THREE.ShaderMaterial;
+  private skyTargetTop = new THREE.Color(0x0c1324);
+  private skyTargetMid = new THREE.Color(0x3a283f);
+  private skyTargetHorizon = new THREE.Color(0xf97316);
+  private skyTargetGlow = new THREE.Color(0xfde68a);
+  private conditionsGroundMat!: THREE.MeshStandardMaterial;
+  private rainLines!: THREE.LineSegments;
+  private rainPositions!: Float32Array;
+  private rainMat!: THREE.LineBasicMaterial;
+  private conditionsKeyLight!: THREE.DirectionalLight;
+  private conditionsFillLight!: THREE.HemisphereLight;
+
   private container: HTMLElement;
+  private stageMode: ShowroomStageMode = 'car';
 
   // Car model state
   private carModel: THREE.Object3D | null = null;
@@ -35,17 +89,22 @@ export class ShowroomStage {
   private isPointerDown = false;
   private prevPointerX = 0;
   private prevPointerY = 0;
-  private yaw = 0.65;              // Initial angle showing front 3/4 hero view
-  private pitch = 0.28;            // ~16 deg elevation
-  private distance = 5.2;          // Distance from car pivot
+  private yaw = 0.65;
+  private pitch = 0.28;
+  private distance = 5.2;
   private targetYaw = 0.65;
   private targetPitch = 0.28;
   private targetDistance = 5.2;
+  private focalCenter = new THREE.Vector3(0, 0.55, 0);
+  private targetFocalCenter = new THREE.Vector3(0, 0.55, 0);
 
-  // Auto-rotation
+  // Auto-rotation & clocks
   private lastUserInteractTime = performance.now();
-  private autoRotateSpeed = 0.18;   // rad/sec (~10.3 deg/sec)
+  private autoRotateSpeed = 0.18;
+  private stageClockSec = 0;
   private isEnabled = false;
+  private viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  private viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
 
   // Bound event listeners
   private boundOnPointerDown = this.onPointerDown.bind(this);
@@ -62,17 +121,17 @@ export class ShowroomStage {
     this.scene.background = new THREE.Color(0x07080b);
     this.scene.fog = new THREE.FogExp2(0x07080b, 0.032);
 
-    // 2. Camera setup (45 deg FOV for authentic automotive studio perspective)
+    // 2. Camera setup (45 deg FOV)
     this.camera = new THREE.PerspectiveCamera(
       45,
-      window.innerWidth / window.innerHeight,
+      this.viewportWidth / Math.max(1, this.viewportHeight),
       0.1,
-      100
+      200
     );
-    this.updateCameraOffset(window.innerWidth, window.innerHeight);
+    this.updateCameraOffset(this.viewportWidth, this.viewportHeight);
     window.addEventListener('resize', this.boundOnResize);
 
-    // 3. Materials
+    // 3. Shared Car Materials
     this.paintMaterial = new THREE.MeshStandardMaterial({
       color: 0x84cc16,
       roughness: 0.18,
@@ -97,17 +156,40 @@ export class ShowroomStage {
       name: 'Showroom_Endplate',
     });
 
-    // 4. Groups
+    // 4. Stage Groups (isolated cleanly so car never appears on Track / Mode / Conditions)
+    this.carStudioGroup = new THREE.Group();
+    this.carStudioGroup.name = 'Showroom_CarStudioGroup';
     this.turntableGroup = new THREE.Group();
     this.carPivot = new THREE.Group();
     this.turntableGroup.add(this.carPivot);
-    this.scene.add(this.turntableGroup);
+    this.carStudioGroup.add(this.turntableGroup);
+    this.scene.add(this.carStudioGroup);
 
-    // 5. Build studio podium, perimeter LED halo, and lighting
+    this.trackBackdropGroup = new THREE.Group();
+    this.trackBackdropGroup.name = 'Showroom_TrackBackdropGroup';
+    this.trackBackdropGroup.visible = false;
+    this.trackPivot = new THREE.Group();
+    this.trackBackdropGroup.add(this.trackPivot);
+    this.scene.add(this.trackBackdropGroup);
+
+    this.modeBackdropGroup = new THREE.Group();
+    this.modeBackdropGroup.name = 'Showroom_ModeBackdropGroup';
+    this.modeBackdropGroup.visible = false;
+    this.scene.add(this.modeBackdropGroup);
+
+    this.conditionsBackdropGroup = new THREE.Group();
+    this.conditionsBackdropGroup.name = 'Showroom_ConditionsBackdropGroup';
+    this.conditionsBackdropGroup.visible = false;
+    this.scene.add(this.conditionsBackdropGroup);
+
+    // 5. Build backdrops and lights
     this.buildStudioStage();
     this.setupStudioLighting();
+    this.buildTrackBackdrop();
+    this.buildModeBackdrop();
+    this.buildConditionsBackdrop();
 
-    // 6. Asynchronously load the authentic Porsche 911 GT3 RS
+    // 6. Load default car model
     this.loadVehicleModel();
   }
 
@@ -119,11 +201,18 @@ export class ShowroomStage {
     return this.currentLiveryIndex;
   }
 
+  public getStageMode(): ShowroomStageMode {
+    return this.stageMode;
+  }
+
+  private prefersReducedMotion(): boolean {
+    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  }
+
   /**
    * Builds the circular turntable podium and reflective studio floor.
    */
   private buildStudioStage(): void {
-    // 1. Studio Podium Cylinder (machined dark obsidian plinth)
     const podiumGeo = new THREE.CylinderGeometry(2.72, 2.88, 0.16, 128);
     const podiumMat = new THREE.MeshStandardMaterial({
       color: 0x0b0c10,
@@ -134,9 +223,8 @@ export class ShowroomStage {
     podiumMesh.position.set(0, 0.08, 0);
     podiumMesh.receiveShadow = true;
     podiumMesh.castShadow = true;
-    this.scene.add(podiumMesh);
+    this.carStudioGroup.add(podiumMesh);
 
-    // 2. Turntable Center Platter (satin architectural carbon surface)
     const centerDiskGeo = new THREE.CylinderGeometry(2.58, 2.58, 0.006, 128);
     const centerDiskMat = new THREE.MeshStandardMaterial({
       color: 0x111318,
@@ -146,9 +234,8 @@ export class ShowroomStage {
     const centerDisk = new THREE.Mesh(centerDiskGeo, centerDiskMat);
     centerDisk.position.set(0, 0.163, 0);
     centerDisk.receiveShadow = true;
-    this.scene.add(centerDisk);
+    this.carStudioGroup.add(centerDisk);
 
-    // 3. Subtle Brushed Platinum Chamfer Ring along outer turntable perimeter
     const haloGeo = new THREE.TorusGeometry(2.69, 0.005, 16, 128);
     haloGeo.rotateX(Math.PI / 2);
     const haloMat = new THREE.MeshBasicMaterial({
@@ -158,9 +245,8 @@ export class ShowroomStage {
     });
     const haloMesh = new THREE.Mesh(haloGeo, haloMat);
     haloMesh.position.set(0, 0.165, 0);
-    this.scene.add(haloMesh);
+    this.carStudioGroup.add(haloMesh);
 
-    // 4. Glossy reflective studio floor plane
     const floorGeo = new THREE.CircleGeometry(28, 128);
     floorGeo.rotateX(-Math.PI / 2);
     const floorMat = new THREE.MeshStandardMaterial({
@@ -171,9 +257,8 @@ export class ShowroomStage {
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.position.set(0, 0, 0);
     floorMesh.receiveShadow = true;
-    this.scene.add(floorMesh);
+    this.carStudioGroup.add(floorMesh);
 
-    // 5. Contact shadow plane under turntable
     const shadowGeo = new THREE.CircleGeometry(3.6, 64);
     shadowGeo.rotateX(-Math.PI / 2);
     const shadowMat = new THREE.MeshBasicMaterial({
@@ -183,18 +268,16 @@ export class ShowroomStage {
     });
     const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
     shadowMesh.position.set(0, 0.002, 0);
-    this.scene.add(shadowMesh);
+    this.carStudioGroup.add(shadowMesh);
   }
 
   /**
-   * High-contrast automotive studio lighting setup.
+   * High-contrast automotive studio lighting setup (scoped to Car Studio group).
    */
   private setupStudioLighting(): void {
-    // 1. Ambient studio fill
     const ambientLight = new THREE.AmbientLight(0x24262e, 1.45);
-    this.scene.add(ambientLight);
+    this.carStudioGroup.add(ambientLight);
 
-    // 2. Main Key Spotlight (front-left hero light casting crisp car shadow)
     const keySpot = new THREE.SpotLight(0xffffff, 4.8, 24, Math.PI / 4.0, 0.4, 1.0);
     keySpot.position.set(3.6, 4.4, 3.8);
     keySpot.target.position.set(0, 0.5, 0);
@@ -204,31 +287,413 @@ export class ShowroomStage {
     keySpot.shadow.bias = -0.0002;
     keySpot.shadow.camera.near = 1.0;
     keySpot.shadow.camera.far = 15;
-    this.scene.add(keySpot);
-    this.scene.add(keySpot.target);
+    this.carStudioGroup.add(keySpot);
+    this.carStudioGroup.add(keySpot.target);
 
-    // 3. Rim / Accent Spotlight (rear-right cool silver studio backlight outlining wing & roofline)
     const rimSpot = new THREE.SpotLight(0xe2e8f0, 3.6, 22, Math.PI / 3.6, 0.5, 1.0);
     rimSpot.position.set(-3.8, 3.4, -3.5);
     rimSpot.target.position.set(0, 0.6, 0);
-    this.scene.add(rimSpot);
-    this.scene.add(rimSpot.target);
+    this.carStudioGroup.add(rimSpot);
+    this.carStudioGroup.add(rimSpot.target);
 
-    // 4. Soft overhead diffuser light (fills body curves and carbon weave)
     const topLight = new THREE.DirectionalLight(0xf8fafc, 1.35);
     topLight.position.set(0, 6.0, 0);
     topLight.target.position.set(0, 0, 0);
-    this.scene.add(topLight);
-    this.scene.add(topLight.target);
+    this.carStudioGroup.add(topLight);
+    this.carStudioGroup.add(topLight.target);
 
-    // 5. Low ground floor bounce light
     const floorBounce = new THREE.DirectionalLight(0x18181b, 0.75);
     floorBounce.position.set(0, -2, 0);
-    this.scene.add(floorBounce);
+    this.carStudioGroup.add(floorBounce);
   }
 
   /**
-   * Loads the authentic Porsche 911 GT3 RS 3D model via shared preloaded template cache.
+   * Minimalist obsidian architectural stage for the 3D holographic circuit viewer.
+   */
+  private buildTrackBackdrop(): void {
+    const ringGeo = new THREE.RingGeometry(4.35, 4.37, 128);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xd2ff00,
+      transparent: true,
+      opacity: 0.08,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.set(0, 0.002, 0);
+    this.trackBackdropGroup.add(ring);
+
+    const subtleFloorGeo = new THREE.CircleGeometry(14, 64);
+    subtleFloorGeo.rotateX(-Math.PI / 2);
+    const subtleFloorMat = new THREE.MeshBasicMaterial({
+      color: 0x090a0c,
+      transparent: true,
+      opacity: 0.65,
+    });
+    const subtleFloor = new THREE.Mesh(subtleFloorGeo, subtleFloorMat);
+    subtleFloor.position.set(0, -0.001, 0);
+    this.trackBackdropGroup.add(subtleFloor);
+  }
+
+  /**
+   * Clean motorsport dark telemetry + 5-light start gantry backdrop for Stage 3 (Mode).
+   */
+  private buildModeBackdrop(): void {
+    const ambient = new THREE.AmbientLight(0x1f2430, 1.3);
+    this.modeBackdropGroup.add(ambient);
+
+    const grid = new THREE.GridHelper(36, 36, 0x262a33, 0x15171d);
+    grid.position.set(0, 0, -2);
+    if (Array.isArray(grid.material)) {
+      grid.material.forEach((m) => {
+        m.transparent = true;
+        m.opacity = 0.55;
+      });
+    } else {
+      grid.material.transparent = true;
+      grid.material.opacity = 0.55;
+    }
+    this.modeBackdropGroup.add(grid);
+
+    const gantryBarGeo = new THREE.BoxGeometry(4.4, 0.22, 0.22);
+    const gantryBarMat = new THREE.MeshStandardMaterial({
+      color: 0x111318,
+      roughness: 0.4,
+      metalness: 0.85,
+    });
+    const gantryBar = new THREE.Mesh(gantryBarGeo, gantryBarMat);
+    gantryBar.position.set(0, 2.05, -4.2);
+    this.modeBackdropGroup.add(gantryBar);
+
+    this.modeGantryMat = new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+    this.modeGantryPods = [];
+    const podGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.14, 24);
+    podGeo.rotateX(Math.PI / 2);
+    for (let i = 0; i < 5; i++) {
+      const pod = new THREE.Mesh(podGeo, this.modeGantryMat);
+      pod.position.set((i - 2) * 0.72, 2.05, -4.08);
+      this.modeBackdropGroup.add(pod);
+      this.modeGantryPods.push(pod);
+    }
+
+    const beamGeo = new THREE.PlaneGeometry(8.5, 0.04);
+    this.modeBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+    });
+    this.modeBeamMesh = new THREE.Mesh(beamGeo, this.modeBeamMat);
+    this.modeBeamMesh.rotation.x = -Math.PI / 2;
+    this.modeBeamMesh.position.set(0, 0.015, -4.2);
+    this.modeBackdropGroup.add(this.modeBeamMesh);
+
+    this.modePointLight = new THREE.PointLight(0xef4444, 3.2, 16);
+    this.modePointLight.position.set(0, 1.8, -3.5);
+    this.modeBackdropGroup.add(this.modePointLight);
+  }
+
+  /**
+   * Live atmospheric sky dome + wet/dry tarmac + rain streaks for Stage 4 (Conditions).
+   */
+  private buildConditionsBackdrop(): void {
+    this.conditionsFillLight = new THREE.HemisphereLight(0xdbeafe, 0x090d16, 0.65);
+    this.conditionsBackdropGroup.add(this.conditionsFillLight);
+
+    this.conditionsKeyLight = new THREE.DirectionalLight(0xffedd5, 2.0);
+    this.conditionsKeyLight.position.set(4, 6, -8);
+    this.conditionsBackdropGroup.add(this.conditionsKeyLight);
+
+    const skyGeo = new THREE.SphereGeometry(65, 40, 24);
+    this.skyMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTopColor: { value: this.skyTargetTop.clone() },
+        uMidColor: { value: this.skyTargetMid.clone() },
+        uHorizonColor: { value: this.skyTargetHorizon.clone() },
+        uGlowColor: { value: this.skyTargetGlow.clone() },
+        uSunDir: { value: new THREE.Vector3(0.18, 0.14, -0.97).normalize() },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(worldPos.xyz);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uTopColor;
+        uniform vec3 uMidColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uGlowColor;
+        uniform vec3 uSunDir;
+        varying vec3 vWorldDir;
+        void main() {
+          float h = clamp(vWorldDir.y, -0.2, 1.0);
+          vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.24, max(h, 0.0)));
+          col = mix(col, uTopColor, smoothstep(0.22, 0.85, max(h, 0.0)));
+          float sunAmt = max(dot(normalize(vWorldDir), uSunDir), 0.0);
+          col += uGlowColor * (pow(sunAmt, 24.0) * 0.55 + pow(sunAmt, 160.0) * 0.85);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      depthWrite: false,
+    });
+    const skyDome = new THREE.Mesh(skyGeo, this.skyMat);
+    this.conditionsBackdropGroup.add(skyDome);
+
+    const tarmacGeo = new THREE.PlaneGeometry(54, 54);
+    tarmacGeo.rotateX(-Math.PI / 2);
+    this.conditionsGroundMat = new THREE.MeshStandardMaterial({
+      color: 0x0b0e14,
+      roughness: 0.68,
+      metalness: 0.25,
+    });
+    const tarmac = new THREE.Mesh(tarmacGeo, this.conditionsGroundMat);
+    tarmac.position.set(0, -0.02, -8);
+    this.conditionsBackdropGroup.add(tarmac);
+
+    // Subtle rain streak particles
+    const dropCount = 320;
+    this.rainPositions = new Float32Array(dropCount * 2 * 3);
+    for (let i = 0; i < dropCount; i++) {
+      const rx = (Math.random() - 0.5) * 16;
+      const ry = Math.random() * 9;
+      const rz = -10 + Math.random() * 14;
+      const idx = i * 6;
+      this.rainPositions[idx] = rx;
+      this.rainPositions[idx + 1] = ry;
+      this.rainPositions[idx + 2] = rz;
+      this.rainPositions[idx + 3] = rx - 0.04;
+      this.rainPositions[idx + 4] = ry - 0.42;
+      this.rainPositions[idx + 5] = rz;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.0,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
+    this.rainLines.visible = false;
+    this.conditionsBackdropGroup.add(this.rainLines);
+
+    this.applyConditionsTargets();
+  }
+
+  public setStageMode(mode: ShowroomStageMode): void {
+    const changed = this.stageMode !== mode;
+    this.stageMode = mode;
+
+    this.carStudioGroup.visible = mode === 'car';
+    this.trackBackdropGroup.visible = mode === 'track';
+    this.modeBackdropGroup.visible = mode === 'mode';
+    this.conditionsBackdropGroup.visible = mode === 'conditions';
+
+    if (mode === 'track') {
+      this.scene.background = new THREE.Color(0x0c0d0e);
+      this.scene.fog = new THREE.FogExp2(0x0c0d0e, 0.024);
+      if (changed) {
+        this.targetYaw = 0.42;
+        this.targetPitch = 0.54;
+        this.targetDistance = 8.4;
+        this.targetFocalCenter.set(0, -0.22 + this.trackFocalOffsetY, 0);
+      }
+      this.clearFrustumOffset();
+    } else if (mode === 'mode') {
+      this.scene.background = new THREE.Color(0x07080b);
+      this.scene.fog = new THREE.FogExp2(0x07080b, 0.042);
+      this.targetYaw = 0.0;
+      this.targetPitch = 0.14;
+      this.targetDistance = 6.5;
+      this.targetFocalCenter.set(0, 1.0, -2.0);
+      this.clearFrustumOffset();
+    } else if (mode === 'conditions') {
+      this.scene.background = new THREE.Color(0x07090d);
+      this.scene.fog = new THREE.FogExp2(0x07090d, 0.015);
+      this.targetYaw = 0.0;
+      this.targetPitch = 0.06;
+      this.targetDistance = 6.0;
+      this.targetFocalCenter.set(0, 0.9, -4.0);
+      this.clearFrustumOffset();
+    } else {
+      this.scene.background = new THREE.Color(0x07080b);
+      this.scene.fog = new THREE.FogExp2(0x07080b, 0.032);
+      if (changed) {
+        this.targetYaw = 0.65;
+        this.targetPitch = 0.28;
+        this.targetDistance = 5.2;
+        this.targetFocalCenter.set(0, 0.55, 0);
+      }
+      this.updateCameraOffset(this.viewportWidth, this.viewportHeight);
+    }
+
+    if (mode !== 'track' && this.onTrackPinsProjected) {
+      this.onTrackPinsProjected([]);
+    }
+  }
+
+  public setTrackPreview(circuitId: string): void {
+    const gen = ++this.trackPreviewGeneration;
+    const def = getCircuitDefinition(circuitId);
+    this.onTrackPinsProjected?.([]);
+
+    const mountRaw = (rawData: RawCenterlineData) => {
+      if (gen !== this.trackPreviewGeneration) return;
+      const asset = buildTrackHologramAsset(def.id, rawData, def.racingDirection);
+      if (this.trackHologramAsset) {
+        this.trackPivot.remove(this.trackHologramAsset.group);
+        this.trackHologramAsset.dispose();
+      }
+      this.trackHologramAsset = asset;
+      asset.uniforms.uPulseEnabled.value =
+        this.trackMotionPaused || this.prefersReducedMotion() ? 0.0 : 1.0;
+      this.trackPivot.add(asset.group);
+      this.trackFocalOffsetY = 0;
+      if (this.stageMode === 'track') {
+        this.targetFocalCenter.set(0, -0.22, 0);
+      }
+    };
+
+    const prebaked = (trackHologramPreviews as Record<string, { total: number; points: number[][] }>)[def.id];
+    if (prebaked && prebaked.points?.length >= 3) {
+      mountRaw({
+        name: def.name,
+        step: prebaked.total / prebaked.points.length,
+        total: prebaked.total,
+        points: prebaked.points,
+        segments: [],
+      });
+      return;
+    }
+
+    void loadCircuitCenterlineData(circuitId)
+      .then((rawData) => mountRaw(rawData))
+      .catch((err) => {
+        console.warn('Showroom Stage: Failed to build track hologram:', circuitId, err);
+      });
+  }
+
+  public setModePreview(modeId: string): void {
+    this.modePreviewId = modeId;
+    const accent =
+      modeId === 'time_attack' ? 0xd2ff00 : modeId === 'practice' ? 0x38bdf8 : 0xef4444;
+    if (this.modeGantryMat) {
+      this.modeGantryMat.emissive.setHex(accent);
+    }
+    if (this.modeBeamMat) {
+      this.modeBeamMat.color.setHex(accent);
+    }
+    if (this.modePointLight) {
+      this.modePointLight.color.setHex(accent);
+    }
+  }
+
+  public setConditionsPreview(weather: WeatherCondition, timeOfDayHours: number): void {
+    this.conditionsWeather = weather;
+    this.conditionsTimeHours = timeOfDayHours;
+    this.applyConditionsTargets();
+  }
+
+  private applyConditionsTargets(): void {
+    const h = this.conditionsTimeHours;
+    const isRain = this.conditionsWeather !== 'clear';
+    const isHeavyRain = this.conditionsWeather === 'heavy_rain';
+
+    if (h <= 8.0) {
+      // Dawn
+      this.skyTargetTop.setHex(0x162238);
+      this.skyTargetMid.setHex(0x473854);
+      this.skyTargetHorizon.setHex(0xfb923c);
+      this.skyTargetGlow.setHex(0xfde68a);
+      this.skyMat.uniforms.uSunDir.value.set(0.32, 0.09, -0.94).normalize();
+      this.conditionsKeyLight.color.setHex(0xfdba74);
+      this.conditionsKeyLight.intensity = isRain ? 1.1 : 1.9;
+    } else if (h <= 16.5) {
+      // Noon Day
+      this.skyTargetTop.setHex(0x0c3460);
+      this.skyTargetMid.setHex(0x28649e);
+      this.skyTargetHorizon.setHex(0x88b4d8);
+      this.skyTargetGlow.setHex(0xfff7ed);
+      this.skyMat.uniforms.uSunDir.value.set(-0.12, 0.55, -0.82).normalize();
+      this.conditionsKeyLight.color.setHex(0xfff7ed);
+      this.conditionsKeyLight.intensity = isRain ? 1.3 : 2.5;
+    } else if (h <= 21.0) {
+      // Golden Sunset
+      this.skyTargetTop.setHex(0x0c1324);
+      this.skyTargetMid.setHex(0x43233c);
+      this.skyTargetHorizon.setHex(0xea580c);
+      this.skyTargetGlow.setHex(0xfde047);
+      this.skyMat.uniforms.uSunDir.value.set(-0.22, 0.11, -0.96).normalize();
+      this.conditionsKeyLight.color.setHex(0xfb923c);
+      this.conditionsKeyLight.intensity = isRain ? 1.0 : 2.1;
+    } else {
+      // Night
+      this.skyTargetTop.setHex(0x02040a);
+      this.skyTargetMid.setHex(0x070d1b);
+      this.skyTargetHorizon.setHex(0x152238);
+      this.skyTargetGlow.setHex(0x93c5fd);
+      this.skyMat.uniforms.uSunDir.value.set(0.25, 0.36, -0.90).normalize();
+      this.conditionsKeyLight.color.setHex(0x93c5fd);
+      this.conditionsKeyLight.intensity = 0.85;
+    }
+
+    if (isRain) {
+      const overcast = new THREE.Color(isHeavyRain ? 0x161c26 : 0x263140);
+      const factor = isHeavyRain ? 0.68 : 0.42;
+      this.skyTargetTop.lerp(overcast, factor);
+      this.skyTargetMid.lerp(overcast, factor);
+      this.skyTargetHorizon.lerp(overcast, factor * 0.72);
+    }
+
+    if (this.conditionsGroundMat) {
+      this.conditionsGroundMat.roughness = isHeavyRain ? 0.14 : isRain ? 0.28 : 0.72;
+      this.conditionsGroundMat.metalness = isHeavyRain ? 0.82 : isRain ? 0.62 : 0.22;
+    }
+    if (this.rainLines && this.rainMat) {
+      this.rainLines.visible = isRain;
+      this.rainMat.opacity = isHeavyRain ? 0.55 : isRain ? 0.28 : 0.0;
+    }
+  }
+
+  public rotateTrackBy(deltaYaw: number): void {
+    this.targetYaw += deltaYaw;
+    this.lastUserInteractTime = performance.now();
+  }
+
+  public resetTrackView(): void {
+    this.targetYaw = 0.42;
+    this.targetPitch = 0.50;
+    this.targetDistance = 7.4;
+    this.lastUserInteractTime = performance.now();
+  }
+
+  public setTrackMotionPaused(paused: boolean): void {
+    this.trackMotionPaused = paused;
+    if (this.trackHologramAsset) {
+      this.trackHologramAsset.uniforms.uPulseEnabled.value =
+        paused || this.prefersReducedMotion() ? 0.0 : 1.0;
+    }
+  }
+
+  public isTrackMotionPaused(): boolean {
+    return this.trackMotionPaused;
+  }
+
+  public setOnTrackPinsProjected(cb: ((pins: ProjectedTrackPin[]) => void) | null): void {
+    this.onTrackPinsProjected = cb;
+  }
+
+  /**
+   * Loads the active 3D vehicle model via shared preloaded template cache.
    */
   private loadVehicleModel(): void {
     const generation = ++this.modelGeneration;
@@ -242,7 +707,6 @@ export class ShowroomStage {
         if (!carModel) return;
         this.carModel = carModel;
 
-        // 1. Apply active livery theme with user-selected car number
         VehicleModelAdapter.applyLivery(
           carModel,
           PRESET_LIVERIES[this.currentLiveryIndex],
@@ -256,12 +720,10 @@ export class ShowroomStage {
 
         this.extractAndAttachWheels(carModel, entry);
 
-        // 3. Position chassis on turntable: sits flush with podium surface
         const isShared992 = entry.modelPath === '/assets/cars/porsche_992_rsr/model.glb';
         carModel.position.set(0, isShared992 ? 0.2144 : 0.166, 0);
         carModel.scale.set(1.0, 1.0, 1.0);
 
-        // Enable shadows across all meshes
         carModel.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             child.castShadow = true;
@@ -271,17 +733,12 @@ export class ShowroomStage {
 
         this.carPivot.add(carModel);
         this.isModelLoaded = true;
-        console.log(`✅ Showroom Stage: ${entry.name} loaded onto 3D turntable platform.`);
       })
       .catch((err) => {
         console.warn('Showroom Stage: Failed to load 3D GLB model:', err);
       });
   }
 
-  /**
-   * Extracts and mounts all 4 wheels (calipers, ventilated discs, rims, tires) to the showroom platform.
-   * Concurrently centered with 1:1 precision inside the wheel well arches.
-   */
   private extractAndAttachWheels(carModel: THREE.Object3D, entry: VehicleCatalogEntry): void {
     const wheelNodeFL = carModel.getObjectByName('Wheel_Node_FL');
     const wheelNodeFR = carModel.getObjectByName('Wheel_Node_FR');
@@ -289,7 +746,6 @@ export class ShowroomStage {
     const wheelNodeRR = carModel.getObjectByName('Wheel_Node_RR') ?? wheelNodeFR;
 
     if (!wheelNodeFL || !wheelNodeFR || !wheelNodeRL || !wheelNodeRR) {
-      console.warn('Showroom Stage: Could not locate Wheel_Node_FL / Wheel_Node_FR in model.');
       return;
     }
 
@@ -299,10 +755,10 @@ export class ShowroomStage {
     const podiumTopY = 0.166;
     const wheelConfigs = isShared992
       ? [
-        { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190,  1.1688) },
-        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3( 0.7701, 0.5190,  1.1688) },
+        { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190, 1.1688) },
+        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(0.7701, 0.5190, 1.1688) },
         { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190, -1.2867) },
-        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3( 0.7701, 0.5190, -1.2867) },
+        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(0.7701, 0.5190, -1.2867) },
       ]
       : [
         { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-entry.chassis.trackFrontM / 2, podiumTopY + entry.tires.front.radiusM, frontZ) },
@@ -315,7 +771,6 @@ export class ShowroomStage {
       const wheelAssembly = new THREE.Group();
       wheelAssembly.position.copy(config.pos);
 
-      // Calipers
       config.node.traverse((child) => {
         if (child instanceof THREE.Mesh && child.name.toLowerCase().includes('caliper')) {
           const cal = child.clone(true);
@@ -324,7 +779,6 @@ export class ShowroomStage {
         }
       });
 
-      // Spin container with rims and tires
       const spinNode =
         config.node.getObjectByName(config.spinName) ??
         config.node.getObjectByName(config.spinName.endsWith('R') ? 'Spin_Node_FR' : 'Spin_Node_FL');
@@ -332,11 +786,8 @@ export class ShowroomStage {
         const clonedSpin = spinNode.clone(true);
         clonedSpin.position.set(0, 0, 0);
         clonedSpin.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            const name = child.name.toLowerCase();
-            if (name.includes('rim')) {
-              child.material = this.rimMaterial;
-            }
+          if (child instanceof THREE.Mesh && child.name.toLowerCase().includes('rim')) {
+            child.material = this.rimMaterial;
           }
         });
         wheelAssembly.add(clonedSpin);
@@ -345,16 +796,12 @@ export class ShowroomStage {
       this.carPivot.add(wheelAssembly);
     }
 
-    // Hide static in-chassis wheel nodes from carModel
     const groupDynamics = carModel.getObjectByName('Group_Dynamics');
     if (groupDynamics) {
       groupDynamics.visible = false;
     }
   }
 
-  /**
-   * Switches livery in real-time on the turntable.
-   */
   public setLivery(index: number): LiveryTheme {
     const normalized = (index + PRESET_LIVERIES.length) % PRESET_LIVERIES.length;
     this.currentLiveryIndex = isLiveryCompatibleWithVehicle(normalized, this.catalogEntry.id, this.catalogEntry.class)
@@ -378,9 +825,6 @@ export class ShowroomStage {
     return livery;
   }
 
-  /**
-   * Updates user-chosen competition race number in real time.
-   */
   public setCarNumber(num: string): void {
     this.selectedCarNumber = num.trim();
     if (this.carModel) {
@@ -416,12 +860,9 @@ export class ShowroomStage {
     return this.setLivery(this.currentLiveryIndex - 1);
   }
 
-  /**
-   * Pointer & Wheel Swivel Controls.
-   */
   private onPointerDown(e: PointerEvent): void {
-    // Only capture primary button
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (this.stageMode !== 'car' && this.stageMode !== 'track') return;
     this.isPointerDown = true;
     this.prevPointerX = e.clientX;
     this.prevPointerY = e.clientY;
@@ -430,18 +871,18 @@ export class ShowroomStage {
 
   private onPointerMove(e: PointerEvent): void {
     if (!this.isPointerDown) return;
+    if (this.stageMode !== 'car' && this.stageMode !== 'track') return;
     const deltaX = e.clientX - this.prevPointerX;
     const deltaY = e.clientY - this.prevPointerY;
     this.prevPointerX = e.clientX;
     this.prevPointerY = e.clientY;
 
-    // Swivel yaw (horizontal drag) and tilt pitch (vertical drag)
-    // Natural direct-manipulation controls: dragging right rotates the car right, dragging up pitches camera up
     this.targetYaw -= deltaX * 0.007;
     this.targetPitch -= deltaY * 0.005;
 
-    // Clamp pitch elevation: 0.06 rad (~3.4 deg low stance) to 1.15 rad (~66 deg top view)
-    this.targetPitch = Math.max(0.06, Math.min(1.15, this.targetPitch));
+    const minPitch = this.stageMode === 'track' ? 0.18 : 0.06;
+    const maxPitch = this.stageMode === 'track' ? 1.25 : 1.15;
+    this.targetPitch = Math.max(minPitch, Math.min(maxPitch, this.targetPitch));
     this.lastUserInteractTime = performance.now();
   }
 
@@ -451,9 +892,11 @@ export class ShowroomStage {
   }
 
   private onWheel(e: WheelEvent): void {
-    // Zoom distance clamped between 3.2m (tight aero detail) and 8.5m (wide showroom)
+    if (this.stageMode !== 'car' && this.stageMode !== 'track') return;
     this.targetDistance += e.deltaY * 0.005;
-    this.targetDistance = Math.max(3.2, Math.min(8.5, this.targetDistance));
+    const minDist = this.stageMode === 'track' ? 4.2 : 3.2;
+    const maxDist = this.stageMode === 'track' ? 11.5 : 8.5;
+    this.targetDistance = Math.max(minDist, Math.min(maxDist, this.targetDistance));
     this.lastUserInteractTime = performance.now();
   }
 
@@ -477,20 +920,16 @@ export class ShowroomStage {
   }
 
   public onResize(width: number, height: number): void {
-    this.camera.aspect = width / height;
+    this.viewportWidth = width;
+    this.viewportHeight = height;
+    this.camera.aspect = width / Math.max(1, height);
     this.updateCameraOffset(width, height);
   }
 
-  /**
-   * Adjusts the camera projection frustum offset so the 3D car sits perfectly
-   * centered in the visible area to the right of the docked side menu.
-   */
   public updateCameraOffset(width: number, height: number): void {
-    if (width < 860) {
+    if (this.stageMode !== 'car' || width < 860) {
       this.camera.clearViewOffset();
     } else {
-      // Left docked menu is min(460px, 36vw).
-      // Center of remaining viewport is shifted right by half the sidebar width.
       const sidebarWidth = Math.min(460, Math.round(width * 0.36));
       this.camera.setViewOffset(width, height, -Math.round(sidebarWidth / 2), 0, width, height);
     }
@@ -500,40 +939,149 @@ export class ShowroomStage {
     this.camera.clearViewOffset();
   }
 
-  /**
-   * Main render update loop for showroom mode.
-   */
-  public updateAndRender(renderer: THREE.WebGLRenderer, dt: number): void {
-    const now = performance.now();
+  private projectAndEmitTrackPins(): void {
+    if (!this.onTrackPinsProjected || !this.trackHologramAsset || this.stageMode !== 'track') return;
 
-    // Idle auto-rotation resumes smoothly 1.5s after user interaction stops
-    if (!this.isPointerDown && now - this.lastUserInteractTime > 1500) {
-      this.targetYaw += this.autoRotateSpeed * dt;
+    const w = this.viewportWidth;
+    const h = this.viewportHeight;
+    const topSafeY = h * 0.20;
+    const bottomSafeY = h * 0.72;
+    const sideSafeX = 96;
+
+    const candidateList = [...this.trackHologramAsset.pins]
+      .sort((a, b) => b.priority - a.priority)
+      .map((pin) => {
+        const anchorNdc = pin.anchor.clone().project(this.camera);
+        const topNdc = pin.pinTop.clone().project(this.camera);
+        const anchorX = (anchorNdc.x * 0.5 + 0.5) * w;
+        const anchorY = (-anchorNdc.y * 0.5 + 0.5) * h;
+        const topX = (topNdc.x * 0.5 + 0.5) * w;
+        const topY = (-topNdc.y * 0.5 + 0.5) * h;
+        const inFront = anchorNdc.z < 1.0 && topNdc.z < 1.0;
+        const inBounds = topX > sideSafeX && topX < w - sideSafeX && topY > topSafeY && topY < bottomSafeY;
+        return {
+          pin,
+          anchorX,
+          anchorY,
+          topX,
+          topY,
+          valid: inFront && inBounds,
+        };
+      });
+
+    const accepted: { x: number; y: number }[] = [];
+    const output: ProjectedTrackPin[] = [];
+
+    for (const item of candidateList) {
+      let show = item.valid;
+      if (show) {
+        for (const placed of accepted) {
+          if (Math.abs(item.topX - placed.x) < 76 && Math.abs(item.topY - placed.y) < 28) {
+            show = false;
+            break;
+          }
+        }
+      }
+      if (show) {
+        accepted.push({ x: item.topX, y: item.topY });
+      }
+      output.push({
+        id: item.pin.id,
+        code: item.pin.code,
+        label: item.pin.label,
+        isStartFinish: item.pin.isStartFinish,
+        anchorX: item.anchorX,
+        anchorY: item.anchorY,
+        topX: item.topX,
+        topY: item.topY,
+        visible: show,
+      });
     }
 
-    // Smooth inertial lerp
-    const lerpFactor = 1 - Math.exp(-12 * dt);
+    this.onTrackPinsProjected(output);
+  }
+
+  public updateAndRender(renderer: THREE.WebGLRenderer, dt: number): void {
+    const now = performance.now();
+    const clampedDt = Math.min(dt, 0.05);
+    const reduced = this.prefersReducedMotion();
+
+    if (!reduced && !(this.stageMode === 'track' && this.trackMotionPaused)) {
+      this.stageClockSec += clampedDt;
+    }
+
+    if (this.stageMode === 'car') {
+      if (!reduced && !this.isPointerDown && now - this.lastUserInteractTime > 1500) {
+        this.targetYaw += this.autoRotateSpeed * clampedDt;
+      }
+    } else if (this.stageMode === 'track') {
+      if (!reduced && !this.trackMotionPaused && !this.isPointerDown && now - this.lastUserInteractTime > 1600) {
+        this.targetYaw += 0.08 * clampedDt;
+      }
+      if (this.trackHologramAsset) {
+        this.trackHologramAsset.uniforms.uTime.value = this.stageClockSec;
+        this.trackHologramAsset.uniforms.uPulseEnabled.value =
+          this.trackMotionPaused || reduced ? 0.0 : 1.0;
+      }
+    } else if (this.stageMode === 'mode') {
+      const pulse = 1.2 + 0.65 * Math.sin(this.stageClockSec * 3.0);
+      if (this.modeGantryMat) {
+        this.modeGantryMat.emissiveIntensity = this.modePreviewId === 'quick_race' ? 1.4 + pulse * 0.45 : 1.35;
+      }
+      this.targetYaw = reduced ? 0 : Math.sin(this.stageClockSec * 0.35) * 0.06;
+    } else if (this.stageMode === 'conditions') {
+      const colorLerp = 1 - Math.exp(-4.5 * clampedDt);
+      this.skyMat.uniforms.uTopColor.value.lerp(this.skyTargetTop, colorLerp);
+      this.skyMat.uniforms.uMidColor.value.lerp(this.skyTargetMid, colorLerp);
+      this.skyMat.uniforms.uHorizonColor.value.lerp(this.skyTargetHorizon, colorLerp);
+      this.skyMat.uniforms.uGlowColor.value.lerp(this.skyTargetGlow, colorLerp);
+
+      if (this.rainLines?.visible && !reduced) {
+        const dropSpeed = this.conditionsWeather === 'heavy_rain' ? 16.0 : 9.5;
+        for (let i = 0; i < this.rainPositions.length; i += 6) {
+          this.rainPositions[i] -= clampedDt * 1.1;
+          this.rainPositions[i + 1] -= clampedDt * dropSpeed;
+          this.rainPositions[i + 3] = this.rainPositions[i] - 0.04;
+          this.rainPositions[i + 4] = this.rainPositions[i + 1] - 0.42;
+          if (this.rainPositions[i + 1] < 0) {
+            const rx = (Math.random() - 0.5) * 16;
+            const ry = 8.5 + Math.random() * 1.5;
+            this.rainPositions[i] = rx;
+            this.rainPositions[i + 1] = ry;
+            this.rainPositions[i + 3] = rx - 0.04;
+            this.rainPositions[i + 4] = ry - 0.42;
+          }
+        }
+        (this.rainLines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
+      this.targetYaw = reduced ? 0 : Math.sin(this.stageClockSec * 0.25) * 0.04;
+    }
+
+    const lerpFactor = 1 - Math.exp(-12 * clampedDt);
     this.yaw += (this.targetYaw - this.yaw) * lerpFactor;
     this.pitch += (this.targetPitch - this.pitch) * lerpFactor;
     this.distance += (this.targetDistance - this.distance) * lerpFactor;
+    this.focalCenter.lerp(this.targetFocalCenter, lerpFactor);
 
-    // Calculate camera position in spherical coordinates around car focal center (0, 0.55, 0)
-    const focalCenter = new THREE.Vector3(0, 0.55, 0);
     const cosPitch = Math.cos(this.pitch);
     const sinPitch = Math.sin(this.pitch);
     const cosYaw = Math.cos(this.yaw);
     const sinYaw = Math.sin(this.yaw);
 
-    const camX = focalCenter.x + this.distance * cosPitch * sinYaw;
-    const camY = focalCenter.y + this.distance * sinPitch;
-    const camZ = focalCenter.z + this.distance * cosPitch * cosYaw;
+    const camX = this.focalCenter.x + this.distance * cosPitch * sinYaw;
+    const camY = this.focalCenter.y + this.distance * sinPitch;
+    const camZ = this.focalCenter.z + this.distance * cosPitch * cosYaw;
 
     this.camera.position.set(camX, camY, camZ);
-    this.camera.lookAt(focalCenter);
+    this.camera.lookAt(this.focalCenter);
+    this.camera.updateMatrixWorld();
 
-    // Render showroom frame (preserve studio exposure independent of racing Sky exposure)
+    if (this.stageMode === 'track') {
+      this.projectAndEmitTrackPins();
+    }
+
     const prevExposure = renderer.toneMappingExposure;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = this.stageMode === 'conditions' ? 0.98 : 1.05;
     renderer.render(this.scene, this.camera);
     renderer.toneMappingExposure = prevExposure;
   }
@@ -541,5 +1089,9 @@ export class ShowroomStage {
   public dispose(): void {
     window.removeEventListener('resize', this.boundOnResize);
     this.setEnabled(false);
+    if (this.trackHologramAsset) {
+      this.trackHologramAsset.dispose();
+      this.trackHologramAsset = null;
+    }
   }
 }

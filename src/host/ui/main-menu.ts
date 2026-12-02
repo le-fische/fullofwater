@@ -13,10 +13,19 @@ import {
   getDefaultLiveryIndexForVehicle,
   isLiveryCompatibleWithVehicle,
 } from '../render/livery-system';
+import type { ProjectedTrackPin, ShowroomStageMode } from '../render/showroom-stage';
 import { DriverManager } from '../auth/driver-manager';
 import { isDeveloperTag } from '../../common/auth/driver-types';
 import { getCosmetic } from '../../common/auth/social-types';
 import { LobbyConfig, PaddockRosterEntry, PublicRoomSummary } from '../net/webrtc-lobby';
+
+export type SingleplayerStage = 'track' | 'car' | 'session';
+
+export const SINGLEPLAYER_STAGE_ORDER: readonly SingleplayerStage[] = [
+  'track',
+  'car',
+  'session',
+];
 
 export interface MainMenuOptions {
   onStartRace: (
@@ -33,6 +42,11 @@ export interface MainMenuOptions {
   onCarChanged?: (vehicleId: string) => void;
   onCarPreviewChanged?: (vehicleId: string) => void;
   onCarNumberChanged: (carNumber: string) => void;
+  onStageModeChanged?: (mode: ShowroomStageMode) => void;
+  onTrackPreviewChanged?: (trackId: TrackMode) => void;
+  onModePreviewChanged?: (modeId: string) => void;
+  onConditionsPreviewChanged?: (weather: WeatherCondition, timeOfDayHours: number) => void;
+  onTrackCameraControl?: (action: 'rotate_left' | 'rotate_right' | 'reset' | 'toggle_pause') => void;
   onOpenMultiplayer: () => void;
   onCreateMultiplayerRoom?: () => void;
   onJoinMultiplayerRoom?: (roomCode: string) => void;
@@ -64,12 +78,28 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#039;');
 }
 
+const CAR_CLASS_FILTERS = ['ALL', 'GT3', 'HYPERCAR', 'F1', 'LMP2', 'CUP', 'GT4'] as const;
+
+function matchesCarFilter(carClass: string, category: string, filter: string): boolean {
+  if (filter === 'ALL') return true;
+  const cls = carClass.toUpperCase();
+  const cat = category.toUpperCase();
+  if (filter === 'GT3') return cls.includes('GT3') || cls.includes('GTE') || cls === 'RSR';
+  if (filter === 'HYPERCAR') return cls.includes('LMH') || cls.includes('LMDH') || cls === 'GTP' || cat.includes('HYPERCAR');
+  if (filter === 'F1') return cls.includes('F1') || cat.includes('FORMULA');
+  if (filter === 'LMP2') return cls.includes('LMP');
+  if (filter === 'CUP') return cls.includes('CUP') || cls === 'STREET' || cat.includes('STREET');
+  if (filter === 'GT4') return cls.includes('GT4') || cls.includes('SANDBOX');
+  return true;
+}
+
 export class MainMenu {
   private container: HTMLElement;
   private rootElement: HTMLElement;
   private options: MainMenuOptions;
 
   private viewMode: 'landing' | 'singleplayer' | 'paddock' = 'landing';
+  private spStage: SingleplayerStage = 'track';
   private showMultiplayerDrawer = false;
   private joinRoomDraft = '';
   private publicRooms: PublicRoomSummary[] = [];
@@ -81,15 +111,22 @@ export class MainMenu {
   private selectedTrack: TrackMode = TrackMode.NORDSCHLEIFE;
   private selectedCarId: string = DEFAULT_CAR_ID;
   private carPreviewIndex = Math.max(0, CAR_CONTENT.findIndex((car) => car.id === DEFAULT_CAR_ID));
+  private carClassFilter: string = 'ALL';
   private selectedLiveryIndex = 0;
   private selectedCarNumber: string = PRESET_LIVERIES[0].carNumber;
   private selectedMode = 'quick_race';
   private selectedLapCount = 3;
   private selectedWeather: WeatherCondition = 'clear';
   private selectedTimeOfDay: number = 19.5;
+  private isTrackMotionPaused = false;
 
   private isPhoneConnected = false;
   private isQrModalOpen = false;
+
+  // Pooled DOM refs for zero-churn 3D track label updates
+  private trackPinDomCache = new Map<string, { tagEl: HTMLElement; stemEl: SVGLineElement }>();
+  private trackPinLayerEl: HTMLElement | null = null;
+  private trackPinSvgEl: SVGSVGElement | null = null;
 
   constructor(container: HTMLElement, options: MainMenuOptions) {
     this.container = container;
@@ -101,6 +138,7 @@ export class MainMenu {
 
     this.render();
     this.bindEvents();
+    this.notifyStageBackdrop();
     void this.generateQrCode();
   }
 
@@ -112,6 +150,21 @@ export class MainMenu {
       const text = pill.querySelector('.status-text');
       if (text) text.textContent = connected ? 'WHEEL LINKED' : 'PHONE WHEEL';
     }
+  }
+
+  public getActiveStageMode(): ShowroomStageMode {
+    if (this.viewMode === 'singleplayer') {
+      return this.spStage === 'session' ? 'conditions' : this.spStage;
+    }
+    return 'car';
+  }
+
+  public getSingleplayerStage(): SingleplayerStage {
+    return this.spStage;
+  }
+
+  public getViewMode(): 'landing' | 'singleplayer' | 'paddock' {
+    return this.viewMode;
   }
 
   public getSelectedTrack(): TrackMode {
@@ -146,8 +199,118 @@ export class MainMenu {
     return this.selectedMode;
   }
 
+  private notifyStageBackdrop(): void {
+    const mode = this.getActiveStageMode();
+    this.options.onStageModeChanged?.(mode);
+    if (mode === 'track') {
+      this.options.onTrackPreviewChanged?.(this.selectedTrack);
+    } else if (mode === 'car') {
+      const previewCar = CAR_CONTENT[this.carPreviewIndex];
+      if (previewCar && previewCar.status === 'available') {
+        this.options.onCarPreviewChanged?.(previewCar.id);
+      } else {
+        this.options.onCarPreviewChanged?.(this.selectedCarId);
+      }
+    } else if (mode === 'conditions') {
+      const isTimeTrial = this.selectedMode === 'time_attack';
+      const weather = isTimeTrial ? 'clear' : this.selectedWeather;
+      const timeOfDay = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
+      this.options.onModePreviewChanged?.(this.selectedMode);
+      this.options.onConditionsPreviewChanged?.(weather, timeOfDay);
+    }
+  }
+
+  private transitionView(direction: 'forward' | 'backward' | 'none', mutate: () => void): void {
+    const docAny = typeof document !== 'undefined'
+      ? (document as Document & {
+          startViewTransition?: (cb: { update: () => void; types?: string[] }) => unknown;
+        })
+      : null;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const stageEl = this.rootElement.querySelector<HTMLElement>('.sp-stage-view');
+
+    if (direction !== 'none' && stageEl && docAny?.startViewTransition && !reduced) {
+      try {
+        docAny.startViewTransition({
+          update: () => {
+            mutate();
+            this.render();
+            this.bindEvents();
+            this.notifyStageBackdrop();
+          },
+          types: [direction],
+        });
+        return;
+      } catch {
+        // Fallback when active-view-transition types aren't supported
+      }
+    }
+
+    mutate();
+    this.render();
+    this.bindEvents();
+    this.notifyStageBackdrop();
+  }
+
+  public goToSingleplayerStage(target: SingleplayerStage): void {
+    const currIdx = SINGLEPLAYER_STAGE_ORDER.indexOf(this.spStage);
+    const nextIdx = SINGLEPLAYER_STAGE_ORDER.indexOf(target);
+    const dir = nextIdx > currIdx ? 'forward' : nextIdx < currIdx ? 'backward' : 'none';
+    this.transitionView(dir, () => {
+      this.viewMode = 'singleplayer';
+      this.showMultiplayerDrawer = false;
+      this.spStage = target;
+    });
+  }
+
+  public handleEnterKey(): void {
+    if (this.viewMode === 'landing') {
+      this.goToSingleplayerStage('track');
+      return;
+    }
+    if (this.viewMode === 'singleplayer') {
+      const idx = SINGLEPLAYER_STAGE_ORDER.indexOf(this.spStage);
+      if (idx < SINGLEPLAYER_STAGE_ORDER.length - 1) {
+        this.goToSingleplayerStage(SINGLEPLAYER_STAGE_ORDER[idx + 1]);
+      } else {
+        this.launchSelectedSession();
+      }
+    }
+  }
+
+  public handleEscapeBack(): boolean {
+    if (this.viewMode !== 'singleplayer') return false;
+    const idx = SINGLEPLAYER_STAGE_ORDER.indexOf(this.spStage);
+    if (idx > 0) {
+      this.goToSingleplayerStage(SINGLEPLAYER_STAGE_ORDER[idx - 1]);
+      return true;
+    }
+    this.transitionView('backward', () => {
+      this.viewMode = 'landing';
+    });
+    return true;
+  }
+
+  public launchSelectedSession(): void {
+    const isTimeTrial = this.selectedMode === 'time_attack';
+    const weather = isTimeTrial ? 'clear' : this.selectedWeather;
+    const timeOfDay = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
+
+    this.options.onStartRace(
+      this.selectedTrack,
+      this.selectedLiveryIndex,
+      this.selectedCarNumber,
+      weather,
+      timeOfDay,
+      this.selectedLapCount,
+      this.selectedMode,
+      this.selectedCarId
+    );
+  }
+
   public show(): void {
     this.rootElement.style.display = 'flex';
+    this.notifyStageBackdrop();
   }
 
   public hide(): void {
@@ -231,7 +394,78 @@ export class MainMenu {
     this.syncCarNumberUI(true);
   }
 
+  private resetTrackPinCache(): void {
+    this.trackPinDomCache.clear();
+    this.trackPinLayerEl = this.rootElement.querySelector('#track-pin-layer');
+    this.trackPinSvgEl = this.rootElement.querySelector('#track-hologram-svg');
+  }
+
+  public updateTrackHologramPins(pins: ProjectedTrackPin[]): void {
+    if (!this.trackPinLayerEl || !this.trackPinSvgEl) {
+      this.trackPinLayerEl = this.rootElement.querySelector('#track-pin-layer');
+      this.trackPinSvgEl = this.rootElement.querySelector('#track-hologram-svg');
+      if (!this.trackPinLayerEl || !this.trackPinSvgEl) return;
+    }
+
+    const activeIds = new Set<string>();
+    for (const pin of pins) {
+      activeIds.add(pin.id);
+      let entry = this.trackPinDomCache.get(pin.id);
+      if (!entry) {
+        const stemEl = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        stemEl.setAttribute('class', pin.isStartFinish ? 'track-pin-stem is-sf' : 'track-pin-stem');
+        this.trackPinSvgEl.appendChild(stemEl);
+
+        const tagEl = document.createElement('div');
+        tagEl.className = pin.isStartFinish ? 'track-pin-tag is-sf' : 'track-pin-tag';
+        if (pin.isStartFinish) {
+          tagEl.innerHTML = `
+            <svg class="sf-flag-icon" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1" y="2" width="12" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/>
+              <rect x="2" y="3" width="3" height="3" fill="currentColor"/>
+              <rect x="8" y="3" width="3" height="3" fill="currentColor"/>
+              <rect x="5" y="6" width="3" height="3" fill="currentColor"/>
+              <line x1="1" y1="2" x2="1" y2="15" stroke="currentColor" stroke-width="1.4"/>
+            </svg>
+            <span class="pin-code">S/F</span>
+          `;
+        } else {
+          tagEl.innerHTML = `<span class="pin-code">${escapeHtml(pin.code)}</span>${
+            pin.label ? `<span class="pin-name">${escapeHtml(pin.label)}</span>` : ''
+          }`;
+        }
+        this.trackPinLayerEl.appendChild(tagEl);
+        entry = { tagEl, stemEl };
+        this.trackPinDomCache.set(pin.id, entry);
+      }
+
+      if (!pin.visible) {
+        entry.tagEl.style.opacity = '0';
+        entry.stemEl.style.opacity = '0';
+        continue;
+      }
+
+      entry.stemEl.setAttribute('x1', pin.anchorX.toFixed(1));
+      entry.stemEl.setAttribute('y1', pin.anchorY.toFixed(1));
+      entry.stemEl.setAttribute('x2', pin.topX.toFixed(1));
+      entry.stemEl.setAttribute('y2', pin.topY.toFixed(1));
+      entry.stemEl.style.opacity = '1';
+
+      entry.tagEl.style.opacity = '1';
+      entry.tagEl.style.transform = `translate3d(${pin.topX.toFixed(1)}px, ${pin.topY.toFixed(1)}px, 0)`;
+    }
+
+    for (const [id, entry] of this.trackPinDomCache.entries()) {
+      if (!activeIds.has(id)) {
+        entry.tagEl.remove();
+        entry.stemEl.remove();
+        this.trackPinDomCache.delete(id);
+      }
+    }
+  }
+
   private render(): void {
+    this.resetTrackPinCache();
     if (this.viewMode === 'landing') {
       this.renderLanding();
     } else if (this.viewMode === 'paddock') {
@@ -250,6 +484,7 @@ export class MainMenu {
     this.show();
     this.render();
     this.bindEvents();
+    this.notifyStageBackdrop();
   }
 
   private renderPublicRoomsMarkup(): string {
@@ -561,40 +796,43 @@ export class MainMenu {
     `;
   }
 
+  private getFilteredCarIndices(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < CAR_CONTENT.length; i++) {
+      const car = CAR_CONTENT[i];
+      if (matchesCarFilter(car.class, car.category, this.carClassFilter)) {
+        out.push(i);
+      }
+    }
+    return out.length > 0 ? out : CAR_CONTENT.map((_, idx) => idx);
+  }
+
   private renderTrackCarousel(): string {
     const activeIndex = Math.max(0, TRACK_CONTENT.findIndex((track) => track.id === this.selectedTrack));
     const track = TRACK_CONTENT[activeIndex];
-    const visualAsset = track.bannerAsset || track.mapAsset;
 
     return `
-      <div id="studio-track-carousel" class="content-carousel track-carousel" role="region" aria-label="Circuit selection" tabindex="0">
-        <div class="content-carousel-hero" style="--content-accent: ${track.accent}; background: ${track.gradient};">
-          ${visualAsset ? `<img class="content-carousel-art" src="${visualAsset}" alt="" draggable="false" />` : '<div class="content-carousel-art content-carousel-art-generated" aria-hidden="true"></div>'}
-          <div class="content-carousel-shade"></div>
-          <div class="content-carousel-topline">
-            <span class="content-discipline">${escapeHtml(track.discipline)}</span>
-            <span class="content-country">${escapeHtml(track.country)}</span>
+      <div id="studio-track-carousel" class="track-stage-dock" role="region" aria-label="Circuit selection" tabindex="0">
+        <div class="track-dock-header">
+          <div class="track-dock-nav">
+            <button class="track-dock-arrow" type="button" data-track-step="-1" aria-label="Previous circuit">&#8249;</button>
+            <span class="track-dock-counter">${String(activeIndex + 1).padStart(2, '0')} / ${String(TRACK_CONTENT.length).padStart(2, '0')}</span>
+            <button class="track-dock-arrow" type="button" data-track-step="1" aria-label="Next circuit">&#8250;</button>
           </div>
-          <button class="content-carousel-arrow is-prev" type="button" data-track-step="-1" aria-label="Previous circuit">&#8249;</button>
-          <button class="content-carousel-arrow is-next" type="button" data-track-step="1" aria-label="Next circuit">&#8250;</button>
-          <div class="content-carousel-copy" aria-live="polite">
-            <span class="content-carousel-eyebrow">${escapeHtml(track.location)}</span>
-            <h3>${escapeHtml(track.fullName)}</h3>
-            <p>${escapeHtml(track.description)}</p>
-            <div class="content-metrics">
-              <span><strong>${escapeHtml(track.length)}</strong>LENGTH</span>
-              <span><strong>${escapeHtml(track.corners)}</strong>LAYOUT</span>
-              <span><strong>${escapeHtml(track.elevation)}</strong>PROFILE</span>
-            </div>
+
+          <div class="content-carousel-dots track-dock-dots" role="tablist" aria-label="Circuits">
+            ${TRACK_CONTENT.map((item, index) => `
+              <button class="content-carousel-dot ${item.id === track.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === track.id}" data-track-dot="${index}" aria-label="${escapeHtml(item.name)}"></button>
+            `).join('')}
           </div>
-          <span class="content-carousel-count">${String(activeIndex + 1).padStart(2, '0')} / ${String(TRACK_CONTENT.length).padStart(2, '0')}</span>
+
+          <button id="stage-next-btn" class="stage-primary-btn" type="button">
+            <span>NEXT: CAR</span>
+            <span aria-hidden="true">&rarr;</span>
+          </button>
         </div>
-        <div class="content-carousel-dots" role="tablist" aria-label="Circuits">
-          ${TRACK_CONTENT.map((item, index) => `
-            <button class="content-carousel-dot ${item.id === track.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === track.id}" data-track-dot="${index}" aria-label="${escapeHtml(item.name)}"></button>
-          `).join('')}
-        </div>
-        <div class="content-carousel-rail">
+
+        <div class="content-carousel-rail track-dock-rail">
           ${TRACK_CONTENT.map((item) => `
             <button class="content-rail-card ${item.id === track.id ? 'is-active' : ''}" type="button" data-track-id="${item.id}" style="--content-accent: ${item.accent};">
               <span>${escapeHtml(item.discipline)}</span>
@@ -608,24 +846,30 @@ export class MainMenu {
   }
 
   private renderCarCarousel(): string {
+    const filteredIndices = this.getFilteredCarIndices();
     const car = CAR_CONTENT[this.carPreviewIndex] || CAR_CONTENT[0];
     const available = car.status === 'available';
     const selected = car.id === this.selectedCarId;
 
     return `
       <div id="studio-car-carousel" class="content-carousel car-carousel" role="region" aria-label="Car selection" tabindex="0" style="--content-accent: ${car.accent};">
+        <div class="car-class-filter-row" role="tablist" aria-label="Car class filter">
+          ${CAR_CLASS_FILTERS.map((cls) => `
+            <button class="car-class-pill ${this.carClassFilter === cls ? 'is-active' : ''}" type="button" data-car-filter="${cls}">${cls}</button>
+          `).join('')}
+        </div>
+
         <div class="car-carousel-topline">
-          <span>WORKS ENTRY</span>
-          <span class="car-status ${available ? 'is-available' : 'is-development'}">${available ? 'RUNTIME READY' : 'REAL GLB PENDING'}</span>
+          <span>${escapeHtml(car.category)}</span>
+          <span class="car-status ${available ? 'is-available' : 'is-development'}">${available ? 'READY' : 'PENDING'}</span>
         </div>
         <div class="car-carousel-identity">
           <span class="car-class-mark">${escapeHtml(car.class)}</span>
           <div>
             <h3>${escapeHtml(car.shortName)}</h3>
-            <p>${escapeHtml(car.category)} &bull; ${car.year}</p>
+            <p>${car.year}</p>
           </div>
         </div>
-        <p class="car-carousel-description">${escapeHtml(car.description)}</p>
         <div class="content-metrics">
           <span><strong>${car.powerPs} PS</strong>POWER</span>
           <span><strong>${car.weightKg} KG</strong>WEIGHT</span>
@@ -634,9 +878,12 @@ export class MainMenu {
         <div class="car-carousel-controls">
           <button class="content-carousel-arrow is-inline" type="button" data-car-step="-1" aria-label="Previous car">&#8249;</button>
           <div class="content-carousel-dots" role="tablist" aria-label="Cars">
-            ${CAR_CONTENT.map((item, index) => `
-              <button class="content-carousel-dot ${item.id === car.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === car.id}" data-car-dot="${index}" aria-label="${escapeHtml(item.name)}"></button>
-            `).join('')}
+            ${filteredIndices.map((index) => {
+              const item = CAR_CONTENT[index];
+              return `
+                <button class="content-carousel-dot ${item.id === car.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === car.id}" data-car-dot="${index}" aria-label="${escapeHtml(item.name)}"></button>
+              `;
+            }).join('')}
           </div>
           <button class="content-carousel-arrow is-inline" type="button" data-car-step="1" aria-label="Next car">&#8250;</button>
         </div>
@@ -648,10 +895,27 @@ export class MainMenu {
   }
 
   private refreshTrackCarousel(): void {
-    const mount = this.rootElement.querySelector('#studio-track-carousel');
-    if (!mount) return;
-    mount.outerHTML = this.renderTrackCarousel();
-    this.bindTrackCarouselEvents();
+    const dockMount = this.rootElement.querySelector('#studio-track-carousel');
+    if (dockMount) {
+      dockMount.outerHTML = this.renderTrackCarousel();
+      this.bindTrackCarouselEvents();
+    }
+    const track = getTrackContent(this.selectedTrack);
+    const titleEl = this.rootElement.querySelector('#track-editorial-title');
+    if (titleEl) titleEl.textContent = track.name.toUpperCase();
+    const locEl = this.rootElement.querySelector('#track-editorial-location');
+    if (locEl) locEl.textContent = `${track.location.toUpperCase()} · ${track.country}`;
+    const lenEl = this.rootElement.querySelector('#track-metric-length');
+    if (lenEl) lenEl.textContent = `${track.lengthKm.toFixed(3)} KM`;
+    const turnsEl = this.rootElement.querySelector('#track-metric-turns');
+    if (turnsEl) turnsEl.textContent = track.corners.toUpperCase();
+    const elevEl = this.rootElement.querySelector('#track-metric-elev');
+    if (elevEl) elevEl.textContent = track.elevation.toUpperCase();
+    const discEl = this.rootElement.querySelector('#track-metric-disc');
+    if (discEl) discEl.textContent = track.discipline.toUpperCase();
+
+    const activeCard = this.rootElement.querySelector<HTMLElement>('.track-dock-rail .content-rail-card.is-active');
+    activeCard?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }
 
   private refreshCarCarousel(): void {
@@ -665,11 +929,16 @@ export class MainMenu {
     const currentIndex = Math.max(0, TRACK_CONTENT.findIndex((track) => track.id === this.selectedTrack));
     const nextIndex = (currentIndex + delta + TRACK_CONTENT.length) % TRACK_CONTENT.length;
     this.selectedTrack = TRACK_CONTENT[nextIndex].id;
+    this.updateTrackHologramPins([]);
     this.refreshTrackCarousel();
+    this.options.onTrackPreviewChanged?.(this.selectedTrack);
   }
 
   private stepCar(delta: number): void {
-    this.carPreviewIndex = (this.carPreviewIndex + delta + CAR_CONTENT.length) % CAR_CONTENT.length;
+    const filtered = this.getFilteredCarIndices();
+    const currentPos = Math.max(0, filtered.indexOf(this.carPreviewIndex));
+    const nextPos = (currentPos + delta + filtered.length) % filtered.length;
+    this.carPreviewIndex = filtered[nextPos];
     this.refreshCarCarousel();
     const previewCar = CAR_CONTENT[this.carPreviewIndex];
     if (previewCar.status === 'available') {
@@ -691,7 +960,9 @@ export class MainMenu {
         const track = TRACK_CONTENT[index];
         if (!track) return;
         this.selectedTrack = track.id;
+        this.updateTrackHologramPins([]);
         this.refreshTrackCarousel();
+        this.options.onTrackPreviewChanged?.(this.selectedTrack);
       });
     });
     root.querySelectorAll<HTMLButtonElement>('[data-track-id]').forEach((button) => {
@@ -699,7 +970,9 @@ export class MainMenu {
         const trackId = button.dataset.trackId as TrackMode | undefined;
         if (!trackId || !TRACK_CONTENT.some((track) => track.id === trackId)) return;
         this.selectedTrack = trackId;
+        this.updateTrackHologramPins([]);
         this.refreshTrackCarousel();
+        this.options.onTrackPreviewChanged?.(this.selectedTrack);
       });
     });
     root.addEventListener('keydown', (event: KeyboardEvent) => {
@@ -711,21 +984,40 @@ export class MainMenu {
     });
 
     let pointerStartX: number | null = null;
-    const hero = root.querySelector<HTMLElement>('.content-carousel-hero');
-    hero?.addEventListener('pointerdown', (event: PointerEvent) => {
+    root.addEventListener('pointerdown', (event: PointerEvent) => {
       pointerStartX = event.clientX;
     });
-    hero?.addEventListener('pointerup', (event: PointerEvent) => {
+    root.addEventListener('pointerup', (event: PointerEvent) => {
       if (pointerStartX === null || (event.target as Element).closest('button')) return;
       const delta = event.clientX - pointerStartX;
       pointerStartX = null;
       if (Math.abs(delta) > 48) this.stepTrack(delta < 0 ? 1 : -1);
+    });
+
+    this.rootElement.querySelector('#stage-next-btn')?.addEventListener('click', () => {
+      this.goToSingleplayerStage('car');
     });
   }
 
   private bindCarCarouselEvents(): void {
     const root = this.rootElement.querySelector<HTMLElement>('#studio-car-carousel');
     if (!root) return;
+
+    root.querySelectorAll<HTMLButtonElement>('[data-car-filter]').forEach((button) => {
+      button.addEventListener('click', () => {
+        this.carClassFilter = button.dataset.carFilter || 'ALL';
+        const filtered = this.getFilteredCarIndices();
+        if (!filtered.includes(this.carPreviewIndex)) {
+          this.carPreviewIndex = filtered[0] ?? 0;
+        }
+        this.refreshCarCarousel();
+        const previewCar = CAR_CONTENT[this.carPreviewIndex];
+        if (previewCar?.status === 'available') {
+          this.ensureCompatibleLiveryForVehicle(previewCar.id);
+          this.options.onCarPreviewChanged?.(previewCar.id);
+        }
+      });
+    });
 
     root.querySelectorAll<HTMLButtonElement>('[data-car-step]').forEach((button) => {
       button.addEventListener('click', () => this.stepCar(Number(button.dataset.carStep) || 0));
@@ -759,7 +1051,93 @@ export class MainMenu {
     });
   }
 
-  private renderSingleplayerStudio(): void {
+  private renderStageStepperMarkup(): string {
+    const stages: { id: SingleplayerStage; num: string; label: string }[] = [
+      { id: 'track', num: '01', label: 'TRACK' },
+      { id: 'car', num: '02', label: 'CAR' },
+      { id: 'session', num: '03', label: 'SESSION' },
+    ];
+    return `
+      <nav class="stage-stepper" aria-label="Session setup steps">
+        ${stages
+          .map((s) => {
+            const active = s.id === this.spStage;
+            return `
+              <button
+                class="stage-step-btn ${active ? 'is-active' : ''}"
+                type="button"
+                data-sp-stage="${s.id}"
+                ${active ? 'aria-current="step"' : ''}
+              >
+                <span class="stage-step-num">${s.num}</span>
+                <span class="stage-step-label">${s.label}</span>
+              </button>
+            `;
+          })
+          .join('')}
+      </nav>
+    `;
+  }
+
+  private renderTrackStageView(): string {
+    const track = getTrackContent(this.selectedTrack);
+    return `
+      <div class="sp-stage-view track-stage-shell">
+        <div class="track-stage-frame" aria-hidden="true"></div>
+
+        <div id="track-hologram-labels" class="track-hologram-labels" aria-hidden="true">
+          <svg id="track-hologram-svg" class="track-hologram-svg"></svg>
+          <div id="track-pin-layer" class="track-pin-layer"></div>
+        </div>
+
+        <div class="track-editorial-top">
+          <div class="track-editorial-identity">
+            <span id="track-editorial-location" class="track-editorial-location">${escapeHtml(track.location.toUpperCase())} &bull; ${escapeHtml(track.country)}</span>
+            <h1 id="track-editorial-title" class="track-editorial-title">${escapeHtml(track.name.toUpperCase())}</h1>
+          </div>
+
+          <div class="track-telemetry-strip">
+            <div class="track-tel-cell">
+              <span class="tel-label">LENGTH</span>
+              <strong id="track-metric-length">${track.lengthKm.toFixed(3)} KM</strong>
+            </div>
+            <div class="track-tel-cell">
+              <span class="tel-label">CORNERS</span>
+              <strong id="track-metric-turns">${escapeHtml(track.corners.toUpperCase())}</strong>
+            </div>
+            <div class="track-tel-cell">
+              <span class="tel-label">ELEVATION</span>
+              <strong id="track-metric-elev">${escapeHtml(track.elevation.toUpperCase())}</strong>
+            </div>
+            <div class="track-tel-cell">
+              <span class="tel-label">SERIES</span>
+              <strong id="track-metric-disc">${escapeHtml(track.discipline.toUpperCase())}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="track-cam-controls">
+          <button id="track-rot-left" class="track-cam-btn" type="button" title="Rotate circuit left" aria-label="Rotate circuit left">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+          <button id="track-rot-right" class="track-cam-btn" type="button" title="Rotate circuit right" aria-label="Rotate circuit right">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+          <button id="track-motion-toggle" class="track-cam-btn is-toggle" type="button" aria-label="${this.isTrackMotionPaused ? 'Play track animation' : 'Pause track animation'}" title="${this.isTrackMotionPaused ? 'Play animation' : 'Pause animation'}">
+            ${
+              this.isTrackMotionPaused
+                ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+                : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
+            }
+          </button>
+        </div>
+
+        ${this.renderTrackCarousel()}
+      </div>
+    `;
+  }
+
+  private renderCarStageView(): string {
     const selectedCar = getCarContent(this.selectedCarId);
     const displayCar = CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : selectedCar;
     if (!isLiveryCompatibleWithVehicle(this.selectedLiveryIndex, displayCar.id, displayCar.class)) {
@@ -767,93 +1145,26 @@ export class MainMenu {
       this.selectedCarNumber = PRESET_LIVERIES[this.selectedLiveryIndex]?.carNumber || this.selectedCarNumber;
     }
     const activeLivery = PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
-    const isTimeTrial = this.selectedMode === 'time_attack';
-    const activeWeather = isTimeTrial ? 'clear' : this.selectedWeather;
-    const activeTime = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
 
-    this.rootElement.innerHTML = `
-      <header class="menu-header">
-        <div class="menu-brand">
-          <button id="wizard-home-btn" class="wizard-back-home-btn" type="button">&larr; MENU</button>
-          <span class="menu-brand-sep"></span>
-          <span class="menu-title">SINGLEPLAYER</span>
-        </div>
-
-        <div class="menu-header-actions">
-          ${this.renderHeaderActionsMarkup()}
-        </div>
-      </header>
-
-      <div class="game-stage-row">
-        <aside class="studio-panel">
+    return `
+      <div class="sp-stage-view game-stage-row car-stage-row">
+        <aside class="studio-panel car-stage-panel">
           <div class="studio-scroll">
             <section class="studio-group">
               <div class="studio-group-head">
-                <span>CIRCUIT</span>
-                <span class="studio-livery-label">${TRACK_CONTENT.length} AVAILABLE</span>
-              </div>
-              ${this.renderTrackCarousel()}
-            </section>
-
-            <section class="studio-group">
-              <div class="studio-group-head">
-                <span>CAR</span>
-                <span class="studio-livery-label">${CAR_CONTENT.length} IN CATALOG</span>
+                <span>02 / CAR</span>
               </div>
               ${this.renderCarCarousel()}
             </section>
 
             <section class="studio-group">
               <div class="studio-group-head">
-                <span>SESSION</span>
-                ${
-                  this.selectedMode === 'quick_race'
-                    ? `
-                  <div class="studio-stepper">
-                    <button id="studio-laps-minus" class="stepper-btn" type="button">&minus;</button>
-                    <span id="menu-lap-count-display">${this.selectedLapCount} LAPS</span>
-                    <button id="studio-laps-plus" class="stepper-btn" type="button">+</button>
-                  </div>
-                `
-                    : ''
-                }
-              </div>
-              <div class="studio-pill-row">
-                <button class="studio-pill ${this.selectedMode === 'quick_race' ? 'is-active' : ''}" data-mode-id="quick_race" type="button">RACE</button>
-                <button class="studio-pill ${this.selectedMode === 'time_attack' ? 'is-active' : ''}" data-mode-id="time_attack" type="button">TIME TRIAL</button>
-                <button class="studio-pill ${this.selectedMode === 'practice' ? 'is-active' : ''}" data-mode-id="practice" type="button">PRACTICE</button>
-              </div>
-            </section>
-
-            <section class="studio-group ${isTimeTrial ? 'is-locked' : ''}">
-              <div class="studio-group-head">
-                <span>CONDITIONS</span>
-                ${isTimeTrial ? '<span class="studio-lock-note">RANKED: NOON DRY</span>' : ''}
-              </div>
-              <div class="studio-pill-row">
-                <button class="studio-pill ${activeTime === 6.5 ? 'is-active' : ''}" data-time="6.5" type="button" ${isTimeTrial ? 'disabled' : ''}>DAWN</button>
-                <button class="studio-pill ${activeTime === 12.0 ? 'is-active' : ''}" data-time="12.0" type="button" ${isTimeTrial ? 'disabled' : ''}>DAY</button>
-                <button class="studio-pill ${activeTime === 19.5 ? 'is-active' : ''}" data-time="19.5" type="button" ${isTimeTrial ? 'disabled' : ''}>SUNSET</button>
-                <button class="studio-pill ${activeTime === 23.5 ? 'is-active' : ''}" data-time="23.5" type="button" ${isTimeTrial ? 'disabled' : ''}>NIGHT</button>
-              </div>
-              <div class="studio-pill-row" style="margin-top: 6px;">
-                <button class="studio-pill ${activeWeather === 'clear' ? 'is-active' : ''}" data-weather="clear" type="button" ${isTimeTrial ? 'disabled' : ''}>DRY</button>
-                <button class="studio-pill ${activeWeather === 'drizzle' ? 'is-active' : ''}" data-weather="drizzle" type="button" ${isTimeTrial ? 'disabled' : ''}>DRIZZLE</button>
-                <button class="studio-pill ${activeWeather === 'heavy_rain' ? 'is-active' : ''}" data-weather="heavy_rain" type="button" ${isTimeTrial ? 'disabled' : ''}>RAIN</button>
-              </div>
-            </section>
-
-            <section class="studio-group">
-              <div class="studio-group-head">
-                <span>LIVERY</span>
-                <span id="menu-active-livery-name" class="studio-livery-label">${activeLivery.name}</span>
+                <span>LIVERY &amp; NUMBER</span>
+                <span id="menu-active-livery-name" class="studio-livery-label">${escapeHtml(activeLivery.name)}</span>
               </div>
               <div class="studio-livery-row">
                 <div class="studio-swatches">
-                  ${this.renderCompatibleSwatchesMarkup(
-                    (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).id,
-                    (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).class
-                  )}
+                  ${this.renderCompatibleSwatchesMarkup(displayCar.id, displayCar.class)}
                 </div>
                 <div class="studio-number-box">
                   <span>#</span>
@@ -863,18 +1174,186 @@ export class MainMenu {
             </section>
           </div>
 
-          <div class="studio-footer">
-            <button id="menu-start-btn" class="studio-drive-btn" type="button">
+          <div class="studio-footer stage-footer-split">
+            <button id="stage-prev-btn" class="stage-ghost-btn" type="button">&larr; TRACK</button>
+            <button id="stage-next-btn" class="stage-primary-btn" type="button">
+              <span>NEXT: SESSION</span>
+              <span aria-hidden="true">&rarr;</span>
+            </button>
+          </div>
+        </aside>
+
+        <div class="showroom-viewport-hint">
+          <span>DRAG TO ROTATE CAR &bull; SCROLL TO ZOOM</span>
+        </div>
+      </div>
+    `;
+  }
+
+  private getSessionSummaryText(): string {
+    const isTimeTrial = this.selectedMode === 'time_attack';
+    const weather = isTimeTrial ? 'clear' : this.selectedWeather;
+    const timeOfDay = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
+    const timeLabel =
+      timeOfDay <= 8.0 ? 'DAWN 06:30' : timeOfDay <= 16.5 ? 'DAY 12:00' : timeOfDay <= 21.0 ? 'SUNSET 19:30' : 'NIGHT 23:30';
+    const weatherLabel = weather === 'heavy_rain' ? 'HEAVY RAIN' : weather === 'drizzle' ? 'DRIZZLE' : 'DRY';
+    const modeLabel =
+      this.selectedMode === 'time_attack' ? 'TIME TRIAL' : this.selectedMode === 'practice' ? 'PRACTICE' : `RACE · ${this.selectedLapCount} LAPS`;
+    return `${modeLabel} · ${timeLabel} · ${weatherLabel}`;
+  }
+
+  private renderSessionStageView(): string {
+    const track = getTrackContent(this.selectedTrack);
+    const car = getCarContent(this.selectedCarId);
+    const isTimeTrial = this.selectedMode === 'time_attack';
+    const weather = isTimeTrial ? 'clear' : this.selectedWeather;
+    const timeOfDay = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
+
+    return `
+      <div class="sp-stage-view session-stage-shell">
+        <div class="centered-stage-header">
+          <span class="stage-eyebrow">03 / SESSION</span>
+          <h1>RACE SETUP</h1>
+        </div>
+
+        <div class="session-control-stack">
+          <div class="conditions-block">
+            <div class="session-block-head">
+              <span class="tel-label">MODE</span>
+              ${
+                this.selectedMode === 'quick_race'
+                  ? `
+                <div class="studio-stepper">
+                  <button id="studio-laps-minus" class="stepper-btn" type="button" aria-label="Decrease laps">&minus;</button>
+                  <span id="menu-lap-count-display">${this.selectedLapCount} LAPS</span>
+                  <button id="studio-laps-plus" class="stepper-btn" type="button" aria-label="Increase laps">+</button>
+                </div>
+              `
+                  : isTimeTrial
+                    ? '<span class="conditions-lock-pill is-inline">RANKED · 12:00 DRY</span>'
+                    : ''
+              }
+            </div>
+            <div class="mode-card-grid session-mode-grid">
+              <button class="mode-card session-mode-card ${this.selectedMode === 'quick_race' ? 'is-active' : ''}" data-mode-id="quick_race" type="button">
+                <div class="mode-card-top">
+                  <span class="mode-card-badge">5-LIGHT START</span>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                </div>
+                <h2>RACE</h2>
+              </button>
+
+              <button class="mode-card session-mode-card ${this.selectedMode === 'time_attack' ? 'is-active' : ''}" data-mode-id="time_attack" type="button">
+                <div class="mode-card-top">
+                  <span class="mode-card-badge is-ranked">RANKED</span>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/></svg>
+                </div>
+                <h2>TIME TRIAL</h2>
+              </button>
+
+              <button class="mode-card session-mode-card ${this.selectedMode === 'practice' ? 'is-active' : ''}" data-mode-id="practice" type="button">
+                <div class="mode-card-top">
+                  <span class="mode-card-badge">FREE RUN</span>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+                </div>
+                <h2>PRACTICE</h2>
+              </button>
+            </div>
+          </div>
+
+          <div class="conditions-block ${isTimeTrial ? 'is-locked' : ''}">
+            <span class="tel-label">TIME</span>
+            <div class="conditions-tile-row">
+              <button class="condition-tile studio-pill ${timeOfDay === 6.5 ? 'is-active' : ''}" data-time="6.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                <strong>DAWN</strong>
+                <small>06:30</small>
+              </button>
+              <button class="condition-tile studio-pill ${timeOfDay === 12.0 ? 'is-active' : ''}" data-time="12.0" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                <strong>DAY</strong>
+                <small>12:00</small>
+              </button>
+              <button class="condition-tile studio-pill ${timeOfDay === 19.5 ? 'is-active' : ''}" data-time="19.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                <strong>SUNSET</strong>
+                <small>19:30</small>
+              </button>
+              <button class="condition-tile studio-pill ${timeOfDay === 23.5 ? 'is-active' : ''}" data-time="23.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                <strong>NIGHT</strong>
+                <small>23:30</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="conditions-block ${isTimeTrial ? 'is-locked' : ''}">
+            <span class="tel-label">WEATHER</span>
+            <div class="conditions-tile-row">
+              <button class="condition-tile studio-pill ${weather === 'clear' ? 'is-active' : ''}" data-weather="clear" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                <strong>DRY</strong>
+                <small>OPTIMAL</small>
+              </button>
+              <button class="condition-tile studio-pill ${weather === 'drizzle' ? 'is-active' : ''}" data-weather="drizzle" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                <strong>DRIZZLE</strong>
+                <small>DAMP</small>
+              </button>
+              <button class="condition-tile studio-pill ${weather === 'heavy_rain' ? 'is-active' : ''}" data-weather="heavy_rain" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                <strong>HEAVY RAIN</strong>
+                <small>WET</small>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="launch-summary-dock">
+          <div class="launch-summary-chips">
+            <button class="launch-summary-chip" type="button" data-sp-stage="track">
+              <span>TRACK</span>
+              <strong>${escapeHtml(track.name.toUpperCase())}</strong>
+            </button>
+            <button class="launch-summary-chip" type="button" data-sp-stage="car">
+              <span>CAR</span>
+              <strong>${escapeHtml(car.shortName.toUpperCase())} #${escapeHtml(this.selectedCarNumber)}</strong>
+            </button>
+            <div class="launch-summary-chip is-static">
+              <span>SESSION</span>
+              <strong>${escapeHtml(this.getSessionSummaryText())}</strong>
+            </div>
+          </div>
+
+          <div class="launch-actions-row">
+            <button id="stage-prev-btn" class="stage-ghost-btn" type="button">&larr; CAR</button>
+            <button id="menu-start-btn" class="studio-drive-btn launch-drive-cta" type="button">
               <span>DRIVE</span>
               <span class="drive-kbd">ENTER</span>
             </button>
           </div>
-        </aside>
+        </div>
       </div>
+    `;
+  }
 
-      <div class="showroom-viewport-hint">
-        <span>DRAG TO ROTATE &bull; SCROLL TO ZOOM</span>
-      </div>
+  private renderSingleplayerStudio(): void {
+    let stageContent = '';
+    if (this.spStage === 'track') {
+      stageContent = this.renderTrackStageView();
+    } else if (this.spStage === 'car') {
+      stageContent = this.renderCarStageView();
+    } else {
+      stageContent = this.renderSessionStageView();
+    }
+
+    this.rootElement.innerHTML = `
+      <header class="menu-header stage-header">
+        <div class="menu-brand">
+          <button id="wizard-home-btn" class="wizard-back-home-btn" type="button">&larr; MENU</button>
+          <span class="menu-brand-sep"></span>
+          ${this.renderStageStepperMarkup()}
+        </div>
+
+        <div class="menu-header-actions">
+          ${this.renderHeaderActionsMarkup()}
+        </div>
+      </header>
+
+      ${stageContent}
 
       ${this.renderQrModalMarkup()}
     `;
@@ -1146,6 +1625,7 @@ export class MainMenu {
       this.viewMode = 'landing';
       this.render();
       this.bindEvents();
+      this.notifyStageBackdrop();
     });
 
     const copyBtn = this.rootElement.querySelector('#paddock-copy-link-btn') as HTMLButtonElement | null;
@@ -1205,7 +1685,7 @@ export class MainMenu {
         driverTag: raw,
       });
       if (feedbackEl) {
-        feedbackEl.textContent = `SAVED`;
+        feedbackEl.textContent = 'SAVED';
         feedbackEl.style.color = '#34d399';
         setTimeout(() => {
           if (feedbackEl) feedbackEl.textContent = '';
@@ -1254,7 +1734,6 @@ export class MainMenu {
       });
     }
 
-    // Host inline lobby settings
     const circuitSel = this.rootElement.querySelector('#paddock-circuit-select') as HTMLSelectElement | null;
     circuitSel?.addEventListener('change', () => {
       this.options.onUpdateLobbyConfig?.({ circuit: circuitSel.value as TrackMode });
@@ -1319,10 +1798,7 @@ export class MainMenu {
 
     if (this.viewMode === 'landing') {
       this.rootElement.querySelector('#landing-btn-sp')?.addEventListener('click', () => {
-        this.viewMode = 'singleplayer';
-        this.showMultiplayerDrawer = false;
-        this.render();
-        this.bindEvents();
+        this.goToSingleplayerStage('track');
       });
 
       this.rootElement.querySelector('#landing-btn-mp')?.addEventListener('click', () => {
@@ -1396,19 +1872,81 @@ export class MainMenu {
       return;
     }
 
-    // Singleplayer Studio bindings
+    // Singleplayer Staged Header & Stepper bindings
     this.rootElement.querySelector('#wizard-home-btn')?.addEventListener('click', () => {
-      this.viewMode = 'landing';
-      this.render();
-      this.bindEvents();
+      this.transitionView('backward', () => {
+        this.viewMode = 'landing';
+      });
     });
 
-    this.bindTrackCarouselEvents();
-    this.bindCarCarouselEvents();
+    this.rootElement.querySelectorAll<HTMLButtonElement>('[data-sp-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.spStage as SingleplayerStage | undefined;
+        if (target && SINGLEPLAYER_STAGE_ORDER.includes(target)) {
+          this.goToSingleplayerStage(target);
+        }
+      });
+    });
 
-    this.rootElement.querySelectorAll('.studio-pill[data-mode-id]').forEach((pill) => {
-      pill.addEventListener('click', () => {
-        const modeId = pill.getAttribute('data-mode-id') || 'quick_race';
+    if (this.spStage === 'track') {
+      this.bindTrackCarouselEvents();
+      this.rootElement.querySelector('#track-rot-left')?.addEventListener('click', () => {
+        this.options.onTrackCameraControl?.('rotate_left');
+      });
+      this.rootElement.querySelector('#track-rot-right')?.addEventListener('click', () => {
+        this.options.onTrackCameraControl?.('rotate_right');
+      });
+      const motionBtn = this.rootElement.querySelector<HTMLButtonElement>('#track-motion-toggle');
+      motionBtn?.addEventListener('click', () => {
+        this.isTrackMotionPaused = !this.isTrackMotionPaused;
+        this.options.onTrackCameraControl?.('toggle_pause');
+        motionBtn.setAttribute('aria-label', this.isTrackMotionPaused ? 'Play track animation' : 'Pause track animation');
+        motionBtn.setAttribute('title', this.isTrackMotionPaused ? 'Play animation' : 'Pause animation');
+        motionBtn.innerHTML = this.isTrackMotionPaused
+          ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+          : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
+      });
+      return;
+    }
+
+    if (this.spStage === 'car') {
+      this.bindCarCarouselEvents();
+
+      this.rootElement.querySelectorAll('.livery-swatch-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt(btn.getAttribute('data-livery-idx') || '0', 10);
+          this.selectLivery(idx);
+        });
+      });
+
+      const numberInput = this.rootElement.querySelector('#custom-car-number-input') as HTMLInputElement | null;
+      if (numberInput) {
+        numberInput.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.code === 'Escape') numberInput.blur();
+        });
+        numberInput.addEventListener('keyup', (e) => e.stopPropagation());
+        numberInput.addEventListener('input', () => {
+          const clean = numberInput.value.replace(/[^0-9]/g, '').slice(0, 3);
+          numberInput.value = clean;
+          this.selectedCarNumber = clean || '80';
+          this.options.onCarNumberChanged(this.selectedCarNumber);
+        });
+      }
+
+      this.rootElement.querySelector('#stage-prev-btn')?.addEventListener('click', () => {
+        this.goToSingleplayerStage('track');
+      });
+      this.rootElement.querySelector('#stage-next-btn')?.addEventListener('click', () => {
+        this.goToSingleplayerStage('session');
+      });
+      return;
+    }
+
+    // Stage 3: Unified Session Setup (Mode + Laps + Time + Weather + Drive)
+    this.rootElement.querySelectorAll<HTMLButtonElement>('[data-mode-id]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const modeId = card.dataset.modeId || 'quick_race';
         this.selectedMode = modeId;
         if (modeId === 'time_attack') {
           this.selectedWeather = 'clear';
@@ -1416,6 +1954,7 @@ export class MainMenu {
         }
         this.render();
         this.bindEvents();
+        this.notifyStageBackdrop();
       });
     });
 
@@ -1423,6 +1962,7 @@ export class MainMenu {
     const stepLaps = (delta: number) => {
       this.selectedLapCount = Math.max(1, Math.min(25, this.selectedLapCount + delta));
       if (lapsDisp) lapsDisp.textContent = `${this.selectedLapCount} LAPS`;
+      this.syncConditionsSummaryChip();
     };
     this.rootElement.querySelector('#studio-laps-minus')?.addEventListener('click', () => stepLaps(-1));
     this.rootElement.querySelector('#studio-laps-plus')?.addEventListener('click', () => stepLaps(1));
@@ -1432,6 +1972,8 @@ export class MainMenu {
         this.selectedTimeOfDay = parseFloat(btn.getAttribute('data-time') || '12.0');
         this.rootElement.querySelectorAll('.studio-pill[data-time]').forEach((b) => b.classList.remove('is-active'));
         btn.classList.add('is-active');
+        this.options.onConditionsPreviewChanged?.(this.selectedWeather, this.selectedTimeOfDay);
+        this.syncConditionsSummaryChip();
       });
     });
 
@@ -1442,48 +1984,24 @@ export class MainMenu {
           this.selectedWeather = w;
           this.rootElement.querySelectorAll('.studio-pill[data-weather]').forEach((b) => b.classList.remove('is-active'));
           btn.classList.add('is-active');
+          this.options.onConditionsPreviewChanged?.(this.selectedWeather, this.selectedTimeOfDay);
+          this.syncConditionsSummaryChip();
         }
       });
     });
 
-    this.rootElement.querySelectorAll('.livery-swatch-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = parseInt(btn.getAttribute('data-livery-idx') || '0', 10);
-        this.selectLivery(idx);
-      });
+    this.rootElement.querySelector('#stage-prev-btn')?.addEventListener('click', () => {
+      this.goToSingleplayerStage('car');
     });
-
-    const numberInput = this.rootElement.querySelector('#custom-car-number-input') as HTMLInputElement | null;
-    if (numberInput) {
-      numberInput.addEventListener('keydown', (e) => {
-        e.stopPropagation();
-        if (e.code === 'Escape') numberInput.blur();
-      });
-      numberInput.addEventListener('keyup', (e) => e.stopPropagation());
-      numberInput.addEventListener('input', () => {
-        const clean = numberInput.value.replace(/[^0-9]/g, '').slice(0, 3);
-        numberInput.value = clean;
-        this.selectedCarNumber = clean || '80';
-        this.options.onCarNumberChanged(this.selectedCarNumber);
-      });
-    }
 
     this.rootElement.querySelector('#menu-start-btn')?.addEventListener('click', () => {
-      const isTimeTrial = this.selectedMode === 'time_attack';
-      const weather = isTimeTrial ? 'clear' : this.selectedWeather;
-      const timeOfDay = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
-
-      this.options.onStartRace(
-        this.selectedTrack,
-        this.selectedLiveryIndex,
-        this.selectedCarNumber,
-        weather,
-        timeOfDay,
-        this.selectedLapCount,
-        this.selectedMode,
-        this.selectedCarId
-      );
+      this.launchSelectedSession();
     });
+  }
+
+  private syncConditionsSummaryChip(): void {
+    const el = this.rootElement.querySelector('.launch-summary-chip.is-static strong');
+    if (el) el.textContent = this.getSessionSummaryText();
   }
 
   public openQrModal(): void {

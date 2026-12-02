@@ -5658,7 +5658,8 @@ dialog.settings-modal-dialog input:focus-visible {
   color: #ffffff;
 }
 
-.studio-pill.is-active {
+.studio-pill.is-active,
+.studio-pill.is-active:hover:not(:disabled) {
   background: #fafafa;
   border-color: #fafafa;
   color: #09090b;
@@ -7542,3 +7543,887 @@ dialog.settings-modal-dialog input:focus-visible {
     padding-inline: 14px;
   }
 }
+
+/* ==========================================================================
+   Staged Singleplayer Editorial UI & 3D Track Hologram HUD
+   ========================================================================== */
+
+.menu-header.stage-header {
+  position: relative;
+  z-index: 5;
+}
+
+.stage-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.stage-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #71717a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.stage-step-btn:hover {
+  color: #e4e4e7;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.stage-step-btn.is-active {
+  color: #d2ff00;
+  background: rgba(210, 255, 0, 0.1);
+  border-color: rgba(210, 255, 0, 0.36);
+}
+
+.stage-step-num {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 9px;
+  opacity: 0.72;
+}
+
+.stage-step-btn:focus-visible,
+.stage-primary-btn:focus-visible,
+.stage-ghost-btn:focus-visible,
+.track-cam-btn:focus-visible,
+.track-dock-arrow:focus-visible,
+.car-class-pill:focus-visible,
+.mode-card:focus-visible,
+.condition-tile:focus-visible,
+.launch-summary-chip:focus-visible {
+  outline: 2px solid #d2ff00;
+  outline-offset: 2px;
+}
+
+.sp-stage-view {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  z-index: 2;
+  view-transition-name: stage-content;
+}
+
+/* Directional View Transitions for UI layers only (WebGL canvas remains live underneath) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-group(stage-content) {
+  animation-duration: 0.24s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes stage-slide-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+@keyframes stage-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@keyframes stage-slide-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@keyframes stage-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+html:active-view-transition-type(forward)::view-transition-old(stage-content) {
+  animation-name: stage-slide-out-left;
+}
+
+html:active-view-transition-type(forward)::view-transition-new(stage-content) {
+  animation-name: stage-slide-in-right;
+}
+
+html:active-view-transition-type(backward)::view-transition-old(stage-content) {
+  animation-name: stage-slide-out-right;
+}
+
+html:active-view-transition-type(backward)::view-transition-new(stage-content) {
+  animation-name: stage-slide-in-left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(stage-content),
+  ::view-transition-old(stage-content),
+  ::view-transition-new(stage-content) {
+    animation: none !important;
+  }
+}
+
+/* Shared Stage CTA buttons */
+.stage-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 18px;
+  border-radius: 7px;
+  border: 1px solid rgba(210, 255, 0, 0.55);
+  background: #d2ff00;
+  color: #090a0c;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1.4px;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 8px 24px rgba(210, 255, 0, 0.2);
+  transition: transform 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.stage-primary-btn:hover {
+  background: #e2ff4d;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 28px rgba(210, 255, 0, 0.3);
+}
+
+.stage-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 15px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(14, 15, 19, 0.84);
+  color: #d4d4d8;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.stage-ghost-btn:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+  background: rgba(24, 26, 32, 0.94);
+}
+
+/* ---------------- Stage 1: Holographic Track Selector (/on-track aesthetic) ---------------- */
+.track-stage-shell {
+  justify-content: space-between;
+  padding-top: 16px;
+}
+
+.track-stage-frame {
+  position: fixed;
+  inset: 16px;
+  border: 1px solid rgba(210, 255, 0, 0.16);
+  border-radius: 14px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.track-hologram-labels {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.track-hologram-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.track-pin-stem {
+  stroke: rgba(210, 255, 0, 0.48);
+  stroke-width: 1;
+  transition: opacity 0.18s ease;
+}
+
+.track-pin-stem.is-sf {
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 1.3;
+}
+
+.track-pin-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.track-pin-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: -14px;
+  margin-top: -22px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(9, 10, 12, 0.72);
+  border: 1px solid rgba(210, 255, 0, 0.24);
+  color: #e4e4e7;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  white-space: nowrap;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 0.18s ease;
+}
+
+.track-pin-tag .pin-code {
+  color: #d2ff00;
+}
+
+.track-pin-tag .pin-name {
+  color: #d4d4d8;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.track-pin-tag.is-sf {
+  border-color: rgba(255, 255, 255, 0.65);
+  background: rgba(9, 10, 12, 0.9);
+  color: #ffffff;
+}
+
+.track-pin-tag.is-sf .pin-code {
+  color: #ffffff;
+}
+
+.track-editorial-top {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 24px;
+  pointer-events: none;
+}
+
+.track-editorial-location {
+  display: block;
+  margin-bottom: 5px;
+  color: #d2ff00;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+}
+
+.track-editorial-title {
+  margin: 0;
+  color: #fafafa;
+  font-size: clamp(24px, 3vw, 38px);
+  font-weight: 900;
+  letter-spacing: -0.6px;
+  line-height: 0.98;
+  text-shadow: 0 8px 28px rgba(0, 0, 0, 0.7);
+}
+
+.track-telemetry-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 22px;
+  padding: 6px 0;
+}
+
+.track-tel-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tel-label {
+  color: #71717a;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+}
+
+.track-tel-cell strong {
+  color: #d2ff00;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+}
+
+.track-editorial-brief {
+  text-align: right;
+  max-width: 340px;
+  justify-self: end;
+}
+
+.track-editorial-brief p {
+  margin-top: 4px;
+  color: #d4d4d8;
+  font-size: 11px;
+  line-height: 1.45;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+}
+
+.track-cam-controls {
+  position: fixed;
+  right: 36px;
+  bottom: 174px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.track-cam-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  border: 1px solid rgba(210, 255, 0, 0.45);
+  background: #d2ff00;
+  color: #090a0c;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.track-cam-btn.is-toggle {
+  background: rgba(14, 15, 19, 0.88);
+  color: #d2ff00;
+  border-color: rgba(210, 255, 0, 0.32);
+}
+
+.track-cam-btn:hover {
+  transform: scale(1.06);
+}
+
+.track-stage-dock {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 12px;
+  background: rgba(10, 11, 14, 0.84);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  pointer-events: auto;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.track-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.track-dock-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.track-dock-arrow {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(24, 24, 27, 0.8);
+  color: #fafafa;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.track-dock-arrow:hover {
+  border-color: #d2ff00;
+  color: #d2ff00;
+}
+
+.track-dock-counter {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  color: #a1a1aa;
+  letter-spacing: 1px;
+  min-width: 50px;
+  text-align: center;
+}
+
+.track-dock-dots {
+  flex: 1;
+  padding: 0;
+}
+
+.track-stage-dock .content-carousel-dot.is-active {
+  background: #d2ff00;
+  box-shadow: 0 0 10px rgba(210, 255, 0, 0.55);
+}
+
+.track-dock-rail {
+  margin-top: 0;
+  grid-auto-columns: minmax(118px, 1fr);
+}
+
+/* ---------------- Stage 2: Focused Car Showroom ---------------- */
+.sp-stage-view.car-stage-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 18px 0;
+}
+
+.car-stage-panel {
+  width: 404px;
+}
+
+.car-class-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.car-class-pill {
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(24, 24, 27, 0.72);
+  color: #a1a1aa;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.car-class-pill:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+
+.car-class-pill.is-active {
+  background: #d2ff00;
+  border-color: #d2ff00;
+  color: #090a0c;
+}
+
+.stage-footer-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* ---------------- Stage 3: Unified Session Setup ---------------- */
+.session-stage-shell,
+.mode-stage-shell,
+.conditions-stage-shell {
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0 4px;
+}
+
+.centered-stage-header {
+  text-align: center;
+  max-width: 680px;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.88);
+}
+
+.stage-eyebrow {
+  display: block;
+  margin-bottom: 6px;
+  color: #d2ff00;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.centered-stage-header h1 {
+  margin: 0;
+  color: #fafafa;
+  font-size: clamp(26px, 3.2vw, 38px);
+  font-weight: 900;
+  letter-spacing: -0.5px;
+}
+
+.stage-sub-meta {
+  margin-top: 8px;
+  color: #a1a1aa;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.9px;
+}
+
+.mode-card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(210px, 280px));
+  gap: 16px;
+  width: 100%;
+  max-width: 880px;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  text-align: left;
+  gap: 18px;
+  padding: 20px 20px 22px;
+  min-height: 112px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 13, 17, 0.84);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: #fafafa;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.mode-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(20, 22, 28, 0.92);
+}
+
+.mode-card.is-active {
+  border-color: #d2ff00;
+  background: rgba(210, 255, 0, 0.08);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+.mode-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  color: #a1a1aa;
+}
+
+.mode-card.is-active .mode-card-top {
+  color: #d2ff00;
+}
+
+.mode-card-badge {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+}
+
+.mode-card-badge.is-ranked {
+  color: #38bdf8;
+}
+
+.mode-card h2 {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+}
+
+.mode-card p {
+  margin: 0;
+  color: #a1a1aa;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.mode-lap-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 18px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 13, 17, 0.88);
+  pointer-events: auto;
+}
+
+.mode-lap-spacer {
+  height: 44px;
+}
+
+.stage-bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 880px;
+  pointer-events: auto;
+}
+
+/* Conditions stage */
+.conditions-lock-pill {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.conditions-lock-pill.is-inline {
+  margin-top: 0;
+  padding: 3px 10px;
+  font-size: 9px;
+}
+
+.session-control-stack,
+.conditions-control-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  width: 100%;
+  max-width: 780px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(9, 10, 14, 0.74);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  pointer-events: auto;
+}
+
+.session-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+
+.session-mode-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-width: none;
+  gap: 10px;
+}
+
+.session-mode-card {
+  gap: 10px;
+  padding: 13px 15px;
+  min-height: 76px;
+  border-radius: 9px;
+}
+
+.session-mode-card h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.conditions-control-stack.is-locked,
+.conditions-block.is-locked {
+  opacity: 0.58;
+}
+
+.conditions-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conditions-tile-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.condition-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 14px;
+  min-width: 112px;
+}
+
+.condition-tile.is-active,
+.condition-tile.is-active:hover:not(:disabled) {
+  background: rgba(210, 255, 0, 0.16);
+  border-color: #d2ff00;
+  color: #fafafa;
+}
+
+.condition-tile.is-active strong {
+  color: #d2ff00;
+}
+
+.condition-tile strong {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 1px;
+}
+
+.condition-tile small {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 9px;
+  opacity: 0.78;
+}
+
+.launch-summary-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  width: 100%;
+  max-width: 960px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 11, 14, 0.88);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  pointer-events: auto;
+}
+
+.launch-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+}
+
+.launch-summary-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: #fafafa;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.launch-summary-chip:not(.is-static):hover {
+  border-color: rgba(210, 255, 0, 0.45);
+  background: rgba(210, 255, 0, 0.06);
+}
+
+.launch-summary-chip.is-static {
+  cursor: default;
+}
+
+.launch-summary-chip span {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  color: #71717a;
+}
+
+.launch-summary-chip strong {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+
+.launch-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.launch-drive-cta {
+  width: auto;
+  min-width: 176px;
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .track-editorial-top {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .track-editorial-brief {
+    text-align: left;
+    justify-self: start;
+  }
+
+  .mode-card-grid:not(.session-mode-grid) {
+    grid-template-columns: 1fr;
+    max-width: 460px;
+  }
+}
+
+@media (max-width: 768px) {
+  .main-menu-root {
+    padding: 16px;
+  }
+
+  .car-stage-panel {
+    width: 100%;
+  }
+
+  .session-mode-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .session-control-stack {
+    max-height: 56vh;
+    overflow-y: auto;
+  }
+
+  .track-cam-controls {
+    right: 16px;
+    bottom: 136px;
+  }
+}
+

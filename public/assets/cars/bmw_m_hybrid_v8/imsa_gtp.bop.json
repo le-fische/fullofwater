@@ -1,0 +1,11 @@
+{
+  "id": "bmw_m_hybrid_v8_imsa_gtp",
+  "vehicleId": "bmw_m_hybrid_v8",
+  "series": "IMSA WeatherTech (GTP)",
+  "massKg": 1030,
+  "restrictorPercent": 100,
+  "tireCompound": "slick_soft",
+  "tireGripScale": 1.01,
+  "dragScale": 1.01,
+  "downforceScale": 1.02
+}

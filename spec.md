@@ -904,6 +904,28 @@ Phase 6 delivers private peer-to-peer multiplayer racing, format-specific race s
 - **Pause Semantics:** Singleplayer simulation pauses while settings is open. Multiplayer remains host-authoritative and continues running, but local driving input is suspended and the car brakes automatically until Resume.
 - **Room Code Visibility:** Creating or joining a lobby immediately presents the room code and sharing actions on the first paddock layer; Advanced P2P must not be required to retrieve the code.
 
+### 6.10 Phase I-C: Admin, Chat, Customization & Economy (Local-Only Future Development)
+- **Admin Authorization:** Every `/api/admin/*` route resolves the session server-side and requires `account.isDeveloper`; client flags never grant authority.
+- **Timing Moderation:** Deleting an illegal time removes the leaderboard row and matching personal record, recalculates ranks/deltas, invalidates only the deleted entry's class/weather WR ghost, and writes an audit record containing admin, target, reason, and timestamp.
+- **Chat:** Messages are persisted with `global` or `room` scope, a 300-character limit, per-driver rate limiting, optional moderator mute, safe client escaping, and bounded polling history. Room history requires an explicit room code and never falls back to cross-room messages. Mute responses include `mutedUntil`, and the composer automatically unlocks when that timestamp expires. Hidden messages are unavailable to normal drivers.
+- **Customization:** Banner, icon, and badge cosmetics have stable catalog IDs, rarity, ownership, optional expiry, and validated equip rules; at most three badges are equipped.
+- **Membership:** Annual membership is time-limited and grants a year-specific badge based on the membership start year only while active.
+- **Economy:** Credits are earned from authenticated driving activity and lap results, including cookie-authenticated lap submissions. Distance credit minting is capped at 5 km per telemetry request while lifetime stats retain the full reported distance. Premium tokens use a test-only checkout stub; no card data or real payment provider is involved. Every balance change is written to a currency ledger.
+- **Persistence:** Extend the versioned database snapshot with wallets, ledgers, inventory, loadouts, memberships, chat, audit logs, test orders, and WR ghosts. Version-2 snapshots must migrate cleanly.
+- **Deployment Secret:** Vercel must define a long random `SESSION_SECRET` so HMAC-signed sessions survive independent serverless cold starts. Without it, the local fallback is ephemeral and sessions cannot rehydrate across instances.
+- **Feasibility Concern — Serverless Durability:** The current `Map` + JSON disk database is appropriate for local testing but not shared across independent serverless instances. Public chat/economy deployment requires a shared transactional database and a real payment provider.
+- **Release Gate:** This feature set is local-only. Do not commit, push, tag, release, or deploy without new explicit authorization.
+
+### 6.11 Phase I-D: Content-Ready Racing Frontend & Session-Only Chat (Local-Only UX Overhaul)
+- **Session-Only Chat:** The user-facing chat flow is available only inside an active multiplayer session with a valid room code. Global chat is removed from navigation and defaults; room chat retains moderation, rate limits, and session-scoped history.
+- **Generalized Loading:** The loading screen must not depend on a single car model. It uses a content-neutral motorsport presentation with clear progress, loading-stage communication, and branding that remains valid as tracks and cars are added.
+- **Motorsport UX:** Main-menu and selection surfaces follow a premium ACC/F1-style visual language: cinematic banners, strong typography, compact metadata, high-contrast states, and controls suitable for mouse, keyboard, touch, and future controller support.
+- **Carousel Selection:** Track and car selection use carousel/slider browsing with previous/next controls, direct indicators, keyboard support, and responsive layouts. The selected item remains the single source of truth for race setup.
+- **Extensible Content Metadata:** Tracks and cars are represented by stable IDs plus display metadata such as name, location, class, length, preview/banner assets, availability, and sort order. Adding content must not require redesigning the selection layout.
+- **Future Asset Pipeline:** Preview art and banners are loaded independently from runtime 3D assets so menus remain responsive and missing optional media degrades cleanly.
+- **Feasibility Concern — Content Pipeline:** The current single-car GLB cache and track-specific generation/data paths will need a formal content registry, validation, and asset pipeline before large rosters can be supported safely. Menu scalability can be implemented first, but each new track still requires physics geometry, sectors, scenery, and homologation data.
+- **Release Gate:** This UX overhaul is local-only until explicitly authorized for commit, push, release, tag, or deployment.
+
 ---
 
 # PART VII: PHASE 7 SPECIFICATION — MULTI-CLASS MOTORSPORT ECOSYSTEM & EXPANDED CIRCUITS

@@ -1,0 +1,179 @@
+{
+  "id": "autorickshaw_tuk_tuk",
+  "name": "Bajaj RE Auto Tuk-Tuk (Stock)",
+  "class": "Novelty / Micro",
+  "category": "sandbox",
+  "trim": "stock",
+  "year": 2020,
+  "description": "198cc single-cylinder 9.5 PS three-wheeled urban legend. High center of gravity, narrow track, and pure comedy.",
+  "modelPath": "/assets/cars/autorickshaw_tuk_tuk/model.glb",
+  "modelOffset": [
+    0,
+    -0.26,
+    0
+  ],
+  "wrapBounds": {
+    "zMin": -1.25,
+    "zMax": 1.35,
+    "yMin": 0.1,
+    "yMax": 1.75,
+    "xMin": -0.75,
+    "xMax": 0.75,
+    "frontBumperZ": 0.95,
+    "frontBumperYMax": 1.1
+  },
+  "cockpitType": "sandbox",
+  "cockpitEyeOffset": [
+    -0.35,
+    1.45,
+    -0.15
+  ],
+  "audioProfile": {
+    "architecture": "single",
+    "baseFreqHz": 62,
+    "cylinders": 1,
+    "turboBoost": 1,
+    "redlineRpm": 5500
+  },
+  "specs": {
+    "engine": "198cc Single-Cylinder 4-Stroke Air-Cooled",
+    "powerPS": 9.5,
+    "torqueNm": 16.5,
+    "weightKg": 340,
+    "topSpeedKmh": 65
+  },
+  "chassis": {
+    "massKg": 340,
+    "cgHeightM": 0.62,
+    "frontWeightFraction": 0.35,
+    "wheelbaseM": 2,
+    "trackFrontM": 0.3,
+    "trackRearM": 1.15,
+    "inertiaTensor": [
+      280,
+      180,
+      320
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 22000,
+      "bumpNsPerM": 2640,
+      "reboundNsPerM": 3100,
+      "travelM": 0.11,
+      "antiRollNmPerRad": 5000
+    },
+    "rear": {
+      "springNPerM": 35000,
+      "bumpNsPerM": 4520,
+      "reboundNsPerM": 5300,
+      "travelM": 0.11,
+      "antiRollNmPerRad": 8000
+    }
+  },
+  "tires": {
+    "compound": "street_sport",
+    "front": {
+      "radiusM": 0.22,
+      "widthM": 0.1,
+      "pacejkaLat": {
+        "B": 8,
+        "C": 1.4,
+        "D": 0.85,
+        "E": 0.85
+      },
+      "pacejkaLong": {
+        "B": 9,
+        "C": 1.4,
+        "D": 0.9,
+        "E": 0.85
+      }
+    },
+    "rear": {
+      "radiusM": 0.22,
+      "widthM": 0.1,
+      "pacejkaLat": {
+        "B": 8,
+        "C": 1.4,
+        "D": 0.95,
+        "E": 0.85
+      },
+      "pacejkaLong": {
+        "B": 9,
+        "C": 1.4,
+        "D": 0.95,
+        "E": 0.85
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 38,
+    "maxRateDegPerS": 450,
+    "highSpeedLockFraction": 0.45,
+    "speedSensitivityStartKmh": 12
+  },
+  "engine": {
+    "type": "ice",
+    "idleRpm": 1400,
+    "redlineRpm": 5500,
+    "limiterRpm": 5800,
+    "inertiaKgM2": 0.04,
+    "engineBrakeNm": 18,
+    "torqueCurve": [
+      [
+        1400,
+        12
+      ],
+      [
+        2800,
+        16.5
+      ],
+      [
+        4200,
+        15
+      ],
+      [
+        5500,
+        11
+      ],
+      [
+        5800,
+        6
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "sequential",
+    "auto": true,
+    "ratios": [
+      3.8,
+      2.4,
+      1.6,
+      1.1
+    ],
+    "reverse": -4,
+    "finalDrive": 4.8,
+    "shiftTimeS": 0.12,
+    "upshiftRpm": 5200,
+    "downshiftRpm": 2800
+  },
+  "brakes": {
+    "maxTorqueNm": 950,
+    "frontBias": 0.35,
+    "padFrictionCoeff": 0.38,
+    "initialTempC": 40
+  },
+  "aero": {
+    "dragCdA": 1.25,
+    "downforceClA": 0,
+    "aeroBalanceFront": 0.5
+  },
+  "assists": {
+    "tractionControl": 0,
+    "abs": false,
+    "stability": 0.1,
+    "counterSteer": 0.15,
+    "throttleRampS": 0.25,
+    "brakeRampS": 0.2
+  }
+}

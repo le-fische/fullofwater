@@ -1,0 +1,8 @@
+{
+  "id": "audi_r8_lms_gt3_evo2_sro_gt3",
+  "vehicleId": "audi_r8_lms_gt3_evo2",
+  "series": "GT World Challenge (SRO)",
+  "ballastKg": 15,
+  "restrictorPercent": 97,
+  "tireCompound": "slick_medium"
+}

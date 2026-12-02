@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "defaultCircuit": "nordschleife",
+  "circuits": [
+    {
+      "id": "nordschleife", "name": "Nürburgring Nordschleife", "shortName": "Nordschleife", "country": "DE", "location": "Nürburg, Germany",
+      "aliases": ["nurburgring_nordschleife"], "osmQueryName": "Nürburgring Nordschleife", "source": "existing", "artifactDirectory": "nordschleife", "osmFileId": "nordschleife",
+      "origin": {"lat": 50.36399, "lon": 6.96253}, "startFinish": {"lat": 50.3341, "lon": 6.9426}, "bbox": [50.30, 6.90, 50.39, 7.06],
+      "expectedLengthM": 20710, "trackWidthM": 10, "sampleStepM": 5, "elevationSmoothingSigmaM": 40, "chunkTargetLengthM": 2000, "minChunkCount": 11, "maxChunkCount": 11,
+      "biome": "forest_europe", "racingDirection": 1, "seed": 20710, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [{"name": "GP paddock", "points": [[-1310, 3200], [-1130, 3200], [-1130, 3440], [-1310, 3440]]}],
+      "gravelIntervals": [{"side": "left", "start": 3800, "end": 4020}, {"side": "right", "start": 5040, "end": 5260}, {"side": "left", "start": 7400, "end": 7580}, {"side": "left", "start": 8120, "end": 8290}, {"side": "both", "start": 14000, "end": 14450}, {"side": "left", "start": 20200, "end": 20420}],
+      "concreteIntervals": [{"start": 7320, "end": 7480}, {"start": 7800, "end": 8060}, {"start": 11500, "end": 12250}, {"start": 15000, "end": 15260}],
+      "graffitiIntervals": [{"start": 800, "end": 1400}, {"start": 4950, "end": 5350}, {"start": 11800, "end": 12300}, {"start": 14000, "end": 14500}, {"start": 14800, "end": 15600}, {"start": 16300, "end": 16700}],
+      "bankedSegments": [{"name": "Caracciola-Karussell", "center": 13150, "length": 150, "angleDeg": 33}, {"name": "Kleines Karussell", "center": 18750, "length": 90, "angleDeg": 22}],
+      "sectors": ["Hatzenbach–Hocheichen", "Flugplatz–Aremberg", "Fuchsröhre–Adenauer Forst", "Breidscheid–Exmühle", "Kesselchen–Klostertal", "Karussell–Hohe Acht", "Eschbach–Brünnchen", "Pflanzgarten–Schwalbenschwanz", "Döttinger Höhe–Tiergarten"]
+    },
+    {
+      "id": "24h", "name": "Nürburgring 24h Gesamtkurs", "shortName": "24h Gesamtkurs", "country": "DE", "location": "Nürburg, Germany",
+      "aliases": ["nurburgring_24h"], "osmQueryName": "Nürburgring 24h Gesamtkurs", "source": "existing", "artifactDirectory": "24h", "osmFileId": "24h",
+      "origin": {"lat": 50.36399, "lon": 6.96253}, "startFinish": {"lat": 50.3341, "lon": 6.9426}, "bbox": [50.30, 6.90, 50.39, 7.06],
+      "expectedLengthM": 25200, "trackWidthM": 10, "sampleStepM": 5, "elevationSmoothingSigmaM": 40, "chunkTargetLengthM": 2000, "minChunkCount": 13, "maxChunkCount": 13,
+      "biome": "forest_europe", "racingDirection": 1, "seed": 25200, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [{"name": "GP paddock", "points": [[-1310, 3200], [-1130, 3200], [-1130, 3440], [-1310, 3440]]}],
+      "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [],
+      "bankedSegments": [],
+      "sectors": ["GP Sprint–Nordanschluss", "Hatzenbach–Aremberg", "Fuchsröhre–Breidscheid", "Exmühle–Kesselchen", "Klostertal–Karussell", "Hohe Acht–Eschbach", "Brünnchen–Pflanzgarten", "Sprunghügel–Galgenkopf", "Döttinger Höhe–GP Rejoin"]
+    },
+    {
+      "id": "gp_strecke", "name": "Nürburgring GP-Strecke", "shortName": "GP-Strecke", "country": "DE", "location": "Nürburg, Germany",
+      "aliases": ["gp"], "osmQueryName": "Nürburgring GP-Strecke", "source": "existing", "artifactDirectory": "gp", "osmFileId": "gp",
+      "origin": {"lat": 50.36399, "lon": 6.96253}, "startFinish": {"lat": 50.335, "lon": 6.946}, "bbox": [50.327, 6.93, 50.345, 6.97],
+      "expectedLengthM": 5105, "trackWidthM": 13, "sampleStepM": 5, "elevationSmoothingSigmaM": 40, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3,
+      "biome": "forest_europe", "racingDirection": 1, "seed": 5105, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [{"name": "GP paddock", "points": [[-1310, 3200], [-1130, 3200], [-1130, 3440], [-1310, 3440]]}],
+      "gravelIntervals": [{"side": "both", "start": 480, "end": 760}, {"side": "both", "start": 1440, "end": 1760}, {"side": "both", "start": 3040, "end": 3320}],
+      "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Mercedes-Arena–Ford", "Dunlop–Michelin", "NGK-Schikane"]
+    },
+    {
+      "id": "proving_ground", "name": "High-Speed Proving Ground", "shortName": "Proving Ground", "country": "TEST", "location": "Test Facility",
+      "aliases": [], "osmQueryName": "", "source": "procedural", "artifactDirectory": "proving_ground", "osmFileId": "proving_ground",
+      "origin": {"lat": 0, "lon": 0}, "startFinish": {"lat": 0, "lon": 0}, "bbox": [0, 0, 0, 0],
+      "expectedLengthM": 6000, "trackWidthM": 14, "sampleStepM": 5, "elevationSmoothingSigmaM": 25, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3,
+      "biome": "forest_europe", "racingDirection": 1, "seed": 6000, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": []
+    },
+    {
+      "id": "spa_francorchamps", "name": "Circuit de Spa-Francorchamps", "shortName": "Spa-Francorchamps", "country": "BE", "location": "Spa, Belgium", "aliases": ["spa"], "osmQueryName": "Circuit de Spa-Francorchamps", "source": "osm", "artifactDirectory": "spa_francorchamps", "osmFileId": "spa_francorchamps",
+      "origin": {"lat": 50.437, "lon": 5.971}, "startFinish": {"lat": 50.4437, "lon": 5.9660}, "bbox": [50.405, 5.92, 50.467, 6.02], "expectedLengthM": 7004, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 4, "maxChunkCount": 4, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 332, "seed": 7004, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["La Source–Les Combes", "Les Combes–Stavelot", "Stavelot–La Source"], "sectorFractions": [0, 0.30, 0.72, 1.0]
+    },
+    {
+      "id": "monza", "name": "Autodromo Nazionale Monza", "shortName": "Monza", "country": "IT", "location": "Monza, Italy", "aliases": ["autodromo_monza"], "osmQueryName": "Autodromo Nazionale di Monza", "source": "osm", "artifactDirectory": "monza", "osmFileId": "monza",
+      "origin": {"lat": 45.615, "lon": 9.281}, "startFinish": {"lat": 45.61896, "lon": 9.28117}, "bbox": [45.59, 9.23, 45.64, 9.34], "expectedLengthM": 5793, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 5, "seed": 5793, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Rettifilo–Lesmo 1", "Lesmo–Ascari", "Parabolica–Rettifilo"], "sectorFractions": [0, 0.34, 0.67, 1.0]
+    },
+    {
+      "id": "le_mans", "name": "Circuit de la Sarthe", "shortName": "Le Mans", "country": "FR", "location": "Le Mans, France", "aliases": ["circuit_de_la_sarthe"], "osmQueryName": "Circuit des 24 Heures du Mans", "source": "osm", "artifactDirectory": "le_mans", "osmFileId": "le_mans",
+      "origin": {"lat": 47.956, "lon": 0.224}, "startFinish": {"lat": 47.94987, "lon": 0.20754}, "bbox": [47.895, 0.18, 47.97, 0.26], "expectedLengthM": 13626, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 14, "chunkTargetLengthM": 2000, "minChunkCount": 7, "maxChunkCount": 7, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 358, "seed": 13626, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Dunlop–Mulsanne", "Mulsanne–Arnage", "Porsche Curves–Finish"], "sectorFractions": [0, 0.29, 0.67, 1.0]
+    },
+    {
+      "id": "imola", "name": "Autodromo Enzo e Dino Ferrari", "shortName": "Imola", "country": "IT", "location": "Imola, Italy", "aliases": ["autodromo_imola"], "osmQueryName": "Autodromo Enzo e Dino Ferrari", "source": "osm", "artifactDirectory": "imola", "osmFileId": "imola",
+      "origin": {"lat": 44.34, "lon": 11.71}, "startFinish": {"lat": 44.34454, "lon": 11.71390}, "bbox": [44.32, 11.68, 44.36, 11.74], "expectedLengthM": 4909, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": -1, "startFinishHeadingDeg": 266, "seed": 4909, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Tamburello–Piratella", "Acque Minerali–Variante Alta", "Rivazza–Finish"], "sectorFractions": [0, 0.33, 0.68, 1.0]
+    },
+    {
+      "id": "bathurst", "name": "Mount Panorama Circuit", "shortName": "Bathurst", "country": "AU", "location": "Bathurst, Australia", "aliases": ["mount_panorama"], "osmQueryName": "Mount Panorama Circuit", "source": "osm", "artifactDirectory": "bathurst", "osmFileId": "bathurst",
+      "origin": {"lat": -33.447, "lon": 149.555}, "startFinish": {"lat": -33.43927, "lon": 149.55824}, "bbox": [-33.47, 149.54, -33.43, 149.57], "expectedLengthM": 6213, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 4, "maxChunkCount": 4, "biome": "eucalyptus_au", "racingDirection": -1, "startFinishHeadingDeg": 282, "seed": 6213, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Hell Corner–Skyline", "Esses–Forrest's Elbow", "Conrod Straight–Finish"], "sectorFractions": [0, 0.34, 0.68, 1.0]
+    },
+    {
+      "id": "laguna_seca", "name": "WeatherTech Raceway Laguna Seca", "shortName": "Laguna Seca", "country": "US", "location": "Monterey, USA", "aliases": ["laguna"], "osmQueryName": "Laguna Seca Raceway", "source": "osm", "artifactDirectory": "laguna_seca", "osmFileId": "laguna_seca",
+      "origin": {"lat": 36.584, "lon": -121.753}, "startFinish": {"lat": 36.58489, "lon": -121.75751}, "bbox": [36.57, -121.77, 36.60, -121.74], "expectedLengthM": 3602, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 2, "maxChunkCount": 2, "biome": "california_hills", "racingDirection": -1, "startFinishHeadingDeg": 215, "seed": 3602, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Andretti–Turn 5", "Rahal–Corkscrew", "Rainey–Turn 11"], "sectorFractions": [0, 0.35, 0.69, 1.0]
+    },
+    {
+      "id": "silverstone", "name": "Silverstone Circuit", "shortName": "Silverstone", "country": "GB", "location": "Silverstone, UK", "aliases": [], "osmQueryName": "Silverstone Circuit", "source": "osm", "artifactDirectory": "silverstone", "osmFileId": "silverstone",
+      "origin": {"lat": 52.071, "lon": -1.017}, "startFinish": {"lat": 52.06934, "lon": -1.02215}, "bbox": [52.05, -1.04, 52.09, -0.99], "expectedLengthM": 5891, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "airfield_flat", "racingDirection": 1, "startFinishHeadingDeg": 42, "seed": 5891, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Abbey–Wellington", "Copse–Maggotts", "Stowe–Club"], "sectorFractions": [0, 0.31, 0.67, 1.0]
+    },
+    {
+      "id": "barcelona", "name": "Circuit de Barcelona-Catalunya", "shortName": "Barcelona", "country": "ES", "location": "Montmeló, Spain", "aliases": ["catalunya"], "osmQueryName": "Circuit de Barcelona-Catalunya", "source": "osm", "artifactDirectory": "barcelona", "osmFileId": "barcelona",
+      "origin": {"lat": 41.57, "lon": 2.258}, "startFinish": {"lat": 41.57002, "lon": 2.26121}, "bbox": [41.55, 2.23, 41.59, 2.28], "expectedLengthM": 4675, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "tarmac_runoff_modern", "racingDirection": 1, "startFinishHeadingDeg": 212, "seed": 4675, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Elf–Turn 5", "Wurth–Campsa", "La Caixa–New Holland"], "sectorFractions": [0, 0.31, 0.67, 1.0]
+    },
+    {
+      "id": "paul_ricard", "name": "Circuit Paul Ricard", "shortName": "Paul Ricard", "country": "FR", "location": "Le Castellet, France", "aliases": ["castellet"], "osmQueryName": "Circuit Paul Ricard", "source": "osm", "artifactDirectory": "paul_ricard", "osmFileId": "paul_ricard",
+      "origin": {"lat": 43.251, "lon": 5.791}, "startFinish": {"lat": 43.25129, "lon": 5.79288}, "bbox": [43.23, 5.76, 43.27, 5.82], "expectedLengthM": 5771, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "tarmac_runoff_modern", "racingDirection": 1, "startFinishHeadingDeg": 302, "seed": 5771, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Verrerie–Mistral", "Mistral–Signes", "Beausset–Pont"], "sectorFractions": [0, 0.33, 0.66, 1.0]
+    },
+    {
+      "id": "brands_hatch", "name": "Brands Hatch", "shortName": "Brands Hatch", "country": "GB", "location": "Kent, UK", "aliases": ["brands"], "osmQueryName": "Brands Hatch Circuit", "source": "osm", "artifactDirectory": "brands_hatch", "osmFileId": "brands_hatch",
+      "origin": {"lat": 51.356, "lon": 0.263}, "startFinish": {"lat": 51.35980, "lon": 0.25950}, "bbox": [51.34, 0.24, 51.37, 0.28], "expectedLengthM": 3908, "trackWidthM": 11, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 2, "maxChunkCount": 2, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 68, "seed": 3908, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Paddock–Druids", "Hawthorn–Westfield", "Sheene–Clearways"], "sectorFractions": [0, 0.34, 0.68, 1.0]
+    },
+    {
+      "id": "watkins_glen", "name": "Watkins Glen International", "shortName": "Watkins Glen", "country": "US", "location": "New York, USA", "aliases": ["watkins"], "osmQueryName": "Watkins Glen International", "source": "osm", "artifactDirectory": "watkins_glen", "osmFileId": "watkins_glen",
+      "origin": {"lat": 42.336, "lon": -76.927}, "startFinish": {"lat": 42.34180, "lon": -76.92760}, "bbox": [42.32, -76.95, 42.35, -76.91], "expectedLengthM": 5470, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "pine_us", "racingDirection": 1, "startFinishHeadingDeg": 5, "seed": 5470, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Turn 1–Inner Loop", "Outer Loop–Chute", "Boot–Front Straight"], "sectorFractions": [0, 0.34, 0.69, 1.0]
+    },
+    {
+      "id": "road_america", "name": "Road America", "shortName": "Road America", "country": "US", "location": "Wisconsin, USA", "aliases": [], "osmQueryName": "Road America", "source": "osm", "artifactDirectory": "road_america", "osmFileId": "road_america",
+      "origin": {"lat": 43.796, "lon": -87.991}, "startFinish": {"lat": 43.79790, "lon": -87.98963}, "bbox": [43.78, -88.02, 43.81, -87.97], "expectedLengthM": 6515, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 40, "chunkTargetLengthM": 2000, "minChunkCount": 4, "maxChunkCount": 4, "biome": "pine_us", "racingDirection": 1, "startFinishHeadingDeg": 179, "seed": 6515, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Turn 1–Moraine Sweep", "Hurry Downs–Kink", "Canada Corner–Finish"], "sectorFractions": [0, 0.35, 0.70, 1.0]
+    },
+    {
+      "id": "road_atlanta", "name": "Michelin Raceway Road Atlanta", "shortName": "Road Atlanta", "country": "US", "location": "Georgia, USA", "aliases": [], "osmQueryName": "Road Atlanta", "source": "osm", "artifactDirectory": "road_atlanta", "osmFileId": "road_atlanta",
+      "origin": {"lat": 34.146, "lon": -83.817}, "startFinish": {"lat": 34.14900, "lon": -83.81500}, "bbox": [34.135, -83.835, 34.16, -83.8], "expectedLengthM": 4088, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "pine_us", "racingDirection": 1, "startFinishHeadingDeg": 122, "seed": 4088, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Turn 1–Esses", "Turn 6–Backstraight", "Turn 10–Finish"], "sectorFractions": [0, 0.33, 0.69, 1.0]
+    },
+    {
+      "id": "sebring", "name": "Sebring International Raceway", "shortName": "Sebring", "country": "US", "location": "Florida, USA", "aliases": [], "osmQueryName": "Sebring International Raceway", "source": "osm", "artifactDirectory": "sebring", "osmFileId": "sebring",
+      "origin": {"lat": 27.455, "lon": -81.348}, "startFinish": {"lat": 27.45013, "lon": -81.35010}, "bbox": [27.43, -81.37, 27.48, -81.33], "expectedLengthM": 6019, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "airfield_flat", "racingDirection": 1, "startFinishHeadingDeg": 90, "seed": 6019, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [{"start": 0, "end": 420}, {"start": 4800, "end": 5850}], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Turn 1–Hairpin", "Fangio–Tower", "Ullman–Sunset Bend"], "sectorFractions": [0, 0.34, 0.68, 1.0]
+    },
+    {
+      "id": "cota", "name": "Circuit of the Americas", "shortName": "COTA", "country": "US", "location": "Austin, USA", "aliases": ["circuit_of_the_americas"], "osmQueryName": "Circuit of the Americas", "source": "osm", "artifactDirectory": "cota", "osmFileId": "cota",
+      "origin": {"lat": 30.132, "lon": -97.641}, "startFinish": {"lat": 30.13189, "lon": -97.63983}, "bbox": [30.11, -97.66, 30.15, -97.62], "expectedLengthM": 5513, "trackWidthM": 13, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "tarmac_runoff_modern", "racingDirection": -1, "startFinishHeadingDeg": 128, "seed": 5513, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Big Red–Esses", "Backstraight–Turn 12", "Stadium–Turn 20"], "sectorFractions": [0, 0.34, 0.69, 1.0]
+    },
+    {
+      "id": "interlagos", "name": "Autódromo José Carlos Pace", "shortName": "Interlagos", "country": "BR", "location": "São Paulo, Brazil", "aliases": ["jose_carlos_pace"], "osmQueryName": "Autódromo José Carlos Pace", "source": "osm", "artifactDirectory": "interlagos", "osmFileId": "interlagos",
+      "origin": {"lat": -23.701, "lon": -46.697}, "startFinish": {"lat": -23.70375, "lon": -46.69998}, "bbox": [-23.72, -46.71, -23.68, -46.68], "expectedLengthM": 4309, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "tarmac_runoff_modern", "racingDirection": -1, "startFinishHeadingDeg": 165, "seed": 4309, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Senna S–Descida do Lago", "Ferradura–Pinheirinho", "Junção–Subida dos Boxes"], "sectorFractions": [0, 0.30, 0.72, 1.0]
+    },
+    {
+      "id": "fuji", "name": "Fuji Speedway", "shortName": "Fuji Speedway", "country": "JP", "location": "Oyama, Japan", "aliases": [], "osmQueryName": "Fuji Speedway", "source": "osm", "artifactDirectory": "fuji", "osmFileId": "fuji",
+      "origin": {"lat": 35.368, "lon": 138.927}, "startFinish": {"lat": 35.3724, "lon": 138.9277}, "bbox": [35.35, 138.9, 35.39, 138.95], "expectedLengthM": 4563, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 247, "seed": 4563, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["TGR–Coca-Cola", "100R–Hairpin", "Dunlop–Panasonic"], "sectorFractions": [0, 0.32, 0.66, 1.0]
+    },
+    {
+      "id": "bahrain", "name": "Bahrain International Circuit", "shortName": "Bahrain", "country": "BH", "location": "Sakhir, Bahrain", "aliases": ["sakhir"], "osmQueryName": "Bahrain International Circuit", "source": "osm", "artifactDirectory": "bahrain", "osmFileId": "bahrain",
+      "origin": {"lat": 26.032, "lon": 50.51}, "startFinish": {"lat": 26.02950, "lon": 50.51049}, "bbox": [26.01, 50.48, 26.05, 50.54], "expectedLengthM": 5412, "trackWidthM": 13, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "desert_middle_east", "racingDirection": 1, "startFinishHeadingDeg": 3, "seed": 5412, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Turn 1–Turn 5", "Turn 6–Turn 10", "Turn 11–Main Straight"], "sectorFractions": [0, 0.31, 0.68, 1.0]
+    },
+    {
+      "id": "lusail", "name": "Lusail International Circuit", "shortName": "Lusail", "country": "QA", "location": "Lusail, Qatar", "aliases": ["losail"], "osmQueryName": "Lusail International Circuit", "source": "osm", "artifactDirectory": "lusail", "osmFileId": "lusail",
+      "origin": {"lat": 25.49, "lon": 51.454}, "startFinish": {"lat": 25.49089, "lon": 51.44875}, "bbox": [25.47, 51.43, 25.51, 51.48], "expectedLengthM": 5419, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "desert_middle_east", "racingDirection": 1, "startFinishHeadingDeg": 330, "seed": 5419, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Turn 1–Turn 6", "Turn 7–Turn 12", "Triple Right–Finish"], "sectorFractions": [0, 0.33, 0.68, 1.0]
+    },
+    {
+      "id": "yas_marina", "name": "Yas Marina Circuit", "shortName": "Yas Marina", "country": "AE", "location": "Abu Dhabi, UAE", "aliases": ["yas"], "osmQueryName": "Yas Marina Circuit", "source": "osm", "artifactDirectory": "yas_marina", "osmFileId": "yas_marina",
+      "origin": {"lat": 24.467, "lon": 54.603}, "startFinish": {"lat": 24.47238, "lon": 54.60726}, "bbox": [24.44, 54.58, 24.49, 54.63], "expectedLengthM": 5281, "trackWidthM": 13, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "desert_middle_east", "racingDirection": -1, "startFinishHeadingDeg": 296, "seed": 5281, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Turn 1–Hairpin", "Backstraight–Marina", "W Hotel–Finish"], "sectorFractions": [0, 0.31, 0.67, 1.0]
+    },
+    {
+      "id": "daytona", "name": "Daytona International Speedway", "shortName": "Daytona", "country": "US", "location": "Florida, USA", "aliases": [], "osmQueryName": "Daytona International Speedway", "source": "osm", "artifactDirectory": "daytona", "osmFileId": "daytona",
+      "origin": {"lat": 29.185, "lon": -81.07}, "startFinish": {"lat": 29.18910, "lon": -81.07072}, "bbox": [29.17, -81.09, 29.20, -81.05], "expectedLengthM": 5729, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 14, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "pine_us", "racingDirection": -1, "startFinishHeadingDeg": 230, "seed": 5729, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [{"name": "Tri-Oval", "center": 350, "length": 520, "angleDeg": 16}, {"name": "NASCAR Turn 1–2", "center": 3050, "length": 820, "angleDeg": 25}, {"name": "NASCAR Turn 3–4", "center": 4960, "length": 780, "angleDeg": 25}], "sectors": ["Tri-Oval–Infield", "West Banking–Bus Stop", "East Banking–Finish"], "sectorFractions": [0, 0.34, 0.68, 1.0]
+    },
+    {
+      "id": "suzuka", "name": "Suzuka International Racing Course", "shortName": "Suzuka", "country": "JP", "location": "Suzuka, Japan", "aliases": [], "osmQueryName": "Suzuka International Racing Course", "source": "osm", "artifactDirectory": "suzuka", "osmFileId": "suzuka",
+      "origin": {"lat": 34.843, "lon": 136.541}, "startFinish": {"lat": 34.84545, "lon": 136.53815}, "bbox": [34.82, 136.51, 34.87, 136.57], "expectedLengthM": 5807, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 135, "seed": 5807, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Turn 1–Degner", "Hairpin–Spoon", "130R–Casio Triangle"], "sectorFractions": [0, 0.36, 0.71, 1.0]
+    },
+    {
+      "id": "monaco", "name": "Circuit de Monaco", "shortName": "Monaco", "country": "MC", "location": "Monte Carlo, Monaco", "aliases": [], "osmQueryName": "Circuit de Monaco", "source": "osm", "artifactDirectory": "monaco", "osmFileId": "monaco",
+      "origin": {"lat": 43.734, "lon": 7.42}, "startFinish": {"lat": 43.73503, "lon": 7.42127}, "bbox": [43.72, 7.41, 43.75, 7.44], "expectedLengthM": 3337, "trackWidthM": 10, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 2, "maxChunkCount": 2, "biome": "harbor_street", "racingDirection": 1, "startFinishHeadingDeg": 19, "seed": 3337, "verticalSeparationM": 4, "urbanBarrierOffsetM": 1.5,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Sainte Dévote–Massenet", "Fairmont–Tunnel", "Swimming Pool–Rascasse"], "sectorFractions": [0, 0.32, 0.68, 1.0]
+    }
+  ]
+}

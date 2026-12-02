@@ -1,4 +1,5 @@
 import { clamp } from '../../common/math';
+import { VehicleAudioProfile, VehicleCatalogEntry } from '../../common/vehicle-registry';
 import { AudioSampleManager, VehicleClassId } from './sample-manager';
 
 export interface AudioSettings {
@@ -22,6 +23,7 @@ export class EngineAudioSynth {
 
   // Sample audio manager & class profiles
   private sampleMgr = new AudioSampleManager();
+  private audioProfile: VehicleAudioProfile | null = null;
 
   // Engine combustion oscillators & acoustic formant filters
   private fundamentalOsc: OscillatorNode | null = null;
@@ -68,6 +70,11 @@ export class EngineAudioSynth {
 
   setVehicleClass(classId: VehicleClassId): void {
     this.sampleMgr.setVehicleClass(classId);
+  }
+
+  setVehicleProfile(entry: VehicleCatalogEntry): void {
+    this.sampleMgr.setVehicleEntry(entry);
+    this.audioProfile = entry.audioProfile;
   }
 
   async init(): Promise<void> {
@@ -688,8 +695,9 @@ export class EngineAudioSynth {
     const fxScale = this.settings.effectsVolume;
 
     // --- 1. Engine Combustion Frequency (f0 = RPM * (cylinders / 2) / 60) ---
-    const cylinders = soundConfig.engineCylinders;
-    const f0 = Math.max(30, (rpm * (cylinders / 2)) / 60);
+    const cylinders = this.audioProfile?.cylinders ?? soundConfig.engineCylinders;
+    const boostHarmonic = 1 + ((this.audioProfile?.turboBoost ?? 1) - 1) * throttle * 0.08;
+    const f0 = Math.max(30, ((rpm * (cylinders / 2)) / 60) * boostHarmonic);
 
     this.fundamentalOsc?.frequency.setTargetAtTime(f0, now, 0.02);
     this.harmonicOsc1?.frequency.setTargetAtTime(f0 * 2, now, 0.02);
@@ -745,7 +753,8 @@ export class EngineAudioSynth {
       meshVolume = 0.012;
       diffVolume = 0.0;
     } else {
-      const rpmRatio = clamp((rpm - 2000) / 7000, 0, 1);
+      const rpmSpan = Math.max(1000, (this.audioProfile?.redlineRpm ?? 9000) - 2000);
+      const rpmRatio = clamp((rpm - 2000) / rpmSpan, 0, 1);
       const speedRatio = clamp(speedKmh / 280, 0, 1);
 
       // Phase 5 Step 5.12: Whine volume strictly driven by driveline torque

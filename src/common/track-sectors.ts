@@ -1,4 +1,5 @@
 import { TrackMode } from './types';
+import { CIRCUITS, getCircuitDefinition, normalizeCircuitId } from './circuit-registry';
 
 export const SECTOR_LAYOUT_VERSION = 2;
 
@@ -58,7 +59,7 @@ const PROVING_GROUND_LAYOUT: TrackSectorLayout = {
   sectors: [],
 };
 
-const TRACK_SECTOR_LAYOUTS: Record<TrackMode, TrackSectorLayout> = {
+const TRACK_SECTOR_LAYOUTS: Partial<Record<TrackMode, TrackSectorLayout>> = {
   [TrackMode.NORDSCHLEIFE]: NORDSCHLEIFE_LAYOUT,
   [TrackMode.NURBURGRING_24H]: GESAMTKURS_24H_LAYOUT,
   [TrackMode.GP_STRECKE]: GP_STRECKE_LAYOUT,
@@ -66,23 +67,27 @@ const TRACK_SECTOR_LAYOUTS: Record<TrackMode, TrackSectorLayout> = {
 };
 
 export function normalizeTrackMode(trackMode: TrackMode | string): TrackMode {
-  switch (trackMode.toLowerCase()) {
-    case '24h':
-    case 'nurburgring_24h':
-      return TrackMode.NURBURGRING_24H;
-    case 'gp':
-    case 'gp_strecke':
-      return TrackMode.GP_STRECKE;
-    case 'proving_ground':
-      return TrackMode.PROVING_GROUND;
-    case 'nordschleife':
-    default:
-      return TrackMode.NORDSCHLEIFE;
-  }
+  return normalizeCircuitId(trackMode) as TrackMode;
+}
+
+function getRegisteredSectorLayout(circuitId: string): TrackSectorLayout {
+  const circuit = getCircuitDefinition(circuitId);
+  const totalLengthM = circuit.expectedLengthM;
+  const fractions =
+    circuit.sectorFractions && circuit.sectorFractions.length === circuit.sectors.length + 1
+      ? circuit.sectorFractions
+      : null;
+  const sectors = circuit.sectors.map((name, index) => ({
+    name,
+    startDistanceM: totalLengthM * (fractions ? fractions[index] : index / circuit.sectors.length),
+    endDistanceM: totalLengthM * (fractions ? fractions[index + 1] : (index + 1) / circuit.sectors.length),
+  }));
+  return { totalLengthM, sectors };
 }
 
 export function getTrackSectorLayout(trackMode: TrackMode | string): TrackSectorLayout {
-  return TRACK_SECTOR_LAYOUTS[normalizeTrackMode(trackMode)];
+  const mode = normalizeTrackMode(trackMode);
+  return TRACK_SECTOR_LAYOUTS[mode] ?? getRegisteredSectorLayout(mode);
 }
 
 export function getTrackSectorDefinitions(
@@ -100,6 +105,8 @@ export function getTrackSectorDefinitions(
     endDistanceM: index === layout.sectors.length - 1 ? length : sector.endDistanceM * scale,
   }));
 }
+
+export const REGISTERED_CIRCUIT_IDS = CIRCUITS.map((circuit) => circuit.id);
 
 export function getTrackSectorCount(trackMode: TrackMode | string): number {
   return getTrackSectorLayout(trackMode).sectors.length;

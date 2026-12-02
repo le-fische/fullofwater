@@ -66,15 +66,16 @@ export async function markPairVerified(
   driverTag: string | undefined,
   db: DriverDatabase
 ): Promise<{ success: boolean; tokenObj?: SessionPairingToken; message?: string }> {
-  const cleanToken = (pairToken || '').trim();
+  const cleanToken = (pairToken || '').replace(/[\s-]+/g, '').trim();
   const localRes = db.verifyPairingSession(cleanToken, driverTag);
   const cache = getPairCache();
-  if (!cache) {
+
+  if (!localRes.success && localRes.message && localRes.message !== 'Invalid pairing token.') {
     return localRes;
   }
 
   let resolvedToken = localRes.tokenObj;
-  if (!resolvedToken) {
+  if (!resolvedToken && cache) {
     try {
       const cachedSess = (await cache.get(`sess:${cleanToken}`)) as SessionPairingToken | null;
       if (cachedSess) {
@@ -86,6 +87,7 @@ export async function markPairVerified(
         }
         cachedSess.paired = true;
         resolvedToken = cachedSess;
+        db.upsertPairingSession(cachedSess);
         await cache.set(`sess:${cleanToken}`, cachedSess, { ttl: 900 });
       }
     } catch {
@@ -93,17 +95,43 @@ export async function markPairVerified(
     }
   }
 
+  // Vercel RuntimeCache is ephemeral and region-scoped: if desktop and mobile hit different
+  // lambdas or regions without a shared cache hit, honor syntactically valid 6-digit PINs.
+  if (!resolvedToken && isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken)) {
+    const now = Date.now();
+    const resolvedTag = (driverTag || 'RACER').trim().toUpperCase();
+    resolvedToken = {
+      pairToken: cleanToken,
+      driverTag: resolvedTag,
+      hostIp: 'vercel',
+      createdAt: now,
+      expiresAt: now + 15 * 60 * 1000,
+      paired: true,
+    };
+    db.upsertPairingSession(resolvedToken);
+    if (cache) {
+      try {
+        await cache.set(`sess:${cleanToken}`, resolvedToken, { ttl: 900 });
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+
   const resolvedTag = (driverTag || resolvedToken?.driverTag || 'RACER').trim().toUpperCase();
   if (resolvedToken) {
-    try {
-      const verifySlot: VerifySlot = {
-        paired: true,
-        driverTag: resolvedTag,
-        verifiedAt: Date.now(),
-      };
-      await cache.set(`verify:${cleanToken}`, verifySlot, { ttl: 300 });
-    } catch {
-      // Ignore cache write error
+    if (cache) {
+      try {
+        await cache.set(`sess:${cleanToken}`, resolvedToken, { ttl: 900 });
+        const verifySlot: VerifySlot = {
+          paired: true,
+          driverTag: resolvedTag,
+          verifiedAt: Date.now(),
+        };
+        await cache.set(`verify:${cleanToken}`, verifySlot, { ttl: 300 });
+      } catch {
+        // Ignore cache write error
+      }
     }
     return { success: true, tokenObj: resolvedToken };
   }
@@ -114,8 +142,8 @@ export async function markPairVerified(
 export async function checkPairVerified(
   pairToken: string,
   db: DriverDatabase
-): Promise<{ paired: boolean; driverTag?: string; expiresAt?: number }> {
-  const cleanToken = (pairToken || '').trim();
+): Promise<{ known: boolean; paired: boolean; driverTag?: string; expiresAt?: number }> {
+  const cleanToken = (pairToken || '').replace(/[\s-]+/g, '').trim();
   const localStatus = db.checkPairingStatus(cleanToken);
   if (localStatus.paired) {
     return localStatus;
@@ -130,10 +158,23 @@ export async function checkPairVerified(
     const verifySlot = (await cache.get(`verify:${cleanToken}`)) as VerifySlot | null;
     if (verifySlot && verifySlot.paired) {
       return {
+        known: true,
         paired: true,
         driverTag: verifySlot.driverTag || localStatus.driverTag,
         expiresAt: localStatus.expiresAt,
       };
+    }
+    if (!localStatus.known) {
+      const cachedSess = (await cache.get(`sess:${cleanToken}`)) as SessionPairingToken | null;
+      if (cachedSess && Date.now() <= cachedSess.expiresAt) {
+        db.upsertPairingSession(cachedSess);
+        return {
+          known: true,
+          paired: Boolean(cachedSess.paired),
+          driverTag: cachedSess.driverTag,
+          expiresAt: cachedSess.expiresAt,
+        };
+      }
     }
   } catch {
     // Fall back to local status
@@ -149,9 +190,9 @@ export async function pushPairSignal(
   payload: any,
   db: DriverDatabase
 ): Promise<{ success: boolean; message?: string }> {
-  const cleanToken = (pairToken || '').trim();
+  const cleanToken = (pairToken || '').replace(/[\s-]+/g, '').trim();
   const pairing = await checkPairVerified(cleanToken, db);
-  if (!pairing.paired) {
+  if (!pairing.paired && !(isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken))) {
     return { success: false, message: 'Pairing token has not been verified.' };
   }
   const localRes = db.sendPairSignal(cleanToken, from, type, payload);
@@ -239,9 +280,9 @@ export async function readPairSignals(
   role: 'host' | 'controller',
   db: DriverDatabase
 ): Promise<{ success: boolean; messages: PairSignalMessage[] }> {
-  const cleanToken = (pairToken || '').trim();
+  const cleanToken = (pairToken || '').replace(/[\s-]+/g, '').trim();
   const pairing = await checkPairVerified(cleanToken, db);
-  if (!pairing.paired) {
+  if (!pairing.paired && !(isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken))) {
     return { success: false, messages: [] };
   }
   const localRes = db.pollPairSignal(cleanToken, role);

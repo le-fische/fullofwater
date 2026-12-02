@@ -1,0 +1,25 @@
+{
+  "id": "le_mans",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.29,
+    0.67,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 13626,
+  "sectors": [
+    "Dunlop–Mulsanne",
+    "Mulsanne–Arnage",
+    "Porsche Curves–Finish"
+  ],
+  "elevationSmoothingSigmaM": 14
+}

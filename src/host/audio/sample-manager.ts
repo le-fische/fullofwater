@@ -4,22 +4,9 @@
  * and standard sound profile mapping across vehicle classes (GT, F1, Prototype).
  */
 
-export type VehicleClassId = 'gt' | 'f1' | 'prototype';
+import { VehicleAudioProfile, VehicleCatalogEntry, VehicleClassId, VehicleSoundConfig } from '../../common/vehicle-registry';
 
-export interface VehicleSoundConfig {
-  classId: VehicleClassId;
-  gearMeshTeeth: number;
-  diffWhineRatio: number;
-  engineCylinders: number;
-  samplePaths: {
-    shiftUp?: string;
-    shiftDown?: string;
-    backfire?: string;
-    transmissionWhine?: string;
-    engineIdle?: string;
-    engineRedline?: string;
-  };
-}
+export type { VehicleClassId, VehicleSoundConfig };
 
 export const STANDARD_SOUND_PROFILES: Record<VehicleClassId, VehicleSoundConfig> = {
   gt: {
@@ -62,6 +49,7 @@ export class AudioSampleManager {
   private samples: Map<string, AudioBuffer> = new Map();
   private loadingPromises: Map<string, Promise<AudioBuffer | null>> = new Map();
   private currentConfig: VehicleSoundConfig = STANDARD_SOUND_PROFILES.gt;
+  private audioProfile: VehicleAudioProfile | null = null;
 
   constructor() {}
 
@@ -75,8 +63,19 @@ export class AudioSampleManager {
     }
   }
 
+  setVehicleEntry(entry: VehicleCatalogEntry): void {
+    const classId = entry.category === 'f1' ? 'f1' : entry.category === 'prototype' ? 'prototype' : 'gt';
+    this.setVehicleClass(classId);
+    this.audioProfile = entry.audioProfile;
+    this.currentConfig.engineCylinders = entry.audioProfile.cylinders;
+  }
+
   getConfig(): VehicleSoundConfig {
     return this.currentConfig;
+  }
+
+  getAudioProfile(): VehicleAudioProfile | null {
+    return this.audioProfile;
   }
 
   /**

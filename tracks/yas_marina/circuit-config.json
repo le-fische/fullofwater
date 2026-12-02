@@ -1,0 +1,25 @@
+{
+  "id": "yas_marina",
+  "biome": "desert_middle_east",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.31,
+    0.67,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 13,
+  "seed": 5281,
+  "sectors": [
+    "Turn 1–Hairpin",
+    "Backstraight–Marina",
+    "W Hotel–Finish"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

@@ -1,0 +1,91 @@
+{
+  "trackName": "Circuit of the Americas",
+  "circuitId": "cota",
+  "totalLength": 5496.558617468309,
+  "totalLengthMeters": 5496.558617468309,
+  "sampleCount": 1100,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 367,
+      "collisionStartSample": 0,
+      "collisionEndSample": 392,
+      "startDistanceM": 0,
+      "endDistanceM": 1832.1862058227698,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1957.2216611791919,
+      "bounds": {
+        "min": [
+          113.03155500098906,
+          156.80135865454332,
+          -560.3627578688934
+        ],
+        "max": [
+          1394.1116559919042,
+          179.11689248698482,
+          216.3857088775103
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/cota_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/cota_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 367,
+      "endSample": 733,
+      "collisionStartSample": 342,
+      "collisionEndSample": 758,
+      "startDistanceM": 1832.1862058227698,
+      "endDistanceM": 3664.3724116455396,
+      "collisionStartDistanceM": 1707.1507504663477,
+      "collisionEndDistanceM": 3789.4078670019617,
+      "bounds": {
+        "min": [
+          422.5994994693464,
+          154.67135776280682,
+          -827.1944166216092
+        ],
+        "max": [
+          1590.987502275877,
+          176.0070761579171,
+          -390.7758899601256
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/cota_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/cota_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 733,
+      "endSample": 1100,
+      "collisionStartSample": 708,
+      "collisionEndSample": 1100,
+      "startDistanceM": 3664.3724116455396,
+      "endDistanceM": 5496.558617468309,
+      "collisionStartDistanceM": 3539.3369562891176,
+      "collisionEndDistanceM": 5496.558617468309,
+      "bounds": {
+        "min": [
+          -235.2970873729459,
+          147.65364974652005,
+          -542.5584944436262
+        ],
+        "max": [
+          535.954041104466,
+          166.84663703309573,
+          9.057833961817966
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/cota_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/cota_chunk_02.col.glb"
+    }
+  ]
+}

@@ -2,6 +2,15 @@ import { LeaderboardEntry, LeaderboardFilter, InputCategory, isDeveloperTag } fr
 import { DriverManager } from '../auth/driver-manager';
 import { formatCountryBadge } from '../../common/auth/countries';
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 export interface LeaderboardModalOptions {
   driverManager: DriverManager;
   onRaceGhost?: (circuitId: string, vehicleClass: string, weather: string) => void;
@@ -242,24 +251,32 @@ export class LeaderboardModal {
 
       const ghostActionBtn =
         entry.hasGhostTrajectory || entry.rank === 1
-          ? `<button class="lb-race-ghost-btn" data-circuit="${entry.circuitId}" data-class="${entry.vehicleClass}" data-weather="${entry.weather}" type="button">⚡ RACE WR GHOST</button>`
+          ? `<button class="lb-race-ghost-btn" data-circuit="${escapeHtml(entry.circuitId)}" data-class="${escapeHtml(entry.vehicleClass)}" data-weather="${escapeHtml(entry.weather)}" type="button">⚡ RACE WR GHOST</button>`
           : `<span class="no-ghost-label">—</span>`;
 
       const isDev = (entry as any).isDeveloper || isDeveloperTag(entry.driverTag);
+      const iconGlyph = entry.iconGlyph || entry.driverTag.slice(0, 2).toUpperCase();
+      const badgeGlyphs = (entry.badgeGlyphs || []).slice(0, 3);
 
       tr.innerHTML = `
         <td class="lb-rank-col">${rankBadge}</td>
         <td class="lb-driver-col">
           <div class="lb-driver-wrap">
-            <span class="lb-avatar-dot" style="background-color: ${entry.avatarColor || (isDev ? '#f59e0b' : '#38bdf8')};"></span>
-            <span class="lb-driver-tag">${entry.driverTag}</span>
+            <span class="lb-avatar-dot" style="background-color: ${escapeHtml(entry.avatarColor || (isDev ? '#f59e0b' : '#38bdf8'))};"></span>
+            <span class="lb-driver-cosmetics">
+              <span class="lb-profile-icon" style="background: ${escapeHtml(entry.bannerBackground || 'linear-gradient(145deg, #0c4a6e, #082f49)')}; color: ${escapeHtml(entry.iconAccent || '#f8fafc')};">${escapeHtml(iconGlyph)}</span>
+              <span class="lb-driver-tag">${escapeHtml(entry.driverTag)}</span>
+              <span class="lb-inline-badges">
+                ${badgeGlyphs.map((glyph) => `<span class="lb-inline-badge">${escapeHtml(glyph)}</span>`).join('')}
+              </span>
+            </span>
             ${isDev ? '<span class="dev-badge-sm">DEV</span>' : ''}
             <span class="lb-country-badge">${formatCountryBadge(entry.countryCode)}</span>
           </div>
         </td>
-        <td class="lb-car-col">${entry.vehicleName}</td>
+        <td class="lb-car-col">${escapeHtml(entry.vehicleName)}</td>
         <td class="lb-input-col">${inputIcon}</td>
-        <td class="lb-time-col"><strong>${entry.lapTimeFormatted}</strong></td>
+        <td class="lb-time-col"><strong>${escapeHtml(entry.lapTimeFormatted)}</strong></td>
         <td class="lb-delta-col">${deltaFormatted}</td>
         <td class="lb-speed-col">${entry.topSpeedKmh ? entry.topSpeedKmh.toFixed(1) + ' km/h' : '—'}</td>
         <td class="lb-action-col">${ghostActionBtn}</td>

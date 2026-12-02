@@ -1,0 +1,44 @@
+{
+  "id": "daytona",
+  "biome": "pine_us",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [
+    {
+      "name": "Tri-Oval",
+      "center": 350,
+      "length": 520,
+      "angleDeg": 16
+    },
+    {
+      "name": "NASCAR Turn 1–2",
+      "center": 3050,
+      "length": 820,
+      "angleDeg": 25
+    },
+    {
+      "name": "NASCAR Turn 3–4",
+      "center": 4960,
+      "length": 780,
+      "angleDeg": 25
+    }
+  ],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 5729,
+  "sectors": [
+    "Tri-Oval–Infield",
+    "West Banking–Bus Stop",
+    "East Banking–Finish"
+  ],
+  "elevationSmoothingSigmaM": 14
+}

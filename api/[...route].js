@@ -3,6 +3,966 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 
+// scripts/track-pipeline/circuits.json
+var circuits_default = {
+  version: 1,
+  defaultCircuit: "nordschleife",
+  circuits: [
+    {
+      id: "nordschleife",
+      name: "N\xFCrburgring Nordschleife",
+      shortName: "Nordschleife",
+      country: "DE",
+      location: "N\xFCrburg, Germany",
+      aliases: ["nurburgring_nordschleife"],
+      osmQueryName: "N\xFCrburgring Nordschleife",
+      source: "existing",
+      artifactDirectory: "nordschleife",
+      osmFileId: "nordschleife",
+      origin: { lat: 50.36399, lon: 6.96253 },
+      startFinish: { lat: 50.3341, lon: 6.9426 },
+      bbox: [50.3, 6.9, 50.39, 7.06],
+      expectedLengthM: 20710,
+      trackWidthM: 10,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 40,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 11,
+      maxChunkCount: 11,
+      biome: "forest_europe",
+      racingDirection: 1,
+      seed: 20710,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [{ name: "GP paddock", points: [[-1310, 3200], [-1130, 3200], [-1130, 3440], [-1310, 3440]] }],
+      gravelIntervals: [{ side: "left", start: 3800, end: 4020 }, { side: "right", start: 5040, end: 5260 }, { side: "left", start: 7400, end: 7580 }, { side: "left", start: 8120, end: 8290 }, { side: "both", start: 14e3, end: 14450 }, { side: "left", start: 20200, end: 20420 }],
+      concreteIntervals: [{ start: 7320, end: 7480 }, { start: 7800, end: 8060 }, { start: 11500, end: 12250 }, { start: 15e3, end: 15260 }],
+      graffitiIntervals: [{ start: 800, end: 1400 }, { start: 4950, end: 5350 }, { start: 11800, end: 12300 }, { start: 14e3, end: 14500 }, { start: 14800, end: 15600 }, { start: 16300, end: 16700 }],
+      bankedSegments: [{ name: "Caracciola-Karussell", center: 13150, length: 150, angleDeg: 33 }, { name: "Kleines Karussell", center: 18750, length: 90, angleDeg: 22 }],
+      sectors: ["Hatzenbach\u2013Hocheichen", "Flugplatz\u2013Aremberg", "Fuchsr\xF6hre\u2013Adenauer Forst", "Breidscheid\u2013Exm\xFChle", "Kesselchen\u2013Klostertal", "Karussell\u2013Hohe Acht", "Eschbach\u2013Br\xFCnnchen", "Pflanzgarten\u2013Schwalbenschwanz", "D\xF6ttinger H\xF6he\u2013Tiergarten"]
+    },
+    {
+      id: "24h",
+      name: "N\xFCrburgring 24h Gesamtkurs",
+      shortName: "24h Gesamtkurs",
+      country: "DE",
+      location: "N\xFCrburg, Germany",
+      aliases: ["nurburgring_24h"],
+      osmQueryName: "N\xFCrburgring 24h Gesamtkurs",
+      source: "existing",
+      artifactDirectory: "24h",
+      osmFileId: "24h",
+      origin: { lat: 50.36399, lon: 6.96253 },
+      startFinish: { lat: 50.3341, lon: 6.9426 },
+      bbox: [50.3, 6.9, 50.39, 7.06],
+      expectedLengthM: 25200,
+      trackWidthM: 10,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 40,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 13,
+      maxChunkCount: 13,
+      biome: "forest_europe",
+      racingDirection: 1,
+      seed: 25200,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [{ name: "GP paddock", points: [[-1310, 3200], [-1130, 3200], [-1130, 3440], [-1310, 3440]] }],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["GP Sprint\u2013Nordanschluss", "Hatzenbach\u2013Aremberg", "Fuchsr\xF6hre\u2013Breidscheid", "Exm\xFChle\u2013Kesselchen", "Klostertal\u2013Karussell", "Hohe Acht\u2013Eschbach", "Br\xFCnnchen\u2013Pflanzgarten", "Sprungh\xFCgel\u2013Galgenkopf", "D\xF6ttinger H\xF6he\u2013GP Rejoin"]
+    },
+    {
+      id: "gp_strecke",
+      name: "N\xFCrburgring GP-Strecke",
+      shortName: "GP-Strecke",
+      country: "DE",
+      location: "N\xFCrburg, Germany",
+      aliases: ["gp"],
+      osmQueryName: "N\xFCrburgring GP-Strecke",
+      source: "existing",
+      artifactDirectory: "gp",
+      osmFileId: "gp",
+      origin: { lat: 50.36399, lon: 6.96253 },
+      startFinish: { lat: 50.335, lon: 6.946 },
+      bbox: [50.327, 6.93, 50.345, 6.97],
+      expectedLengthM: 5105,
+      trackWidthM: 13,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 40,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "forest_europe",
+      racingDirection: 1,
+      seed: 5105,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [{ name: "GP paddock", points: [[-1310, 3200], [-1130, 3200], [-1130, 3440], [-1310, 3440]] }],
+      gravelIntervals: [{ side: "both", start: 480, end: 760 }, { side: "both", start: 1440, end: 1760 }, { side: "both", start: 3040, end: 3320 }],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Mercedes-Arena\u2013Ford", "Dunlop\u2013Michelin", "NGK-Schikane"]
+    },
+    {
+      id: "proving_ground",
+      name: "High-Speed Proving Ground",
+      shortName: "Proving Ground",
+      country: "TEST",
+      location: "Test Facility",
+      aliases: [],
+      osmQueryName: "",
+      source: "procedural",
+      artifactDirectory: "proving_ground",
+      osmFileId: "proving_ground",
+      origin: { lat: 0, lon: 0 },
+      startFinish: { lat: 0, lon: 0 },
+      bbox: [0, 0, 0, 0],
+      expectedLengthM: 6e3,
+      trackWidthM: 14,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 25,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "forest_europe",
+      racingDirection: 1,
+      seed: 6e3,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: []
+    },
+    {
+      id: "spa_francorchamps",
+      name: "Circuit de Spa-Francorchamps",
+      shortName: "Spa-Francorchamps",
+      country: "BE",
+      location: "Spa, Belgium",
+      aliases: ["spa"],
+      osmQueryName: "Circuit de Spa-Francorchamps",
+      source: "osm",
+      artifactDirectory: "spa_francorchamps",
+      osmFileId: "spa_francorchamps",
+      origin: { lat: 50.437, lon: 5.971 },
+      startFinish: { lat: 50.4437, lon: 5.966 },
+      bbox: [50.405, 5.92, 50.467, 6.02],
+      expectedLengthM: 7004,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 4,
+      maxChunkCount: 4,
+      biome: "forest_europe",
+      racingDirection: 1,
+      startFinishHeadingDeg: 332,
+      seed: 7004,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["La Source\u2013Les Combes", "Les Combes\u2013Stavelot", "Stavelot\u2013La Source"],
+      sectorFractions: [0, 0.3, 0.72, 1]
+    },
+    {
+      id: "monza",
+      name: "Autodromo Nazionale Monza",
+      shortName: "Monza",
+      country: "IT",
+      location: "Monza, Italy",
+      aliases: ["autodromo_monza"],
+      osmQueryName: "Autodromo Nazionale di Monza",
+      source: "osm",
+      artifactDirectory: "monza",
+      osmFileId: "monza",
+      origin: { lat: 45.615, lon: 9.281 },
+      startFinish: { lat: 45.61896, lon: 9.28117 },
+      bbox: [45.59, 9.23, 45.64, 9.34],
+      expectedLengthM: 5793,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "forest_europe",
+      racingDirection: 1,
+      startFinishHeadingDeg: 5,
+      seed: 5793,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Rettifilo\u2013Lesmo 1", "Lesmo\u2013Ascari", "Parabolica\u2013Rettifilo"],
+      sectorFractions: [0, 0.34, 0.67, 1]
+    },
+    {
+      id: "le_mans",
+      name: "Circuit de la Sarthe",
+      shortName: "Le Mans",
+      country: "FR",
+      location: "Le Mans, France",
+      aliases: ["circuit_de_la_sarthe"],
+      osmQueryName: "Circuit des 24 Heures du Mans",
+      source: "osm",
+      artifactDirectory: "le_mans",
+      osmFileId: "le_mans",
+      origin: { lat: 47.956, lon: 0.224 },
+      startFinish: { lat: 47.94987, lon: 0.20754 },
+      bbox: [47.895, 0.18, 47.97, 0.26],
+      expectedLengthM: 13626,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 14,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 7,
+      maxChunkCount: 7,
+      biome: "forest_europe",
+      racingDirection: 1,
+      startFinishHeadingDeg: 358,
+      seed: 13626,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Dunlop\u2013Mulsanne", "Mulsanne\u2013Arnage", "Porsche Curves\u2013Finish"],
+      sectorFractions: [0, 0.29, 0.67, 1]
+    },
+    {
+      id: "imola",
+      name: "Autodromo Enzo e Dino Ferrari",
+      shortName: "Imola",
+      country: "IT",
+      location: "Imola, Italy",
+      aliases: ["autodromo_imola"],
+      osmQueryName: "Autodromo Enzo e Dino Ferrari",
+      source: "osm",
+      artifactDirectory: "imola",
+      osmFileId: "imola",
+      origin: { lat: 44.34, lon: 11.71 },
+      startFinish: { lat: 44.34454, lon: 11.7139 },
+      bbox: [44.32, 11.68, 44.36, 11.74],
+      expectedLengthM: 4909,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "forest_europe",
+      racingDirection: -1,
+      startFinishHeadingDeg: 266,
+      seed: 4909,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Tamburello\u2013Piratella", "Acque Minerali\u2013Variante Alta", "Rivazza\u2013Finish"],
+      sectorFractions: [0, 0.33, 0.68, 1]
+    },
+    {
+      id: "bathurst",
+      name: "Mount Panorama Circuit",
+      shortName: "Bathurst",
+      country: "AU",
+      location: "Bathurst, Australia",
+      aliases: ["mount_panorama"],
+      osmQueryName: "Mount Panorama Circuit",
+      source: "osm",
+      artifactDirectory: "bathurst",
+      osmFileId: "bathurst",
+      origin: { lat: -33.447, lon: 149.555 },
+      startFinish: { lat: -33.43927, lon: 149.55824 },
+      bbox: [-33.47, 149.54, -33.43, 149.57],
+      expectedLengthM: 6213,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 4,
+      maxChunkCount: 4,
+      biome: "eucalyptus_au",
+      racingDirection: -1,
+      startFinishHeadingDeg: 282,
+      seed: 6213,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Hell Corner\u2013Skyline", "Esses\u2013Forrest's Elbow", "Conrod Straight\u2013Finish"],
+      sectorFractions: [0, 0.34, 0.68, 1]
+    },
+    {
+      id: "laguna_seca",
+      name: "WeatherTech Raceway Laguna Seca",
+      shortName: "Laguna Seca",
+      country: "US",
+      location: "Monterey, USA",
+      aliases: ["laguna"],
+      osmQueryName: "Laguna Seca Raceway",
+      source: "osm",
+      artifactDirectory: "laguna_seca",
+      osmFileId: "laguna_seca",
+      origin: { lat: 36.584, lon: -121.753 },
+      startFinish: { lat: 36.58489, lon: -121.75751 },
+      bbox: [36.57, -121.77, 36.6, -121.74],
+      expectedLengthM: 3602,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 2,
+      maxChunkCount: 2,
+      biome: "california_hills",
+      racingDirection: -1,
+      startFinishHeadingDeg: 215,
+      seed: 3602,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Andretti\u2013Turn 5", "Rahal\u2013Corkscrew", "Rainey\u2013Turn 11"],
+      sectorFractions: [0, 0.35, 0.69, 1]
+    },
+    {
+      id: "silverstone",
+      name: "Silverstone Circuit",
+      shortName: "Silverstone",
+      country: "GB",
+      location: "Silverstone, UK",
+      aliases: [],
+      osmQueryName: "Silverstone Circuit",
+      source: "osm",
+      artifactDirectory: "silverstone",
+      osmFileId: "silverstone",
+      origin: { lat: 52.071, lon: -1.017 },
+      startFinish: { lat: 52.06934, lon: -1.02215 },
+      bbox: [52.05, -1.04, 52.09, -0.99],
+      expectedLengthM: 5891,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "airfield_flat",
+      racingDirection: 1,
+      startFinishHeadingDeg: 42,
+      seed: 5891,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Abbey\u2013Wellington", "Copse\u2013Maggotts", "Stowe\u2013Club"],
+      sectorFractions: [0, 0.31, 0.67, 1]
+    },
+    {
+      id: "barcelona",
+      name: "Circuit de Barcelona-Catalunya",
+      shortName: "Barcelona",
+      country: "ES",
+      location: "Montmel\xF3, Spain",
+      aliases: ["catalunya"],
+      osmQueryName: "Circuit de Barcelona-Catalunya",
+      source: "osm",
+      artifactDirectory: "barcelona",
+      osmFileId: "barcelona",
+      origin: { lat: 41.57, lon: 2.258 },
+      startFinish: { lat: 41.57002, lon: 2.26121 },
+      bbox: [41.55, 2.23, 41.59, 2.28],
+      expectedLengthM: 4675,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "tarmac_runoff_modern",
+      racingDirection: 1,
+      startFinishHeadingDeg: 212,
+      seed: 4675,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Elf\u2013Turn 5", "Wurth\u2013Campsa", "La Caixa\u2013New Holland"],
+      sectorFractions: [0, 0.31, 0.67, 1]
+    },
+    {
+      id: "paul_ricard",
+      name: "Circuit Paul Ricard",
+      shortName: "Paul Ricard",
+      country: "FR",
+      location: "Le Castellet, France",
+      aliases: ["castellet"],
+      osmQueryName: "Circuit Paul Ricard",
+      source: "osm",
+      artifactDirectory: "paul_ricard",
+      osmFileId: "paul_ricard",
+      origin: { lat: 43.251, lon: 5.791 },
+      startFinish: { lat: 43.25129, lon: 5.79288 },
+      bbox: [43.23, 5.76, 43.27, 5.82],
+      expectedLengthM: 5771,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "tarmac_runoff_modern",
+      racingDirection: 1,
+      startFinishHeadingDeg: 302,
+      seed: 5771,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Verrerie\u2013Mistral", "Mistral\u2013Signes", "Beausset\u2013Pont"],
+      sectorFractions: [0, 0.33, 0.66, 1]
+    },
+    {
+      id: "brands_hatch",
+      name: "Brands Hatch",
+      shortName: "Brands Hatch",
+      country: "GB",
+      location: "Kent, UK",
+      aliases: ["brands"],
+      osmQueryName: "Brands Hatch Circuit",
+      source: "osm",
+      artifactDirectory: "brands_hatch",
+      osmFileId: "brands_hatch",
+      origin: { lat: 51.356, lon: 0.263 },
+      startFinish: { lat: 51.3598, lon: 0.2595 },
+      bbox: [51.34, 0.24, 51.37, 0.28],
+      expectedLengthM: 3908,
+      trackWidthM: 11,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 2,
+      maxChunkCount: 2,
+      biome: "forest_europe",
+      racingDirection: 1,
+      startFinishHeadingDeg: 68,
+      seed: 3908,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Paddock\u2013Druids", "Hawthorn\u2013Westfield", "Sheene\u2013Clearways"],
+      sectorFractions: [0, 0.34, 0.68, 1]
+    },
+    {
+      id: "watkins_glen",
+      name: "Watkins Glen International",
+      shortName: "Watkins Glen",
+      country: "US",
+      location: "New York, USA",
+      aliases: ["watkins"],
+      osmQueryName: "Watkins Glen International",
+      source: "osm",
+      artifactDirectory: "watkins_glen",
+      osmFileId: "watkins_glen",
+      origin: { lat: 42.336, lon: -76.927 },
+      startFinish: { lat: 42.3418, lon: -76.9276 },
+      bbox: [42.32, -76.95, 42.35, -76.91],
+      expectedLengthM: 5470,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "pine_us",
+      racingDirection: 1,
+      startFinishHeadingDeg: 5,
+      seed: 5470,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Turn 1\u2013Inner Loop", "Outer Loop\u2013Chute", "Boot\u2013Front Straight"],
+      sectorFractions: [0, 0.34, 0.69, 1]
+    },
+    {
+      id: "road_america",
+      name: "Road America",
+      shortName: "Road America",
+      country: "US",
+      location: "Wisconsin, USA",
+      aliases: [],
+      osmQueryName: "Road America",
+      source: "osm",
+      artifactDirectory: "road_america",
+      osmFileId: "road_america",
+      origin: { lat: 43.796, lon: -87.991 },
+      startFinish: { lat: 43.7979, lon: -87.98963 },
+      bbox: [43.78, -88.02, 43.81, -87.97],
+      expectedLengthM: 6515,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 40,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 4,
+      maxChunkCount: 4,
+      biome: "pine_us",
+      racingDirection: 1,
+      startFinishHeadingDeg: 179,
+      seed: 6515,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Turn 1\u2013Moraine Sweep", "Hurry Downs\u2013Kink", "Canada Corner\u2013Finish"],
+      sectorFractions: [0, 0.35, 0.7, 1]
+    },
+    {
+      id: "road_atlanta",
+      name: "Michelin Raceway Road Atlanta",
+      shortName: "Road Atlanta",
+      country: "US",
+      location: "Georgia, USA",
+      aliases: [],
+      osmQueryName: "Road Atlanta",
+      source: "osm",
+      artifactDirectory: "road_atlanta",
+      osmFileId: "road_atlanta",
+      origin: { lat: 34.146, lon: -83.817 },
+      startFinish: { lat: 34.149, lon: -83.815 },
+      bbox: [34.135, -83.835, 34.16, -83.8],
+      expectedLengthM: 4088,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "pine_us",
+      racingDirection: 1,
+      startFinishHeadingDeg: 122,
+      seed: 4088,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Turn 1\u2013Esses", "Turn 6\u2013Backstraight", "Turn 10\u2013Finish"],
+      sectorFractions: [0, 0.33, 0.69, 1]
+    },
+    {
+      id: "sebring",
+      name: "Sebring International Raceway",
+      shortName: "Sebring",
+      country: "US",
+      location: "Florida, USA",
+      aliases: [],
+      osmQueryName: "Sebring International Raceway",
+      source: "osm",
+      artifactDirectory: "sebring",
+      osmFileId: "sebring",
+      origin: { lat: 27.455, lon: -81.348 },
+      startFinish: { lat: 27.45013, lon: -81.3501 },
+      bbox: [27.43, -81.37, 27.48, -81.33],
+      expectedLengthM: 6019,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "airfield_flat",
+      racingDirection: 1,
+      startFinishHeadingDeg: 90,
+      seed: 6019,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [{ start: 0, end: 420 }, { start: 4800, end: 5850 }],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Turn 1\u2013Hairpin", "Fangio\u2013Tower", "Ullman\u2013Sunset Bend"],
+      sectorFractions: [0, 0.34, 0.68, 1]
+    },
+    {
+      id: "cota",
+      name: "Circuit of the Americas",
+      shortName: "COTA",
+      country: "US",
+      location: "Austin, USA",
+      aliases: ["circuit_of_the_americas"],
+      osmQueryName: "Circuit of the Americas",
+      source: "osm",
+      artifactDirectory: "cota",
+      osmFileId: "cota",
+      origin: { lat: 30.132, lon: -97.641 },
+      startFinish: { lat: 30.13189, lon: -97.63983 },
+      bbox: [30.11, -97.66, 30.15, -97.62],
+      expectedLengthM: 5513,
+      trackWidthM: 13,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "tarmac_runoff_modern",
+      racingDirection: -1,
+      startFinishHeadingDeg: 128,
+      seed: 5513,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Big Red\u2013Esses", "Backstraight\u2013Turn 12", "Stadium\u2013Turn 20"],
+      sectorFractions: [0, 0.34, 0.69, 1]
+    },
+    {
+      id: "interlagos",
+      name: "Aut\xF3dromo Jos\xE9 Carlos Pace",
+      shortName: "Interlagos",
+      country: "BR",
+      location: "S\xE3o Paulo, Brazil",
+      aliases: ["jose_carlos_pace"],
+      osmQueryName: "Aut\xF3dromo Jos\xE9 Carlos Pace",
+      source: "osm",
+      artifactDirectory: "interlagos",
+      osmFileId: "interlagos",
+      origin: { lat: -23.701, lon: -46.697 },
+      startFinish: { lat: -23.70375, lon: -46.69998 },
+      bbox: [-23.72, -46.71, -23.68, -46.68],
+      expectedLengthM: 4309,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "tarmac_runoff_modern",
+      racingDirection: -1,
+      startFinishHeadingDeg: 165,
+      seed: 4309,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Senna S\u2013Descida do Lago", "Ferradura\u2013Pinheirinho", "Jun\xE7\xE3o\u2013Subida dos Boxes"],
+      sectorFractions: [0, 0.3, 0.72, 1]
+    },
+    {
+      id: "fuji",
+      name: "Fuji Speedway",
+      shortName: "Fuji Speedway",
+      country: "JP",
+      location: "Oyama, Japan",
+      aliases: [],
+      osmQueryName: "Fuji Speedway",
+      source: "osm",
+      artifactDirectory: "fuji",
+      osmFileId: "fuji",
+      origin: { lat: 35.368, lon: 138.927 },
+      startFinish: { lat: 35.3724, lon: 138.9277 },
+      bbox: [35.35, 138.9, 35.39, 138.95],
+      expectedLengthM: 4563,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "forest_europe",
+      racingDirection: 1,
+      startFinishHeadingDeg: 247,
+      seed: 4563,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["TGR\u2013Coca-Cola", "100R\u2013Hairpin", "Dunlop\u2013Panasonic"],
+      sectorFractions: [0, 0.32, 0.66, 1]
+    },
+    {
+      id: "bahrain",
+      name: "Bahrain International Circuit",
+      shortName: "Bahrain",
+      country: "BH",
+      location: "Sakhir, Bahrain",
+      aliases: ["sakhir"],
+      osmQueryName: "Bahrain International Circuit",
+      source: "osm",
+      artifactDirectory: "bahrain",
+      osmFileId: "bahrain",
+      origin: { lat: 26.032, lon: 50.51 },
+      startFinish: { lat: 26.0295, lon: 50.51049 },
+      bbox: [26.01, 50.48, 26.05, 50.54],
+      expectedLengthM: 5412,
+      trackWidthM: 13,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "desert_middle_east",
+      racingDirection: 1,
+      startFinishHeadingDeg: 3,
+      seed: 5412,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Turn 1\u2013Turn 5", "Turn 6\u2013Turn 10", "Turn 11\u2013Main Straight"],
+      sectorFractions: [0, 0.31, 0.68, 1]
+    },
+    {
+      id: "lusail",
+      name: "Lusail International Circuit",
+      shortName: "Lusail",
+      country: "QA",
+      location: "Lusail, Qatar",
+      aliases: ["losail"],
+      osmQueryName: "Lusail International Circuit",
+      source: "osm",
+      artifactDirectory: "lusail",
+      osmFileId: "lusail",
+      origin: { lat: 25.49, lon: 51.454 },
+      startFinish: { lat: 25.49089, lon: 51.44875 },
+      bbox: [25.47, 51.43, 25.51, 51.48],
+      expectedLengthM: 5419,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "desert_middle_east",
+      racingDirection: 1,
+      startFinishHeadingDeg: 330,
+      seed: 5419,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Turn 1\u2013Turn 6", "Turn 7\u2013Turn 12", "Triple Right\u2013Finish"],
+      sectorFractions: [0, 0.33, 0.68, 1]
+    },
+    {
+      id: "yas_marina",
+      name: "Yas Marina Circuit",
+      shortName: "Yas Marina",
+      country: "AE",
+      location: "Abu Dhabi, UAE",
+      aliases: ["yas"],
+      osmQueryName: "Yas Marina Circuit",
+      source: "osm",
+      artifactDirectory: "yas_marina",
+      osmFileId: "yas_marina",
+      origin: { lat: 24.467, lon: 54.603 },
+      startFinish: { lat: 24.47238, lon: 54.60726 },
+      bbox: [24.44, 54.58, 24.49, 54.63],
+      expectedLengthM: 5281,
+      trackWidthM: 13,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 35,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "desert_middle_east",
+      racingDirection: -1,
+      startFinishHeadingDeg: 296,
+      seed: 5281,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Turn 1\u2013Hairpin", "Backstraight\u2013Marina", "W Hotel\u2013Finish"],
+      sectorFractions: [0, 0.31, 0.67, 1]
+    },
+    {
+      id: "daytona",
+      name: "Daytona International Speedway",
+      shortName: "Daytona",
+      country: "US",
+      location: "Florida, USA",
+      aliases: [],
+      osmQueryName: "Daytona International Speedway",
+      source: "osm",
+      artifactDirectory: "daytona",
+      osmFileId: "daytona",
+      origin: { lat: 29.185, lon: -81.07 },
+      startFinish: { lat: 29.1891, lon: -81.07072 },
+      bbox: [29.17, -81.09, 29.2, -81.05],
+      expectedLengthM: 5729,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 14,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "pine_us",
+      racingDirection: -1,
+      startFinishHeadingDeg: 230,
+      seed: 5729,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [{ name: "Tri-Oval", center: 350, length: 520, angleDeg: 16 }, { name: "NASCAR Turn 1\u20132", center: 3050, length: 820, angleDeg: 25 }, { name: "NASCAR Turn 3\u20134", center: 4960, length: 780, angleDeg: 25 }],
+      sectors: ["Tri-Oval\u2013Infield", "West Banking\u2013Bus Stop", "East Banking\u2013Finish"],
+      sectorFractions: [0, 0.34, 0.68, 1]
+    },
+    {
+      id: "suzuka",
+      name: "Suzuka International Racing Course",
+      shortName: "Suzuka",
+      country: "JP",
+      location: "Suzuka, Japan",
+      aliases: [],
+      osmQueryName: "Suzuka International Racing Course",
+      source: "osm",
+      artifactDirectory: "suzuka",
+      osmFileId: "suzuka",
+      origin: { lat: 34.843, lon: 136.541 },
+      startFinish: { lat: 34.84545, lon: 136.53815 },
+      bbox: [34.82, 136.51, 34.87, 136.57],
+      expectedLengthM: 5807,
+      trackWidthM: 12,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "forest_europe",
+      racingDirection: 1,
+      startFinishHeadingDeg: 135,
+      seed: 5807,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Turn 1\u2013Degner", "Hairpin\u2013Spoon", "130R\u2013Casio Triangle"],
+      sectorFractions: [0, 0.36, 0.71, 1]
+    },
+    {
+      id: "monaco",
+      name: "Circuit de Monaco",
+      shortName: "Monaco",
+      country: "MC",
+      location: "Monte Carlo, Monaco",
+      aliases: [],
+      osmQueryName: "Circuit de Monaco",
+      source: "osm",
+      artifactDirectory: "monaco",
+      osmFileId: "monaco",
+      origin: { lat: 43.734, lon: 7.42 },
+      startFinish: { lat: 43.73503, lon: 7.42127 },
+      bbox: [43.72, 7.41, 43.75, 7.44],
+      expectedLengthM: 3337,
+      trackWidthM: 10,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 10,
+      chunkTargetLengthM: 2e3,
+      minChunkCount: 2,
+      maxChunkCount: 2,
+      biome: "harbor_street",
+      racingDirection: 1,
+      startFinishHeadingDeg: 19,
+      seed: 3337,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 1.5,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Sainte D\xE9vote\u2013Massenet", "Fairmont\u2013Tunnel", "Swimming Pool\u2013Rascasse"],
+      sectorFractions: [0, 0.32, 0.68, 1]
+    }
+  ]
+};
+
+// src/common/circuit-registry.ts
+var CIRCUITS = circuits_default.circuits;
+var DEFAULT_CIRCUIT_ID = circuits_default.defaultCircuit;
+var circuitsById = new Map(CIRCUITS.map((circuit) => [circuit.id, circuit]));
+function normalizeCircuitId(circuitId) {
+  const normalized = circuitId.trim().toLowerCase();
+  const direct = circuitsById.get(normalized);
+  if (direct) return direct.id;
+  const alias = CIRCUITS.find((circuit) => circuit.aliases.includes(normalized));
+  return alias?.id ?? DEFAULT_CIRCUIT_ID;
+}
+function getCircuitDefinition(circuitId) {
+  return circuitsById.get(normalizeCircuitId(circuitId)) ?? CIRCUITS[0];
+}
+
 // src/common/track-sectors.ts
 var SECTOR_LAYOUT_VERSION = 2;
 var NORDSCHLEIFE_LAYOUT = {
@@ -52,23 +1012,24 @@ var TRACK_SECTOR_LAYOUTS = {
   ["proving_ground" /* PROVING_GROUND */]: PROVING_GROUND_LAYOUT
 };
 function normalizeTrackMode(trackMode) {
-  switch (trackMode.toLowerCase()) {
-    case "24h":
-    case "nurburgring_24h":
-      return "24h" /* NURBURGRING_24H */;
-    case "gp":
-    case "gp_strecke":
-      return "gp_strecke" /* GP_STRECKE */;
-    case "proving_ground":
-      return "proving_ground" /* PROVING_GROUND */;
-    case "nordschleife":
-    default:
-      return "nordschleife" /* NORDSCHLEIFE */;
-  }
+  return normalizeCircuitId(trackMode);
+}
+function getRegisteredSectorLayout(circuitId) {
+  const circuit = getCircuitDefinition(circuitId);
+  const totalLengthM = circuit.expectedLengthM;
+  const fractions = circuit.sectorFractions && circuit.sectorFractions.length === circuit.sectors.length + 1 ? circuit.sectorFractions : null;
+  const sectors = circuit.sectors.map((name, index) => ({
+    name,
+    startDistanceM: totalLengthM * (fractions ? fractions[index] : index / circuit.sectors.length),
+    endDistanceM: totalLengthM * (fractions ? fractions[index + 1] : (index + 1) / circuit.sectors.length)
+  }));
+  return { totalLengthM, sectors };
 }
 function getTrackSectorLayout(trackMode) {
-  return TRACK_SECTOR_LAYOUTS[normalizeTrackMode(trackMode)];
+  const mode = normalizeTrackMode(trackMode);
+  return TRACK_SECTOR_LAYOUTS[mode] ?? getRegisteredSectorLayout(mode);
 }
+var REGISTERED_CIRCUIT_IDS = CIRCUITS.map((circuit) => circuit.id);
 function getTrackSectorCount(trackMode) {
   return getTrackSectorLayout(trackMode).sectors.length;
 }
@@ -85,7 +1046,7 @@ function isDeveloperTag(tag, email) {
   }
   return cleanTag === "dev" || cleanTag === "admin";
 }
-var CIRCUIT_HOMOLOGATION = {
+var BASELINE_CIRCUIT_HOMOLOGATION = {
   nordschleife: {
     circuitId: "nordschleife",
     name: "N\xFCrburgring Nordschleife",
@@ -118,6 +1079,22 @@ var CIRCUIT_HOMOLOGATION = {
     maxPlausibleAverageSpeedKmh: 350,
     sectorCount: getTrackSectorCount("proving_ground" /* PROVING_GROUND */)
   }
+};
+var registeredHomologation = Object.fromEntries(
+  CIRCUITS.filter((circuit) => !(circuit.id in BASELINE_CIRCUIT_HOMOLOGATION)).map((circuit) => {
+    const maxSpeedKmh = circuit.id === "monaco" ? 220 : circuit.id === "proving_ground" ? 350 : 310;
+    return [circuit.id, {
+      circuitId: circuit.id,
+      name: circuit.name,
+      minPlausibleLapTimeMs: Math.round(circuit.expectedLengthM / (maxSpeedKmh * 0.95) * 3600),
+      maxPlausibleAverageSpeedKmh: maxSpeedKmh,
+      sectorCount: getTrackSectorCount(circuit.id)
+    }];
+  })
+);
+var CIRCUIT_HOMOLOGATION = {
+  ...BASELINE_CIRCUIT_HOMOLOGATION,
+  ...registeredHomologation
 };
 
 // src/common/auth/moderation.ts
@@ -249,7 +1226,33 @@ function validateDisplayName(name) {
   return { valid: true };
 }
 
+// src/common/auth/social-types.ts
+var COSMETIC_CATALOG = [
+  { id: "banner_obsidian", kind: "banner", name: "Obsidian Works", description: "The original Full of Water garage banner.", rarity: "starter", glyph: "FOW", accent: "#f8fafc", background: "linear-gradient(135deg, #18181b 0%, #09090b 58%, #27272a 100%)", source: "starter" },
+  { id: "banner_carbon", kind: "banner", name: "Carbon Works", description: "Woven carbon with a precision red edge.", rarity: "common", glyph: "CARBON", accent: "#f87171", background: "repeating-linear-gradient(135deg, rgba(255,255,255,.035) 0 2px, transparent 2px 7px), linear-gradient(120deg, #111827, #09090b 65%, #7f1d1d)", source: "shop", price: { currency: "credits", amount: 800 } },
+  { id: "banner_aurora", kind: "banner", name: "Aurora Night", description: "A cold alpine sky with violet light.", rarity: "rare", glyph: "AURORA", accent: "#c4b5fd", background: "linear-gradient(125deg, #020617 0%, #172554 42%, #4c1d95 72%, #0f766e 120%)", source: "shop", price: { currency: "credits", amount: 1400 } },
+  { id: "banner_sunset", kind: "banner", name: "Eifel Sunset", description: "Golden-hour warmth over the Eifel forest.", rarity: "epic", glyph: "EIFEL", accent: "#fbbf24", background: "linear-gradient(125deg, #451a03 0%, #9a3412 38%, #f59e0b 62%, #1e293b 63%, #020617 100%)", source: "shop", price: { currency: "credits", amount: 2200 } },
+  { id: "banner_member_gold", kind: "banner", name: "Members Gold", description: "Reserved for active annual members.", rarity: "member", glyph: "MEMBER", accent: "#fde68a", background: "linear-gradient(125deg, #111827 0%, #422006 45%, #a16207 72%, #18181b 100%)", source: "membership" },
+  { id: "icon_helmet", kind: "icon", name: "Helmet", description: "Ready for the first session.", rarity: "starter", glyph: "H", accent: "#38bdf8", background: "linear-gradient(145deg, #0c4a6e, #082f49)", source: "starter" },
+  { id: "icon_steering", kind: "icon", name: "Steering Wheel", description: "Built for mechanical grip.", rarity: "common", glyph: "SW", accent: "#f8fafc", background: "linear-gradient(145deg, #3f3f46, #18181b)", source: "shop", price: { currency: "credits", amount: 500 } },
+  { id: "icon_wing", kind: "icon", name: "Rear Wing", description: "Downforce, distilled.", rarity: "rare", glyph: "RW", accent: "#f87171", background: "linear-gradient(145deg, #7f1d1d, #18181b)", source: "shop", price: { currency: "credits", amount: 1e3 } },
+  { id: "icon_trophy", kind: "icon", name: "Trophy", description: "A symbol of verified pace.", rarity: "epic", glyph: "T", accent: "#fbbf24", background: "linear-gradient(145deg, #78350f, #451a03)", source: "shop", price: { currency: "tokens", amount: 350 } },
+  { id: "icon_crown", kind: "icon", name: "Champion Crown", description: "A legendary member statement.", rarity: "legendary", glyph: "C", accent: "#fde047", background: "linear-gradient(145deg, #854d0e, #422006 60%, #020617)", source: "shop", price: { currency: "tokens", amount: 900 } },
+  { id: "badge_rookie", kind: "badge", name: "Rookie License", description: "Every racing story starts somewhere.", rarity: "starter", glyph: "R", accent: "#94a3b8", background: "linear-gradient(145deg, #334155, #0f172a)", source: "starter" },
+  { id: "badge_first_lap", kind: "badge", name: "First Flying Lap", description: "Complete your first valid lap.", rarity: "common", glyph: "L1", accent: "#34d399", background: "linear-gradient(145deg, #065f46, #022c22)", source: "achievement", achievementKey: "first_lap" },
+  { id: "badge_clean_10", kind: "badge", name: "Clean Operator", description: "Complete 10 clean laps.", rarity: "rare", glyph: "10", accent: "#38bdf8", background: "linear-gradient(145deg, #075985, #082f49)", source: "achievement", achievementKey: "clean_10" },
+  { id: "badge_distance_100", kind: "badge", name: "Eifel Regular", description: "Drive 100 km in total.", rarity: "rare", glyph: "100", accent: "#a3e635", background: "linear-gradient(145deg, #3f6212, #1a2e05)", source: "achievement", achievementKey: "distance_100" },
+  { id: "badge_personal_best", kind: "badge", name: "Personal Best", description: "Set your first verified personal best.", rarity: "epic", glyph: "PB", accent: "#c4b5fd", background: "linear-gradient(145deg, #5b21b6, #2e1065)", source: "achievement", achievementKey: "personal_best" },
+  { id: "badge_world_record", kind: "badge", name: "World Record", description: "Top a verified global leaderboard.", rarity: "legendary", glyph: "WR", accent: "#fbbf24", background: "linear-gradient(145deg, #92400e, #451a03)", source: "achievement", achievementKey: "world_record" },
+  { id: "badge_annual_2026", kind: "badge", name: "Annual Member 2026", description: "Awarded for an active 2026 membership.", rarity: "member", glyph: "26", accent: "#fde68a", background: "linear-gradient(145deg, #a16207, #422006)", source: "membership", membershipYear: 2026 }
+];
+var COSMETICS_BY_ID = new Map(COSMETIC_CATALOG.map((item) => [item.id, item]));
+function getCosmetic(id) {
+  return id ? COSMETICS_BY_ID.get(id) : void 0;
+}
+
 // src/server/db/driver-database.ts
+var MAX_CREDITED_DISTANCE_KM_PER_REQUEST = 5;
 function formatLapTime(ms) {
   if (ms <= 0 || !isFinite(ms)) return "--:--.---";
   const totalSeconds = ms / 1e3;
@@ -279,6 +1282,16 @@ var DriverDatabase = class {
   leaderboards = /* @__PURE__ */ new Map();
   // World Record Ghost Trajectories: key `${circuitId}_${vehicleClass}_${weather}` -> GhostKeyframePayload[]
   wrGhosts = /* @__PURE__ */ new Map();
+  wallets = /* @__PURE__ */ new Map();
+  ledgers = /* @__PURE__ */ new Map();
+  inventories = /* @__PURE__ */ new Map();
+  loadouts = /* @__PURE__ */ new Map();
+  memberships = /* @__PURE__ */ new Map();
+  chatMessages = [];
+  auditLogs = [];
+  chatMutes = /* @__PURE__ */ new Map();
+  testOrders = /* @__PURE__ */ new Map();
+  chatLastSentAt = /* @__PURE__ */ new Map();
   // Pairing tokens: pairToken -> SessionPairingToken
   pairingTokens = /* @__PURE__ */ new Map();
   // Email verification OTP codes: email -> { code, expiresAt }
@@ -371,20 +1384,33 @@ var DriverDatabase = class {
       this.enablePersistence = false;
     }
   }
+  serializeState() {
+    return {
+      version: 3,
+      users: Array.from(this.users.entries()),
+      passwords: Array.from(this.passwords.entries()),
+      sessions: Array.from(this.sessions.entries()),
+      profiles: Array.from(this.profiles.entries()),
+      stats: Array.from(this.stats.entries()),
+      personalRecords: Array.from(this.personalRecords.entries()),
+      leaderboards: Array.from(this.leaderboards.entries()),
+      wrGhosts: Array.from(this.wrGhosts.entries()),
+      wallets: Array.from(this.wallets.entries()),
+      ledgers: Array.from(this.ledgers.entries()),
+      inventories: Array.from(this.inventories.entries()),
+      loadouts: Array.from(this.loadouts.entries()),
+      memberships: Array.from(this.memberships.entries()),
+      chatMessages: this.chatMessages,
+      auditLogs: this.auditLogs,
+      chatMutes: Array.from(this.chatMutes.entries()),
+      testOrders: Array.from(this.testOrders.entries()),
+      authorizedShortTags: Array.from(this.authorizedShortTags)
+    };
+  }
   saveToDisk() {
     if (!this.enablePersistence || !this.persistPath) return;
     try {
-      const data = {
-        version: 2,
-        users: Array.from(this.users.entries()),
-        passwords: Array.from(this.passwords.entries()),
-        sessions: Array.from(this.sessions.entries()),
-        profiles: Array.from(this.profiles.entries()),
-        stats: Array.from(this.stats.entries()),
-        personalRecords: Array.from(this.personalRecords.entries()),
-        leaderboards: Array.from(this.leaderboards.entries()),
-        authorizedShortTags: Array.from(this.authorizedShortTags)
-      };
+      const data = this.serializeState();
       const dir = path.dirname(this.persistPath);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
@@ -394,18 +1420,7 @@ var DriverDatabase = class {
       if (this.persistPath !== "/tmp/fullofwater-driver-database.json") {
         try {
           this.persistPath = "/tmp/fullofwater-driver-database.json";
-          const data = {
-            version: 2,
-            users: Array.from(this.users.entries()),
-            passwords: Array.from(this.passwords.entries()),
-            sessions: Array.from(this.sessions.entries()),
-            profiles: Array.from(this.profiles.entries()),
-            stats: Array.from(this.stats.entries()),
-            personalRecords: Array.from(this.personalRecords.entries()),
-            leaderboards: Array.from(this.leaderboards.entries()),
-            authorizedShortTags: Array.from(this.authorizedShortTags)
-          };
-          fs.writeFileSync(this.persistPath, JSON.stringify(data, null, 2), "utf-8");
+          fs.writeFileSync(this.persistPath, JSON.stringify(this.serializeState(), null, 2), "utf-8");
         } catch {
         }
       }
@@ -457,6 +1472,36 @@ var DriverDatabase = class {
       if (Array.isArray(data.leaderboards)) {
         this.leaderboards = new Map(data.leaderboards);
       }
+      if (Array.isArray(data.wrGhosts)) {
+        this.wrGhosts = new Map(data.wrGhosts);
+      }
+      if (Array.isArray(data.wallets)) {
+        this.wallets = new Map(data.wallets);
+      }
+      if (Array.isArray(data.ledgers)) {
+        this.ledgers = new Map(data.ledgers);
+      }
+      if (Array.isArray(data.inventories)) {
+        this.inventories = new Map(data.inventories);
+      }
+      if (Array.isArray(data.loadouts)) {
+        this.loadouts = new Map(data.loadouts);
+      }
+      if (Array.isArray(data.memberships)) {
+        this.memberships = new Map(data.memberships);
+      }
+      if (Array.isArray(data.chatMessages)) {
+        this.chatMessages = data.chatMessages;
+      }
+      if (Array.isArray(data.auditLogs)) {
+        this.auditLogs = data.auditLogs;
+      }
+      if (Array.isArray(data.chatMutes)) {
+        this.chatMutes = new Map(data.chatMutes);
+      }
+      if (Array.isArray(data.testOrders)) {
+        this.testOrders = new Map(data.testOrders);
+      }
       if (Array.isArray(data.authorizedShortTags)) {
         for (const tag of data.authorizedShortTags) {
           this.authorizedShortTags.add(tag.trim().toLowerCase());
@@ -464,6 +1509,10 @@ var DriverDatabase = class {
       }
       this.migratePasswordHashes();
       this.migrateSectorLayouts();
+      for (const userId of this.users.keys()) {
+        this.ensureSocialState(userId);
+      }
+      this.saveToDisk();
     } catch (err) {
       console.warn("[DriverDatabase] Error reading persisted state:", err);
     }
@@ -559,6 +1608,417 @@ var DriverDatabase = class {
     return match;
   }
   // ==========================================
+  // COMMUNITY, CUSTOMIZATION, ECONOMY & ADMIN
+  // ==========================================
+  ensureSocialState(userId) {
+    if (!this.users.has(userId)) return;
+    if (!this.wallets.has(userId)) this.wallets.set(userId, { credits: 0, tokens: 0 });
+    if (!this.ledgers.has(userId)) this.ledgers.set(userId, []);
+    if (!this.inventories.has(userId)) {
+      const starters = COSMETIC_CATALOG.filter((item) => item.source === "starter").map((item) => ({
+        cosmeticId: item.id,
+        acquiredAt: Date.now(),
+        source: item.source
+      }));
+      this.inventories.set(userId, starters);
+    }
+    if (!this.loadouts.has(userId)) {
+      this.loadouts.set(userId, { bannerId: "banner_obsidian", iconId: "icon_helmet", badgeIds: ["badge_rookie"] });
+    }
+    const membership = this.getActiveMembership(userId);
+    if (membership) {
+      this.grantCosmetic(userId, membership.badgeId, "membership", membership.expiresAt);
+      this.grantCosmetic(userId, "banner_member_gold", "membership", membership.expiresAt);
+    }
+    const loadout = this.loadouts.get(userId);
+    if (loadout) this.loadouts.set(userId, this.sanitizeLoadout(userId, loadout));
+  }
+  getActiveMembership(userId) {
+    const membership = this.memberships.get(userId);
+    return membership && membership.expiresAt > Date.now() ? membership : null;
+  }
+  getOwnedCosmetic(userId, cosmeticId) {
+    const now = Date.now();
+    return this.inventories.get(userId)?.find((item) => item.cosmeticId === cosmeticId && (!item.expiresAt || item.expiresAt > now));
+  }
+  grantCosmetic(userId, cosmeticId, source, expiresAt) {
+    const definition = getCosmetic(cosmeticId);
+    if (!definition) return false;
+    const inventory = this.inventories.get(userId) || [];
+    const existing = inventory.find((item) => item.cosmeticId === cosmeticId);
+    if (existing && (!existing.expiresAt || existing.expiresAt > Date.now())) {
+      if (expiresAt && (!existing.expiresAt || existing.expiresAt < expiresAt)) {
+        existing.expiresAt = expiresAt;
+        this.inventories.set(userId, inventory);
+        return true;
+      }
+      return false;
+    }
+    const next = inventory.filter((item) => item.cosmeticId !== cosmeticId);
+    next.push({ cosmeticId, acquiredAt: Date.now(), source, ...expiresAt ? { expiresAt } : {} });
+    this.inventories.set(userId, next);
+    return true;
+  }
+  sanitizeLoadout(userId, candidate) {
+    const ownsActive = (id, kind) => Boolean(id && getCosmetic(id)?.kind === kind && this.getOwnedCosmetic(userId, id));
+    const badgeIds = Array.isArray(candidate.badgeIds) ? candidate.badgeIds.filter((id, index, list) => ownsActive(id, "badge") && list.indexOf(id) === index).slice(0, 3) : [];
+    return {
+      bannerId: ownsActive(candidate.bannerId, "banner") ? candidate.bannerId : "banner_obsidian",
+      iconId: ownsActive(candidate.iconId, "icon") ? candidate.iconId : "icon_helmet",
+      badgeIds: badgeIds.length > 0 ? badgeIds : ["badge_rookie"]
+    };
+  }
+  addCurrency(userId, currency, amount, reason, reference) {
+    this.ensureSocialState(userId);
+    const wallet = this.wallets.get(userId);
+    if (!wallet || !Number.isFinite(amount)) return null;
+    const rounded = Math.trunc(amount);
+    const nextBalance = wallet[currency] + rounded;
+    if (nextBalance < 0) return null;
+    wallet[currency] = nextBalance;
+    const entry = {
+      id: crypto.randomUUID(),
+      userId,
+      currency,
+      amount: rounded,
+      balanceAfter: nextBalance,
+      reason,
+      reference,
+      createdAt: Date.now()
+    };
+    const ledger = this.ledgers.get(userId) || [];
+    ledger.unshift(entry);
+    this.ledgers.set(userId, ledger.slice(0, 100));
+    return entry;
+  }
+  refreshAchievementBadges(userId) {
+    const stats = this.stats.get(userId);
+    const records = this.personalRecords.get(userId) || [];
+    const account = this.users.get(userId);
+    const isWorldRecord = account ? Array.from(this.leaderboards.values()).some(
+      (board) => board.some((entry) => entry.rank === 1 && (entry.userId === userId || entry.id.startsWith(`${userId}_`) || entry.driverTag.toLowerCase() === account.driverTag.toLowerCase()))
+    ) : false;
+    if (stats && stats.totalLapsCompleted >= 1) this.grantCosmetic(userId, "badge_first_lap", "achievement");
+    if (stats && stats.cleanLapsCompleted >= 10) this.grantCosmetic(userId, "badge_clean_10", "achievement");
+    if (stats && stats.totalDistanceKm >= 100) this.grantCosmetic(userId, "badge_distance_100", "achievement");
+    if (records.length > 0) this.grantCosmetic(userId, "badge_personal_best", "achievement");
+    if (isWorldRecord) this.grantCosmetic(userId, "badge_world_record", "achievement");
+  }
+  requireDeveloper(userId) {
+    return this.users.get(userId)?.isDeveloper === true;
+  }
+  recordAudit(adminUserId, action, targetType, targetId, reason, metadata) {
+    const admin = this.users.get(adminUserId);
+    if (!admin) return;
+    this.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      actorUserId: adminUserId,
+      actorTag: admin.driverTag,
+      action,
+      targetType,
+      targetId,
+      reason,
+      metadata,
+      createdAt: Date.now()
+    });
+    this.auditLogs = this.auditLogs.slice(0, 500);
+  }
+  getSocialAccountState(userId) {
+    if (!this.users.has(userId)) return null;
+    this.ensureSocialState(userId);
+    const loadout = this.loadouts.get(userId) || { bannerId: null, iconId: null, badgeIds: [] };
+    return {
+      wallet: { ...this.wallets.get(userId) || { credits: 0, tokens: 0 } },
+      inventory: (this.inventories.get(userId) || []).filter((item) => !item.expiresAt || item.expiresAt > Date.now()),
+      loadout: this.sanitizeLoadout(userId, loadout),
+      membership: this.getActiveMembership(userId),
+      ledger: (this.ledgers.get(userId) || []).slice(0, 20)
+    };
+  }
+  updateCustomization(userId, input) {
+    this.ensureSocialState(userId);
+    const current = this.loadouts.get(userId) || { bannerId: null, iconId: null, badgeIds: [] };
+    const next = this.sanitizeLoadout(userId, {
+      bannerId: input.bannerId !== void 0 ? input.bannerId : current.bannerId,
+      iconId: input.iconId !== void 0 ? input.iconId : current.iconId,
+      badgeIds: input.badgeIds !== void 0 ? input.badgeIds : current.badgeIds
+    });
+    this.loadouts.set(userId, next);
+    this.saveToDisk();
+    return this.getSocialAccountState(userId);
+  }
+  purchaseCosmetic(userId, cosmeticId) {
+    const definition = COSMETICS_BY_ID.get(cosmeticId);
+    if (!definition || definition.source !== "shop" || !definition.price) {
+      return { success: false, message: "This item is not available in the shop." };
+    }
+    if (this.getOwnedCosmetic(userId, cosmeticId)) {
+      return { success: false, message: "You already own this item." };
+    }
+    const payment = this.addCurrency(userId, definition.price.currency, -definition.price.amount, "purchase", cosmeticId);
+    if (!payment) return { success: false, message: "Insufficient balance." };
+    this.grantCosmetic(userId, cosmeticId, "shop");
+    this.saveToDisk();
+    return { success: true, social: this.getSocialAccountState(userId) || void 0 };
+  }
+  extendMembership(userId, days) {
+    const now = Date.now();
+    const current = this.getActiveMembership(userId);
+    const startedAt = current?.startedAt || now;
+    const base = current?.expiresAt || now;
+    const expiresAt = base + Math.max(1, Math.trunc(days)) * 24 * 60 * 60 * 1e3;
+    const badgeYear = new Date(startedAt).getFullYear();
+    const badge = COSMETIC_CATALOG.find((item) => item.kind === "badge" && item.membershipYear === badgeYear) || COSMETIC_CATALOG.find((item) => item.kind === "badge" && item.source === "membership");
+    const membership = {
+      tier: "annual",
+      startedAt,
+      expiresAt,
+      badgeId: badge?.id || "badge_annual_2026"
+    };
+    this.memberships.set(userId, membership);
+    this.grantCosmetic(userId, membership.badgeId, "membership", expiresAt);
+    this.grantCosmetic(userId, "banner_member_gold", "membership", expiresAt);
+    return membership;
+  }
+  checkoutProduct(userId, request) {
+    if (process.env.NODE_ENV === "production") {
+      return { success: false, message: "Test checkout is disabled in production." };
+    }
+    if (request.paymentMethod !== "test") return { success: false, message: "Only the local test checkout is available." };
+    const tokenPack = ["tokens_500", "tokens_1200", "tokens_2500"].map((id, index) => [{ id, tokens: [500, 1200, 2500][index] }]).flat().find((pack) => pack.id === request.productId);
+    const orderId = `test_${crypto.randomUUID()}`;
+    if (tokenPack) {
+      this.addCurrency(userId, "tokens", tokenPack.tokens, "test_checkout", orderId);
+      const receipt = { orderId, productId: tokenPack.id, testMode: true, tokensAdded: tokenPack.tokens };
+      this.testOrders.set(orderId, { ...receipt, userId, createdAt: Date.now() });
+      this.saveToDisk();
+      return { success: true, receipt, social: this.getSocialAccountState(userId) || void 0 };
+    }
+    if (request.productId === "membership_annual") {
+      const membership = this.extendMembership(userId, 365);
+      const receipt = {
+        orderId,
+        productId: request.productId,
+        testMode: true,
+        tokensAdded: 0,
+        membershipExpiresAt: membership.expiresAt
+      };
+      this.testOrders.set(orderId, { ...receipt, userId, createdAt: Date.now() });
+      this.saveToDisk();
+      return { success: true, receipt, social: this.getSocialAccountState(userId) || void 0 };
+    }
+    return { success: false, message: "Unknown checkout product." };
+  }
+  getChatHistory(scope, roomCode, limit = 50, includeHidden = false) {
+    const normalizedRoom = scope === "room" ? (roomCode || "").trim().toUpperCase() : void 0;
+    if (scope === "room" && !normalizedRoom) return [];
+    const boundedLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 50));
+    return this.chatMessages.filter(
+      (message) => message.scope === scope && (!normalizedRoom || message.roomCode === normalizedRoom) && (includeHidden || !message.hidden)
+    ).sort((a, b) => a.createdAt - b.createdAt).slice(-boundedLimit);
+  }
+  sendChatMessage(userId, scope, roomCode, body) {
+    const account = this.users.get(userId);
+    if (!account) return { success: false, message: "Sign in to chat." };
+    const cleanBody = String(body || "").replace(/\s+/g, " ").trim();
+    if (!cleanBody) return { success: false, message: "Message cannot be empty." };
+    if (cleanBody.length > 300) return { success: false, message: "Messages are limited to 300 characters." };
+    const now = Date.now();
+    const mutedUntil = this.chatMutes.get(userId) || 0;
+    if (mutedUntil > now) {
+      return { success: false, message: "Chat is muted for this account.", mutedUntil };
+    }
+    if (now - (this.chatLastSentAt.get(userId) || 0) < 1200) {
+      return { success: false, message: "Slow down slightly before sending another message." };
+    }
+    const normalizedRoom = scope === "room" ? String(roomCode || "").trim().toUpperCase().slice(0, 16) : void 0;
+    if (scope === "room" && !normalizedRoom) return { success: false, message: "Room code is required." };
+    this.ensureSocialState(userId);
+    const loadout = this.loadouts.get(userId) || { bannerId: null, iconId: null, badgeIds: [] };
+    const icon = getCosmetic(loadout.iconId);
+    const chatMessage = {
+      id: crypto.randomUUID(),
+      scope,
+      roomCode: normalizedRoom,
+      userId,
+      driverTag: account.driverTag,
+      displayName: account.displayName,
+      avatarColor: account.avatarColor,
+      iconGlyph: icon?.glyph || account.driverTag.slice(0, 2).toUpperCase(),
+      iconAccent: icon?.accent || account.avatarColor,
+      badgeGlyphs: loadout.badgeIds.map((id) => getCosmetic(id)?.glyph).filter((glyph) => Boolean(glyph)),
+      body: cleanBody,
+      createdAt: now
+    };
+    this.chatMessages.push(chatMessage);
+    this.chatMessages = this.chatMessages.slice(-1e3);
+    this.chatLastSentAt.set(userId, now);
+    this.saveToDisk();
+    return { success: true, chatMessage };
+  }
+  getAdminOverview(adminUserId) {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    let creditsOutstanding = 0;
+    let tokensOutstanding = 0;
+    let activeMemberships = 0;
+    for (const userId of this.users.keys()) {
+      const wallet = this.wallets.get(userId);
+      creditsOutstanding += wallet?.credits || 0;
+      tokensOutstanding += wallet?.tokens || 0;
+      if (this.getActiveMembership(userId)) activeMemberships += 1;
+    }
+    return {
+      drivers: this.users.size,
+      verifiedTimes: Array.from(this.leaderboards.values()).reduce((sum, board) => sum + board.length, 0),
+      chatMessages: this.chatMessages.filter((message) => !message.hidden).length,
+      creditsOutstanding,
+      tokensOutstanding,
+      activeMemberships,
+      recentAudit: this.auditLogs.slice(0, 12)
+    };
+  }
+  listAdminUsers(adminUserId) {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    return Array.from(this.users.values()).map((account) => ({
+      userId: account.id,
+      driverTag: account.driverTag,
+      displayName: account.displayName,
+      countryCode: account.countryCode,
+      isGuest: account.isGuest,
+      isDeveloper: Boolean(account.isDeveloper),
+      createdAt: account.createdAt,
+      stats: this.stats.get(account.id) || null,
+      wallet: this.wallets.get(account.id) || { credits: 0, tokens: 0 },
+      membershipExpiresAt: this.memberships.get(account.id)?.expiresAt || null
+    })).sort((a, b) => (b.stats?.lastActive || b.createdAt) - (a.stats?.lastActive || a.createdAt));
+  }
+  enrichLeaderboardEntry(entry) {
+    const userId = entry.userId || this.tagToUserId.get(entry.driverTag.trim().toLowerCase());
+    if (!userId) return entry;
+    this.ensureSocialState(userId);
+    const loadout = this.loadouts.get(userId);
+    const banner = getCosmetic(loadout?.bannerId);
+    const icon = getCosmetic(loadout?.iconId);
+    return {
+      ...entry,
+      userId,
+      bannerBackground: banner?.background,
+      iconGlyph: icon?.glyph,
+      iconAccent: icon?.accent,
+      badgeGlyphs: (loadout?.badgeIds || []).map((id) => getCosmetic(id)?.glyph).filter((glyph) => Boolean(glyph))
+    };
+  }
+  listAdminTimes(adminUserId, circuitId, search = "", limit = 100) {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    const query = search.trim().toLowerCase();
+    const all = Array.from(this.leaderboards.entries()).filter(([circuit]) => !circuitId || circuit === circuitId.toLowerCase()).flatMap(([, board]) => board).map((entry) => this.enrichLeaderboardEntry(entry)).filter((entry) => !query || entry.driverTag.toLowerCase().includes(query) || entry.displayName.toLowerCase().includes(query)).sort((a, b) => b.timestamp - a.timestamp);
+    return { entries: all.slice(0, Math.max(1, Math.min(200, limit))), total: all.length };
+  }
+  deleteLeaderboardTime(adminUserId, circuitId, entryId, reason) {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: "Admin authorization required." };
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3 || cleanReason.length > 300) return { success: false, message: "Provide a moderation reason between 3 and 300 characters." };
+    const cid = circuitId.trim().toLowerCase();
+    const board = this.leaderboards.get(cid);
+    if (!board) return { success: false, message: "Leaderboard not found." };
+    const index = board.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return { success: false, message: "Timed entry not found." };
+    const [removed] = board.splice(index, 1);
+    const wasLeader = removed.rank === 1;
+    const records = this.personalRecords.get(removed.userId || "") || [];
+    const nextRecords = records.filter(
+      (record) => !(record.circuitId === removed.circuitId && record.vehicleId === removed.vehicleId && record.weather === removed.weather && Math.abs(record.bestLapTimeMs - removed.lapTimeMs) <= 1)
+    );
+    if (removed.userId) this.personalRecords.set(removed.userId, nextRecords);
+    board.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    const leaderTime = board[0]?.lapTimeMs || 0;
+    board.forEach((entry, idx) => {
+      entry.rank = idx + 1;
+      entry.deltaToLeaderMs = Math.round(entry.lapTimeMs - leaderTime);
+      if (wasLeader) entry.hasGhostTrajectory = false;
+    });
+    if (wasLeader) {
+      this.wrGhosts.delete(`${cid}_${removed.vehicleClass}_${removed.weather}`);
+    }
+    this.recordAudit(adminUserId, "delete_time", "time", removed.id, cleanReason, {
+      circuitId: cid,
+      driverTag: removed.driverTag,
+      lapTimeMs: removed.lapTimeMs
+    });
+    this.saveToDisk();
+    return { success: true };
+  }
+  listAdminChat(adminUserId, limit = 100) {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    return this.chatMessages.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, Math.max(1, Math.min(200, limit)));
+  }
+  moderateChatMessage(adminUserId, messageId, action, reason) {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: "Admin authorization required." };
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3) return { success: false, message: "Provide a moderation reason." };
+    const message = this.chatMessages.find((item) => item.id === messageId);
+    if (!message) return { success: false, message: "Message not found." };
+    const admin = this.users.get(adminUserId);
+    message.hidden = action === "delete";
+    message.moderatedAt = Date.now();
+    message.moderatedBy = admin?.driverTag;
+    this.recordAudit(adminUserId, action === "delete" ? "delete_chat" : "restore_chat", "chat", message.id, cleanReason, {
+      driverTag: message.driverTag,
+      scope: message.scope
+    });
+    this.saveToDisk();
+    return { success: true };
+  }
+  setChatMute(adminUserId, targetUserId, minutes, reason) {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: "Admin authorization required." };
+    if (!this.users.has(targetUserId)) return { success: false, message: "Driver not found." };
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3) return { success: false, message: "Provide a moderation reason." };
+    const duration = Math.max(1, Math.min(10080, Math.trunc(minutes) || 60));
+    this.chatMutes.set(targetUserId, Date.now() + duration * 60 * 1e3);
+    this.recordAudit(adminUserId, "mute_chat", "user", targetUserId, cleanReason, { minutes: duration });
+    this.saveToDisk();
+    return { success: true };
+  }
+  adjustCurrency(adminUserId, targetUserId, currency, amount, reason) {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: "Admin authorization required." };
+    if (!this.users.has(targetUserId)) return { success: false, message: "Driver not found." };
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3) return { success: false, message: "Provide an adjustment reason." };
+    if (!Number.isFinite(amount) || Math.trunc(amount) === 0) return { success: false, message: "Amount must be a non-zero whole number." };
+    const result = this.addCurrency(targetUserId, currency, Math.trunc(amount), "admin_adjustment", cleanReason);
+    if (!result) return { success: false, message: "Adjustment would create a negative balance." };
+    this.recordAudit(adminUserId, "adjust_currency", "economy", targetUserId, cleanReason, { currency, amount: Math.trunc(amount) });
+    this.saveToDisk();
+    return { success: true };
+  }
+  grantMembership(adminUserId, targetUserId, days, reason) {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: "Admin authorization required." };
+    if (!this.users.has(targetUserId)) return { success: false, message: "Driver not found." };
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3) return { success: false, message: "Provide a grant reason." };
+    const membership = this.extendMembership(targetUserId, days);
+    this.recordAudit(adminUserId, "grant_membership", "membership", targetUserId, cleanReason, { expiresAt: membership.expiresAt });
+    this.saveToDisk();
+    return { success: true };
+  }
+  grantCosmeticToUser(adminUserId, targetUserId, cosmeticId, reason) {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: "Admin authorization required." };
+    if (!this.users.has(targetUserId)) return { success: false, message: "Driver not found." };
+    if (!getCosmetic(cosmeticId)) return { success: false, message: "Cosmetic not found." };
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3) return { success: false, message: "Provide a grant reason." };
+    this.ensureSocialState(targetUserId);
+    this.grantCosmetic(targetUserId, cosmeticId, "admin");
+    this.recordAudit(adminUserId, "grant_cosmetic", "cosmetic", targetUserId, cleanReason, { cosmeticId });
+    this.saveToDisk();
+    return { success: true };
+  }
+  listAuditLog(adminUserId, limit = 100) {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    return this.auditLogs.slice(0, Math.max(1, Math.min(200, limit)));
+  }
+  // ==========================================
   // AUTHENTICATION & DRIVER ACCOUNTS
   // ==========================================
   register(payload, isGuest = false) {
@@ -637,6 +2097,7 @@ var DriverDatabase = class {
     this.profiles.set(userId, profile);
     this.stats.set(userId, initialStats);
     this.personalRecords.set(userId, []);
+    this.ensureSocialState(userId);
     const sessionToken = this.createSignedSessionToken(account);
     this.sessions.set(sessionToken, userId);
     this.saveToDisk();
@@ -748,6 +2209,7 @@ var DriverDatabase = class {
     if (!account) {
       return { success: false, message: "User not found." };
     }
+    this.ensureSocialState(userId);
     return {
       success: true,
       account,
@@ -840,6 +2302,7 @@ var DriverDatabase = class {
     this.profiles.set(userId, profile);
     this.stats.set(userId, stats);
     this.personalRecords.set(userId, existingRecords);
+    this.ensureSocialState(userId);
     for (const [circuitId, entries] of this.leaderboards.entries()) {
       let modified = false;
       for (const entry of entries) {
@@ -870,7 +2333,7 @@ var DriverDatabase = class {
   // ==========================================
   // DRIVER ACTIVITY & TELEMETRY STATS
   // ==========================================
-  updateDriverActivity(driverTag, deltaKm, lapCompleted, isCleanLap, vehicleId, liveryName, flightTimeDeltaSeconds, currentSpeedKmh) {
+  updateDriverActivity(driverTag, deltaKm, lapCompleted, isCleanLap, vehicleId, liveryName, flightTimeDeltaSeconds, currentSpeedKmh, rewardUserId) {
     const key = driverTag.trim().toLowerCase();
     const userId = this.tagToUserId.get(key);
     if (!userId) return null;
@@ -914,6 +2377,16 @@ var DriverDatabase = class {
     }
     stats.lastActive = Date.now();
     this.stats.set(userId, stats);
+    if (rewardUserId === userId) {
+      const creditedDistanceKm = Math.min(Math.max(0, deltaKm), MAX_CREDITED_DISTANCE_KM_PER_REQUEST);
+      const distanceCredits = Math.round(creditedDistanceKm * 20);
+      if (distanceCredits > 0) this.addCurrency(userId, "credits", distanceCredits, "driving_distance");
+      if (lapCompleted) {
+        this.addCurrency(userId, "credits", 150, "clean_lap");
+        if (isCleanLap) this.addCurrency(userId, "credits", 50, "clean_lap");
+      }
+    }
+    this.refreshAchievementBadges(userId);
     this.saveToDisk();
     return stats;
   }
@@ -933,6 +2406,15 @@ var DriverDatabase = class {
   // ==========================================
   submitLap(submission) {
     const tagKey = submission.driverTag.trim().toLowerCase();
+    if (submission.sessionToken) {
+      const session2 = this.getAccountBySession(submission.sessionToken);
+      if (!session2.success || !session2.account) {
+        return { accepted: false, reason: "Invalid or expired lap submission session.", newPersonalBest: false, newWorldRecord: false };
+      }
+      if (session2.account.driverTag.trim().toLowerCase() !== tagKey) {
+        return { accepted: false, reason: "Lap driverTag does not match the signed-in account.", newPersonalBest: false, newWorldRecord: false };
+      }
+    }
     let userId = this.tagToUserId.get(tagKey);
     if (!userId) {
       const reg = this.register({ driverTag: submission.driverTag, email: "" }, true);
@@ -1076,6 +2558,7 @@ var DriverDatabase = class {
     const newEntry = {
       rank: 1,
       id: entryId,
+      userId,
       driverTag: account.driverTag,
       displayName: account.displayName,
       countryCode: account.countryCode,
@@ -1116,6 +2599,12 @@ var DriverDatabase = class {
       const wrKey = `${circuitId}_${submission.vehicleClass || "GTE"}_${submission.weather || "clear"}`;
       this.wrGhosts.set(wrKey, submission.ghostTrajectory);
     }
+    const session = submission.sessionToken ? this.getAccountBySession(submission.sessionToken) : null;
+    if (session?.success && session.account?.id === userId) {
+      if (newPersonalBest) this.addCurrency(userId, "credits", 250, "personal_best", entryId);
+      if (isWorldRecord) this.addCurrency(userId, "credits", 500, "world_record", entryId);
+    }
+    this.refreshAchievementBadges(userId);
     this.saveToDisk();
     return {
       accepted: true,
@@ -1154,7 +2643,7 @@ var DriverDatabase = class {
     const total = board.length;
     const offset = filter.offset || 0;
     const limit = Math.min(filter.limit || 25, 25);
-    const paged = board.slice(offset, offset + limit);
+    const paged = board.slice(offset, offset + limit).map((entry) => this.enrichLeaderboardEntry(entry));
     return { total, entries: paged };
   }
   // ==========================================
@@ -1190,20 +2679,33 @@ var DriverDatabase = class {
   // ==========================================
   // AUTOMATED PHONE CONTROLLER DEVICE PAIRING
   // ==========================================
-  createPairingSession(driverTag, hostIp = "localhost") {
+  createPairingSession(driverTag, hostIp = "localhost", preferredToken) {
     const cleanTag = driverTag.trim().toUpperCase();
+    const cleanPreferred = (preferredToken || "").replace(/[\s-]+/g, "").trim();
+    const now = Date.now();
     let pairToken = "";
-    for (let attempt = 0; attempt < 1e3; attempt++) {
-      const candidate = Math.floor(1e5 + Math.random() * 9e5).toString();
-      if (!this.pairingTokens.has(candidate)) {
-        pairToken = candidate;
-        break;
+    let preservePaired = false;
+    if (/^\d{6}$/.test(cleanPreferred)) {
+      const existing = this.pairingTokens.get(cleanPreferred);
+      if (!existing || now > existing.expiresAt || existing.driverTag === cleanTag) {
+        pairToken = cleanPreferred;
+        preservePaired = Boolean(
+          existing && now <= existing.expiresAt && existing.driverTag === cleanTag && existing.paired
+        );
+      }
+    }
+    if (!pairToken) {
+      for (let attempt = 0; attempt < 1e3; attempt++) {
+        const candidate = Math.floor(1e5 + Math.random() * 9e5).toString();
+        if (!this.pairingTokens.has(candidate)) {
+          pairToken = candidate;
+          break;
+        }
       }
     }
     if (!pairToken) {
       throw new Error("Unable to allocate a unique pairing token.");
     }
-    const now = Date.now();
     const tokenObj = {
       pairToken,
       driverTag: cleanTag,
@@ -1211,10 +2713,13 @@ var DriverDatabase = class {
       createdAt: now,
       expiresAt: now + 15 * 60 * 1e3,
       // 15 minutes validity
-      paired: false
+      paired: preservePaired
     };
     this.pairingTokens.set(pairToken, tokenObj);
     return tokenObj;
+  }
+  upsertPairingSession(tokenObj) {
+    this.pairingTokens.set(tokenObj.pairToken, tokenObj);
   }
   verifyPairingSession(pairToken, driverTag) {
     const tokenObj = this.pairingTokens.get(pairToken);
@@ -1234,12 +2739,13 @@ var DriverDatabase = class {
   }
   checkPairingStatus(pairToken) {
     const tokenObj = this.pairingTokens.get(pairToken);
-    if (!tokenObj) return { paired: false };
+    if (!tokenObj) return { known: false, paired: false };
     if (Date.now() > tokenObj.expiresAt) {
       this.pairingTokens.delete(pairToken);
-      return { paired: false };
+      return { known: false, paired: false };
     }
     return {
+      known: true,
       paired: tokenObj.paired,
       driverTag: tokenObj.driverTag,
       expiresAt: tokenObj.expiresAt
@@ -1649,14 +3155,14 @@ async function savePairingSession(tokenObj) {
   }
 }
 async function markPairVerified(pairToken, driverTag, db) {
-  const cleanToken = (pairToken || "").trim();
+  const cleanToken = (pairToken || "").replace(/[\s-]+/g, "").trim();
   const localRes = db.verifyPairingSession(cleanToken, driverTag);
   const cache = getPairCache();
-  if (!cache) {
+  if (!localRes.success && localRes.message && localRes.message !== "Invalid pairing token.") {
     return localRes;
   }
   let resolvedToken = localRes.tokenObj;
-  if (!resolvedToken) {
+  if (!resolvedToken && cache) {
     try {
       const cachedSess = await cache.get(`sess:${cleanToken}`);
       if (cachedSess) {
@@ -1668,28 +3174,51 @@ async function markPairVerified(pairToken, driverTag, db) {
         }
         cachedSess.paired = true;
         resolvedToken = cachedSess;
+        db.upsertPairingSession(cachedSess);
         await cache.set(`sess:${cleanToken}`, cachedSess, { ttl: 900 });
       }
     } catch {
     }
   }
+  if (!resolvedToken && isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken)) {
+    const now = Date.now();
+    const resolvedTag2 = (driverTag || "RACER").trim().toUpperCase();
+    resolvedToken = {
+      pairToken: cleanToken,
+      driverTag: resolvedTag2,
+      hostIp: "vercel",
+      createdAt: now,
+      expiresAt: now + 15 * 60 * 1e3,
+      paired: true
+    };
+    db.upsertPairingSession(resolvedToken);
+    if (cache) {
+      try {
+        await cache.set(`sess:${cleanToken}`, resolvedToken, { ttl: 900 });
+      } catch {
+      }
+    }
+  }
   const resolvedTag = (driverTag || resolvedToken?.driverTag || "RACER").trim().toUpperCase();
   if (resolvedToken) {
-    try {
-      const verifySlot = {
-        paired: true,
-        driverTag: resolvedTag,
-        verifiedAt: Date.now()
-      };
-      await cache.set(`verify:${cleanToken}`, verifySlot, { ttl: 300 });
-    } catch {
+    if (cache) {
+      try {
+        await cache.set(`sess:${cleanToken}`, resolvedToken, { ttl: 900 });
+        const verifySlot = {
+          paired: true,
+          driverTag: resolvedTag,
+          verifiedAt: Date.now()
+        };
+        await cache.set(`verify:${cleanToken}`, verifySlot, { ttl: 300 });
+      } catch {
+      }
     }
     return { success: true, tokenObj: resolvedToken };
   }
   return localRes;
 }
 async function checkPairVerified(pairToken, db) {
-  const cleanToken = (pairToken || "").trim();
+  const cleanToken = (pairToken || "").replace(/[\s-]+/g, "").trim();
   const localStatus = db.checkPairingStatus(cleanToken);
   if (localStatus.paired) {
     return localStatus;
@@ -1702,19 +3231,32 @@ async function checkPairVerified(pairToken, db) {
     const verifySlot = await cache.get(`verify:${cleanToken}`);
     if (verifySlot && verifySlot.paired) {
       return {
+        known: true,
         paired: true,
         driverTag: verifySlot.driverTag || localStatus.driverTag,
         expiresAt: localStatus.expiresAt
       };
+    }
+    if (!localStatus.known) {
+      const cachedSess = await cache.get(`sess:${cleanToken}`);
+      if (cachedSess && Date.now() <= cachedSess.expiresAt) {
+        db.upsertPairingSession(cachedSess);
+        return {
+          known: true,
+          paired: Boolean(cachedSess.paired),
+          driverTag: cachedSess.driverTag,
+          expiresAt: cachedSess.expiresAt
+        };
+      }
     }
   } catch {
   }
   return localStatus;
 }
 async function pushPairSignal(pairToken, from, type, payload, db) {
-  const cleanToken = (pairToken || "").trim();
+  const cleanToken = (pairToken || "").replace(/[\s-]+/g, "").trim();
   const pairing = await checkPairVerified(cleanToken, db);
-  if (!pairing.paired) {
+  if (!pairing.paired && !(isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken))) {
     return { success: false, message: "Pairing token has not been verified." };
   }
   const localRes = db.sendPairSignal(cleanToken, from, type, payload);
@@ -1793,9 +3335,9 @@ async function pushPairSignal(pairToken, from, type, payload, db) {
   return localRes;
 }
 async function readPairSignals(pairToken, role, db) {
-  const cleanToken = (pairToken || "").trim();
+  const cleanToken = (pairToken || "").replace(/[\s-]+/g, "").trim();
   const pairing = await checkPairVerified(cleanToken, db);
-  if (!pairing.paired) {
+  if (!pairing.paired && !(isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken))) {
     return { success: false, messages: [] };
   }
   const localRes = db.pollPairSignal(cleanToken, role);
@@ -2414,6 +3956,26 @@ function parseCookies(cookieHeader) {
   }
   return list;
 }
+function getRequestSessionToken(req, url, cookies) {
+  return (req.headers.authorization || "").replace(/^Bearer\s+/, "") || cookies["fullofwater_session"] || cookies["session_token"] || url.searchParams.get("token") || "";
+}
+function resolveRequestAccount(req, url, cookies, db) {
+  const token = getRequestSessionToken(req, url, cookies);
+  if (!token) return null;
+  const auth = db.getAccountBySession(token);
+  return auth.success && auth.account ? { token, auth } : null;
+}
+function sendUnauthorized(res, message = "Sign in to continue.") {
+  sendJson(res, 401, { success: false, message });
+}
+function sendForbidden(res, message = "Admin authorization required.") {
+  sendJson(res, 403, { success: false, message });
+}
+function parseBoundedInteger(value, fallback, min, max) {
+  const parsed = Number.parseInt(value || "", 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
 function buildSessionCookieHeader(token, maxAgeSeconds = 30 * 24 * 60 * 60, isSecure = false) {
   const parts = [
     `fullofwater_session=${encodeURIComponent(token)}`,
@@ -2567,12 +4129,260 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
     sendJson(res, result.success ? 200 : 400, result, headers);
     return true;
   }
+  const authenticatedSession = resolveRequestAccount(req, url, cookies, db);
+  if (pathname === "/api/social/state" && req.method === "GET") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const social = db.getSocialAccountState(authenticatedSession.auth.account.id);
+    sendJson(res, 200, { success: Boolean(social), social: social || void 0 });
+    return true;
+  }
+  if (pathname === "/api/social/customization" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body || typeof body !== "object") {
+      sendJson(res, 400, { success: false, message: "Invalid customization payload." });
+      return true;
+    }
+    const social = db.updateCustomization(authenticatedSession.auth.account.id, body);
+    sendJson(res, social ? 200 : 404, { success: Boolean(social), social: social || void 0 });
+    return true;
+  }
+  if (pathname === "/api/shop/purchase" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body?.cosmeticId) {
+      sendJson(res, 400, { success: false, message: "Missing cosmeticId." });
+      return true;
+    }
+    const result = db.purchaseCosmetic(authenticatedSession.auth.account.id, body.cosmeticId);
+    sendJson(res, result.success ? 200 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/shop/checkout" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body?.productId || body.paymentMethod !== "test") {
+      sendJson(res, 400, { success: false, message: "A product and local test payment method are required." });
+      return true;
+    }
+    const result = db.checkoutProduct(authenticatedSession.auth.account.id, body);
+    sendJson(res, result.success ? 200 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/chat/history" && req.method === "GET") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const scope = url.searchParams.get("scope") === "room" ? "room" : "global";
+    const roomCode = url.searchParams.get("room") || void 0;
+    const limit = parseBoundedInteger(url.searchParams.get("limit"), 50, 1, 100);
+    const messages = db.getChatHistory(scope, roomCode, limit);
+    sendJson(res, 200, { success: true, messages });
+    return true;
+  }
+  if (pathname === "/api/chat/send" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body || body.scope !== "global" && body.scope !== "room") {
+      sendJson(res, 400, { success: false, message: "Chat scope must be global or room." });
+      return true;
+    }
+    const result = db.sendChatMessage(authenticatedSession.auth.account.id, body.scope, body.roomCode, body.body || "");
+    sendJson(res, result.success ? 200 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/admin/overview" && req.method === "GET") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const userId = authenticatedSession.auth.account.id;
+    const overview = db.getAdminOverview(userId);
+    if (!overview) {
+      sendForbidden(res);
+      return true;
+    }
+    const audit = db.listAuditLog(userId, 30) || [];
+    sendJson(res, 200, { success: true, overview, audit });
+    return true;
+  }
+  if (pathname === "/api/admin/users" && req.method === "GET") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const users = db.listAdminUsers(authenticatedSession.auth.account.id);
+    if (!users) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, users });
+    return true;
+  }
+  if (pathname === "/api/admin/times" && req.method === "GET") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const circuitId = url.searchParams.get("circuit") || void 0;
+    const search = url.searchParams.get("search") || "";
+    const limit = parseBoundedInteger(url.searchParams.get("limit"), 100, 1, 200);
+    const result = db.listAdminTimes(authenticatedSession.auth.account.id, circuitId, search, limit);
+    if (!result) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, ...result });
+    return true;
+  }
+  if (pathname === "/api/admin/times/delete" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body?.circuitId || !body.entryId || !body.reason) {
+      sendJson(res, 400, { success: false, message: "Circuit, timed entry, and moderation reason are required." });
+      return true;
+    }
+    const result = db.deleteLeaderboardTime(authenticatedSession.auth.account.id, body.circuitId, body.entryId, body.reason);
+    sendJson(res, result.success ? 200 : result.message === "Admin authorization required." ? 403 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/admin/chat" && req.method === "GET") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const limit = parseBoundedInteger(url.searchParams.get("limit"), 100, 1, 200);
+    const messages = db.listAdminChat(authenticatedSession.auth.account.id, limit);
+    if (!messages) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, messages });
+    return true;
+  }
+  if (pathname === "/api/admin/chat/moderate" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body?.messageId || body.action !== "delete" && body.action !== "restore" || !body.reason) {
+      sendJson(res, 400, { success: false, message: "Message, action, and moderation reason are required." });
+      return true;
+    }
+    const result = db.moderateChatMessage(authenticatedSession.auth.account.id, body.messageId, body.action, body.reason);
+    sendJson(res, result.success ? 200 : result.message === "Admin authorization required." ? 403 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/admin/users/mute" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body?.userId || !body.reason || typeof body.minutes !== "number" || !Number.isFinite(body.minutes)) {
+      sendJson(res, 400, { success: false, message: "Driver, duration, and moderation reason are required." });
+      return true;
+    }
+    const result = db.setChatMute(authenticatedSession.auth.account.id, body.userId, body.minutes, body.reason);
+    sendJson(res, result.success ? 200 : result.message === "Admin authorization required." ? 403 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/admin/economy/adjust" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body?.userId || body.currency !== "credits" && body.currency !== "tokens" || typeof body.amount !== "number" || !Number.isFinite(body.amount) || !body.reason) {
+      sendJson(res, 400, { success: false, message: "Driver, currency, amount, and adjustment reason are required." });
+      return true;
+    }
+    const result = db.adjustCurrency(authenticatedSession.auth.account.id, body.userId, body.currency, body.amount, body.reason);
+    sendJson(res, result.success ? 200 : result.message === "Admin authorization required." ? 403 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/admin/membership/grant" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body?.userId || typeof body.days !== "number" || !Number.isFinite(body.days) || !body.reason) {
+      sendJson(res, 400, { success: false, message: "Driver, duration, and grant reason are required." });
+      return true;
+    }
+    const result = db.grantMembership(authenticatedSession.auth.account.id, body.userId, body.days, body.reason);
+    sendJson(res, result.success ? 200 : result.message === "Admin authorization required." ? 403 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/admin/cosmetics/grant" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    if (!body?.userId || !body.cosmeticId || !body.reason) {
+      sendJson(res, 400, { success: false, message: "Driver, cosmetic, and grant reason are required." });
+      return true;
+    }
+    const result = db.grantCosmeticToUser(authenticatedSession.auth.account.id, body.userId, body.cosmeticId, body.reason);
+    sendJson(res, result.success ? 200 : result.message === "Admin authorization required." ? 403 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/admin/audit" && req.method === "GET") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const limit = parseBoundedInteger(url.searchParams.get("limit"), 100, 1, 200);
+    const audit = db.listAuditLog(authenticatedSession.auth.account.id, limit);
+    if (!audit) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, audit });
+    return true;
+  }
   if (pathname === "/api/stats/telemetry" && req.method === "POST") {
     const body = await readJsonBody(req);
     if (!body || !body.driverTag) {
       sendJson(res, 400, { success: false, message: "Missing driverTag." });
       return true;
     }
+    const telemetryNumbers = [body.deltaKm, body.flightTimeDeltaSeconds, body.currentSpeedKmh];
+    if (telemetryNumbers.some((value) => value !== void 0 && (typeof value !== "number" || !Number.isFinite(value) || value < 0))) {
+      sendJson(res, 400, { success: false, message: "Telemetry values must be finite, non-negative numbers." });
+      return true;
+    }
+    if ((body.deltaKm || 0) > 100 || (body.flightTimeDeltaSeconds || 0) > 3600 || (body.currentSpeedKmh || 0) > 500) {
+      sendJson(res, 400, { success: false, message: "Telemetry values exceed the accepted session bounds." });
+      return true;
+    }
+    if (authenticatedSession && authenticatedSession.auth.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
+      sendJson(res, 403, { success: false, message: "Telemetry driverTag does not match the signed-in account." });
+      return true;
+    }
+    const rewardUserId = authenticatedSession?.auth.account?.driverTag.toLowerCase() === body.driverTag.trim().toLowerCase() ? authenticatedSession.auth.account.id : void 0;
     const updated = db.updateDriverActivity(
       body.driverTag,
       body.deltaKm || 0,
@@ -2581,9 +4391,11 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       body.vehicleId || "",
       body.liveryName || "",
       body.flightTimeDeltaSeconds || 0,
-      body.currentSpeedKmh || 0
+      body.currentSpeedKmh || 0,
+      rewardUserId
     );
-    sendJson(res, 200, { success: true, stats: updated });
+    const social = rewardUserId ? db.getSocialAccountState(rewardUserId) : null;
+    sendJson(res, updated ? 200 : 404, { success: Boolean(updated), stats: updated, social: social || void 0 });
     return true;
   }
   if (pathname === "/api/leaderboard" && req.method === "GET") {
@@ -2605,8 +4417,27 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Invalid lap submission payload." });
       return true;
     }
-    const result = db.submitLap(body);
-    sendJson(res, result.accepted ? 200 : 422, result);
+    const bodySession = body.sessionToken ? db.getAccountBySession(body.sessionToken) : null;
+    if (body.sessionToken && (!bodySession?.success || !bodySession.account)) {
+      sendJson(res, 401, { success: false, message: "Invalid lap submission session." });
+      return true;
+    }
+    if (bodySession?.account && bodySession.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
+      sendJson(res, 403, { success: false, message: "Lap driverTag does not match the signed-in account." });
+      return true;
+    }
+    if (authenticatedSession?.auth.account && authenticatedSession.auth.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
+      sendJson(res, 403, { success: false, message: "Lap driverTag does not match the active session." });
+      return true;
+    }
+    const submission = {
+      ...body,
+      sessionToken: body.sessionToken || authenticatedSession?.token
+    };
+    const result = db.submitLap(submission);
+    const socialAccount = bodySession?.account || authenticatedSession?.auth.account;
+    const social = socialAccount ? db.getSocialAccountState(socialAccount.id) : null;
+    sendJson(res, result.accepted ? 200 : 422, { ...result, social: social || void 0 });
     return true;
   }
   if (pathname === "/api/ghost/wr" && req.method === "GET") {
@@ -2627,7 +4458,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Missing driverTag." });
       return true;
     }
-    const tokenObj = db.createPairingSession(body.driverTag, body.hostIp);
+    const tokenObj = db.createPairingSession(body.driverTag, body.hostIp, body.preferredToken);
     await savePairingSession(tokenObj);
     sendJson(res, 200, { success: true, pairing: tokenObj });
     return true;

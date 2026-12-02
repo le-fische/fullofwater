@@ -1,0 +1,91 @@
+{
+  "trackName": "Watkins Glen International",
+  "circuitId": "watkins_glen",
+  "totalLength": 5472.310366384015,
+  "totalLengthMeters": 5472.310366384015,
+  "sampleCount": 1095,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 365,
+      "collisionStartSample": 0,
+      "collisionEndSample": 390,
+      "startDistanceM": 0,
+      "endDistanceM": 1824.1034554613382,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1949.1562517681027,
+      "bounds": {
+        "min": [
+          -131.9280100317899,
+          455.59197154391705,
+          -920.0597197610421
+        ],
+        "max": [
+          548.8830361982245,
+          496.44788622494656,
+          569.1941663378366
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/watkins_glen_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/watkins_glen_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 365,
+      "endSample": 730,
+      "collisionStartSample": 340,
+      "collisionEndSample": 755,
+      "startDistanceM": 1824.1034554613382,
+      "endDistanceM": 3648.2069109226763,
+      "collisionStartDistanceM": 1699.0506591545736,
+      "collisionEndDistanceM": 3773.2597072294407,
+      "bounds": {
+        "min": [
+          -113.48594892772087,
+          452.5530742114401,
+          179.63889195698263
+        ],
+        "max": [
+          548.8830361982245,
+          496.44788622494656,
+          837.3825019336575
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/watkins_glen_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/watkins_glen_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 730,
+      "endSample": 1095,
+      "collisionStartSample": 705,
+      "collisionEndSample": 1095,
+      "startDistanceM": 3648.2069109226763,
+      "endDistanceM": 5472.310366384015,
+      "collisionStartDistanceM": 3523.154114615912,
+      "collisionEndDistanceM": 5472.310366384015,
+      "bounds": {
+        "min": [
+          -170.95785560900268,
+          472.8104937290747,
+          -846.8982665353017
+        ],
+        "max": [
+          239.24409290005886,
+          485.78994053660585,
+          392.2503778320002
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/watkins_glen_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/watkins_glen_chunk_02.col.glb"
+    }
+  ]
+}

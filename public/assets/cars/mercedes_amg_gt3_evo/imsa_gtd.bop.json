@@ -1,0 +1,8 @@
+{
+  "id": "mercedes_amg_gt3_evo_imsa_gtd",
+  "vehicleId": "mercedes_amg_gt3_evo",
+  "series": "IMSA (GTD)",
+  "ballastKg": 20,
+  "restrictorPercent": 96,
+  "tireCompound": "slick_medium"
+}

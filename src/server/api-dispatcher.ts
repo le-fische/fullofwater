@@ -6,7 +6,20 @@ import {
   ClaimGuestPayload,
   LapSubmissionPayload,
   LeaderboardFilter,
+  AuthResponse,
 } from '../common/auth/driver-types';
+import {
+  AdminChatResponse,
+  AdminOverviewResponse,
+  AdminTimesResponse,
+  AdminUsersResponse,
+  ApiResult,
+  ChatHistoryResponse,
+  CheckoutRequest,
+  CurrencyCode,
+  PurchaseResponse,
+  SocialStateResponse,
+} from '../common/auth/social-types';
 import {
   isRuntimeCacheEnabled,
   savePairingSession,
@@ -124,6 +137,42 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
     }
   }
   return list;
+}
+
+function getRequestSessionToken(req: IncomingMessage, url: URL, cookies: Record<string, string>): string {
+  return (
+    (req.headers.authorization || '').replace(/^Bearer\s+/, '') ||
+    cookies['fullofwater_session'] ||
+    cookies['session_token'] ||
+    url.searchParams.get('token') ||
+    ''
+  );
+}
+
+function resolveRequestAccount(
+  req: IncomingMessage,
+  url: URL,
+  cookies: Record<string, string>,
+  db: DriverDatabase
+): { token: string; auth: AuthResponse } | null {
+  const token = getRequestSessionToken(req, url, cookies);
+  if (!token) return null;
+  const auth = db.getAccountBySession(token);
+  return auth.success && auth.account ? { token, auth } : null;
+}
+
+function sendUnauthorized(res: ServerResponse, message = 'Sign in to continue.'): void {
+  sendJson(res, 401, { success: false, message } satisfies ApiResult);
+}
+
+function sendForbidden(res: ServerResponse, message = 'Admin authorization required.'): void {
+  sendJson(res, 403, { success: false, message } satisfies ApiResult);
+}
+
+function parseBoundedInteger(value: string | null, fallback: number, min: number, max: number): number {
+  const parsed = Number.parseInt(value || '', 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
 }
 
 function buildSessionCookieHeader(token: string, maxAgeSeconds: number = 30 * 24 * 60 * 60, isSecure: boolean = false): string {
@@ -325,6 +374,275 @@ export async function handleApiRequest(
     return true;
   }
 
+  const authenticatedSession = resolveRequestAccount(req, url, cookies, db);
+
+  // 4b. GET /api/social/state
+  if (pathname === '/api/social/state' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const social = db.getSocialAccountState(authenticatedSession.auth.account!.id);
+    sendJson(res, 200, { success: Boolean(social), social: social || undefined } satisfies SocialStateResponse);
+    return true;
+  }
+
+  // 4c. POST /api/social/customization
+  if (pathname === '/api/social/customization' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ bannerId?: string | null; iconId?: string | null; badgeIds?: string[] }>(req);
+    if (!body || typeof body !== 'object') {
+      sendJson(res, 400, { success: false, message: 'Invalid customization payload.' } satisfies ApiResult);
+      return true;
+    }
+    const social = db.updateCustomization(authenticatedSession.auth.account!.id, body);
+    sendJson(res, social ? 200 : 404, { success: Boolean(social), social: social || undefined } satisfies SocialStateResponse);
+    return true;
+  }
+
+  // 4d. POST /api/shop/purchase
+  if (pathname === '/api/shop/purchase' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ cosmeticId?: string }>(req);
+    if (!body?.cosmeticId) {
+      sendJson(res, 400, { success: false, message: 'Missing cosmeticId.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.purchaseCosmetic(authenticatedSession.auth.account!.id, body.cosmeticId);
+    sendJson(res, result.success ? 200 : 400, result satisfies PurchaseResponse);
+    return true;
+  }
+
+  // 4e. POST /api/shop/checkout
+  if (pathname === '/api/shop/checkout' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<CheckoutRequest>(req);
+    if (!body?.productId || body.paymentMethod !== 'test') {
+      sendJson(res, 400, { success: false, message: 'A product and local test payment method are required.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.checkoutProduct(authenticatedSession.auth.account!.id, body);
+    sendJson(res, result.success ? 200 : 400, result);
+    return true;
+  }
+
+  // 4f. GET /api/chat/history
+  if (pathname === '/api/chat/history' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const scope = url.searchParams.get('scope') === 'room' ? 'room' : 'global';
+    const roomCode = url.searchParams.get('room') || undefined;
+    const limit = parseBoundedInteger(url.searchParams.get('limit'), 50, 1, 100);
+    const messages = db.getChatHistory(scope, roomCode, limit);
+    sendJson(res, 200, { success: true, messages } satisfies ChatHistoryResponse);
+    return true;
+  }
+
+  // 4g. POST /api/chat/send
+  if (pathname === '/api/chat/send' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ scope?: 'global' | 'room'; roomCode?: string; body?: string }>(req);
+    if (!body || (body.scope !== 'global' && body.scope !== 'room')) {
+      sendJson(res, 400, { success: false, message: 'Chat scope must be global or room.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.sendChatMessage(authenticatedSession.auth.account!.id, body.scope, body.roomCode, body.body || '');
+    sendJson(res, result.success ? 200 : 400, result);
+    return true;
+  }
+
+  // 4h. GET /api/admin/overview
+  if (pathname === '/api/admin/overview' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const userId = authenticatedSession.auth.account!.id;
+    const overview = db.getAdminOverview(userId);
+    if (!overview) {
+      sendForbidden(res);
+      return true;
+    }
+    const audit = db.listAuditLog(userId, 30) || [];
+    sendJson(res, 200, { success: true, overview, audit } satisfies AdminOverviewResponse);
+    return true;
+  }
+
+  // 4i. GET /api/admin/users
+  if (pathname === '/api/admin/users' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const users = db.listAdminUsers(authenticatedSession.auth.account!.id);
+    if (!users) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, users } satisfies AdminUsersResponse);
+    return true;
+  }
+
+  // 4j. GET /api/admin/times
+  if (pathname === '/api/admin/times' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const circuitId = url.searchParams.get('circuit') || undefined;
+    const search = url.searchParams.get('search') || '';
+    const limit = parseBoundedInteger(url.searchParams.get('limit'), 100, 1, 200);
+    const result = db.listAdminTimes(authenticatedSession.auth.account!.id, circuitId, search, limit);
+    if (!result) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, ...result } satisfies AdminTimesResponse);
+    return true;
+  }
+
+  // 4k. POST /api/admin/times/delete
+  if (pathname === '/api/admin/times/delete' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ circuitId?: string; entryId?: string; reason?: string }>(req);
+    if (!body?.circuitId || !body.entryId || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'Circuit, timed entry, and moderation reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.deleteLeaderboardTime(authenticatedSession.auth.account!.id, body.circuitId, body.entryId, body.reason);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4l. GET /api/admin/chat
+  if (pathname === '/api/admin/chat' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const limit = parseBoundedInteger(url.searchParams.get('limit'), 100, 1, 200);
+    const messages = db.listAdminChat(authenticatedSession.auth.account!.id, limit);
+    if (!messages) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, messages } satisfies AdminChatResponse);
+    return true;
+  }
+
+  // 4m. POST /api/admin/chat/moderate
+  if (pathname === '/api/admin/chat/moderate' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ messageId?: string; action?: 'delete' | 'restore'; reason?: string }>(req);
+    if (!body?.messageId || (body.action !== 'delete' && body.action !== 'restore') || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'Message, action, and moderation reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.moderateChatMessage(authenticatedSession.auth.account!.id, body.messageId, body.action, body.reason);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4n. POST /api/admin/users/mute
+  if (pathname === '/api/admin/users/mute' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ userId?: string; minutes?: number; reason?: string }>(req);
+    if (!body?.userId || !body.reason || typeof body.minutes !== 'number' || !Number.isFinite(body.minutes)) {
+      sendJson(res, 400, { success: false, message: 'Driver, duration, and moderation reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.setChatMute(authenticatedSession.auth.account!.id, body.userId, body.minutes, body.reason);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4o. POST /api/admin/economy/adjust
+  if (pathname === '/api/admin/economy/adjust' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ userId?: string; currency?: CurrencyCode; amount?: number; reason?: string }>(req);
+    if (!body?.userId || (body.currency !== 'credits' && body.currency !== 'tokens') || typeof body.amount !== 'number' || !Number.isFinite(body.amount) || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'Driver, currency, amount, and adjustment reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.adjustCurrency(authenticatedSession.auth.account!.id, body.userId, body.currency, body.amount, body.reason);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4p. POST /api/admin/membership/grant
+  if (pathname === '/api/admin/membership/grant' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ userId?: string; days?: number; reason?: string }>(req);
+    if (!body?.userId || typeof body.days !== 'number' || !Number.isFinite(body.days) || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'Driver, duration, and grant reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.grantMembership(authenticatedSession.auth.account!.id, body.userId, body.days, body.reason);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4q. POST /api/admin/cosmetics/grant
+  if (pathname === '/api/admin/cosmetics/grant' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ userId?: string; cosmeticId?: string; reason?: string }>(req);
+    if (!body?.userId || !body.cosmeticId || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'Driver, cosmetic, and grant reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.grantCosmeticToUser(authenticatedSession.auth.account!.id, body.userId, body.cosmeticId, body.reason);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4r. GET /api/admin/audit
+  if (pathname === '/api/admin/audit' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const limit = parseBoundedInteger(url.searchParams.get('limit'), 100, 1, 200);
+    const audit = db.listAuditLog(authenticatedSession.auth.account!.id, limit);
+    if (!audit) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, audit });
+    return true;
+  }
+
   // 5. POST /api/stats/telemetry
   if (pathname === '/api/stats/telemetry' && req.method === 'POST') {
     const body = await readJsonBody<{
@@ -343,6 +661,25 @@ export async function handleApiRequest(
       return true;
     }
 
+    const telemetryNumbers = [body.deltaKm, body.flightTimeDeltaSeconds, body.currentSpeedKmh];
+    if (telemetryNumbers.some((value) => value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0))) {
+      sendJson(res, 400, { success: false, message: 'Telemetry values must be finite, non-negative numbers.' } satisfies ApiResult);
+      return true;
+    }
+    if ((body.deltaKm || 0) > 100 || (body.flightTimeDeltaSeconds || 0) > 3600 || (body.currentSpeedKmh || 0) > 500) {
+      sendJson(res, 400, { success: false, message: 'Telemetry values exceed the accepted session bounds.' } satisfies ApiResult);
+      return true;
+    }
+
+    if (authenticatedSession && authenticatedSession.auth.account!.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
+      sendJson(res, 403, { success: false, message: 'Telemetry driverTag does not match the signed-in account.' } satisfies ApiResult);
+      return true;
+    }
+
+    const rewardUserId =
+      authenticatedSession?.auth.account?.driverTag.toLowerCase() === body.driverTag.trim().toLowerCase()
+        ? authenticatedSession.auth.account!.id
+        : undefined;
     const updated = db.updateDriverActivity(
       body.driverTag,
       body.deltaKm || 0,
@@ -351,10 +688,12 @@ export async function handleApiRequest(
       body.vehicleId || '',
       body.liveryName || '',
       body.flightTimeDeltaSeconds || 0,
-      body.currentSpeedKmh || 0
+      body.currentSpeedKmh || 0,
+      rewardUserId
     );
 
-    sendJson(res, 200, { success: true, stats: updated });
+    const social = rewardUserId ? db.getSocialAccountState(rewardUserId) : null;
+    sendJson(res, updated ? 200 : 404, { success: Boolean(updated), stats: updated, social: social || undefined });
     return true;
   }
 
@@ -382,8 +721,28 @@ export async function handleApiRequest(
       return true;
     }
 
-    const result = db.submitLap(body);
-    sendJson(res, result.accepted ? 200 : 422, result);
+    const bodySession = body.sessionToken ? db.getAccountBySession(body.sessionToken) : null;
+    if (body.sessionToken && (!bodySession?.success || !bodySession.account)) {
+      sendJson(res, 401, { success: false, message: 'Invalid lap submission session.' } satisfies ApiResult);
+      return true;
+    }
+    if (bodySession?.account && bodySession.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
+      sendJson(res, 403, { success: false, message: 'Lap driverTag does not match the signed-in account.' } satisfies ApiResult);
+      return true;
+    }
+    if (authenticatedSession?.auth.account && authenticatedSession.auth.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
+      sendJson(res, 403, { success: false, message: 'Lap driverTag does not match the active session.' } satisfies ApiResult);
+      return true;
+    }
+
+    const submission: LapSubmissionPayload = {
+      ...body,
+      sessionToken: body.sessionToken || authenticatedSession?.token,
+    };
+    const result = db.submitLap(submission);
+    const socialAccount = bodySession?.account || authenticatedSession?.auth.account;
+    const social = socialAccount ? db.getSocialAccountState(socialAccount.id) : null;
+    sendJson(res, result.accepted ? 200 : 422, { ...result, social: social || undefined });
     return true;
   }
 
@@ -405,12 +764,12 @@ export async function handleApiRequest(
 
   // 9. POST /api/pair/create
   if (pathname === '/api/pair/create' && req.method === 'POST') {
-    const body = await readJsonBody<{ driverTag: string; hostIp?: string }>(req);
+    const body = await readJsonBody<{ driverTag: string; hostIp?: string; preferredToken?: string }>(req);
     if (!body || !body.driverTag) {
       sendJson(res, 400, { success: false, message: 'Missing driverTag.' });
       return true;
     }
-    const tokenObj = db.createPairingSession(body.driverTag, body.hostIp);
+    const tokenObj = db.createPairingSession(body.driverTag, body.hostIp, body.preferredToken);
     await savePairingSession(tokenObj);
     sendJson(res, 200, { success: true, pairing: tokenObj });
     return true;

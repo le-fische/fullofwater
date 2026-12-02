@@ -1,0 +1,117 @@
+{
+  "trackName": "Road America",
+  "circuitId": "road_america",
+  "totalLength": 6440.628299848243,
+  "totalLengthMeters": 6440.628299848243,
+  "sampleCount": 1288,
+  "sampleSpacingM": 5,
+  "chunkCount": 4,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 322,
+      "collisionStartSample": 0,
+      "collisionEndSample": 347,
+      "startDistanceM": 0,
+      "endDistanceM": 1610.1570749620607,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1735.2664047959427,
+      "bounds": {
+        "min": [
+          -364.7754076082544,
+          307.05384594596075,
+          -210.99582450382388
+        ],
+        "max": [
+          122.4337298401805,
+          324.13829926027364,
+          513.8610831402023
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/road_america_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/road_america_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 322,
+      "endSample": 644,
+      "collisionStartSample": 297,
+      "collisionEndSample": 669,
+      "startDistanceM": 1610.1570749620607,
+      "endDistanceM": 3220.3141499241215,
+      "collisionStartDistanceM": 1485.0477451281788,
+      "collisionEndDistanceM": 3345.4234797580034,
+      "bounds": {
+        "min": [
+          -723.1692458790868,
+          289.49284757780543,
+          -654.1187825090403
+        ],
+        "max": [
+          -114.68166935056824,
+          309.4742378508336,
+          139.95037560227462
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/road_america_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/road_america_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 644,
+      "endSample": 966,
+      "collisionStartSample": 619,
+      "collisionEndSample": 991,
+      "startDistanceM": 3220.3141499241215,
+      "endDistanceM": 4830.471224886182,
+      "collisionStartDistanceM": 3095.2048200902395,
+      "collisionEndDistanceM": 4955.580554720064,
+      "bounds": {
+        "min": [
+          -944.2810077790892,
+          269.6364830391022,
+          -860.9454888153294
+        ],
+        "max": [
+          -571.5507161104927,
+          293.2286428859811,
+          206.63022620000717
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/road_america_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/road_america_chunk_02.col.glb"
+    },
+    {
+      "index": 3,
+      "name": "chunk_03",
+      "startSample": 966,
+      "endSample": 1288,
+      "collisionStartSample": 941,
+      "collisionEndSample": 1288,
+      "startDistanceM": 4830.471224886182,
+      "endDistanceM": 6440.628299848243,
+      "collisionStartDistanceM": 4705.3618950523005,
+      "collisionEndDistanceM": 6440.628299848243,
+      "bounds": {
+        "min": [
+          -669.3293422411881,
+          270.46850090567807,
+          -1002.4464515414713
+        ],
+        "max": [
+          110.12162759519438,
+          321.4711040455924,
+          -215.99563140792804
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/road_america_chunk_03.glb",
+      "collisionMesh": "/assets/track/chunks/road_america_chunk_03.col.glb"
+    }
+  ]
+}

@@ -5,6 +5,25 @@ import gpData from '../../../tracks/gp/osm_gp.json';
 import h24Data from '../../../tracks/24h/osm_24h.json';
 import { getSharedSpruceResources } from '../streaming/forest-foliage';
 import { applyEifelAtmosphericFog } from './atmospheric-fog';
+import {
+  CircuitRuntimeConfig,
+  DemGrid,
+  getCircuitRuntimeConfig,
+  isInsidePolygon,
+} from '../../common/circuit-registry';
+import {
+  CircuitFeatures,
+  buildPolygonBounds,
+  isPointInPolygons,
+} from '../../common/circuit-features';
+
+export interface CircuitTerrainOptions {
+  circuitId?: string;
+  dem?: DemGrid;
+  trackPointSets?: number[][][];
+  config?: CircuitRuntimeConfig;
+  features?: CircuitFeatures;
+}
 
 interface PlacedMountainTree {
   matrix: THREE.Matrix4;
@@ -20,21 +39,34 @@ const MOUNTAIN_SPRUCE_TINTS: readonly THREE.Color[] = [
 ];
 
 /**
- * Generates the Eifel Mountain Landscape across the 6 km x 8 km Nürburgring basin
- * using real SRTM DEM heightmap data and 3x3 frustum-culled spruce sprite sectors.
+ * Generates the parameterized circuit DEM landscape with track corridor sculpting
+ * and 3x3 frustum-culled sprite tree sectors.
  */
-export class EifelTerrain {
+export class CircuitTerrain {
   public mesh: THREE.Mesh;
   private geometry: THREE.BufferGeometry;
   private material: THREE.MeshStandardMaterial;
   private mountainSectors: THREE.InstancedMesh[] = [];
+  private waterMeshes: THREE.Mesh[] = [];
+  private sculptedHeights = new Float32Array(0);
+  private demMeta = { x0: 0, z0: 0, step: 25, nx: 0, nz: 0 };
   private totalMountainTrees = 0;
 
-  constructor(scene?: THREE.Scene) {
-    const result = this.buildTerrainMesh();
+  constructor(scene?: THREE.Scene, options: CircuitTerrainOptions = {}) {
+    const circuitId = options.circuitId ?? 'nordschleife';
+    const isEifelDefault =
+      !options.dem &&
+      !options.trackPointSets &&
+      (circuitId === 'nordschleife' || circuitId === '24h' || circuitId === 'gp_strecke');
+    const dem = options.dem ?? demData;
+    const config = options.config ?? getCircuitRuntimeConfig(circuitId);
+    const trackPointSets = options.trackPointSets ?? (isEifelDefault ? [nordData.points, gpData.points, h24Data.points] : [nordData.points]);
+
+    const result = this.buildTerrainMesh(circuitId, dem, trackPointSets, config, options.features);
     this.mesh = result.mesh;
     this.geometry = result.geometry;
     this.material = result.material;
+    this.buildHarborOrMarinaWater(circuitId, dem, trackPointSets);
     if (scene) {
       scene.add(this.mesh);
     }
@@ -48,23 +80,50 @@ export class EifelTerrain {
     return this.totalMountainTrees;
   }
 
-  private buildTerrainMesh(): {
+  public sampleSculptedHeight(x: number, z: number, fallback = 0): number {
+    const { x0, z0, step, nx, nz } = this.demMeta;
+    if (nx < 2 || nz < 2 || this.sculptedHeights.length !== nx * nz) return fallback;
+    const gx = (x - x0) / step;
+    const gz = (z - z0) / step;
+    if (gx < 0 || gx >= nx - 1 || gz < 0 || gz >= nz - 1) return fallback;
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    const fx = gx - ix;
+    const fz = gz - iz;
+    const i00 = iz * nx + ix;
+    const h00 = this.sculptedHeights[i00];
+    const h10 = this.sculptedHeights[i00 + 1];
+    const h01 = this.sculptedHeights[i00 + nx];
+    const h11 = this.sculptedHeights[i00 + nx + 1];
+    return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+  }
+
+  private buildTerrainMesh(
+    circuitId: string,
+    dem: DemGrid,
+    trackPointSets: number[][][],
+    config: CircuitRuntimeConfig,
+    features?: CircuitFeatures
+  ): {
     mesh: THREE.Mesh;
     geometry: THREE.BufferGeometry;
     material: THREE.MeshStandardMaterial;
   } {
-    const { nx, nz, x0, z0, step, h } = demData;
+    const { nx, nz, x0, z0, step, h } = dem;
     const totalVerts = nx * nz;
+    this.demMeta = { x0, z0, step, nx, nz };
+    this.sculptedHeights = new Float32Array(totalVerts);
 
     const positions = new Float32Array(totalVerts * 3);
     const colors = new Float32Array(totalVerts * 3);
     const uvs = new Float32Array(totalVerts * 2);
 
-    // Build spatial track centerline proximity map to carve terrain outside track seams
-    const trackGrid = new Map<string, { x: number; y: number; z: number }[]>();
+    // Build spatial track centerline proximity map to weld terrain flush under the roadbed
+    const trackGrid = new Map<string, { x: number; y: number; z: number; idx: number }[]>();
     const CELL = 45.0;
-    const addTrackData = (pts: number[][]) => {
-      for (const p of pts) {
+    const addTrackData = (pts: number[][], isPrimary: boolean) => {
+      for (let pi = 0; pi < pts.length; pi++) {
+        const p = pts[pi];
         const cx = Math.floor(p[0] / CELL);
         const cz = Math.floor(p[2] / CELL);
         for (let dx = -2; dx <= 2; dx++) {
@@ -75,16 +134,16 @@ export class EifelTerrain {
               list = [];
               trackGrid.set(key, list);
             }
-            list.push({ x: p[0], y: p[1], z: p[2] });
+            list.push({ x: p[0], y: p[1], z: p[2], idx: isPrimary ? pi : -1 });
           }
         }
       }
     };
-    addTrackData(nordData.points);
-    addTrackData(gpData.points);
-    addTrackData(h24Data.points);
+    trackPointSets.forEach((pts, sIdx) => addTrackData(pts, sIdx === 0));
 
-    // 1. Populate raw vertex heights & sculpt clean track corridor basin
+    // 1. Populate heights & weld road corridor flush into 1:1 hillsides (no artificial valleys/moats)
+    const minGridSafeR = Math.max(16.0, step * 0.78);
+    const cellBoxHalf = step * 0.52 + 4.0;
     for (let iz = 0; iz < nz; iz++) {
       for (let ix = 0; ix < nx; ix++) {
         const idx = iz * nx + ix;
@@ -97,31 +156,50 @@ export class EifelTerrain {
         const candidates = trackGrid.get(`${cx},${cz}`);
         if (candidates) {
           let minHorizSq = Infinity;
-          let minNearbyTrackY = Infinity;
+          let nearestY = 0;
+          let nearestIdx = -1;
+          let minStackY = Infinity;
+          let minCellY = Infinity;
           for (const tp of candidates) {
             const dSq = (wx - tp.x) * (wx - tp.x) + (wz - tp.z) * (wz - tp.z);
             if (dSq < minHorizSq) {
               minHorizSq = dSq;
+              nearestY = tp.y;
+              nearestIdx = tp.idx;
             }
-            if (dSq < 85.0 * 85.0 && tp.y < minNearbyTrackY) {
-              minNearbyTrackY = tp.y;
+            if (dSq < 60.0 * 60.0 && tp.y < minStackY) {
+              minStackY = tp.y;
+            }
+            if (Math.abs(wx - tp.x) <= cellBoxHalf && Math.abs(wz - tp.z) <= cellBoxHalf && tp.y < minCellY) {
+              minCellY = tp.y;
             }
           }
           const minHorizDist = Math.sqrt(minHorizSq);
+          const featureSpan =
+            features && nearestIdx >= 0
+              ? Math.min(26.0, 9.0 + Math.max(features.leftBarrierM[nearestIdx] ?? 5.0, features.rightBarrierM[nearestIdx] ?? 5.0))
+              : minGridSafeR;
+          const corridorR = Math.max(minGridSafeR, featureSpan);
+          const outerBlendR = corridorR + 28.0;
 
-          if (minHorizDist < 90.0 && minNearbyTrackY < Infinity) {
-            const safeMaxY = minNearbyTrackY - 3.5;
-            if (minHorizDist < 52.0) {
-              wy = Math.min(wy, safeMaxY);
+          if (minHorizDist < outerBlendR) {
+            const hasMultiLevelBelow = minStackY < nearestY - 3.5;
+            const targetY = (hasMultiLevelBelow ? minStackY : nearestY) - 0.40;
+            if (minHorizDist <= corridorR) {
+              wy = hasMultiLevelBelow ? Math.min(wy, targetY) : targetY;
             } else {
-              const blend = (minHorizDist - 52.0) / (90.0 - 52.0);
+              const blend = (minHorizDist - corridorR) / (outerBlendR - corridorR);
               const sBlend = blend * blend * (3 - 2 * blend);
-              const clampedY = Math.min(wy, safeMaxY);
-              wy = THREE.MathUtils.lerp(clampedY, wy, sBlend);
+              const welded = hasMultiLevelBelow ? Math.min(wy, targetY) : targetY;
+              wy = THREE.MathUtils.lerp(welded, wy, sBlend);
             }
+          }
+          if (minCellY < Infinity) {
+            wy = Math.min(wy, minCellY - 0.40);
           }
         }
 
+        this.sculptedHeights[idx] = wy;
         const vIdx3 = idx * 3;
         positions[vIdx3] = wx;
         positions[vIdx3 + 1] = wy;
@@ -164,47 +242,103 @@ export class EifelTerrain {
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     geometry.computeVertexNormals();
 
-    // 3. Muted Eifel forest floor & meadow vertex colors (matching dark spruce aesthetic)
+    // 3. Biome-aware terrain vertex colors
     const normalAttr = geometry.getAttribute('normal');
+    let minH = Infinity;
+    let maxH = -Infinity;
+    for (let i = 0; i < h.length; i++) {
+      if (h[i] < minH) minH = h[i];
+      if (h[i] > maxH) maxH = h[i];
+    }
+    const hSpan = Math.max(10.0, maxH - minH);
 
     for (let iz = 0; iz < nz; iz++) {
       for (let ix = 0; ix < nx; ix++) {
         const idx = iz * nx + ix;
         const y = h[idx];
         const ny = normalAttr.getY(idx);
+        const hNorm = Math.max(0, Math.min(1, (y - minH) / hSpan));
 
         let r = 0.08;
         let g = 0.16;
         let b = 0.07;
 
-        if (y < 410) {
+        if (config.biome === 'desert_middle_east') {
+          r = THREE.MathUtils.lerp(0.56, 0.44, hNorm);
+          g = THREE.MathUtils.lerp(0.47, 0.37, hNorm);
+          b = THREE.MathUtils.lerp(0.34, 0.27, hNorm);
+        } else if (config.biome === 'california_hills') {
+          r = THREE.MathUtils.lerp(0.42, 0.32, hNorm);
+          g = THREE.MathUtils.lerp(0.36, 0.28, hNorm);
+          b = THREE.MathUtils.lerp(0.18, 0.14, hNorm);
+        } else if (config.biome === 'airfield_flat') {
+          r = THREE.MathUtils.lerp(0.14, 0.18, hNorm);
+          g = THREE.MathUtils.lerp(0.22, 0.24, hNorm);
+          b = THREE.MathUtils.lerp(0.10, 0.12, hNorm);
+        } else if (config.biome === 'tarmac_runoff_modern') {
+          r = THREE.MathUtils.lerp(0.19, 0.15, hNorm);
+          g = THREE.MathUtils.lerp(0.24, 0.19, hNorm);
+          b = THREE.MathUtils.lerp(0.12, 0.10, hNorm);
+        } else if (config.biome === 'harbor_street') {
+          r = THREE.MathUtils.lerp(0.30, 0.36, hNorm);
+          g = THREE.MathUtils.lerp(0.28, 0.33, hNorm);
+          b = THREE.MathUtils.lerp(0.24, 0.28, hNorm);
+        } else if (config.biome === 'urban_street') {
+          r = THREE.MathUtils.lerp(0.16, 0.22, hNorm);
+          g = THREE.MathUtils.lerp(0.17, 0.23, hNorm);
+          b = THREE.MathUtils.lerp(0.19, 0.25, hNorm);
+        } else if (config.biome === 'eucalyptus_au') {
+          r = THREE.MathUtils.lerp(0.22, 0.26, hNorm);
+          g = THREE.MathUtils.lerp(0.23, 0.24, hNorm);
+          b = THREE.MathUtils.lerp(0.11, 0.13, hNorm);
+        } else if (y < 410 && (circuitId === 'nordschleife' || circuitId === '24h' || circuitId === 'gp_strecke')) {
           r = 0.10;
           g = 0.19;
           b = 0.08;
-        } else if (y < 560) {
+        } else if (y < 560 && (circuitId === 'nordschleife' || circuitId === '24h' || circuitId === 'gp_strecke')) {
           const t = (y - 410) / (560 - 410);
           r = THREE.MathUtils.lerp(0.08, 0.06, t);
           g = THREE.MathUtils.lerp(0.16, 0.12, t);
           b = THREE.MathUtils.lerp(0.07, 0.05, t);
-        } else {
+        } else if (circuitId === 'nordschleife' || circuitId === '24h' || circuitId === 'gp_strecke') {
           const t = Math.min(1.0, (y - 560) / (720 - 560));
           r = THREE.MathUtils.lerp(0.07, 0.12, t);
           g = THREE.MathUtils.lerp(0.13, 0.16, t);
           b = THREE.MathUtils.lerp(0.06, 0.08, t);
+        } else {
+          r = THREE.MathUtils.lerp(0.10, 0.07, hNorm);
+          g = THREE.MathUtils.lerp(0.19, 0.14, hNorm);
+          b = THREE.MathUtils.lerp(0.08, 0.06, hNorm);
         }
 
         if (ny < 0.90) {
           const steepness = (0.90 - ny) / 0.40;
           const rockBlend = Math.min(1.0, steepness);
-          r = THREE.MathUtils.lerp(r, 0.09, rockBlend);
-          g = THREE.MathUtils.lerp(g, 0.10, rockBlend);
-          b = THREE.MathUtils.lerp(b, 0.08, rockBlend);
+          const rock =
+            config.biome === 'desert_middle_east'
+              ? [0.36, 0.30, 0.22]
+              : config.biome === 'california_hills'
+                ? [0.32, 0.26, 0.19]
+                : config.biome === 'eucalyptus_au'
+                  ? [0.24, 0.16, 0.11]
+                  : config.biome === 'harbor_street'
+                    ? [0.42, 0.39, 0.34]
+                    : [0.09, 0.10, 0.08];
+          r = THREE.MathUtils.lerp(r, rock[0], rockBlend);
+          g = THREE.MathUtils.lerp(g, rock[1], rockBlend);
+          b = THREE.MathUtils.lerp(b, rock[2], rockBlend);
         }
 
         const noise = Math.sin(ix * 0.45) * Math.cos(iz * 0.45) * 0.02;
-        r = Math.max(0.03, Math.min(0.45, r + noise));
-        g = Math.max(0.05, Math.min(0.45, g + noise * 1.2));
-        b = Math.max(0.03, Math.min(0.45, b + noise * 0.8));
+        const maxCh =
+          config.biome === 'desert_middle_east'
+            ? 0.65
+            : config.biome === 'california_hills' || config.biome === 'harbor_street'
+              ? 0.55
+              : 0.45;
+        r = Math.max(0.03, Math.min(maxCh, r + noise));
+        g = Math.max(0.05, Math.min(maxCh, g + noise * 1.2));
+        b = Math.max(0.03, Math.min(maxCh, b + noise * 0.8));
 
         const vIdx3 = idx * 3;
         colors[vIdx3] = r;
@@ -280,12 +414,12 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     );
 
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = 'EifelMountainLandscape';
+    mesh.name = `${circuitId}_TerrainLandscape`;
     mesh.receiveShadow = true;
     mesh.castShadow = false;
     mesh.frustumCulled = false;
 
-    this.buildMountainForestSectors(mesh, geometry, positions, nx, nz);
+    this.buildMountainForestSectors(mesh, geometry, positions, nx, nz, circuitId, dem, trackPointSets, config, features);
 
     return { mesh, geometry, material };
   }
@@ -295,8 +429,28 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     terrainGeometry: THREE.BufferGeometry,
     positions: Float32Array,
     nx: number,
-    nz: number
+    nz: number,
+    circuitId: string,
+    dem: DemGrid,
+    trackPointSets: number[][][],
+    config: CircuitRuntimeConfig,
+    features?: CircuitFeatures
   ): void {
+    const forestPolyBounds = features?.hasRealForestMap
+      ? buildPolygonBounds(features.forestPolygons)
+      : null;
+    if (
+      config.biome === 'desert_middle_east' ||
+      config.biome === 'urban_street' ||
+      config.biome === 'harbor_street' ||
+      config.biome === 'airfield_flat' ||
+      (forestPolyBounds !== null && forestPolyBounds.length === 0)
+    ) {
+      this.totalMountainTrees = 0;
+      this.mountainSectors = [];
+      return;
+    }
+
     const { geometry: spruceGeo, material: spruceMat } = getSharedSpruceResources();
     const canopyAo = new Float32Array(nx * nz).fill(1.0);
 
@@ -319,9 +473,9 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
         }
       }
     };
-    addPoints(nordData.points);
-    addPoints(gpData.points);
-    addPoints(h24Data.points);
+    for (const pts of trackPointSets) {
+      addPoints(pts);
+    }
 
     const isNearTrack = (tx: number, tz: number, minDist = 46.0): boolean => {
       const cx = Math.floor(tx / CELL);
@@ -337,9 +491,16 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
       return false;
     };
 
-    const { x0, z0, step } = demData;
+    const { x0, z0, step, h } = dem;
     const worldSpanX = Math.max(1, (nx - 1) * step);
     const worldSpanZ = Math.max(1, (nz - 1) * step);
+    const isEifel = circuitId === 'nordschleife' || circuitId === '24h' || circuitId === 'gp_strecke';
+    let minTreeY = 240.0;
+    let maxTreeY = 720.0;
+    if (!isEifel) {
+      minTreeY = Math.min(...h) - 5.0;
+      maxTreeY = Math.max(...h) + 5.0;
+    }
 
     // 3x3 frustum-culled spatial sectors, capped cleanly at <= 3,600 distant spruce trees
     const SECTORS_AXIS = 3;
@@ -352,19 +513,25 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     const dummy = new THREE.Object3D();
     let count = 0;
 
+    const isSparseHills = config.biome === 'california_hills' || config.biome === 'tarmac_runoff_modern';
+    const isMediumEuc = config.biome === 'eucalyptus_au';
+
     for (let iz = 1; iz < nz - 1; iz += 2) {
       for (let ix = 1; ix < nx - 1; ix += 2) {
         if (count >= MAX_MOUNTAIN_TREES) break;
+        if (isSparseHills && (ix * 7 + iz * 13) % 4 !== 0) continue;
+        if (isMediumEuc && (ix * 5 + iz * 11) % 2 !== 0) continue;
 
         const idx = iz * nx + ix;
         const x = positions[idx * 3];
         const y = positions[idx * 3 + 1];
         const z = positions[idx * 3 + 2];
 
-        if (y < 240.0 || y > 720.0) continue;
-        if (x > -1360 && x < -1100 && z > 3160 && z < 3480) continue;
+        if (y < minTreeY || y > maxTreeY) continue;
+        if (isEifel && x > -1360 && x < -1100 && z > 3160 && z < 3480) continue;
+        if (config.pitExclusionPolygons.some((poly) => isInsidePolygon(x, z, poly))) continue;
 
-        const treesPerCell = y > 430.0 && y < 650.0 ? 2 : 1;
+        const treesPerCell = !isEifel || (y > 430.0 && y < 650.0) ? 2 : 1;
         for (let t = 0; t < treesPerCell; t++) {
           if (count >= MAX_MOUNTAIN_TREES) break;
 
@@ -374,12 +541,13 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
           const tz = z + Math.sin(angle) * rad;
 
           if (isNearTrack(tx, tz, 46.0)) continue;
+          if (forestPolyBounds && !isPointInPolygons(tx, tz, forestPolyBounds)) continue;
 
-          const ty = y + (Math.sin(tx * 0.05) + Math.cos(tz * 0.05)) * 1.2;
+          const ty = this.sampleSculptedHeight(tx, tz, y);
           const scaleH = 0.95 + Math.abs(Math.sin(count * 7.3)) * 0.65; // ~21m to 35m ridges
           const scaleW = scaleH * (0.95 + Math.abs(Math.cos(count * 3.1)) * 0.25);
 
-          dummy.position.set(tx, ty - 0.8, tz);
+          dummy.position.set(tx, ty - 1.5, tz);
           dummy.rotation.set(0, Math.sin(count * 1.7) * Math.PI, 0);
           dummy.scale.set(scaleW, scaleH, scaleW);
           dummy.updateMatrix();
@@ -470,11 +638,57 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     }
   }
 
+  private buildHarborOrMarinaWater(
+    circuitId: string,
+    dem: DemGrid,
+    trackPointSets: number[][][]
+  ): void {
+    if (circuitId !== 'monaco' && circuitId !== 'yas_marina') return;
+
+    let minTrackY = Infinity;
+    for (const pts of trackPointSets) {
+      for (const p of pts) {
+        if (p[1] < minTrackY) minTrackY = p[1];
+      }
+    }
+    if (!Number.isFinite(minTrackY)) return;
+
+    const spanX = Math.max(2400, (dem.nx - 1) * dem.step);
+    const spanZ = Math.max(2400, (dem.nz - 1) * dem.step);
+    const centerX = dem.x0 + ((dem.nx - 1) * dem.step) * 0.5;
+    const centerZ = dem.z0 + ((dem.nz - 1) * dem.step) * 0.5;
+
+    const waterGeo = new THREE.PlaneGeometry(spanX, spanZ);
+    waterGeo.rotateX(-Math.PI / 2);
+
+    const isMonaco = circuitId === 'monaco';
+    const waterY = isMonaco ? Math.min(1.5, minTrackY - 1.5) : minTrackY - 0.8;
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: isMonaco ? 0x0e4d7a : 0x0c6b7a,
+      roughness: 0.16,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.90,
+    });
+    const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+    waterMesh.name = `${circuitId}_WaterPlane`;
+    waterMesh.position.set(centerX, waterY, centerZ);
+    waterMesh.receiveShadow = true;
+    waterMesh.castShadow = false;
+    this.mesh.add(waterMesh);
+    this.waterMeshes.push(waterMesh);
+  }
+
   public setEnabled(enabled: boolean): void {
     this.mesh.visible = enabled;
   }
 
   public dispose(): void {
+    for (const water of this.waterMeshes) {
+      water.geometry.dispose();
+      (water.material as THREE.Material).dispose();
+    }
+    this.waterMeshes = [];
     for (const sector of this.mountainSectors) {
       sector.dispose();
     }
@@ -483,3 +697,5 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     this.material.dispose();
   }
 }
+
+export { CircuitTerrain as EifelTerrain };

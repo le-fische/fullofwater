@@ -1,0 +1,65 @@
+{
+  "trackName": "Circuit de Monaco",
+  "circuitId": "monaco",
+  "totalLength": 3304.120888157378,
+  "totalLengthMeters": 3304.120888157378,
+  "sampleCount": 661,
+  "sampleSpacingM": 5,
+  "chunkCount": 2,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 331,
+      "collisionStartSample": 0,
+      "collisionEndSample": 356,
+      "startDistanceM": 0,
+      "endDistanceM": 1652.060444078689,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1777.2165383270744,
+      "bounds": {
+        "min": [
+          97.23332775596646,
+          9.211467988617843,
+          -791.0828012775652
+        ],
+        "max": [
+          833.5779761181163,
+          50.19964338933244,
+          -114.32273894930645
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/monaco_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/monaco_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 331,
+      "endSample": 661,
+      "collisionStartSample": 306,
+      "collisionEndSample": 661,
+      "startDistanceM": 1652.060444078689,
+      "endDistanceM": 3304.120888157378,
+      "collisionStartDistanceM": 1526.9043498303035,
+      "collisionEndDistanceM": 3304.120888157378,
+      "bounds": {
+        "min": [
+          102.3691278052458,
+          2.2309305578931795,
+          -685.6937088715334
+        ],
+        "max": [
+          828.9625884483576,
+          27.51392124883544,
+          182.35101879760995
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/monaco_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/monaco_chunk_01.col.glb"
+    }
+  ]
+}

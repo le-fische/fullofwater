@@ -195,7 +195,7 @@ function runValidation(): void {
     assert.equal(migrated.success, false, 'migration database loads without requiring a session');
     const persisted = JSON.parse(fs.readFileSync(persistPath, 'utf-8'));
     const legacyRecord = persisted.personalRecords[0][1][0];
-    assert.equal(persisted.version, 2, 'database schema migrates to version 2');
+    assert.equal(persisted.version, 3, 'database schema migrates to version 3');
     assert.deepEqual(legacyRecord.sectorSplitsMs, [], 'legacy wrong-count splits are cleared');
     assert.equal(legacyRecord.sectorLayoutVersion, SECTOR_LAYOUT_VERSION, 'legacy record receives the current layout version');
   } finally {

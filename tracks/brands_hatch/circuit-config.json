@@ -1,0 +1,25 @@
+{
+  "id": "brands_hatch",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 11,
+  "seed": 3908,
+  "sectors": [
+    "Paddock–Druids",
+    "Hawthorn–Westfield",
+    "Sheene–Clearways"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

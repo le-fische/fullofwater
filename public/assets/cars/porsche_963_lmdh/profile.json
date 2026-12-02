@@ -1,0 +1,184 @@
+{
+  "id": "porsche_963_lmdh",
+  "name": "Porsche 963 LMDh",
+  "class": "Hypercar",
+  "category": "prototype",
+  "trim": "race",
+  "year": 2023,
+  "description": "4.6L twin-turbo V8 + Bosch MGU hybrid prototype competing for overall 24 Hours of Le Mans victory.",
+  "modelPath": "/assets/cars/porsche_963_lmdh/model.glb",
+  "modelOffset": [
+    0,
+    -0.395,
+    0
+  ],
+  "wrapBounds": {
+    "zMin": -2.65,
+    "zMax": 2.65,
+    "yMin": 0.1,
+    "yMax": 1.12,
+    "xMin": -1.05,
+    "xMax": 1.05,
+    "frontBumperZ": 1.95,
+    "frontBumperYMax": 0.65
+  },
+  "cockpitType": "prototype",
+  "cockpitEyeOffset": [
+    0,
+    0.72,
+    -0.28
+  ],
+  "audioProfile": {
+    "architecture": "v8turbo",
+    "baseFreqHz": 120,
+    "cylinders": 8,
+    "turboBoost": 1.65,
+    "redlineRpm": 10000
+  },
+  "specs": {
+    "engine": "4.6L Twin-Turbo V8 + Bosch Hybrid MGU",
+    "powerPS": 680,
+    "torqueNm": 600,
+    "weightKg": 1030,
+    "topSpeedKmh": 340,
+    "topSpeedDrsKmh": 340
+  },
+  "chassis": {
+    "massKg": 1030,
+    "cgHeightM": 0.34,
+    "frontWeightFraction": 0.45,
+    "wheelbaseM": 3.148,
+    "trackFrontM": 1.62,
+    "trackRearM": 1.6,
+    "inertiaTensor": [
+      1250,
+      310,
+      1400
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 106000,
+      "bumpNsPerM": 11400,
+      "reboundNsPerM": 13400,
+      "travelM": 0.088,
+      "antiRollNmPerRad": 76000
+    },
+    "rear": {
+      "springNPerM": 128000,
+      "bumpNsPerM": 13800,
+      "reboundNsPerM": 16200,
+      "travelM": 0.088,
+      "antiRollNmPerRad": 92000
+    }
+  },
+  "tires": {
+    "compound": "slick_medium",
+    "front": {
+      "radiusM": 0.355,
+      "widthM": 0.31,
+      "pacejkaLat": {
+        "B": 13.5,
+        "C": 1.88,
+        "D": 1.65,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 15,
+        "C": 1.68,
+        "D": 1.7,
+        "E": 0.95
+      }
+    },
+    "rear": {
+      "radiusM": 0.355,
+      "widthM": 0.31,
+      "pacejkaLat": {
+        "B": 13.5,
+        "C": 1.88,
+        "D": 1.85,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 15,
+        "C": 1.68,
+        "D": 1.85,
+        "E": 0.95
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 19,
+    "maxRateDegPerS": 340,
+    "highSpeedLockFraction": 0.32,
+    "speedSensitivityStartKmh": 20
+  },
+  "engine": {
+    "type": "hybrid",
+    "idleRpm": 2500,
+    "redlineRpm": 10000,
+    "limiterRpm": 10250,
+    "inertiaKgM2": 0.085,
+    "engineBrakeNm": 75,
+    "regenBrakeNm": 280,
+    "torqueCurve": [
+      [
+        2500,
+        380
+      ],
+      [
+        4500,
+        520
+      ],
+      [
+        7500,
+        600
+      ],
+      [
+        9000,
+        580
+      ],
+      [
+        10250,
+        510
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "sequential",
+    "auto": true,
+    "ratios": [
+      3.2,
+      2.35,
+      1.85,
+      1.52,
+      1.28,
+      1.1,
+      0.96
+    ],
+    "reverse": -3.3,
+    "finalDrive": 3.25,
+    "shiftTimeS": 0.035,
+    "upshiftRpm": 9700,
+    "downshiftRpm": 7200
+  },
+  "brakes": {
+    "maxTorqueNm": 7600,
+    "frontBias": 0.56,
+    "padFrictionCoeff": 0.52,
+    "initialTempC": 220
+  },
+  "aero": {
+    "dragCdA": 0.95,
+    "downforceClA": 4.1,
+    "aeroBalanceFront": 0.45
+  },
+  "assists": {
+    "tractionControl": 0.55,
+    "abs": true,
+    "stability": 0.35,
+    "counterSteer": 0.28,
+    "throttleRampS": 0.14,
+    "brakeRampS": 0.1
+  }
+}

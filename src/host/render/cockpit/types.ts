@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { VehicleTelemetry } from '../../../common/types';
 
-export type CockpitType = 'gt' | 'f1' | 'prototype';
+export type CockpitType = 'gt' | 'f1' | 'prototype' | 'street' | 'sandbox';
 
 export interface CockpitRig {
   readonly type: CockpitType;

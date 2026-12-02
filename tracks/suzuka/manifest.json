@@ -1,0 +1,91 @@
+{
+  "trackName": "Suzuka International Racing Course",
+  "circuitId": "suzuka",
+  "totalLength": 5805.213034101955,
+  "totalLengthMeters": 5805.213034101955,
+  "sampleCount": 1161,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 387,
+      "collisionStartSample": 0,
+      "collisionEndSample": 412,
+      "startDistanceM": 0,
+      "endDistanceM": 1935.0710113673183,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 2060.183361240205,
+      "bounds": {
+        "min": [
+          -536.3950121300985,
+          17.3658011674681,
+          -272.63200515713066
+        ],
+        "max": [
+          220.54255028680078,
+          47.5792208327904,
+          450.28331863114596
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/suzuka_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/suzuka_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 387,
+      "endSample": 774,
+      "collisionStartSample": 362,
+      "collisionEndSample": 799,
+      "startDistanceM": 1935.0710113673183,
+      "endDistanceM": 3870.1420227346366,
+      "collisionStartDistanceM": 1809.9586614944315,
+      "collisionEndDistanceM": 3995.2543726075237,
+      "bounds": {
+        "min": [
+          -1695.8343309818156,
+          40.314186019749926,
+          -598.8981855343078
+        ],
+        "max": [
+          -333.04605303136583,
+          59.59394261268538,
+          -15.261420648468176
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/suzuka_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/suzuka_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 774,
+      "endSample": 1161,
+      "collisionStartSample": 749,
+      "collisionEndSample": 1161,
+      "startDistanceM": 3870.1420227346366,
+      "endDistanceM": 5805.213034101955,
+      "collisionStartDistanceM": 3745.0296728617495,
+      "collisionEndDistanceM": 5805.213034101955,
+      "bounds": {
+        "min": [
+          -1743.0276429230967,
+          38.52705110628495,
+          -598.8981855343078
+        ],
+        "max": [
+          -263.86837072198654,
+          59.59394261268538,
+          -96.18874539414362
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/suzuka_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/suzuka_chunk_02.col.glb"
+    }
+  ]
+}

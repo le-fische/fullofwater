@@ -1,0 +1,117 @@
+{
+  "trackName": "Mount Panorama Circuit",
+  "circuitId": "bathurst",
+  "totalLength": 6198.352851105589,
+  "totalLengthMeters": 6198.352851105589,
+  "sampleCount": 1240,
+  "sampleSpacingM": 5,
+  "chunkCount": 4,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 310,
+      "collisionStartSample": 0,
+      "collisionEndSample": 335,
+      "startDistanceM": 0,
+      "endDistanceM": 1549.5882127763973,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1674.6558651393027,
+      "bounds": {
+        "min": [
+          -418.6742417097224,
+          707.3788034618408,
+          -894.5660542125598
+        ],
+        "max": [
+          301.11361374743103,
+          809.988358373719,
+          232.22437356139744
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/bathurst_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/bathurst_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 310,
+      "endSample": 620,
+      "collisionStartSample": 285,
+      "collisionEndSample": 645,
+      "startDistanceM": 1549.5882127763973,
+      "endDistanceM": 3099.1764255527946,
+      "collisionStartDistanceM": 1424.520560413492,
+      "collisionEndDistanceM": 3224.2440779157,
+      "bounds": {
+        "min": [
+          -765.3561933213089,
+          781.9297634396097,
+          90.45072075880901
+        ],
+        "max": [
+          -201.13122243108194,
+          874.5470182315986,
+          1000.6763376956311
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/bathurst_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/bathurst_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 620,
+      "endSample": 930,
+      "collisionStartSample": 595,
+      "collisionEndSample": 955,
+      "startDistanceM": 3099.1764255527946,
+      "endDistanceM": 4648.764638329192,
+      "collisionStartDistanceM": 2974.1087731898892,
+      "collisionEndDistanceM": 4773.832290692098,
+      "bounds": {
+        "min": [
+          -489.3814901623024,
+          735.3413144112869,
+          299.6458314608314
+        ],
+        "max": [
+          402.6701014148349,
+          868.6258844573565,
+          1271.1914139060123
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/bathurst_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/bathurst_chunk_02.col.glb"
+    },
+    {
+      "index": 3,
+      "name": "chunk_03",
+      "startSample": 930,
+      "endSample": 1240,
+      "collisionStartSample": 905,
+      "collisionEndSample": 1240,
+      "startDistanceM": 4648.764638329192,
+      "endDistanceM": 6198.352851105589,
+      "collisionStartDistanceM": 4523.696985966287,
+      "collisionEndDistanceM": 6198.352851105589,
+      "bounds": {
+        "min": [
+          306.04472078004466,
+          699.9076483861746,
+          -860.1775399844356
+        ],
+        "max": [
+          567.4318209309898,
+          740.3287650887814,
+          541.9091579002088
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/bathurst_chunk_03.glb",
+      "collisionMesh": "/assets/track/chunks/bathurst_chunk_03.col.glb"
+    }
+  ]
+}

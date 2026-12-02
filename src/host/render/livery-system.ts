@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VehicleWrapBounds } from '../../common/vehicle-registry';
 import { StandardWrapMapper } from './standard-wrap-mapper';
 
 export interface LiveryTheme {
@@ -13,7 +14,15 @@ export interface LiveryTheme {
   rimColor: string;           // Centerlock rims (hex string)
   carbonFinish: 'matte' | 'gloss';
   decalType: 'rexy' | 'weissach' | 'manthey' | 'martini' | 'rothmans' | 'pinkpig' | 'grello' | 'stealth' | 'stripes';
+  compatibleVehicles?: string[];
+  compatibleClasses?: string[];
 }
+
+const GT_992_RACE = ['porsche_911_rsr_19_992'];
+const GT_992_ALL = ['porsche_911_rsr_19_992', 'porsche_992_gt3_street', 'porsche_911_gt3_cup_992'];
+const GT_992_STREET_AND_RACE = ['porsche_911_rsr_19_992', 'porsche_992_gt3_street'];
+const CUP_992_ONLY = ['porsche_911_gt3_cup_992'];
+const F1_ONLY = ['formula_apex_2026'];
 
 export const PRESET_LIVERIES: LiveryTheme[] = [
   {
@@ -28,6 +37,7 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
     rimColor: '#12c949',        // Iconic Matching Dinosaur Green Rims
     carbonFinish: 'gloss',
     decalType: 'rexy',
+    compatibleVehicles: GT_992_RACE,
   },
   {
     id: 'manthey_grello_911',
@@ -41,6 +51,7 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
     rimColor: '#18181b',        // Satin Black Centerlocks
     carbonFinish: 'gloss',
     decalType: 'grello',
+    compatibleVehicles: GT_992_RACE,
   },
   {
     id: 'martini_racing_77',
@@ -54,6 +65,7 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
     rimColor: '#d4d4d8',        // Silver Alloy Rims
     carbonFinish: 'gloss',
     decalType: 'martini',
+    compatibleVehicles: GT_992_STREET_AND_RACE,
   },
   {
     id: 'rothmans_heritage_1',
@@ -67,6 +79,7 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
     rimColor: '#eab308',        // Gold BBS Centerlocks
     carbonFinish: 'gloss',
     decalType: 'rothmans',
+    compatibleVehicles: GT_992_RACE,
   },
   {
     id: 'pink_pig_92',
@@ -80,6 +93,7 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
     rimColor: '#e2e8f0',        // Brushed Titanium Rims
     carbonFinish: 'matte',
     decalType: 'pinkpig',
+    compatibleVehicles: GT_992_RACE,
   },
   {
     id: 'gulf_racing_20',
@@ -93,6 +107,7 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
     rimColor: '#18181b',        // Dark Satin Rims
     carbonFinish: 'gloss',
     decalType: 'stripes',
+    compatibleVehicles: GT_992_STREET_AND_RACE,
   },
   {
     id: 'factory_weissach_93',
@@ -106,6 +121,7 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
     rimColor: '#a1a1aa',        // Satin Platinum Silver
     carbonFinish: 'matte',
     decalType: 'weissach',
+    compatibleVehicles: ['porsche_992_gt3_street', 'porsche_911_rsr_19_992', 'porsche_911_gt3_cup_992', 'porsche_718_cayman_gt4_rs'],
   },
   {
     id: 'stealth_carbon_00',
@@ -119,8 +135,124 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
     rimColor: '#09090b',        // Deep Black Rims
     carbonFinish: 'matte',
     decalType: 'stealth',
+    compatibleVehicles: [...GT_992_ALL, 'porsche_718_cayman_gt4_rs'],
   },
+  {
+    id: 'cup_supercup_1',
+    name: 'Porsche Supercup #1',
+    team: 'Porsche Motorsport Cup',
+    carNumber: '1',
+    primaryColor: '#f8fafc',
+    secondaryColor: '#dc2626',
+    accentColor: '#18181b',
+    caliperColor: '#eab308',
+    rimColor: '#18181b',
+    carbonFinish: 'matte',
+    decalType: 'stripes',
+    compatibleVehicles: CUP_992_ONLY,
+  },
+  {
+    id: 'cup_fach_7',
+    name: 'Fach Auto Tech #7',
+    team: 'Fach Auto Tech',
+    carNumber: '7',
+    primaryColor: '#0f172a',
+    secondaryColor: '#ef4444',
+    accentColor: '#f8fafc',
+    caliperColor: '#ef4444',
+    rimColor: '#a1a1aa',
+    carbonFinish: 'gloss',
+    decalType: 'stripes',
+    compatibleVehicles: CUP_992_ONLY,
+  },
+  {
+    id: 'cup_gpelite_14',
+    name: 'Team GP Elite #14',
+    team: 'GP Elite',
+    carNumber: '14',
+    primaryColor: '#ea580c',
+    secondaryColor: '#18181b',
+    accentColor: '#f8fafc',
+    caliperColor: '#18181b',
+    rimColor: '#18181b',
+    carbonFinish: 'gloss',
+    decalType: 'weissach',
+    compatibleVehicles: CUP_992_ONLY,
+  },
+  {
+    id: 'cup_bwt_99',
+    name: 'BWT Lechner Racing #99',
+    team: 'BWT Lechner Racing',
+    carNumber: '99',
+    primaryColor: '#ec4899',
+    secondaryColor: '#f8fafc',
+    accentColor: '#0284c7',
+    caliperColor: '#0284c7',
+    rimColor: '#e2e8f0',
+    carbonFinish: 'gloss',
+    decalType: 'stripes',
+    compatibleVehicles: CUP_992_ONLY,
+  },
+  // 10 Formula 1 Team Liveries (strictly Formula Apex 2026)
+  { id: 'f1_red_bull_1', name: 'Red Bull RBPT #1', team: 'Oracle Red Bull Racing', carNumber: '1', primaryColor: '#1e293b', secondaryColor: '#dc2626', accentColor: '#facc15', caliperColor: '#dc2626', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_ferrari_16', name: 'Scuderia Ferrari #16', team: 'Scuderia Ferrari HP', carNumber: '16', primaryColor: '#dc2626', secondaryColor: '#facc15', accentColor: '#f8fafc', caliperColor: '#facc15', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_mclaren_4', name: 'McLaren Papaya #4', team: 'McLaren Formula 1 Team', carNumber: '4', primaryColor: '#f97316', secondaryColor: '#09090b', accentColor: '#38bdf8', caliperColor: '#f97316', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_mercedes_63', name: 'Mercedes Petronas #63', team: 'Mercedes-AMG Petronas', carNumber: '63', primaryColor: '#09090b', secondaryColor: '#14b8a6', accentColor: '#cbd5e1', caliperColor: '#14b8a6', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_aston_14', name: 'Aston Martin Aramco #14', team: 'Aston Martin Aramco F1', carNumber: '14', primaryColor: '#065f46', secondaryColor: '#a3e635', accentColor: '#f8fafc', caliperColor: '#a3e635', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_alpine_10', name: 'BWT Alpine #10', team: 'BWT Alpine F1 Team', carNumber: '10', primaryColor: '#0f172a', secondaryColor: '#ec4899', accentColor: '#38bdf8', caliperColor: '#ec4899', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_williams_23', name: 'Williams Racing #23', team: 'Williams Racing', carNumber: '23', primaryColor: '#1d4ed8', secondaryColor: '#0284c7', accentColor: '#f97316', caliperColor: '#38bdf8', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_haas_27', name: 'Haas F1 Team #27', team: 'MoneyGram Haas F1', carNumber: '27', primaryColor: '#18181b', secondaryColor: '#ef4444', accentColor: '#f8fafc', caliperColor: '#ef4444', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_rb_22', name: 'Racing Bulls #22', team: 'Visa Cash App RB', carNumber: '22', primaryColor: '#2563eb', secondaryColor: '#f8fafc', accentColor: '#dc2626', caliperColor: '#dc2626', rimColor: '#e2e8f0', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  { id: 'f1_audi_27', name: 'Audi / Sauber #98', team: 'Audi Revolut F1', carNumber: '98', primaryColor: '#09090b', secondaryColor: '#22c55e', accentColor: '#e2e8f0', caliperColor: '#22c55e', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: F1_ONLY },
+  // Works & Class-Specific Liveries for WEC/IMSA Prototypes, GT3, GT4 & Sandbox
+  { id: 'porsche_penske_6', name: 'Porsche Penske #6', team: 'Porsche Penske Motorsport', carNumber: '6', primaryColor: '#dc2626', secondaryColor: '#f8fafc', accentColor: '#18181b', caliperColor: '#eab308', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['porsche_963_lmdh'] },
+  { id: 'porsche_jota_38', name: 'Hertz Team JOTA #38', team: 'Hertz Team JOTA', carNumber: '38', primaryColor: '#ca8a04', secondaryColor: '#18181b', accentColor: '#f8fafc', caliperColor: '#ca8a04', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['porsche_963_lmdh'] },
+  { id: 'ferrari_afcorse_51', name: 'Ferrari AF Corse #51', team: 'AF Corse', carNumber: '51', primaryColor: '#dc2626', secondaryColor: '#facc15', accentColor: '#f8fafc', caliperColor: '#facc15', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['ferrari_499p', 'ferrari_296_gt3'] },
+  { id: 'ferrari_giallo_83', name: 'AF Corse Giallo #83', team: 'AF Corse', carNumber: '83', primaryColor: '#facc15', secondaryColor: '#dc2626', accentColor: '#18181b', caliperColor: '#dc2626', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['ferrari_499p', 'ferrari_296_gt3'] },
+  { id: 'bmw_works_20', name: 'BMW M Motorsport #20', team: 'BMW M Team WRT', carNumber: '20', primaryColor: '#f8fafc', secondaryColor: '#1d4ed8', accentColor: '#dc2626', caliperColor: '#1d4ed8', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['bmw_m4_gt3', 'bmw_m_hybrid_v8'] },
+  { id: 'corvette_yellow_3', name: 'Corvette Racing #3', team: 'Pratt Miller Motorsports', carNumber: '3', primaryColor: '#eab308', secondaryColor: '#18181b', accentColor: '#94a3b8', caliperColor: '#eab308', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['corvette_z06_gt3_r'] },
+  { id: 'toyota_gazoo_7', name: 'Toyota Gazoo #7', team: 'Toyota Gazoo Racing', carNumber: '7', primaryColor: '#09090b', secondaryColor: '#dc2626', accentColor: '#f8fafc', caliperColor: '#dc2626', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: ['toyota_gr010', 'toyota_gr_supra_gt4_evo'] },
+  { id: 'cadillac_racing_2', name: 'Cadillac Racing #2', team: 'Cadillac Racing', carNumber: '2', primaryColor: '#2563eb', secondaryColor: '#facc15', accentColor: '#dc2626', caliperColor: '#eab308', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['cadillac_v_series_r'] },
+  { id: 'acura_msr_60', name: 'Acura MSR #60', team: 'Wayne Taylor / MSR', carNumber: '60', primaryColor: '#ec4899', secondaryColor: '#18181b', accentColor: '#f8fafc', caliperColor: '#ec4899', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['acura_arx_06'] },
+  { id: 'alpine_endurance_36', name: 'Alpine Endurance #36', team: 'Alpine Endurance Team', carNumber: '36', primaryColor: '#1d4ed8', secondaryColor: '#ec4899', accentColor: '#f8fafc', caliperColor: '#38bdf8', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleVehicles: ['alpine_a424'] },
+  { id: 'peugeot_total_93', name: 'Peugeot Total #93', team: 'Peugeot TotalEnergies', carNumber: '93', primaryColor: '#f8fafc', secondaryColor: '#84cc16', accentColor: '#18181b', caliperColor: '#84cc16', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: ['peugeot_9x8_2024'] },
+  { id: 'lamborghini_ironlynx_63', name: 'Lamborghini Iron Lynx #63', team: 'Iron Lynx', carNumber: '63', primaryColor: '#16a34a', secondaryColor: '#18181b', accentColor: '#f8fafc', caliperColor: '#22c55e', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleVehicles: ['lamborghini_sc63'] },
+  { id: 'lmp_united_22', name: 'United Autosports #22', team: 'United Autosports', carNumber: '22', primaryColor: '#1d4ed8', secondaryColor: '#f97316', accentColor: '#f8fafc', caliperColor: '#f97316', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleClasses: ['LMP2', 'LMP3', 'Hypercar', 'GTP'] },
+  { id: 'gt3_works_silver_59', name: 'Works Factory Carbon #59', team: 'Factory GT3 Motorsport', carNumber: '59', primaryColor: '#18181b', secondaryColor: '#f97316', accentColor: '#cbd5e1', caliperColor: '#f97316', rimColor: '#a1a1aa', carbonFinish: 'matte', decalType: 'stripes', compatibleClasses: ['GT3', 'GT4', 'GTE'] },
+  { id: 'gt3_works_racing_green_23', name: 'Works British Green #23', team: 'Factory GT3 Motorsport', carNumber: '23', primaryColor: '#065f46', secondaryColor: '#84cc16', accentColor: '#f8fafc', caliperColor: '#84cc16', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleClasses: ['GT3', 'GT4'] },
+  { id: 'tuktuk_classic_yellow_01', name: 'Bajaj Classic Auto #01', team: 'Mumbai Street Taxi', carNumber: '01', primaryColor: '#facc15', secondaryColor: '#15803d', accentColor: '#18181b', caliperColor: '#dc2626', rimColor: '#cbd5e1', carbonFinish: 'gloss', decalType: 'stripes', compatibleClasses: ['Novelty / Micro', 'Sandbox Special'] },
+  { id: 'tuktuk_hayabusa_red_99', name: 'Hayabusa Turbo Red #99', team: 'Sandbox Skunkworks', carNumber: '99', primaryColor: '#dc2626', secondaryColor: '#18181b', accentColor: '#facc15', caliperColor: '#eab308', rimColor: '#18181b', carbonFinish: 'matte', decalType: 'stripes', compatibleClasses: ['Novelty / Micro', 'Sandbox Special'] },
 ];
+
+export function isLiveryCompatibleWithVehicle(
+  liveryIndex: number,
+  vehicleId: string,
+  vehicleClass?: string
+): boolean {
+  const livery = PRESET_LIVERIES[liveryIndex];
+  if (!livery) return false;
+  if (livery.compatibleVehicles && livery.compatibleVehicles.length > 0) {
+    if (livery.compatibleVehicles.includes(vehicleId)) return true;
+  }
+  if (livery.compatibleClasses && livery.compatibleClasses.length > 0 && vehicleClass) {
+    if (livery.compatibleClasses.includes(vehicleClass)) return true;
+  }
+  return !livery.compatibleVehicles && !livery.compatibleClasses;
+}
+
+export function getCompatibleLiveryIndices(vehicleId: string, vehicleClass?: string): number[] {
+  const matches: number[] = [];
+  for (let i = 0; i < PRESET_LIVERIES.length; i++) {
+    if (isLiveryCompatibleWithVehicle(i, vehicleId, vehicleClass)) {
+      matches.push(i);
+    }
+  }
+  return matches.length > 0 ? matches : [0];
+}
+
+export function getDefaultLiveryIndexForVehicle(vehicleId: string, vehicleClass?: string): number {
+  return getCompatibleLiveryIndices(vehicleId, vehicleClass)[0] ?? 0;
+}
 
 /**
  * Procedural Standard Livery & Wrap Texture Generator.
@@ -1007,10 +1139,10 @@ export class VehicleModelAdapter {
     caliperMaterial: THREE.MeshStandardMaterial,
     rimMaterial: THREE.MeshStandardMaterial,
     wingEndplateMaterial?: THREE.MeshStandardMaterial,
-    customCarNumber?: string
+    customCarNumber?: string,
+    wrapBounds?: VehicleWrapBounds
   ): void {
-    // 1. Generate 1:1 analytical standard flat profile wrap UV coordinates across exterior body
-    StandardWrapMapper.applyToModel(model);
+    StandardWrapMapper.applyToModel(model, wrapBounds);
 
     // 2. Synthesize dynamic wrap texture with user-chosen race number
     const liveryTexture = LiveryGenerator.generateTexture(livery, customCarNumber);

@@ -597,6 +597,85 @@ async function runTests(): Promise<void> {
   );
   console.log('  ✅ Bundled Vercel Handler: Rewrites, Pre-Parsed POST Body, Signaling & No-Store verified\n');
 
+  // --- Test 9: Serverless Cross-Region & Server-Restart Pairing Resilience ---
+  console.log('Testing Server-Restart Re-Registration & Vercel Cold-Lambda Pairing...');
+  const { readFileSync } = await import('node:fs');
+  const { DriverDatabase } = await import('../src/server/db/driver-database');
+  const { handleApiRequest } = await import('../src/server/api-dispatcher');
+  const { markPairVerified, checkPairVerified } = await import('../src/server/pair-signal-store');
+
+  const localDb = new DriverDatabase();
+  const localUnknown = localDb.verifyPairingSession('000000');
+  assert(!localUnknown.success, 'DriverDatabase.verifyPairingSession still rejects unknown local token 000000');
+
+  // Simulate restart: status returns known: false -> host re-registers with preferredToken -> verify succeeds
+  const preStatus = localDb.checkPairingStatus('482915');
+  assert(preStatus.known === false && !preStatus.paired, 'Unknown token reports known:false before re-registration');
+  const reReg = localDb.createPairingSession('LE', '192.168.1.50', '482915');
+  assert(reReg.pairToken === '482915', 'createPairingSession reuses valid preferredToken after restart');
+  const verifyReReg = localDb.verifyPairingSession('482 915'.replace(/\s+/g, ''), 'LE');
+  assert(verifyReReg.success, 'Verify succeeds immediately after preferredToken re-registration');
+
+  // Mismatched driver tag on known token still fails cleanly
+  const mismatchTag = localDb.verifyPairingSession('482915', 'OTHER_DRIVER');
+  assert(!mismatchTag.success && Boolean(mismatchTag.message?.includes('does not match')), 'Mismatched driverTag is still rejected');
+
+  // Cold-start Vercel cross-region verify (VERCEL=1, empty DB, no shared cache hit)
+  const origVercelEnv = process.env.VERCEL;
+  process.env.VERCEL = '1';
+  try {
+    const coldDb = new DriverDatabase();
+    const vercelRes = await markPairVerified('654-321', 'LE', coldDb);
+    assert(
+      vercelRes.success === true && vercelRes.tokenObj?.pairToken === '654321',
+      'Vercel cold-lambda accepts syntactically valid 6-digit PIN with whitespace/dash normalization'
+    );
+    const badFormat = await markPairVerified('ABC', 'LE', coldDb);
+    assert(!badFormat.success, 'Malformed non-6-digit PIN is still rejected on Vercel');
+    const checkedCold = await checkPairVerified('654321', coldDb);
+    assert(checkedCold.paired === true, 'Cold DB records verified Vercel PIN for subsequent polling');
+
+    // Also test mismatched driverTag on known Vercel session
+    const vercelMismatch = await markPairVerified('654321', 'INTRUDER', coldDb);
+    assert(!vercelMismatch.success, 'Verified Vercel session rejects mismatched driverTag');
+  } finally {
+    if (origVercelEnv === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = origVercelEnv;
+  }
+
+  // Exercise /api/pair/create preferredToken via handleApiRequest
+  const apiDb = new DriverDatabase();
+  let apiCreateBody = '';
+  const apiReq = {
+    method: 'POST',
+    url: '/api/pair/create',
+    headers: { host: 'localhost:5173' },
+    body: { driverTag: 'LE', hostIp: 'localhost', preferredToken: '731904' },
+    readableEnded: true,
+    on: () => apiReq,
+  } as any;
+  const apiRes = {
+    statusCode: 200,
+    setHeader: () => {},
+    end: (chunk?: string) => { if (chunk) apiCreateBody += chunk; },
+  } as any;
+  await handleApiRequest(apiReq, apiRes, apiDb);
+  const parsedApiCreate = JSON.parse(apiCreateBody);
+  assert(
+    parsedApiCreate.success && parsedApiCreate.pairing?.pairToken === '731904',
+    'POST /api/pair/create honors preferredToken for keep-alive re-registration'
+  );
+
+  // Verify controller source sanitizes PINs and resets activeWebRtcToken on verify failure
+  const controllerSrc = readFileSync(new URL('../src/controller/controller.ts', import.meta.url), 'utf8');
+  assert(
+    controllerSrc.includes("replace(/[\\s-]+/g, '').trim()") &&
+      controllerSrc.includes('this.activeWebRtcToken = null;') &&
+      controllerSrc.includes("const showPinInput = this.pairingPhase === 'ERR'"),
+    'Controller normalizes PIN whitespace/dashes and exposes editable retry UI on ERR'
+  );
+  console.log('  ✅ Server-Restart Re-Registration, Vercel Cold-Lambda Pairing & Controller Retry verified\n');
+
   console.log('🎉 All Mobile Steering & iPad Authority Tests Passed Successfully!');
 }
 

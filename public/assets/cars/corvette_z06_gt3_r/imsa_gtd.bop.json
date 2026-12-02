@@ -1,0 +1,10 @@
+{
+  "id": "corvette_z06_gt3_r_imsa_gtd",
+  "vehicleId": "corvette_z06_gt3_r",
+  "series": "IMSA (GTD / GTD PRO)",
+  "ballastKg": 20,
+  "restrictorPercent": 96,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.99,
+  "downforceScale": 0.96
+}

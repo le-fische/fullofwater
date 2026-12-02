@@ -21,6 +21,7 @@ export interface WheelState {
   angularVelocity: number; // rad/s
   suspensionCompression: number; // m
   prevCompression: number;
+  prevRawCompression: number;
   renderPrevCompression: number;
   suspVel: number; // m/s (2nd-order pneumatic low-pass filtered damper velocity)
   normalForce: number; // N
@@ -89,7 +90,14 @@ export class RaycastVehicle {
     clutchInput: 0,
   };
 
-  constructor(world: RAPIER.World, rapier: typeof RAPIER, profile: CarProfile, spawnPos = { x: 0, y: 0.8, z: 0 }, spawnYaw = 0) {
+  constructor(
+    world: RAPIER.World,
+    rapier: typeof RAPIER,
+    profile: CarProfile,
+    spawnPos = { x: 0, y: 0.8, z: 0 },
+    spawnYaw = 0,
+    spawnNormal?: { x: number; y: number; z: number }
+  ) {
     this.world = world;
     this.rapier = rapier;
     this.profile = JSON.parse(JSON.stringify(profile)) as CarProfile;
@@ -114,11 +122,10 @@ export class RaycastVehicle {
 
     // 1. Create chassis rigid body with Continuous Collision Detection (CCD) enabled
     // Eliminates high-speed boundary tunneling & noclipping during 300+ km/h barrier impacts
-    const qy = Math.sin(spawnYaw / 2);
-    const qw = Math.cos(spawnYaw / 2);
+    const spawnQuat = this.computeChassisSpawnQuat(spawnYaw, spawnNormal);
     const bodyDesc = rapier.RigidBodyDesc.dynamic()
       .setTranslation(spawnPos.x, spawnPos.y, spawnPos.z)
-      .setRotation({ x: 0, y: qy, z: 0, w: qw })
+      .setRotation(spawnQuat)
       .setCanSleep(false)
       .setLinearDamping(0.001) // Minimal numerical damping: authentic aerodynamic drag (Cd*A) governs equilibrium top speed
       .setAngularDamping(2.0)  // Heavy rotational damping to eliminate chassis roll/pitch wobbling
@@ -143,19 +150,28 @@ export class RaycastVehicle {
       true
     );
 
+    const isBaseline992 = profile.id === 'porsche_911_rsr_19_992';
+    const upperHalfW = isBaseline992 ? 0.82 : Math.min(0.85, Math.max(0.45, Math.max(trackFrontM, trackRearM) * 0.45));
+    const upperHalfL = isBaseline992 ? 1.98 : Math.min(2.35, Math.max(1.05, wheelbaseM * 0.68));
+    const lowerHalfW = isBaseline992 ? 0.85 : Math.min(0.88, Math.max(0.48, Math.max(trackFrontM, trackRearM) * 0.48));
+    const lowerHalfL = isBaseline992 ? 2.05 : Math.min(2.45, Math.max(1.12, wheelbaseM * 0.72));
+
     // Box collider approximating upper cabin/chassis dimensions for barrier and obstacle collisions.
-    const colliderDesc = rapier.ColliderDesc.cuboid(0.82, 0.22, 1.98)
+    const colliderDesc = rapier.ColliderDesc.cuboid(upperHalfW, 0.22, upperHalfL)
       .setTranslation(0, 0.72, 0)
       .setFriction(0.1)
       .setRestitution(0.0);
 
     this.chassisCollider = world.createCollider(colliderDesc, this.chassisBody);
 
-    // Full-perimeter lower chassis/bumper collider:
+    // Full-perimeter lower chassis/bumper collider (raises bottom clearance for small-wheel vehicles):
     // Prevents vehicle nose, splitter, and side sills from wedging under barriers
     // or noclipping into terrain during high-speed 300+ km/h crashes.
-    const lowerColliderDesc = rapier.ColliderDesc.cuboid(0.85, 0.18, 2.05)
-      .setTranslation(0, 0.35, 0)
+    const minTireRadius = Math.min(profile.tires.front.radiusM, profile.tires.rear.radiusM);
+    const lowerHalfY = isBaseline992 ? 0.18 : 0.15;
+    const lowerCenterY = isBaseline992 ? 0.35 : Math.max(0.32, 0.35 + Math.max(0, 0.34 - minTireRadius) * 0.25);
+    const lowerColliderDesc = rapier.ColliderDesc.cuboid(lowerHalfW, lowerHalfY, lowerHalfL)
+      .setTranslation(0, lowerCenterY, 0)
       .setFriction(0.1)
       .setRestitution(0.0);
     world.createCollider(lowerColliderDesc, this.chassisBody);
@@ -187,6 +203,7 @@ export class RaycastVehicle {
         angularVelocity: 0,
         suspensionCompression: 0,
         prevCompression: 0,
+        prevRawCompression: 0,
         renderPrevCompression: 0,
         suspVel: 0,
         normalForce: (massKg * 9.81 * frontWeightFraction) / 2,
@@ -210,6 +227,7 @@ export class RaycastVehicle {
         angularVelocity: 0,
         suspensionCompression: 0,
         prevCompression: 0,
+        prevRawCompression: 0,
         renderPrevCompression: 0,
         suspVel: 0,
         normalForce: (massKg * 9.81 * frontWeightFraction) / 2,
@@ -233,6 +251,7 @@ export class RaycastVehicle {
         angularVelocity: 0,
         suspensionCompression: 0,
         prevCompression: 0,
+        prevRawCompression: 0,
         renderPrevCompression: 0,
         suspVel: 0,
         normalForce: (massKg * 9.81 * (1 - frontWeightFraction)) / 2,
@@ -256,6 +275,7 @@ export class RaycastVehicle {
         angularVelocity: 0,
         suspensionCompression: 0,
         prevCompression: 0,
+        prevRawCompression: 0,
         renderPrevCompression: 0,
         suspVel: 0,
         normalForce: (massKg * 9.81 * (1 - frontWeightFraction)) / 2,
@@ -572,7 +592,6 @@ export class RaycastVehicle {
     this.lastDrivetrainInfo = dtInfo;
 
     // 5. Wheel Raycast Suspension, Brakes & Tire Dynamics
-    const maxTravel = this.profile.suspension.front.travelM; // 0.065m
     const wheelBrakeTorques: [number, number, number, number] = [0, 0, 0, 0];
     const wheelOmegas: [number, number, number, number] = [
       this.wheels[0].angularVelocity,
@@ -580,12 +599,14 @@ export class RaycastVehicle {
       this.wheels[2].angularVelocity,
       this.wheels[3].angularVelocity,
     ];
+    const maxWheelForce = Math.max(14000, this.profile.chassis.massKg * 9.81 * 2.8);
 
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
       const isFront = i < 2;
       const restSuspensionLength = isFront ? 0.13 : 0.12;
       const suspConfig = isFront ? this.profile.suspension.front : this.profile.suspension.rear;
+      const maxTravel = suspConfig.travelM;
       const tireConfig = isFront ? this.profile.tires.front : this.profile.tires.rear;
 
       if (w.isSteered) {
@@ -645,26 +666,32 @@ export class RaycastVehicle {
           : rawCompression;
         w.suspensionCompression = compression;
 
-        // Suspension velocity with initial contact spike protection & 2nd-order low-pass filtering
+        // Single-stage suspension velocity computed from raw compression delta to eliminate double phase lag
         let suspVel = 0;
         if (w.isInContact) {
-          const rawVel = (compression - w.prevCompression) / dt;
-          w.suspVel = lerp(w.suspVel, clamp(rawVel, -1.5, 1.5), 0.22);
+          const rawVel = (rawCompression - w.prevRawCompression) / dt;
+          w.suspVel = lerp(w.suspVel, clamp(rawVel, -1.5, 1.5), 0.42);
           suspVel = w.suspVel;
         } else {
           w.suspVel = 0;
         }
+        w.prevRawCompression = rawCompression;
         w.prevCompression = compression;
         w.isInContact = true;
 
-        // Critically damped suspension (damping ratio zeta >= 1.0):
-        // Absorbs bumps monotonically in a single stroke with zero pogo rebound or wobbling
+        // Critically/overdamped suspension (zeta >= 1.0) with progressive high-downforce bump rubber above 70% stroke
         const baseDamper = suspVel > 0 ? suspConfig.bumpNsPerM : suspConfig.reboundNsPerM;
         const damperForce = baseDamper * suspVel;
+        const compFrac = maxTravel > 1e-4 ? compression / maxTravel : 0;
+        let bumpStopForce = 0;
+        if (compFrac > 0.70) {
+          const u = (compFrac - 0.70) / 0.30;
+          bumpStopForce = suspConfig.springNPerM * maxTravel * 1.6 * u * u;
+        }
 
-        let suspForce = suspConfig.springNPerM * compression + damperForce;
-        // Clamp to positive normal force with bump stop headroom
-        suspForce = clamp(suspForce, 0, 14000);
+        let suspForce = suspConfig.springNPerM * compression + bumpStopForce + damperForce;
+        // Clamp to positive normal force with high-downforce headroom
+        suspForce = clamp(suspForce, 0, maxWheelForce);
 
         w.normalForce = suspForce;
 
@@ -732,7 +759,8 @@ export class RaycastVehicle {
         } else if (w.isDriven && !isHandbraking && effectiveBrakePedal <= 0.01 && isDrivingThrottle) {
           // Driven rear wheels under driving throttle maintain optimal traction slip (~8-10% slip ratio)
           const baseRoadSpin = vx / w.radius;
-          const launchBonus = Math.abs(vx) < 10.0 ? Math.sign(vx || 1) * 14.0 * (1.0 - Math.abs(vx) / 10.0) : 0;
+          const desiredDir = inReverse ? -1 : 1;
+          const launchBonus = Math.abs(vx) < 10.0 ? desiredDir * 14.0 * (1.0 - Math.abs(vx) / 10.0) : 0;
           const targetDriveSpin = baseRoadSpin * 1.09 + launchBonus;
           w.angularVelocity = lerp(w.angularVelocity, targetDriveSpin, 1 - Math.exp(-32 * dt));
         }
@@ -893,6 +921,7 @@ export class RaycastVehicle {
       } else {
         w.isInContact = false;
         w.prevCompression = 0;
+        w.prevRawCompression = 0;
         w.suspensionCompression = 0;
         w.suspVel = 0;
         w.normalForce = 0;
@@ -1046,12 +1075,82 @@ export class RaycastVehicle {
     };
   }
 
-  respawn(x = 0, y = 0.8, z = 0, angleYaw = 0): void {
-    const qy = Math.sin(angleYaw / 2);
-    const qw = Math.cos(angleYaw / 2);
+  /** Compute orthonormal chassis spawn/respawn quaternion aligned to optional road surface normal. */
+  private computeChassisSpawnQuat(
+    spawnYaw: number,
+    spawnNormal?: { x: number; y: number; z: number }
+  ): { x: number; y: number; z: number; w: number } {
+    let qx = 0;
+    let qy = Math.sin(spawnYaw / 2);
+    let qz = 0;
+    let qw = Math.cos(spawnYaw / 2);
+    if (!spawnNormal) return { x: qx, y: qy, z: qz, w: qw };
+
+    const nLen = Math.hypot(spawnNormal.x, spawnNormal.y, spawnNormal.z);
+    if (nLen <= 1e-4) return { x: qx, y: qy, z: qz, w: qw };
+
+    const ux = spawnNormal.x / nLen;
+    const uy = spawnNormal.y / nLen;
+    const uz = spawnNormal.z / nLen;
+    if (uy <= 0.1) return { x: qx, y: qy, z: qz, w: qw };
+
+    const fx0 = Math.sin(spawnYaw);
+    const fz0 = Math.cos(spawnYaw);
+    const fDotU = fx0 * ux + fz0 * uz;
+    let fx = fx0 - fDotU * ux;
+    let fy = -fDotU * uy;
+    let fz = fz0 - fDotU * uz;
+    const fLen = Math.hypot(fx, fy, fz) || 1;
+    fx /= fLen;
+    fy /= fLen;
+    fz /= fLen;
+
+    const rx = uy * fz - uz * fy;
+    const ry = uz * fx - ux * fz;
+    const rz = ux * fy - uy * fx;
+    const m00 = rx, m01 = ux, m02 = fx;
+    const m10 = ry, m11 = uy, m12 = fy;
+    const m20 = rz, m21 = uz, m22 = fz;
+    const trace = m00 + m11 + m22;
+    if (trace > 0) {
+      const s = 2 * Math.sqrt(trace + 1);
+      qw = 0.25 * s;
+      qx = (m21 - m12) / s;
+      qy = (m02 - m20) / s;
+      qz = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+      const s = 2 * Math.sqrt(1 + m00 - m11 - m22);
+      qw = (m21 - m12) / s;
+      qx = 0.25 * s;
+      qy = (m01 + m10) / s;
+      qz = (m02 + m20) / s;
+    } else if (m11 > m22) {
+      const s = 2 * Math.sqrt(1 + m11 - m00 - m22);
+      qw = (m02 - m20) / s;
+      qx = (m01 + m10) / s;
+      qy = 0.25 * s;
+      qz = (m12 + m21) / s;
+    } else {
+      const s = 2 * Math.sqrt(1 + m22 - m00 - m11);
+      qw = (m10 - m01) / s;
+      qx = (m02 + m20) / s;
+      qy = (m12 + m21) / s;
+      qz = 0.25 * s;
+    }
+    return { x: qx, y: qy, z: qz, w: qw };
+  }
+
+  respawn(
+    x = 0,
+    y = 0.8,
+    z = 0,
+    angleYaw = 0,
+    spawnNormal?: { x: number; y: number; z: number }
+  ): void {
+    const q = this.computeChassisSpawnQuat(angleYaw, spawnNormal);
 
     this.chassisBody.setTranslation({ x, y, z }, true);
-    this.chassisBody.setRotation({ x: 0, y: qy, z: 0, w: qw }, true);
+    this.chassisBody.setRotation(q, true);
     this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
 
@@ -1074,6 +1173,7 @@ export class RaycastVehicle {
       w.angularVelocity = 0;
       w.suspensionCompression = 0;
       w.prevCompression = 0;
+      w.prevRawCompression = 0;
       w.renderPrevCompression = 0;
       w.suspVel = 0;
       w.slipRatio = 0;

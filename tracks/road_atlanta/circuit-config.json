@@ -1,0 +1,25 @@
+{
+  "id": "road_atlanta",
+  "biome": "pine_us",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.33,
+    0.69,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 4088,
+  "sectors": [
+    "Turn 1–Esses",
+    "Turn 6–Backstraight",
+    "Turn 10–Finish"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

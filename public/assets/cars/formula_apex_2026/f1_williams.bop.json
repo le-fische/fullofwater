@@ -1,0 +1,11 @@
+{
+  "id": "f1_williams",
+  "vehicleId": "formula_apex_2026",
+  "series": "Williams Racing",
+  "massKg": 800,
+  "torqueScale": 0.995,
+  "dragScale": 0.93,
+  "downforceScale": 0.96,
+  "aeroBalanceFront": 0.435,
+  "powerPS": 995
+}

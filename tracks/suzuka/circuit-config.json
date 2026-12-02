@@ -1,0 +1,25 @@
+{
+  "id": "suzuka",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.36,
+    0.71,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 5807,
+  "sectors": [
+    "Turn 1–Degner",
+    "Hairpin–Spoon",
+    "130R–Casio Triangle"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

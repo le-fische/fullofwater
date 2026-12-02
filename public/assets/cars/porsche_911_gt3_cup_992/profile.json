@@ -1,0 +1,189 @@
+{
+  "id": "porsche_911_gt3_cup_992",
+  "name": "Porsche 911 GT3 Cup (992)",
+  "class": "Carrera Cup",
+  "category": "gt",
+  "trim": "race",
+  "year": 2024,
+  "description": "Single-make Porsche Carrera Cup racer. 510 PS 4.0L flat-six with ABS and traction control electronically disabled.",
+  "modelPath": "/assets/cars/porsche_992_rsr/model.glb",
+  "modelOffset": [
+    0,
+    -0.305,
+    0.23
+  ],
+  "wrapBounds": {
+    "zMin": -2.36,
+    "zMax": 2.2,
+    "yMin": 0.15,
+    "yMax": 1.26,
+    "xMin": -0.95,
+    "xMax": 0.95,
+    "frontBumperZ": 1.68,
+    "frontBumperYMax": 0.75
+  },
+  "cockpitType": "gt",
+  "cockpitEyeOffset": [
+    0.35,
+    0.7,
+    -0.26
+  ],
+  "audioProfile": {
+    "architecture": "flat6",
+    "baseFreqHz": 94,
+    "cylinders": 6,
+    "turboBoost": 1,
+    "redlineRpm": 8600
+  },
+  "specs": {
+    "engine": "4.0L Naturally Aspirated Flat-6",
+    "powerPS": 510,
+    "torqueNm": 470,
+    "weightKg": 1260,
+    "topSpeedKmh": 288
+  },
+  "chassis": {
+    "massKg": 1260,
+    "cgHeightM": 0.41,
+    "frontWeightFraction": 0.4,
+    "wheelbaseM": 2.459,
+    "trackFrontM": 1.56,
+    "trackRearM": 1.55,
+    "inertiaTensor": [
+      1680,
+      430,
+      1890
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 115000,
+      "bumpNsPerM": 12400,
+      "reboundNsPerM": 14600,
+      "travelM": 0.088,
+      "antiRollNmPerRad": 90000
+    },
+    "rear": {
+      "springNPerM": 142000,
+      "bumpNsPerM": 16800,
+      "reboundNsPerM": 19800,
+      "travelM": 0.088,
+      "antiRollNmPerRad": 98000
+    }
+  },
+  "tires": {
+    "compound": "slick_medium",
+    "front": {
+      "radiusM": 0.34,
+      "widthM": 0.3,
+      "pacejkaLat": {
+        "B": 12.2,
+        "C": 1.82,
+        "D": 1.7,
+        "E": 0.94
+      },
+      "pacejkaLong": {
+        "B": 14,
+        "C": 1.62,
+        "D": 1.52,
+        "E": 0.94
+      }
+    },
+    "rear": {
+      "radiusM": 0.354,
+      "widthM": 0.31,
+      "pacejkaLat": {
+        "B": 12.2,
+        "C": 1.82,
+        "D": 1.74,
+        "E": 0.94
+      },
+      "pacejkaLong": {
+        "B": 14,
+        "C": 1.62,
+        "D": 1.54,
+        "E": 0.94
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 34,
+    "maxRateDegPerS": 480,
+    "highSpeedLockFraction": 0.42,
+    "speedSensitivityStartKmh": 85
+  },
+  "engine": {
+    "type": "ice",
+    "idleRpm": 1900,
+    "redlineRpm": 8600,
+    "limiterRpm": 8750,
+    "inertiaKgM2": 0.115,
+    "engineBrakeNm": 82,
+    "torqueCurve": [
+      [
+        1900,
+        275
+      ],
+      [
+        3500,
+        360
+      ],
+      [
+        5500,
+        440
+      ],
+      [
+        6150,
+        470
+      ],
+      [
+        7800,
+        455
+      ],
+      [
+        8400,
+        430
+      ],
+      [
+        8750,
+        375
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "sequential",
+    "auto": true,
+    "ratios": [
+      3.08,
+      2.22,
+      1.74,
+      1.44,
+      1.22,
+      1.06
+    ],
+    "reverse": -3.2,
+    "finalDrive": 3.44,
+    "shiftTimeS": 0.05,
+    "upshiftRpm": 8450,
+    "downshiftRpm": 5800
+  },
+  "brakes": {
+    "maxTorqueNm": 6400,
+    "frontBias": 0.54,
+    "padFrictionCoeff": 0.47,
+    "initialTempC": 170
+  },
+  "aero": {
+    "dragCdA": 0.89,
+    "downforceClA": 2.35,
+    "aeroBalanceFront": 0.44
+  },
+  "assists": {
+    "tractionControl": 0,
+    "abs": false,
+    "stability": 0.15,
+    "counterSteer": 0.2,
+    "throttleRampS": 0.05,
+    "brakeRampS": 0.05
+  }
+}

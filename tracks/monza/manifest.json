@@ -1,0 +1,91 @@
+{
+  "trackName": "Autodromo Nazionale Monza",
+  "circuitId": "monza",
+  "totalLength": 5795.134418346146,
+  "totalLengthMeters": 5795.134418346146,
+  "sampleCount": 1159,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 386,
+      "collisionStartSample": 0,
+      "collisionEndSample": 411,
+      "startDistanceM": 0,
+      "endDistanceM": 1931.7114727820488,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 2056.822319464824,
+      "bounds": {
+        "min": [
+          13.500136782998357,
+          185.4260799414486,
+          -1775.223493823664
+        ],
+        "max": [
+          987.3378081957552,
+          195.71763208753518,
+          -441.1792777449027
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/monza_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/monza_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 386,
+      "endSample": 773,
+      "collisionStartSample": 361,
+      "collisionEndSample": 798,
+      "startDistanceM": 1931.7114727820488,
+      "endDistanceM": 3863.4229455640975,
+      "collisionStartDistanceM": 1806.6006260992735,
+      "collisionEndDistanceM": 3988.5337922468725,
+      "bounds": {
+        "min": [
+          296.13589183623327,
+          186.76413881710843,
+          -1821.2696041296076
+        ],
+        "max": [
+          1234.442297700415,
+          196.86184875500584,
+          -543.0948802372013
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/monza_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/monza_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 773,
+      "endSample": 1159,
+      "collisionStartSample": 748,
+      "collisionEndSample": 1159,
+      "startDistanceM": 3863.4229455640975,
+      "endDistanceM": 5795.134418346145,
+      "collisionStartDistanceM": 3738.3120988813225,
+      "collisionEndDistanceM": 5795.134418346146,
+      "bounds": {
+        "min": [
+          -24.085479719797092,
+          179.08587288373718,
+          -762.6979789959978
+        ],
+        "max": [
+          378.4829080851679,
+          190.55143660392972,
+          349.6100427232104
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/monza_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/monza_chunk_02.col.glb"
+    }
+  ]
+}

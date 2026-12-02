@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import osmNordschleife from '../../../tracks/nordschleife/osm_nordschleife.json';
 import osm24h from '../../../tracks/24h/osm_24h.json';
 import osmGp from '../../../tracks/gp/osm_gp.json';
+import {
+  CircuitRuntimeConfig,
+  RawCenterlineData,
+  getCircuitDefinition,
+  getCircuitRuntimeConfig,
+  normalizeCircuitId,
+} from '../../common/circuit-registry';
 
 export interface TrackLandmark {
   name: string;
@@ -35,49 +42,36 @@ export interface TrackProjection {
   landmarkName: string;
 }
 
-interface RawTrackData {
-  name: string;
-  step: number;
-  total: number;
-  points: number[][]; // [x, y, z]
-  segments: { name: string; s: number }[];
-  origin?: { lat: number; lon: number };
-}
+export type RawTrackData = RawCenterlineData;
 
-/**
- * Authentic Surveyed Centerline Spline.
- * Supports Nürburgring Nordschleife (20.71 km), 24h Gesamtkurs (24.26 km),
- * and GP-Strecke (3.60 km) using real OpenStreetMap surveyed raceway nodes
- * and SRTM DEM elevation topography.
- */
-export class NordschleifeCenterline {
+const BUILTIN_CENTERLINES: Record<string, RawCenterlineData> = {
+  nordschleife: osmNordschleife as RawCenterlineData,
+  '24h': osm24h as RawCenterlineData,
+  gp_strecke: osmGp as RawCenterlineData,
+};
+
+export class CircuitCenterline {
   public totalLengthM: number;
   public sampleSpacingM: number;
   public samples: SplinePoint[] = [];
   public trackName: string;
+  public circuitId: string;
+  private config: CircuitRuntimeConfig;
 
-  constructor(trackMode: string = 'nordschleife') {
-    let rawData: RawTrackData;
-    switch (trackMode.toLowerCase()) {
-      case '24h':
-      case 'nurburgring_24h':
-        rawData = osm24h as RawTrackData;
-        break;
-      case 'gp':
-      case 'gp_strecke':
-        rawData = osmGp as RawTrackData;
-        break;
-      case 'nordschleife':
-      default:
-        rawData = osmNordschleife as RawTrackData;
-        break;
-    }
-
-    this.trackName = rawData.name;
-    this.totalLengthM = rawData.total;
-    this.sampleSpacingM = rawData.step;
-
-    this.generateCenterlineFromDataset(rawData);
+  constructor(
+    trackMode: string = 'nordschleife',
+    rawData?: RawCenterlineData,
+    config?: CircuitRuntimeConfig
+  ) {
+    this.circuitId = normalizeCircuitId(trackMode);
+    const definition = getCircuitDefinition(this.circuitId);
+    const data = rawData ?? BUILTIN_CENTERLINES[this.circuitId];
+    if (!data) throw new Error(`Circuit ${this.circuitId} has no loaded centerline dataset.`);
+    this.config = config ?? getCircuitRuntimeConfig(this.circuitId);
+    this.trackName = data.name || definition.name;
+    this.totalLengthM = data.total;
+    this.sampleSpacingM = data.step;
+    this.generateCenterlineFromDataset(data);
   }
 
   /**
@@ -181,38 +175,65 @@ export class NordschleifeCenterline {
       // Identify nearest named landmark segment
       const landmark = this.findLandmark(dist, pos.y, data.segments);
 
-      let bankingRad = 0;
-      // Smooth localized Karussell & Mini-Karussell concrete banking bowls:
-      // Smooth cosine bell-curve ramping up to 33.0° at Karussell apex and 22.0° at Mini-Karussell.
-      // All standard corners maintain 0° cross-camber to guarantee planar, twist-free road quads.
       const distToKarussellApex = Math.abs(dist - karussellApex);
       const distToMiniKarussellApex = Math.abs(dist - miniKarussellApex);
-
-      const hasKarussell = this.trackName.includes('Nordschleife') || this.trackName.includes('24h');
-      if (distToKarussellApex <= 75 && hasKarussell) {
-        const t = Math.cos((distToKarussellApex / 75) * (Math.PI / 2));
-        bankingRad = THREE.MathUtils.degToRad(33.0 * t * t);
-      } else if (distToMiniKarussellApex <= 45 && hasKarussell) {
-        const t = Math.cos((distToMiniKarussellApex / 45) * (Math.PI / 2));
-        bankingRad = THREE.MathUtils.degToRad(22.0 * t * t);
+      let bankingRad = 0;
+      const legacyLayout = this.circuitId === 'nordschleife' || this.circuitId === '24h';
+      if (legacyLayout) {
+        if (distToKarussellApex <= 75) {
+          const t = Math.cos((distToKarussellApex / 75) * (Math.PI / 2));
+          bankingRad = THREE.MathUtils.degToRad(33.0 * t * t);
+        } else if (distToMiniKarussellApex <= 45) {
+          const t = Math.cos((distToMiniKarussellApex / 45) * (Math.PI / 2));
+          bankingRad = THREE.MathUtils.degToRad(22.0 * t * t);
+        }
+      } else {
+        for (const segment of this.config.bankedSegments) {
+          const distanceToApex = Math.abs(dist - segment.center);
+          const rampLength = Math.max(30, segment.length / 2);
+          if (distanceToApex <= rampLength) {
+            const t = Math.cos((distanceToApex / rampLength) * (Math.PI / 2));
+            bankingRad = Math.max(bankingRad, THREE.MathUtils.degToRad(segment.angleDeg * t * t));
+          }
+        }
       }
 
       // Apply inward bowl banking rotation around forward tangent:
-      // Negative rotation around forward tangent lowers the inside (right/+binormal) edge of the bowl
-      // and raises the outside (left/-binormal) edge without any per-sample sign-flipping.
+      // Left-hand bends (turnRate <= 0) lower +binormal (inside) and raise -binormal (outside);
+      // Right-hand bends (turnRate > 0) lower -binormal (inside) and raise +binormal (outside).
       if (Math.abs(bankingRad) > 1e-5) {
-        normal.applyAxisAngle(tangent, -Math.abs(bankingRad));
+        const bankSign = turnRate > 0.001 ? 1 : -1;
+        normal.applyAxisAngle(tangent, bankSign * Math.abs(bankingRad));
         binormal.crossVectors(normal, tangent).normalize();
       }
 
-      // Track width: smoothly varying with curvature (10.0m on straights, smoothly up to 11.5m in apexes)
-      let trackWidth = this.trackName.includes('GP') ? 13.0 : 10.0;
-      if (!this.trackName.includes('GP')) {
+      // Track width: smoothly varying with curvature & real 18 m Daytona oval width
+      let trackWidth = this.config.trackWidthM;
+      if (this.circuitId === 'nordschleife' || this.circuitId === '24h') {
         if (landmark.name.includes('Döttinger') || landmark.name.includes('Kesselchen')) {
           trackWidth = 9.5;
         } else {
           trackWidth += Math.min(1.5, Math.abs(turnRate) * 20.0);
         }
+      } else if (this.circuitId === 'daytona') {
+        const ovalBlend = (d: number): number => {
+          const bands: [number, number][] = [
+            [0, 650],
+            [2500, 3650],
+            [4450, this.totalLengthM],
+          ];
+          let maxW = 0;
+          for (const [a, b] of bands) {
+            if (d >= a && d <= b) {
+              const edgeIn = Math.min(1, (d - a) / 60);
+              const edgeOut = Math.min(1, (b - d) / 60);
+              const w = Math.min(a === 0 ? 1 : edgeIn, b === this.totalLengthM ? 1 : edgeOut);
+              if (w > maxW) maxW = w;
+            }
+          }
+          return maxW;
+        };
+        trackWidth = THREE.MathUtils.lerp(this.config.trackWidthM, 18.0, ovalBlend(dist));
       }
 
       landmark.bankingDeg = THREE.MathUtils.radToDeg(bankingRad);
@@ -345,3 +366,5 @@ export class NordschleifeCenterline {
     return this.samples[idx];
   }
 }
+
+export { CircuitCenterline as NordschleifeCenterline };

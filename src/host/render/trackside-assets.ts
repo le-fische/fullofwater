@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { SplinePoint } from '../streaming/centerline';
+import type { NightLightingMode } from '../../common/circuit-features';
 
 export interface SponsorBridgeDef {
   name: string;
@@ -44,7 +45,8 @@ export class TracksideAssetsManager {
     heightClearanceM: number;
     distanceM: number;
   }> = [];
-  private readonly maxPooledFloodlights = 3;
+  private maxPooledFloodlights = 3;
+  private nightLightingMode: NightLightingMode = 'none';
   private floodlightPool: THREE.SpotLight[] = [];
   private activeFloodlightCount = 0;
   private toGantryScratch = new THREE.Vector3();
@@ -99,9 +101,20 @@ export class TracksideAssetsManager {
     },
   ];
 
-  constructor(scene: THREE.Scene, rapierWorld: RAPIER.World, samples: SplinePoint[]) {
+  private circuitId: string;
+
+  constructor(
+    scene: THREE.Scene,
+    rapierWorld: RAPIER.World,
+    samples: SplinePoint[],
+    circuitId = 'nordschleife',
+    options?: { skipGenericBridges?: boolean; nightLighting?: NightLightingMode }
+  ) {
     this.scene = scene;
     this.rapierWorld = rapierWorld;
+    this.circuitId = circuitId;
+    this.nightLightingMode = options?.nightLighting ?? 'none';
+    this.maxPooledFloodlights = this.nightLightingMode === 'full' ? 6 : 3;
     this.group = new THREE.Group();
     this.group.name = 'Trackside_Realism_Infrastructure';
 
@@ -110,7 +123,9 @@ export class TracksideAssetsManager {
     this.initFloodlightPool();
 
     if (samples && samples.length > 0) {
-      this.buildSponsorBridges(samples);
+      if (!options?.skipGenericBridges) {
+        this.buildSponsorBridges(samples);
+      }
       // Catch fences and tire barriers removed per user directive (clean basic Armco guardrails only)
       this.buildDedicatedPitLane(samples);
     }
@@ -127,14 +142,25 @@ export class TracksideAssetsManager {
     });
     this.materials.push(this.floodlightBarMaterial);
 
+    const range = this.nightLightingMode === 'full' ? 92.0 : 58.0;
+    const angle = this.nightLightingMode === 'full' ? Math.PI / 2.2 : Math.PI / 2.6;
     for (let i = 0; i < this.maxPooledFloodlights; i++) {
-      const spot = new THREE.SpotLight(0xfff6e0, 0, 58.0, Math.PI / 2.6, 0.72, 1.4);
+      const spot = new THREE.SpotLight(0xfff6e0, 0, range, angle, 0.72, 1.3);
       spot.castShadow = false;
       spot.visible = false;
       this.group.add(spot);
       this.group.add(spot.target);
       this.floodlightPool.push(spot);
     }
+  }
+
+  public registerFloodlightPosition(
+    position: THREE.Vector3,
+    forward: THREE.Vector3,
+    heightClearanceM: number,
+    distanceM: number
+  ): void {
+    this.gantryFloodPositions.push({ position, forward, heightClearanceM, distanceM });
   }
 
   /**
@@ -149,7 +175,32 @@ export class TracksideAssetsManager {
     });
     this.materials.push(steelMat);
 
-    for (const def of TracksideAssetsManager.SPONSOR_BRIDGES) {
+    const totalLengthM = samples[samples.length - 1]?.distance || 20832;
+    const isNordschleife = this.circuitId === 'nordschleife' || this.circuitId === '24h';
+    const bridges: SponsorBridgeDef[] = isNordschleife
+      ? TracksideAssetsManager.SPONSOR_BRIDGES
+      : [
+          {
+            name: 'Start-Finish Gantry',
+            distanceM: Math.max(0, totalLengthM - 25),
+            sponsorText: 'FULL OF WATER  •  START / FINISH',
+            brandColor: 0x18181b,
+            textColor: '#f8fafc',
+            widthM: 22.0,
+            heightClearanceM: 6.5,
+          },
+          {
+            name: 'Sector 2 Bridge',
+            distanceM: totalLengthM * 0.48,
+            sponsorText: 'MOTORSPORT  •  TIMING SECTOR',
+            brandColor: 0xdc2626,
+            textColor: '#ffffff',
+            widthM: 22.0,
+            heightClearanceM: 6.5,
+          },
+        ];
+
+    for (const def of bridges) {
       const sp = this.sampleSplineAtDistance(samples, def.distanceM);
       if (!sp) continue;
 
@@ -707,7 +758,7 @@ export class TracksideAssetsManager {
           g.position.z + g.forward.z * 4.0
         );
         spot.target.updateMatrixWorld();
-        spot.intensity = 42.0 * fade;
+        spot.intensity = (this.nightLightingMode === 'full' ? 68.0 : 42.0) * fade;
         spot.visible = fade > 0.01;
       } else {
         spot.intensity = 0;

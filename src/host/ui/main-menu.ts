@@ -1,8 +1,21 @@
 import QRCode from 'qrcode';
 import { TrackMode, WeatherCondition } from '../../common/types';
-import { PRESET_LIVERIES } from '../render/livery-system';
+import {
+  CAR_CONTENT,
+  DEFAULT_CAR_ID,
+  TRACK_CONTENT,
+  getCarContent,
+  getTrackContent,
+} from '../../common/content-registry';
+import {
+  PRESET_LIVERIES,
+  getCompatibleLiveryIndices,
+  getDefaultLiveryIndexForVehicle,
+  isLiveryCompatibleWithVehicle,
+} from '../render/livery-system';
 import { DriverManager } from '../auth/driver-manager';
 import { isDeveloperTag } from '../../common/auth/driver-types';
+import { getCosmetic } from '../../common/auth/social-types';
 import { LobbyConfig, PaddockRosterEntry, PublicRoomSummary } from '../net/webrtc-lobby';
 
 export interface MainMenuOptions {
@@ -13,9 +26,12 @@ export interface MainMenuOptions {
     weather: WeatherCondition,
     timeOfDayHours: number,
     lapCount: number,
-    mode: string
+    mode: string,
+    vehicleId: string
   ) => void;
   onLiveryChanged: (liveryIndex: number, carNumber: string) => void;
+  onCarChanged?: (vehicleId: string) => void;
+  onCarPreviewChanged?: (vehicleId: string) => void;
   onCarNumberChanged: (carNumber: string) => void;
   onOpenMultiplayer: () => void;
   onCreateMultiplayerRoom?: () => void;
@@ -25,6 +41,10 @@ export interface MainMenuOptions {
   getLobbyConfig?: () => LobbyConfig;
   onOpenLeaderboard?: () => void;
   onOpenDriverProfile?: () => void;
+  onOpenChat?: () => void;
+  onOpenShop?: () => void;
+  onOpenCustomization?: () => void;
+  onOpenAdmin?: () => void;
   onOpenSettings?: () => void;
   driverManager?: DriverManager;
   onLeavePaddock?: () => void;
@@ -34,19 +54,6 @@ export interface MainMenuOptions {
   onPaddockCustomization?: (cust: { liveryIndex: number; carNumber: string; driverTag: string }) => void;
   onOpenLobbySettings?: () => void;
 }
-
-interface TrackTileSpec {
-  id: TrackMode;
-  name: string;
-  meta: string;
-}
-
-const TRACK_TILES: readonly TrackTileSpec[] = [
-  { id: TrackMode.NORDSCHLEIFE, name: 'Nordschleife', meta: '20.8 KM' },
-  { id: TrackMode.NURBURGRING_24H, name: '24h Gesamtkurs', meta: '25.4 KM' },
-  { id: TrackMode.GP_STRECKE, name: 'GP-Strecke', meta: '5.1 KM' },
-  { id: TrackMode.PROVING_GROUND, name: 'Proving Ground', meta: '6.0 KM' },
-];
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -72,6 +79,8 @@ export class MainMenu {
   private paddockRoster: PaddockRosterEntry[] = [];
 
   private selectedTrack: TrackMode = TrackMode.NORDSCHLEIFE;
+  private selectedCarId: string = DEFAULT_CAR_ID;
+  private carPreviewIndex = Math.max(0, CAR_CONTENT.findIndex((car) => car.id === DEFAULT_CAR_ID));
   private selectedLiveryIndex = 0;
   private selectedCarNumber: string = PRESET_LIVERIES[0].carNumber;
   private selectedMode = 'quick_race';
@@ -107,6 +116,10 @@ export class MainMenu {
 
   public getSelectedTrack(): TrackMode {
     return this.selectedTrack;
+  }
+
+  public getSelectedCarId(): string {
+    return this.selectedCarId;
   }
 
   public getSelectedLiveryIndex(): number {
@@ -160,10 +173,61 @@ export class MainMenu {
     if (titleEl) titleEl.textContent = liv.name;
 
     const btns = this.rootElement.querySelectorAll('.livery-swatch-btn');
-    btns.forEach((btn, i) => {
-      btn.classList.toggle('livery-swatch-active', i === index);
+    btns.forEach((btn) => {
+      const btnIdx = Number(btn.getAttribute('data-livery-idx') || '-1');
+      btn.classList.toggle('livery-swatch-active', btnIdx === index);
     });
 
+    this.syncCarNumberUI(true);
+  }
+
+  private renderCompatibleSwatchesMarkup(carId: string, carClass?: string): string {
+    const indices = getCompatibleLiveryIndices(carId, carClass);
+    return indices
+      .map((idx) => {
+        const liv = PRESET_LIVERIES[idx];
+        return `
+                    <button
+                      class="livery-swatch-btn ${idx === this.selectedLiveryIndex ? 'livery-swatch-active' : ''}"
+                      data-livery-idx="${idx}"
+                      title="${escapeHtml(liv.name)}"
+                      type="button"
+                      style="background: linear-gradient(135deg, ${liv.primaryColor} 55%, ${liv.secondaryColor} 55%);"
+                    ></button>
+                  `;
+      })
+      .join('');
+  }
+
+  private ensureCompatibleLiveryForVehicle(vehicleId: string): void {
+    const car = getCarContent(vehicleId);
+    if (!isLiveryCompatibleWithVehicle(this.selectedLiveryIndex, car.id, car.class)) {
+      const nextIdx = getDefaultLiveryIndexForVehicle(car.id, car.class);
+      this.selectedLiveryIndex = nextIdx;
+      this.selectedCarNumber = PRESET_LIVERIES[nextIdx]?.carNumber || '1';
+      this.options.onLiveryChanged(this.selectedLiveryIndex, this.selectedCarNumber);
+    }
+    const swatchContainer = this.rootElement.querySelector('.studio-swatches');
+    if (swatchContainer) {
+      swatchContainer.innerHTML = this.renderCompatibleSwatchesMarkup(car.id, car.class);
+      this.rootElement.querySelectorAll('.livery-swatch-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = parseInt(btn.getAttribute('data-livery-idx') || '0', 10);
+          this.selectLivery(idx);
+          if (this.viewMode === 'paddock') {
+            this.options.onPaddockCustomization?.({
+              liveryIndex: this.selectedLiveryIndex,
+              carNumber: this.selectedCarNumber,
+              driverTag: this.options.driverManager?.getDriverTag() || 'RACER',
+            });
+          }
+        });
+      });
+    }
+    const titleEl = this.rootElement.querySelector('#menu-active-livery-name');
+    if (titleEl) {
+      titleEl.textContent = (PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]).name;
+    }
     this.syncCarNumberUI(true);
   }
 
@@ -194,7 +258,7 @@ export class MainMenu {
     }
     return this.publicRooms
       .map((room) => {
-        const track = TRACK_TILES.find((tile) => tile.id === room.circuit);
+        const track = getTrackContent(room.circuit);
         const full = room.driverCount >= room.maxDrivers;
         return `
           <button class="mp-public-room ${full ? 'is-full' : ''}" type="button" data-room-code="${escapeHtml(room.roomCode)}" ${full ? 'disabled' : ''}>
@@ -219,7 +283,22 @@ export class MainMenu {
   public updatePaddockRoster(roster: PaddockRosterEntry[]): void {
     this.paddockRoster = roster;
     if (this.viewMode === 'paddock') {
+      const localEntry = roster[0];
+      if (localEntry) {
+        this.paddockIsLocalReady = localEntry.isReady;
+        if (localEntry.isHost !== this.paddockIsHost) {
+          this.paddockIsHost = localEntry.isHost;
+          this.render();
+          this.bindEvents();
+          return;
+        }
+      }
       this.syncPaddockConfigUI();
+      const readyBtn = this.rootElement.querySelector('#paddock-toggle-ready-btn') as HTMLButtonElement | null;
+      if (readyBtn) {
+        readyBtn.classList.toggle('is-ready', this.paddockIsLocalReady);
+        readyBtn.textContent = this.paddockIsLocalReady ? 'READY' : 'READY UP';
+      }
       const rosterListEl = this.rootElement.querySelector('#paddock-roster-list');
       if (rosterListEl) {
         rosterListEl.innerHTML = this.renderPaddockRosterItems();
@@ -237,7 +316,9 @@ export class MainMenu {
   }
 
   private isPaddockLaunchReady(): boolean {
-    return this.paddockRoster.length > 0 && this.paddockRoster.every((entry) => entry.isReady && entry.isConnected);
+    return this.paddockRoster.length > 0 && this.paddockRoster.every((entry) =>
+      entry.peerId === 'RSR-PACE-91' || entry.isReady
+    );
   }
 
   private getPaddockFlowHint(): string {
@@ -299,6 +380,10 @@ export class MainMenu {
     const isGuest = dm?.isGuest() ?? true;
     const isDev = acc?.isDeveloper || isDeveloperTag(tag);
     const color = acc?.avatarColor || (isDev ? '#f59e0b' : '#dc2626');
+    const wallet = dm?.getSocialState()?.wallet;
+    const social = dm?.getSocialState();
+    const icon = getCosmetic(social?.loadout.iconId);
+    const badges = (social?.loadout.badgeIds || []).map((id) => getCosmetic(id)).filter(Boolean).slice(0, 3);
 
     return `
       <button id="menu-qr-toggle-btn" class="menu-pill ${this.isPhoneConnected ? 'menu-pill-green' : 'menu-pill-standby'}" type="button" title="Pair Phone Steering">
@@ -311,11 +396,31 @@ export class MainMenu {
       </button>
 
       <div id="menu-driver-passport-pill" class="menu-driver-pill" role="button" tabindex="0" title="Driver Account & Stats">
-        <span class="menu-driver-avatar" style="background-color: ${color};">${tag.slice(0, 2).toUpperCase()}</span>
-        <span class="menu-driver-tag">${tag}</span>
+        <span class="menu-driver-avatar" style="background: ${escapeHtml(icon?.background || color)}; color: ${escapeHtml(icon?.accent || '#ffffff')};">${escapeHtml(icon?.glyph || tag.slice(0, 2).toUpperCase())}</span>
+        <span class="menu-driver-tag">${escapeHtml(tag)}</span>
+        ${badges.map((badge) => `<span class="menu-driver-mini-badge" title="${escapeHtml(badge!.name)}">${escapeHtml(badge!.glyph)}</span>`).join('')}
         ${isDev ? '<span class="dev-badge-xs">DEV</span>' : ''}
         ${isGuest ? '<button class="menu-claim-btn" id="header-claim-license-btn" type="button">SIGN IN</button>' : ''}
       </div>
+
+      <div class="menu-wallet-pill" title="Driving credits and local test tokens">
+        <span class="wallet-credits">C ${Number(wallet?.credits || 0).toLocaleString()}</span>
+        <span class="wallet-tokens">T ${Number(wallet?.tokens || 0).toLocaleString()}</span>
+      </div>
+
+      ${this.viewMode === 'paddock' ? `
+      <button id="menu-chat-btn" class="menu-icon-btn" type="button" title="Room Chat" aria-label="Room Chat">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"></path><line x1="8" y1="9" x2="16" y2="9"></line><line x1="8" y1="13" x2="13" y2="13"></line></svg>
+      </button>` : ''}
+
+      <button id="menu-shop-btn" class="menu-icon-btn" type="button" title="Garage Shop" aria-label="Garage Shop">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-2-5H5L3 9Z"></path><path d="M5 9v11h14V9"></path><path d="M9 20v-6h6v6"></path></svg>
+      </button>
+
+      ${isDev ? `
+      <button id="menu-admin-btn" class="menu-icon-btn menu-admin-btn" type="button" title="Admin Dashboard" aria-label="Admin Dashboard">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>
+      </button>` : ''}
 
       <button id="menu-leaderboard-btn" class="menu-icon-btn" type="button" title="Leaderboards" aria-label="Leaderboards">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -339,13 +444,15 @@ export class MainMenu {
 
   private renderLanding(): void {
     const activeLivery = PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
+    const account = this.options.driverManager?.getAccount();
+    const isDev = Boolean(account?.isDeveloper || isDeveloperTag(this.options.driverManager?.getDriverTag() || ''));
 
     this.rootElement.innerHTML = `
       <header class="menu-header">
         <div class="menu-brand">
           <span class="menu-logo-mark">FULL OF WATER</span>
           <span class="menu-brand-sep"></span>
-          <span class="menu-model-tag">911 RSR-19</span>
+          <span class="menu-model-tag">${escapeHtml(getCarContent(this.selectedCarId).shortName.toUpperCase())}</span>
         </div>
 
         <div class="menu-header-actions">
@@ -411,6 +518,31 @@ export class MainMenu {
               </span>
               <span class="game-nav-meta">${this.options.driverManager?.isGuest() ? 'GUEST' : 'PRO'}</span>
             </button>
+
+            <button id="landing-btn-customize" class="game-nav-btn" type="button">
+              <span class="game-nav-label">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.1 4.3L19 8l-3.5 3.4.8 4.8L12 14l-4.3 2.2.8-4.8L5 8l4.9-.7L12 3Z"></path></svg>
+                <span>CUSTOMIZATION</span>
+              </span>
+              <span class="game-nav-meta">LOADOUT</span>
+            </button>
+
+            <button id="landing-btn-shop" class="game-nav-btn" type="button">
+              <span class="game-nav-label">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-2-5H5L3 9Z"></path><path d="M5 9v11h14V9"></path><path d="M9 20v-6h6v6"></path></svg>
+                <span>GARAGE SHOP</span>
+              </span>
+              <span class="game-nav-meta">LOCAL</span>
+            </button>
+
+            ${isDev ? `
+            <button id="landing-btn-admin" class="game-nav-btn game-nav-admin" type="button">
+              <span class="game-nav-label">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>
+                <span>ADMIN DASHBOARD</span>
+              </span>
+              <span class="game-nav-meta">DEV</span>
+            </button>` : ''}
           </nav>
 
           <div class="game-car-spec-chip">
@@ -429,7 +561,211 @@ export class MainMenu {
     `;
   }
 
+  private renderTrackCarousel(): string {
+    const activeIndex = Math.max(0, TRACK_CONTENT.findIndex((track) => track.id === this.selectedTrack));
+    const track = TRACK_CONTENT[activeIndex];
+    const visualAsset = track.bannerAsset || track.mapAsset;
+
+    return `
+      <div id="studio-track-carousel" class="content-carousel track-carousel" role="region" aria-label="Circuit selection" tabindex="0">
+        <div class="content-carousel-hero" style="--content-accent: ${track.accent}; background: ${track.gradient};">
+          ${visualAsset ? `<img class="content-carousel-art" src="${visualAsset}" alt="" draggable="false" />` : '<div class="content-carousel-art content-carousel-art-generated" aria-hidden="true"></div>'}
+          <div class="content-carousel-shade"></div>
+          <div class="content-carousel-topline">
+            <span class="content-discipline">${escapeHtml(track.discipline)}</span>
+            <span class="content-country">${escapeHtml(track.country)}</span>
+          </div>
+          <button class="content-carousel-arrow is-prev" type="button" data-track-step="-1" aria-label="Previous circuit">&#8249;</button>
+          <button class="content-carousel-arrow is-next" type="button" data-track-step="1" aria-label="Next circuit">&#8250;</button>
+          <div class="content-carousel-copy" aria-live="polite">
+            <span class="content-carousel-eyebrow">${escapeHtml(track.location)}</span>
+            <h3>${escapeHtml(track.fullName)}</h3>
+            <p>${escapeHtml(track.description)}</p>
+            <div class="content-metrics">
+              <span><strong>${escapeHtml(track.length)}</strong>LENGTH</span>
+              <span><strong>${escapeHtml(track.corners)}</strong>LAYOUT</span>
+              <span><strong>${escapeHtml(track.elevation)}</strong>PROFILE</span>
+            </div>
+          </div>
+          <span class="content-carousel-count">${String(activeIndex + 1).padStart(2, '0')} / ${String(TRACK_CONTENT.length).padStart(2, '0')}</span>
+        </div>
+        <div class="content-carousel-dots" role="tablist" aria-label="Circuits">
+          ${TRACK_CONTENT.map((item, index) => `
+            <button class="content-carousel-dot ${item.id === track.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === track.id}" data-track-dot="${index}" aria-label="${escapeHtml(item.name)}"></button>
+          `).join('')}
+        </div>
+        <div class="content-carousel-rail">
+          ${TRACK_CONTENT.map((item) => `
+            <button class="content-rail-card ${item.id === track.id ? 'is-active' : ''}" type="button" data-track-id="${item.id}" style="--content-accent: ${item.accent};">
+              <span>${escapeHtml(item.discipline)}</span>
+              <strong>${escapeHtml(item.name)}</strong>
+              <small>${escapeHtml(item.length)}</small>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  private renderCarCarousel(): string {
+    const car = CAR_CONTENT[this.carPreviewIndex] || CAR_CONTENT[0];
+    const available = car.status === 'available';
+    const selected = car.id === this.selectedCarId;
+
+    return `
+      <div id="studio-car-carousel" class="content-carousel car-carousel" role="region" aria-label="Car selection" tabindex="0" style="--content-accent: ${car.accent};">
+        <div class="car-carousel-topline">
+          <span>WORKS ENTRY</span>
+          <span class="car-status ${available ? 'is-available' : 'is-development'}">${available ? 'RUNTIME READY' : 'REAL GLB PENDING'}</span>
+        </div>
+        <div class="car-carousel-identity">
+          <span class="car-class-mark">${escapeHtml(car.class)}</span>
+          <div>
+            <h3>${escapeHtml(car.shortName)}</h3>
+            <p>${escapeHtml(car.category)} &bull; ${car.year}</p>
+          </div>
+        </div>
+        <p class="car-carousel-description">${escapeHtml(car.description)}</p>
+        <div class="content-metrics">
+          <span><strong>${car.powerPs} PS</strong>POWER</span>
+          <span><strong>${car.weightKg} KG</strong>WEIGHT</span>
+          <span><strong>${escapeHtml(car.class)}</strong>CLASS</span>
+        </div>
+        <div class="car-carousel-controls">
+          <button class="content-carousel-arrow is-inline" type="button" data-car-step="-1" aria-label="Previous car">&#8249;</button>
+          <div class="content-carousel-dots" role="tablist" aria-label="Cars">
+            ${CAR_CONTENT.map((item, index) => `
+              <button class="content-carousel-dot ${item.id === car.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === car.id}" data-car-dot="${index}" aria-label="${escapeHtml(item.name)}"></button>
+            `).join('')}
+          </div>
+          <button class="content-carousel-arrow is-inline" type="button" data-car-step="1" aria-label="Next car">&#8250;</button>
+        </div>
+        <button class="car-select-btn ${selected ? 'is-selected' : ''}" type="button" data-car-select ${available ? '' : 'disabled'}>
+          ${selected ? 'SELECTED' : available ? 'SELECT CAR' : 'AWAITING REAL GLB'}
+        </button>
+      </div>
+    `;
+  }
+
+  private refreshTrackCarousel(): void {
+    const mount = this.rootElement.querySelector('#studio-track-carousel');
+    if (!mount) return;
+    mount.outerHTML = this.renderTrackCarousel();
+    this.bindTrackCarouselEvents();
+  }
+
+  private refreshCarCarousel(): void {
+    const mount = this.rootElement.querySelector('#studio-car-carousel');
+    if (!mount) return;
+    mount.outerHTML = this.renderCarCarousel();
+    this.bindCarCarouselEvents();
+  }
+
+  private stepTrack(delta: number): void {
+    const currentIndex = Math.max(0, TRACK_CONTENT.findIndex((track) => track.id === this.selectedTrack));
+    const nextIndex = (currentIndex + delta + TRACK_CONTENT.length) % TRACK_CONTENT.length;
+    this.selectedTrack = TRACK_CONTENT[nextIndex].id;
+    this.refreshTrackCarousel();
+  }
+
+  private stepCar(delta: number): void {
+    this.carPreviewIndex = (this.carPreviewIndex + delta + CAR_CONTENT.length) % CAR_CONTENT.length;
+    this.refreshCarCarousel();
+    const previewCar = CAR_CONTENT[this.carPreviewIndex];
+    if (previewCar.status === 'available') {
+      this.ensureCompatibleLiveryForVehicle(previewCar.id);
+    }
+    this.options.onCarPreviewChanged?.(previewCar.id);
+  }
+
+  private bindTrackCarouselEvents(): void {
+    const root = this.rootElement.querySelector<HTMLElement>('#studio-track-carousel');
+    if (!root) return;
+
+    root.querySelectorAll<HTMLButtonElement>('[data-track-step]').forEach((button) => {
+      button.addEventListener('click', () => this.stepTrack(Number(button.dataset.trackStep) || 0));
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-track-dot]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const index = Number(button.dataset.trackDot);
+        const track = TRACK_CONTENT[index];
+        if (!track) return;
+        this.selectedTrack = track.id;
+        this.refreshTrackCarousel();
+      });
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-track-id]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const trackId = button.dataset.trackId as TrackMode | undefined;
+        if (!trackId || !TRACK_CONTENT.some((track) => track.id === trackId)) return;
+        this.selectedTrack = trackId;
+        this.refreshTrackCarousel();
+      });
+    });
+    root.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.stepTrack(event.key === 'ArrowRight' ? 1 : -1);
+      }
+    });
+
+    let pointerStartX: number | null = null;
+    const hero = root.querySelector<HTMLElement>('.content-carousel-hero');
+    hero?.addEventListener('pointerdown', (event: PointerEvent) => {
+      pointerStartX = event.clientX;
+    });
+    hero?.addEventListener('pointerup', (event: PointerEvent) => {
+      if (pointerStartX === null || (event.target as Element).closest('button')) return;
+      const delta = event.clientX - pointerStartX;
+      pointerStartX = null;
+      if (Math.abs(delta) > 48) this.stepTrack(delta < 0 ? 1 : -1);
+    });
+  }
+
+  private bindCarCarouselEvents(): void {
+    const root = this.rootElement.querySelector<HTMLElement>('#studio-car-carousel');
+    if (!root) return;
+
+    root.querySelectorAll<HTMLButtonElement>('[data-car-step]').forEach((button) => {
+      button.addEventListener('click', () => this.stepCar(Number(button.dataset.carStep) || 0));
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-car-dot]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const index = Number(button.dataset.carDot);
+        if (!CAR_CONTENT[index]) return;
+        this.carPreviewIndex = index;
+        this.refreshCarCarousel();
+        if (CAR_CONTENT[index].status === 'available') {
+          this.ensureCompatibleLiveryForVehicle(CAR_CONTENT[index].id);
+        }
+        this.options.onCarPreviewChanged?.(CAR_CONTENT[index].id);
+      });
+    });
+    root.querySelector<HTMLButtonElement>('[data-car-select]')?.addEventListener('click', () => {
+      const car = CAR_CONTENT[this.carPreviewIndex];
+      if (!car || car.status !== 'available') return;
+      this.selectedCarId = car.id;
+      this.ensureCompatibleLiveryForVehicle(car.id);
+      this.refreshCarCarousel();
+      this.options.onCarChanged?.(car.id);
+    });
+    root.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.stepCar(event.key === 'ArrowRight' ? 1 : -1);
+      }
+    });
+  }
+
   private renderSingleplayerStudio(): void {
+    const selectedCar = getCarContent(this.selectedCarId);
+    const displayCar = CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : selectedCar;
+    if (!isLiveryCompatibleWithVehicle(this.selectedLiveryIndex, displayCar.id, displayCar.class)) {
+      this.selectedLiveryIndex = getDefaultLiveryIndexForVehicle(displayCar.id, displayCar.class);
+      this.selectedCarNumber = PRESET_LIVERIES[this.selectedLiveryIndex]?.carNumber || this.selectedCarNumber;
+    }
     const activeLivery = PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
     const isTimeTrial = this.selectedMode === 'time_attack';
     const activeWeather = isTimeTrial ? 'clear' : this.selectedWeather;
@@ -454,17 +790,17 @@ export class MainMenu {
             <section class="studio-group">
               <div class="studio-group-head">
                 <span>CIRCUIT</span>
+                <span class="studio-livery-label">${TRACK_CONTENT.length} AVAILABLE</span>
               </div>
-              <div class="studio-circuit-grid">
-                ${TRACK_TILES.map(
-                  (t) => `
-                  <button class="studio-tile ${this.selectedTrack === t.id ? 'is-active' : ''}" data-track-id="${t.id}" type="button">
-                    <span class="studio-tile-name">${t.name}</span>
-                    <span class="studio-tile-meta">${t.meta}</span>
-                  </button>
-                `
-                ).join('')}
+              ${this.renderTrackCarousel()}
+            </section>
+
+            <section class="studio-group">
+              <div class="studio-group-head">
+                <span>CAR</span>
+                <span class="studio-livery-label">${CAR_CONTENT.length} IN CATALOG</span>
               </div>
+              ${this.renderCarCarousel()}
             </section>
 
             <section class="studio-group">
@@ -514,17 +850,10 @@ export class MainMenu {
               </div>
               <div class="studio-livery-row">
                 <div class="studio-swatches">
-                  ${PRESET_LIVERIES.map(
-                    (liv, idx) => `
-                    <button
-                      class="livery-swatch-btn ${idx === this.selectedLiveryIndex ? 'livery-swatch-active' : ''}"
-                      data-livery-idx="${idx}"
-                      title="${liv.name}"
-                      type="button"
-                      style="background: linear-gradient(135deg, ${liv.primaryColor} 55%, ${liv.secondaryColor} 55%);"
-                    ></button>
-                  `
-                  ).join('')}
+                  ${this.renderCompatibleSwatchesMarkup(
+                    (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).id,
+                    (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).class
+                  )}
                 </div>
                 <div class="studio-number-box">
                   <span>#</span>
@@ -568,7 +897,7 @@ export class MainMenu {
               ${driver.isHost ? '<span class="driver-crown-tag">HOST</span>' : ''}
             </div>
             <div class="driver-card-right">
-              ${driver.rttMs > 0 ? `<span class="driver-ping-pill">${Math.round(driver.rttMs)}ms</span>` : ''}
+              ${driver.rttMs > 0 ? `<span class="driver-ping-pill">${Math.round(driver.rttMs)}ms</span>` : `<span class="driver-ping-pill">${driver.isConnected ? 'P2P' : 'SIGNAL'}</span>`}
               <span class="driver-ready-pill ${driver.isReady ? 'ready-true' : 'ready-false'}">
                 ${driver.isReady ? 'READY' : 'WAIT'}
               </span>
@@ -644,17 +973,10 @@ export class MainMenu {
               </div>
               <div class="studio-livery-row">
                 <div class="studio-swatches">
-                  ${PRESET_LIVERIES.map(
-                    (liv, idx) => `
-                    <button
-                      class="livery-swatch-btn ${idx === this.selectedLiveryIndex ? 'livery-swatch-active' : ''}"
-                      data-livery-idx="${idx}"
-                      title="${liv.name}"
-                      type="button"
-                      style="background: linear-gradient(135deg, ${liv.primaryColor} 55%, ${liv.secondaryColor} 55%);"
-                    ></button>
-                  `
-                  ).join('')}
+                  ${this.renderCompatibleSwatchesMarkup(
+                    (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).id,
+                    (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).class
+                  )}
                 </div>
                 <div class="studio-number-box">
                   <span>#</span>
@@ -676,8 +998,8 @@ export class MainMenu {
                   </div>
                 </div>
                 <select id="paddock-circuit-select" class="paddock-select">
-                  ${TRACK_TILES.map(
-                    (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.name} (${t.meta})</option>`
+                  ${TRACK_CONTENT.map(
+                    (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.name} (${t.length})</option>`
                   ).join('')}
                 </select>
                 <div class="studio-pill-row" style="margin-top: 8px;">
@@ -698,7 +1020,7 @@ export class MainMenu {
                   <button id="paddock-settings-btn" class="paddock-tag-btn" type="button">P2P DETAILS</button>
                 </div>
                 <div class="paddock-readonly-meta">
-                  ${TRACK_TILES.find((t) => t.id === lobbyCfg.circuit)?.name || lobbyCfg.circuit} &bull; ${lobbyCfg.lapCount} LAPS &bull; ${lobbyCfg.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}
+                  ${getTrackContent(lobbyCfg.circuit).name} &bull; ${lobbyCfg.lapCount} LAPS &bull; ${lobbyCfg.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}
                 </div>
               </section>
             `
@@ -781,6 +1103,18 @@ export class MainMenu {
     const lbBtn = this.rootElement.querySelector('#menu-leaderboard-btn');
     lbBtn?.addEventListener('click', () => {
       this.options.onOpenLeaderboard?.();
+    });
+
+    this.rootElement.querySelector('#menu-chat-btn')?.addEventListener('click', () => {
+      this.options.onOpenChat?.();
+    });
+
+    this.rootElement.querySelector('#menu-shop-btn')?.addEventListener('click', () => {
+      this.options.onOpenShop?.();
+    });
+
+    this.rootElement.querySelector('#menu-admin-btn')?.addEventListener('click', () => {
+      this.options.onOpenAdmin?.();
     });
 
     const settingsBtn = this.rootElement.querySelector('#menu-settings-btn');
@@ -1047,6 +1381,18 @@ export class MainMenu {
       this.rootElement.querySelector('#landing-btn-profile')?.addEventListener('click', () => {
         this.options.onOpenDriverProfile?.();
       });
+
+      this.rootElement.querySelector('#landing-btn-customize')?.addEventListener('click', () => {
+        this.options.onOpenCustomization?.();
+      });
+
+      this.rootElement.querySelector('#landing-btn-shop')?.addEventListener('click', () => {
+        this.options.onOpenShop?.();
+      });
+
+      this.rootElement.querySelector('#landing-btn-admin')?.addEventListener('click', () => {
+        this.options.onOpenAdmin?.();
+      });
       return;
     }
 
@@ -1057,16 +1403,8 @@ export class MainMenu {
       this.bindEvents();
     });
 
-    this.rootElement.querySelectorAll('.studio-tile[data-track-id]').forEach((tile) => {
-      tile.addEventListener('click', () => {
-        const trackId = tile.getAttribute('data-track-id') as TrackMode;
-        if (trackId) {
-          this.selectedTrack = trackId;
-          this.rootElement.querySelectorAll('.studio-tile[data-track-id]').forEach((t) => t.classList.remove('is-active'));
-          tile.classList.add('is-active');
-        }
-      });
-    });
+    this.bindTrackCarouselEvents();
+    this.bindCarCarouselEvents();
 
     this.rootElement.querySelectorAll('.studio-pill[data-mode-id]').forEach((pill) => {
       pill.addEventListener('click', () => {
@@ -1142,7 +1480,8 @@ export class MainMenu {
         weather,
         timeOfDay,
         this.selectedLapCount,
-        this.selectedMode
+        this.selectedMode,
+        this.selectedCarId
       );
     });
   }
@@ -1167,6 +1506,38 @@ export class MainMenu {
   public updateDriverUI(): void {
     this.render();
     this.bindEvents();
+  }
+
+  public updateWalletUI(): void {
+    const dm = this.options.driverManager;
+    const social = dm?.getSocialState();
+    const wallet = social?.wallet;
+    const credits = this.rootElement.querySelector('.wallet-credits');
+    const tokens = this.rootElement.querySelector('.wallet-tokens');
+    if (credits) credits.textContent = `C ${Number(wallet?.credits || 0).toLocaleString()}`;
+    if (tokens) tokens.textContent = `T ${Number(wallet?.tokens || 0).toLocaleString()}`;
+
+    const avatar = this.rootElement.querySelector<HTMLElement>('.menu-driver-avatar');
+    const icon = getCosmetic(social?.loadout.iconId);
+    const tag = dm?.getDriverTag() || 'GUEST';
+    if (avatar) {
+      avatar.style.background = icon?.background || dm?.getAccount()?.avatarColor || '#dc2626';
+      avatar.style.color = icon?.accent || '#ffffff';
+      avatar.textContent = icon?.glyph || tag.slice(0, 2).toUpperCase();
+    }
+    this.rootElement.querySelectorAll('.menu-driver-mini-badge').forEach((badge) => badge.remove());
+    const tagElement = this.rootElement.querySelector('.menu-driver-tag');
+    const badges = (social?.loadout.badgeIds || [])
+      .map((id) => getCosmetic(id))
+      .filter(Boolean)
+      .slice(0, 3);
+    for (const badge of badges) {
+      const element = document.createElement('span');
+      element.className = 'menu-driver-mini-badge';
+      element.title = badge!.name;
+      element.textContent = badge!.glyph;
+      tagElement?.after(element);
+    }
   }
 
   private syncCarNumberUI(updateInputField: boolean = true): void {

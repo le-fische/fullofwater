@@ -1,0 +1,25 @@
+{
+  "id": "interlagos",
+  "biome": "tarmac_runoff_modern",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.3,
+    0.72,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 4309,
+  "sectors": [
+    "Senna S–Descida do Lago",
+    "Ferradura–Pinheirinho",
+    "Junção–Subida dos Boxes"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

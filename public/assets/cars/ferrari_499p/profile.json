@@ -1,0 +1,187 @@
+{
+  "id": "ferrari_499p",
+  "name": "Ferrari 499P LMH",
+  "class": "Hypercar",
+  "category": "prototype",
+  "trim": "race",
+  "year": 2024,
+  "description": "Le Mans winning 3.0L twin-turbo V6 LMH prototype with front-axle ERS recovery.",
+  "modelPath": "/assets/cars/ferrari_499p/model.glb",
+  "modelOffset": [
+    0,
+    -0.395,
+    0
+  ],
+  "wrapBounds": {
+    "zMin": -2.4,
+    "zMax": 2.4,
+    "yMin": 0.12,
+    "yMax": 1.22,
+    "xMin": -0.98,
+    "xMax": 0.98,
+    "frontBumperZ": 1.75,
+    "frontBumperYMax": 0.7
+  },
+  "cockpitType": "prototype",
+  "cockpitEyeOffset": [
+    0,
+    0.72,
+    -0.28
+  ],
+  "audioProfile": {
+    "architecture": "v6turbo",
+    "baseFreqHz": 118,
+    "cylinders": 6,
+    "turboBoost": 1.65,
+    "redlineRpm": 9500
+  },
+  "specs": {
+    "engine": "3.0L Twin-Turbo V6 Hybrid",
+    "powerPS": 680,
+    "torqueNm": 610,
+    "weightKg": 1030,
+    "topSpeedKmh": 342
+  },
+  "chassis": {
+    "massKg": 1030,
+    "cgHeightM": 0.34,
+    "frontWeightFraction": 0.45,
+    "wheelbaseM": 3.15,
+    "trackFrontM": 1.625,
+    "trackRearM": 1.605,
+    "inertiaTensor": [
+      1368,
+      348,
+      1534
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 107069,
+      "bumpNsPerM": 11457,
+      "reboundNsPerM": 13449,
+      "travelM": 0.092,
+      "antiRollNmPerRad": 77090
+    },
+    "rear": {
+      "springNPerM": 130862,
+      "bumpNsPerM": 14003,
+      "reboundNsPerM": 16438,
+      "travelM": 0.092,
+      "antiRollNmPerRad": 94221
+    }
+  },
+  "tires": {
+    "compound": "slick_medium",
+    "front": {
+      "radiusM": 0.355,
+      "widthM": 0.305,
+      "pacejkaLat": {
+        "B": 12.8,
+        "C": 1.85,
+        "D": 1.85,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 14.5,
+        "C": 1.65,
+        "D": 1.776,
+        "E": 0.95
+      }
+    },
+    "rear": {
+      "radiusM": 0.355,
+      "widthM": 0.315,
+      "pacejkaLat": {
+        "B": 12.8,
+        "C": 1.85,
+        "D": 1.9240000000000002,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 14.5,
+        "C": 1.65,
+        "D": 1.813,
+        "E": 0.95
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 22,
+    "maxRateDegPerS": 440,
+    "highSpeedLockFraction": 0.34,
+    "speedSensitivityStartKmh": 80
+  },
+  "engine": {
+    "type": "hybrid",
+    "idleRpm": 2400,
+    "redlineRpm": 9500,
+    "limiterRpm": 9750,
+    "inertiaKgM2": 0.085,
+    "engineBrakeNm": 80,
+    "regenBrakeNm": 240,
+    "torqueCurve": [
+      [
+        2400,
+        342
+      ],
+      [
+        5382,
+        525
+      ],
+      [
+        7228,
+        610
+      ],
+      [
+        8648,
+        580
+      ],
+      [
+        9500,
+        503
+      ],
+      [
+        9750,
+        412
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "sequential",
+    "auto": true,
+    "ratios": [
+      3.2,
+      2.35,
+      1.85,
+      1.52,
+      1.28,
+      1.1,
+      0.96
+    ],
+    "reverse": -3.2,
+    "finalDrive": 3.22,
+    "shiftTimeS": 0.042,
+    "upshiftRpm": 9215,
+    "downshiftRpm": 6460
+  },
+  "brakes": {
+    "maxTorqueNm": 7600,
+    "frontBias": 0.54,
+    "padFrictionCoeff": 0.49,
+    "initialTempC": 190
+  },
+  "aero": {
+    "dragCdA": 0.93,
+    "downforceClA": 4.15,
+    "aeroBalanceFront": 0.45
+  },
+  "assists": {
+    "tractionControl": 0.55,
+    "abs": false,
+    "stability": 0.38,
+    "counterSteer": 0.28,
+    "throttleRampS": 0.06,
+    "brakeRampS": 0.05
+  }
+}

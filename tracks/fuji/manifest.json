@@ -1,0 +1,91 @@
+{
+  "trackName": "Fuji Speedway",
+  "circuitId": "fuji",
+  "totalLength": 4551.219721446089,
+  "totalLengthMeters": 4551.219721446089,
+  "sampleCount": 910,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 303,
+      "collisionStartSample": 0,
+      "collisionEndSample": 328,
+      "startDistanceM": 0,
+      "endDistanceM": 1517.0732404820299,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1642.2442999277418,
+      "bounds": {
+        "min": [
+          -596.5872330317236,
+          543.4807157422072,
+          -290.77222414537067
+        ],
+        "max": [
+          97.48824987550375,
+          581.9275080554512,
+          365.0445223624138
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/fuji_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/fuji_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 303,
+      "endSample": 607,
+      "collisionStartSample": 278,
+      "collisionEndSample": 632,
+      "startDistanceM": 1517.0732404820299,
+      "endDistanceM": 3034.1464809640597,
+      "collisionStartDistanceM": 1391.9021810363179,
+      "collisionEndDistanceM": 3159.317540409772,
+      "bounds": {
+        "min": [
+          -636.3811354304424,
+          576.936749363278,
+          -853.472277265486
+        ],
+        "max": [
+          490.4100079167609,
+          594.3354650091303,
+          109.70520298241696
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/fuji_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/fuji_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 607,
+      "endSample": 910,
+      "collisionStartSample": 582,
+      "collisionEndSample": 910,
+      "startDistanceM": 3034.1464809640597,
+      "endDistanceM": 4551.219721446089,
+      "collisionStartDistanceM": 2908.9754215183475,
+      "collisionEndDistanceM": 4551.219721446089,
+      "bounds": {
+        "min": [
+          102.4535175924341,
+          549.584578841503,
+          -929.207464711701
+        ],
+        "max": [
+          619.6254632796168,
+          582.0294779174363,
+          -121.16103806465927
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/fuji_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/fuji_chunk_02.col.glb"
+    }
+  ]
+}

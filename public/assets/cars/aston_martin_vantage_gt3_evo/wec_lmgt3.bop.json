@@ -1,0 +1,10 @@
+{
+  "id": "aston_martin_vantage_gt3_evo_wec_lmgt3",
+  "vehicleId": "aston_martin_vantage_gt3_evo",
+  "series": "FIA WEC (LMGT3)",
+  "ballastKg": 25,
+  "restrictorPercent": 94,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.95,
+  "downforceScale": 0.93
+}

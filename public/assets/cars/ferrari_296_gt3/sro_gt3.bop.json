@@ -1,0 +1,10 @@
+{
+  "id": "ferrari_296_gt3_sro_gt3",
+  "vehicleId": "ferrari_296_gt3",
+  "series": "GT World Challenge (SRO)",
+  "ballastKg": 15,
+  "restrictorPercent": 97,
+  "tireCompound": "slick_medium",
+  "dragScale": 1.01,
+  "downforceScale": 0.97
+}

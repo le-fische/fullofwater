@@ -1,6 +1,21 @@
 import * as THREE from 'three';
 import { SplinePoint } from './centerline';
 import demData from '../../../tracks/nordschleife/dem.json';
+import {
+  CircuitRuntimeConfig,
+  DemGrid,
+  getCircuitRuntimeConfig,
+  sampleDem,
+} from '../../common/circuit-registry';
+import type { CircuitFeatures, RunoffSurfaceCode } from '../../common/circuit-features';
+
+export interface TrackMeshOptions {
+  circuitId?: string;
+  config?: CircuitRuntimeConfig;
+  dem?: DemGrid;
+  features?: CircuitFeatures;
+  sampleGroundY?: (x: number, z: number, fallback: number) => number;
+}
 
 export interface ChunkGeometryData {
   visualGeometry: THREE.BufferGeometry;
@@ -8,31 +23,6 @@ export interface ChunkGeometryData {
   collisionIndices: Uint32Array;
   startDistanceM: number;
   endDistanceM: number;
-}
-
-/**
- * Samples the 3D SRTM DEM terrain elevation at any (x, z) world coordinate.
- * Used to weld track embankments directly to the landscape surface with zero gaps.
- */
-function getTerrainElevation(x: number, z: number): number {
-  const gx = (x - demData.x0) / demData.step;
-  const gz = (z - demData.z0) / demData.step;
-  if (gx < 0 || gx >= demData.nx - 1 || gz < 0 || gz >= demData.nz - 1) {
-    return 600.0;
-  }
-  const ix = Math.floor(gx);
-  const iz = Math.floor(gz);
-  const fx = gx - ix;
-  const fz = gz - iz;
-  const i00 = iz * demData.nx + ix;
-  const i10 = i00 + 1;
-  const i01 = i00 + demData.nx;
-  const i11 = i01 + 1;
-  const h00 = demData.h[i00];
-  const h10 = demData.h[i10];
-  const h01 = demData.h[i01];
-  const h11 = demData.h[i11];
-  return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
 }
 
 /**
@@ -74,59 +64,23 @@ function hasCornerKerb(sp: SplinePoint): boolean {
 /**
  * Checks whether a given track distance and side falls in an authentic gravel runoff trap zone.
  */
-function isGravelRunoff(dist: number, isLeft: boolean): boolean {
-  // 1. Aremberg outside (left): high-speed braking from Schwedenkreuz
-  if (isLeft && dist >= 3800 && dist <= 4020) return true;
-
-  // 2. Adenauer Forst outside (right): overshoot chicane runoff
-  if (!isLeft && dist >= 5040 && dist <= 5260) return true;
-
-  // 3. Wehrseifen outside (left): steep downhill hairpin trap
-  if (isLeft && dist >= 7400 && dist <= 7580) return true;
-
-  // 4. Ex-Mühle outside (left): fast right kink before stone bridge
-  if (isLeft && dist >= 8120 && dist <= 8290) return true;
-
-  // 5. Brünnchen spectator corner (both outside runoffs)
-  if (dist >= 14000 && dist <= 14450) return true;
-
-  // 6. Hohenrain chicane outside (left): braking from Döttinger Höhe
-  if (isLeft && dist >= 20200 && dist <= 20420) return true;
-
-  // 7. GP-Strecke gravel traps:
-  if (dist >= 480 && dist <= 760) return true;   // Mercedes Arena
-  if (dist >= 1440 && dist <= 1760) return true; // Dunlop-Kehre
-  if (dist >= 3040 && dist <= 3320) return true; // NGK-Schikane
-
-  return false;
+function isGravelRunoff(config: CircuitRuntimeConfig, dist: number, isLeft: boolean): boolean {
+  return config.gravelIntervals.some((zone) => dist >= zone.start && dist <= zone.end &&
+    (!zone.side || zone.side === 'both' || zone.side === (isLeft ? 'left' : 'right')));
 }
 
 /**
  * Checks whether a track distance falls in an authentic weathered concrete patch zone.
  */
-function isConcretePatchZone(dist: number): boolean {
-  // Wehrseifen downhill braking approach
-  if (dist >= 7320 && dist <= 7480) return true;
-  // Breidscheid bridge transition
-  if (dist >= 7800 && dist <= 8060) return true;
-  // Steilstrecke / Karussell historic concrete sections
-  if (dist >= 11500 && dist <= 12250) return true;
-  // Pflanzgarten compression
-  if (dist >= 15000 && dist <= 15260) return true;
-  return false;
+function isConcretePatchZone(config: CircuitRuntimeConfig, dist: number): boolean {
+  return config.concreteIntervals.some((zone) => dist >= zone.start && dist <= zone.end);
 }
 
 /**
  * Procedural fan graffiti markings on asphalt in world-famous spectator zones.
  */
-function getGraffitiColor(dist: number, lateralRatio: number): number[] | null {
-  const inZone =
-    (dist >= 800 && dist <= 1400) ||     // Hatzenbach
-    (dist >= 4950 && dist <= 5350) ||    // Adenauer Forst
-    (dist >= 11800 && dist <= 12300) ||  // Karussell
-    (dist >= 14000 && dist <= 14500) ||  // Brünnchen
-    (dist >= 14800 && dist <= 15600) ||  // Pflanzgarten
-    (dist >= 16300 && dist <= 16700);    // Schwalbenschwanz
+function getGraffitiColor(config: CircuitRuntimeConfig, dist: number, lateralRatio: number): number[] | null {
+  const inZone = config.graffitiIntervals.some((zone) => dist >= zone.start && dist <= zone.end);
 
   if (!inZone) return null;
 
@@ -156,9 +110,70 @@ export class TrackMeshGenerator {
     samples: SplinePoint[],
     startIndex: number,
     endIndex: number,
-    collisionOverlapSamples = 25 // ~100m overlap at 4m spacing
+    collisionOverlapSamples = 25,
+    options: TrackMeshOptions = {}
   ): ChunkGeometryData {
+    const config = options.config ?? getCircuitRuntimeConfig(options.circuitId ?? 'nordschleife');
+    const dem = options.dem ?? demData;
+    const sampleGround = options.sampleGroundY ?? ((x: number, z: number, fb: number) => sampleDem(dem, x, z, fb));
+    const features = options.features;
+    const urban = config.biome === 'urban_street' || config.biome === 'harbor_street';
+    const vergeWidth = urban ? Math.max(0.05, config.urbanBarrierOffsetM - 1.25) : 3.80;
     const totalSamples = samples.length;
+    const isSurveyedTrack =
+      Boolean(features) &&
+      config.id !== 'nordschleife' &&
+      config.id !== '24h' &&
+      config.id !== 'gp_strecke';
+
+    const isDaytonaOvalDist = (d: number): boolean =>
+      config.id === 'daytona' && (d <= 650 || (d >= 2500 && d <= 3650) || d >= 4450);
+
+    // Helper: independent left/right continuous kerb window for surveyed real-world tracks
+    const hasSideKerbAt = (centerIdx: number, side: 'left' | 'right'): boolean => {
+      if (!isSurveyedTrack) return hasCornerKerb(samples[centerIdx]);
+      // Banked bowls always get kerbs on the apron
+      if (Math.abs(samples[centerIdx].bankingRad) >= 0.035) return true;
+      let minTr = Infinity;
+      let maxTr = -Infinity;
+      for (let w = -4; w <= 5; w++) {
+        const s = samples[((centerIdx + w) % totalSamples + totalSamples) % totalSamples];
+        if (s.turnRate < minTr) minTr = s.turnRate;
+        if (s.turnRate > maxTr) maxTr = s.turnRate;
+      }
+      // Positive turnRate bends right (inside = -b = left array, outside = +b = right array)
+      // Negative turnRate bends left (inside = +b = right array, outside = -b = left array)
+      if (side === 'right') {
+        return maxTr >= 0.0024 || minTr <= -0.0046;
+      }
+      return minTr <= -0.0024 || maxTr >= 0.0046;
+    };
+
+    const getSampleVerge = (sampleIdx: number, side: 'left' | 'right', fallbackSameLevel: number): number => {
+      const sp = samples[sampleIdx];
+      if (isDaytonaOvalDist(sp.distance)) {
+        if (side === 'left') return 0.35; // High outside asphalt right up to white concrete SAFER wall (0 outer grass)
+        return Math.min(4.5, Math.max(0.8, fallbackSameLevel));
+      }
+      const base =
+        side === 'left'
+          ? (features?.leftBarrierM?.[sampleIdx] ?? vergeWidth)
+          : (features?.rightBarrierM?.[sampleIdx] ?? vergeWidth);
+      const isGrv = isGravelRunoff(config, sp.distance, side === 'left');
+      let target = isGrv ? Math.max(base, 5.50) : base;
+
+      // Curvature-radius inside cap: mathematically prevents folded/overlapping triangles inside tight hairpins
+      const isInsideTurn =
+        (sp.turnRate < -0.001 && side === 'right') || (sp.turnRate > 0.001 && side === 'left');
+      if (isInsideTurn) {
+        const radiusM = 5.0 / Math.max(1e-4, Math.abs(sp.turnRate));
+        const maxInsideVerge = Math.max(0.9, radiusM * 0.56 - sp.trackWidth * 0.5 - 1.25);
+        target = Math.min(target, maxInsideVerge);
+      }
+
+      // Guarantee barrier setback + 1.2 m never crosses the Voronoi bisector toward a same-level hairpin leg
+      return Math.max(0.25, Math.min(target, fallbackSameLevel + vergeWidth - 1.2));
+    };
 
     // Visual geometry buffers
     const visualVerts: number[] = [];
@@ -179,6 +194,8 @@ export class TrackMeshGenerator {
     // Precompute Voronoi-clamped maximum embankment widths (Left/Right) and nearby track floor Y
     // Prevents embankments on closely spaced hairpin legs (e.g., Steilstrecke / Karussell / Hohe Acht)
     // from crossing the midpoint between legs or covering an adjacent lower road surface.
+    const rawMaxSameLevelL = new Float32Array(totalSamples).fill(35.0);
+    const rawMaxSameLevelR = new Float32Array(totalSamples).fill(35.0);
     const rawMaxEmbankL = new Float32Array(totalSamples).fill(35.0);
     const rawMaxEmbankR = new Float32Array(totalSamples).fill(35.0);
     const minNearbyYL = new Float32Array(totalSamples).fill(Infinity);
@@ -189,17 +206,19 @@ export class TrackMeshGenerator {
       const hLen = Math.hypot(sp.tangent.x, sp.tangent.z) || 1e-5;
       const hrX = sp.tangent.z / hLen;
       const hrZ = -sp.tangent.x / hLen;
-      const barrierOffset = sp.trackWidth / 2 + 1.25 + 3.80;
+      const barrierOffset = sp.trackWidth / 2 + 1.25 + vergeWidth;
 
       for (const side of [-1, 1] as const) {
         const dirX = hrX * side;
         const dirZ = hrZ * side;
-        let sMax = barrierOffset + 35.0;
+        let sMaxSame = barrierOffset + 35.0;
+        let sMaxAny = barrierOffset + 35.0;
         let minOtherY = Infinity;
 
         for (let j = 0; j < totalSamples; j++) {
           const idxDiff = Math.min(Math.abs(idx - j), totalSamples - Math.abs(idx - j));
-          if (idxDiff < 18) continue;
+          // Check down to 25m (5 samples) so tight hairpin legs (COTA/Monaco/Suzuka/Laguna) never overlap
+          if (idxDiff < 5) continue;
           const other = samples[j];
           const dx = other.position.x - sp.position.x;
           const dz = other.position.z - sp.position.z;
@@ -209,51 +228,66 @@ export class TrackMeshGenerator {
           const u = dx * dirX + dz * dirZ;
           if (u <= 0.5) continue;
 
+          const sameLevel = Math.abs(other.position.y - sp.position.y) <= config.verticalSeparationM;
           if (other.position.y < minOtherY) {
             minOtherY = other.position.y;
           }
 
           // Exact 2D Voronoi perpendicular bisector along ray dir: s = D^2 / (2 * u)
           const bisector = dSq / (2 * u) - 1.2;
-          if (bisector < sMax) sMax = bisector;
+          if (bisector < sMaxAny) sMaxAny = bisector;
+          if (sameLevel && bisector < sMaxSame) sMaxSame = bisector;
 
-          // Additional hard clearance around other track's barrier (13.5m from its centerline)
+          // Additional hard clearance around other track's road corridor (12.0m from its centerline)
           const vSq = Math.max(0, dSq - u * u);
-          const rClear = 13.5;
+          const rClear = 12.0;
           if (vSq < rClear * rClear) {
             const clearDist = u - Math.sqrt(rClear * rClear - vSq);
-            if (clearDist < sMax) sMax = clearDist;
+            if (clearDist < sMaxAny) sMaxAny = clearDist;
+            if (sameLevel && clearDist < sMaxSame) sMaxSame = clearDist;
           }
         }
 
-        const dMax = Math.max(0.25, Math.min(35.0, sMax - barrierOffset));
+        const dMaxSame = Math.max(0.25, Math.min(35.0, sMaxSame - barrierOffset));
+        const dMaxEmbank = Math.max(0.25, Math.min(35.0, sMaxAny - barrierOffset));
         if (side === -1) {
-          rawMaxEmbankL[idx] = dMax;
+          rawMaxSameLevelL[idx] = dMaxSame;
+          rawMaxEmbankL[idx] = dMaxEmbank;
           minNearbyYL[idx] = minOtherY;
         } else {
-          rawMaxEmbankR[idx] = dMax;
+          rawMaxSameLevelR[idx] = dMaxSame;
+          rawMaxEmbankR[idx] = dMaxEmbank;
           minNearbyYR[idx] = minOtherY;
         }
       }
     };
 
-    const marginSamples = 8;
+    const marginSamples = collisionOverlapSamples + 8;
     for (let i = -marginSamples; i < chunkSampleCount + marginSamples; i++) {
       const idx = ((startIndex + i) % totalSamples + totalSamples) % totalSamples;
       calcSampleBounds(idx);
     }
 
+    const smoothMaxSameL = new Float32Array(totalSamples).fill(35.0);
+    const smoothMaxSameR = new Float32Array(totalSamples).fill(35.0);
     const smoothMaxEmbankL = new Float32Array(totalSamples).fill(35.0);
     const smoothMaxEmbankR = new Float32Array(totalSamples).fill(35.0);
-    for (let i = -4; i < chunkSampleCount + 4; i++) {
+    const smoothMargin = collisionOverlapSamples + 4;
+    for (let i = -smoothMargin; i < chunkSampleCount + smoothMargin; i++) {
       const idx = ((startIndex + i) % totalSamples + totalSamples) % totalSamples;
+      let sumSL = 0;
+      let sumSR = 0;
       let sumL = 0;
       let sumR = 0;
       for (let w = -2; w <= 2; w++) {
         const wIdx = ((idx + w) % totalSamples + totalSamples) % totalSamples;
+        sumSL += rawMaxSameLevelL[wIdx];
+        sumSR += rawMaxSameLevelR[wIdx];
         sumL += rawMaxEmbankL[wIdx];
         sumR += rawMaxEmbankR[wIdx];
       }
+      smoothMaxSameL[idx] = sumSL / 5;
+      smoothMaxSameR[idx] = sumSR / 5;
       smoothMaxEmbankL[idx] = sumL / 5;
       smoothMaxEmbankR[idx] = sumR / 5;
     }
@@ -330,32 +364,40 @@ export class TrackMeshGenerator {
           .normalize();
 
         const dist = THREE.MathUtils.lerp(sp0.distance, sp1.distance, t);
-        const bankingRad = Math.max(
+        const rawBankingRad = Math.max(
           0,
           sp0.bankingRad * h00 + mBank0 * h10 + sp1.bankingRad * h01 + mBank1 * h11
         );
+        const bankingRad =
+          config.id === 'nordschleife' || config.id === '24h'
+            ? Math.min(rawBankingRad, 0.38)
+            : rawBankingRad;
         const trackWidth = sp0.trackWidth * h00 + mWidth0 * h10 + sp1.trackWidth * h01 + mWidth1 * h11;
 
-        // Analytical horizontal right & surface frame directly from spline derivative:
-        // Guarantees b.y === 0 on all unbanked sections and C1-smooth inward tilt in banked bowls
+        // Analytical horizontal right & surface frame directly from spline derivative
         const hRight = new THREE.Vector3(tangent.z, 0, -tangent.x).normalize();
         const n = new THREE.Vector3().crossVectors(tangent, hRight).normalize();
         if (bankingRad > 1e-5) {
-          n.applyAxisAngle(tangent, -bankingRad);
+          const avgTurn = THREE.MathUtils.lerp(sp0.turnRate, sp1.turnRate, t);
+          const bankSign = avgTurn > 0.001 ? 1 : -1;
+          n.applyAxisAngle(tangent, bankSign * bankingRad);
         }
         const b = new THREE.Vector3().crossVectors(n, tangent).normalize();
 
-        const isCornerApex = hasCornerKerb(sp0) || hasCornerKerb(sp1);
-        const isKarussell = Math.abs(bankingRad) > 0.35; // Concrete Karussell bowl
+        const hasKerbL = hasSideKerbAt(idx0, 'left') || hasSideKerbAt(idx1, 'left');
+        const hasKerbR = hasSideKerbAt(idx0, 'right') || hasSideKerbAt(idx1, 'right');
+        const isKarussell =
+          Math.abs(bankingRad) > 0.35 &&
+          (!config.id || config.id === 'nordschleife' || config.id === '24h'); // Concrete Karussell bowl (Eifel only)
 
         const halfW = trackWidth / 2;
         const lineW = 0.20; // 20cm painted white line
         const kerbW = 1.25; // 1.25m FIA kerb
-        const grassW = 3.80; // 3.8m verge
         const barrierH = 1.15; // 1.15m Armco steel barrier
 
         // Gentle visual bevel (1.8 cm) on kerbs when active; flush on straights
-        const kerbH = isCornerApex ? 0.018 : 0.0;
+        const kerbHL = hasKerbL ? 0.018 : 0.0;
+        const kerbHR = hasKerbR ? 0.018 : 0.0;
 
         // Visual Cross-Section Positions
         const pRoadLeft = pCenter.clone().addScaledVector(b, -halfW);
@@ -373,57 +415,72 @@ export class TrackMeshGenerator {
         const pRoadCenterRight = pCenter.clone().addScaledVector(b, halfW * 0.12);
         const pRoadGrooveRight = pCenter.clone().addScaledVector(b, halfW * 0.46);
 
-        // Kerbs
-        const pKerbInnerLeft = pRoadLeft.clone().addScaledVector(n, kerbH * 0.2);
-        const pKerbOuterLeft = pRoadLeft.clone().addScaledVector(b, -kerbW).addScaledVector(n, kerbH);
-        const pKerbInnerRight = pRoadRight.clone().addScaledVector(n, kerbH * 0.2);
-        const pKerbOuterRight = pRoadRight.clone().addScaledVector(b, kerbW).addScaledVector(n, kerbH);
+        // Kerbs (independent left/right vertical relief)
+        const pKerbInnerLeft = pRoadLeft.clone().addScaledVector(n, kerbHL * 0.2);
+        const pKerbOuterLeft = pRoadLeft.clone().addScaledVector(b, -kerbW).addScaledVector(n, kerbHL);
+        const pKerbInnerRight = pRoadRight.clone().addScaledVector(n, kerbHR * 0.2);
+        const pKerbOuterRight = pRoadRight.clone().addScaledVector(b, kerbW).addScaledVector(n, kerbHR);
 
-        // Verge (Gravel trap vs Grass lawn)
-        const isGravelL = isGravelRunoff(dist, true);
-        const isGravelR = isGravelRunoff(dist, false);
+        // Variable Per-Side Runoff Width (interpolated cleanly between idx0 and idx1, bounded by same-level Voronoi)
+        const vergeWidthL = THREE.MathUtils.lerp(
+          getSampleVerge(idx0, 'left', smoothMaxSameL[idx0]),
+          getSampleVerge(idx1, 'left', smoothMaxSameL[idx1]),
+          t
+        );
+        const vergeWidthR = THREE.MathUtils.lerp(
+          getSampleVerge(idx0, 'right', smoothMaxSameR[idx0]),
+          getSampleVerge(idx1, 'right', smoothMaxSameR[idx1]),
+          t
+        );
+        const isDaytonaOval = isDaytonaOvalDist(dist);
+        const surfCodeL: RunoffSurfaceCode = isDaytonaOval
+          ? 4
+          : isGravelRunoff(config, dist, true)
+            ? 1
+            : (features?.leftSurface?.[idx0] ?? (features?.defaultRunoffSurface ?? 0));
+        const surfCodeR: RunoffSurfaceCode = isDaytonaOval
+          ? 2
+          : isGravelRunoff(config, dist, false)
+            ? 1
+            : (features?.rightSurface?.[idx0] ?? (features?.defaultRunoffSurface ?? 0));
 
-        const vergeWidthL = isGravelL ? 5.50 : grassW;
-        const vergeWidthR = isGravelR ? 5.50 : grassW;
+        // Extend verges horizontally along hRight from kerb edge so banked turns never shoot verges into the sky
+        const pGrassNearLeft = pKerbOuterLeft.clone().addScaledVector(hRight, -0.05);
+        const pGrassFarLeft = pKerbOuterLeft.clone().addScaledVector(hRight, -vergeWidthL);
+        const pGrassNearRight = pKerbOuterRight.clone().addScaledVector(hRight, 0.05);
+        const pGrassFarRight = pKerbOuterRight.clone().addScaledVector(hRight, vergeWidthR);
 
-        const pGrassNearLeft = pRoadLeft.clone().addScaledVector(b, -kerbW - 0.05);
-        const pGrassFarLeft = pRoadLeft.clone().addScaledVector(b, -kerbW - vergeWidthL);
-        const pGrassNearRight = pRoadRight.clone().addScaledVector(b, kerbW + 0.05);
-        const pGrassFarRight = pRoadRight.clone().addScaledVector(b, kerbW + vergeWidthR);
-
-        // Continuous basic Armco steel safety guardrails lining both flanks of the track
+        // Continuous safety barriers (taller 1.55 m concrete SAFER wall on Daytona Oval outside)
         const hasBarrierL = true;
         const hasBarrierR = true;
+        const vUp = new THREE.Vector3(0, 1, 0);
 
-        // 3-Tier Galvanized Armco Steel Safety Barriers
-        // Lower rail: +0.25m, Mid rail: +0.65m, Top rail: +1.15m
-        const barrierHL = hasBarrierL ? barrierH : 0.0;
-        const pBarrierLowerLeft = pGrassFarLeft.clone().addScaledVector(n, hasBarrierL ? 0.25 : 0.0);
-        const pBarrierMidLeft = pGrassFarLeft.clone().addScaledVector(n, hasBarrierL ? 0.65 : 0.0).addScaledVector(b, hasBarrierL ? -0.06 : 0.0);
-        const pBarrierTopLeft = pGrassFarLeft.clone().addScaledVector(n, barrierHL);
-        const pBarrierOuterBaseLeft = pGrassFarLeft.clone().addScaledVector(b, hasBarrierL ? -0.22 : 0.0);
+        const barrierHL = isDaytonaOval ? 1.55 : hasBarrierL ? barrierH : 0.0;
+        const pBarrierLowerLeft = pGrassFarLeft.clone().addScaledVector(vUp, hasBarrierL ? 0.25 : 0.0);
+        const pBarrierMidLeft = pGrassFarLeft.clone().addScaledVector(vUp, hasBarrierL ? 0.65 : 0.0).addScaledVector(hRight, hasBarrierL ? -0.06 : 0.0);
+        const pBarrierTopLeft = pGrassFarLeft.clone().addScaledVector(vUp, barrierHL);
+        const pBarrierOuterBaseLeft = pGrassFarLeft.clone().addScaledVector(hRight, hasBarrierL ? -0.22 : 0.0);
 
         const barrierHR = hasBarrierR ? barrierH : 0.0;
-        const pBarrierLowerRight = pGrassFarRight.clone().addScaledVector(n, hasBarrierR ? 0.25 : 0.0);
-        const pBarrierMidRight = pGrassFarRight.clone().addScaledVector(n, hasBarrierR ? 0.65 : 0.0).addScaledVector(b, hasBarrierR ? 0.06 : 0.0);
-        const pBarrierTopRight = pGrassFarRight.clone().addScaledVector(n, barrierHR);
-        const pBarrierOuterBaseRight = pGrassFarRight.clone().addScaledVector(b, hasBarrierR ? 0.22 : 0.0);
+        const pBarrierLowerRight = pGrassFarRight.clone().addScaledVector(vUp, hasBarrierR ? 0.25 : 0.0);
+        const pBarrierMidRight = pGrassFarRight.clone().addScaledVector(vUp, hasBarrierR ? 0.65 : 0.0).addScaledVector(hRight, hasBarrierR ? 0.06 : 0.0);
+        const pBarrierTopRight = pGrassFarRight.clone().addScaledVector(vUp, barrierHR);
+        const pBarrierOuterBaseRight = pGrassFarRight.clone().addScaledVector(hRight, hasBarrierR ? 0.22 : 0.0);
 
-        // Outward-sloping Eifel mountain forest embankments
-        // Seamlessly welded directly to the underlying 3D SRTM DEM terrain surface (zero gaps or elevated bridge cliffs)
+        // Outward-sloping embankments welded directly into the sculpted terrain height
         const dMaxL = Math.max(
           0.25,
-          Math.min(35.0, embL0 * h00 + mEmbL0 * h10 + embL1 * h01 + mEmbL1 * h11)
+          Math.min(28.0, embL0 * h00 + mEmbL0 * h10 + embL1 * h01 + mEmbL1 * h11)
         );
         const dMaxR = Math.max(
           0.25,
-          Math.min(35.0, embR0 * h00 + mEmbR0 * h10 + embR1 * h01 + mEmbR1 * h11)
+          Math.min(28.0, embR0 * h00 + mEmbR0 * h10 + embR1 * h01 + mEmbR1 * h11)
         );
         const scaleL = dMaxL / 35.0;
         const scaleR = dMaxR / 35.0;
 
         const pEmbankOuterLeft = pGrassFarLeft.clone().addScaledVector(hRight, -35.0 * scaleL);
-        const terrainOuterY_L = getTerrainElevation(pEmbankOuterLeft.x, pEmbankOuterLeft.z);
+        const terrainOuterY_L = sampleGround(pEmbankOuterLeft.x, pEmbankOuterLeft.z, pGrassFarLeft.y - 0.35);
         pEmbankOuterLeft.y = Math.min(terrainOuterY_L, floorYL - 0.80);
 
         const pEmbankMidLeft = pGrassFarLeft.clone().addScaledVector(hRight, -14.0 * scaleL);
@@ -432,7 +489,7 @@ export class TrackMeshGenerator {
         pEmbankNearLeft.y = THREE.MathUtils.lerp(pGrassFarLeft.y, pEmbankOuterLeft.y, 0.30);
 
         const pEmbankOuterRight = pGrassFarRight.clone().addScaledVector(hRight, 35.0 * scaleR);
-        const terrainOuterY_R = getTerrainElevation(pEmbankOuterRight.x, pEmbankOuterRight.z);
+        const terrainOuterY_R = sampleGround(pEmbankOuterRight.x, pEmbankOuterRight.z, pGrassFarRight.y - 0.35);
         pEmbankOuterRight.y = Math.min(terrainOuterY_R, floorYR - 0.80);
 
         const pEmbankMidRight = pGrassFarRight.clone().addScaledVector(hRight, 14.0 * scaleR);
@@ -461,10 +518,15 @@ export class TrackMeshGenerator {
           }
         }
 
-        // Sector Split Timing Lines (Sector 1, Sector 2)
+        // Sector Split Timing Lines (honor real FIA/WEC/IMSA sectorFractions when available)
         const totalCircuitLen = samples[totalSamples - 1].distance;
-        const isSectorLine = Math.abs(dist - totalCircuitLen / 3.0) < 0.50 ||
-                             Math.abs(dist - (totalCircuitLen * 2.0) / 3.0) < 0.50;
+        const sectorSplits =
+          config.sectorFractions && config.sectorFractions.length >= 3
+            ? config.sectorFractions.slice(1, -1)
+            : [1 / 3, 2 / 3];
+        const isSectorLine = sectorSplits.some(
+          (frac) => Math.abs(dist - totalCircuitLen * frac) < 0.50
+        );
 
         // Pit Exit Blend Line (driver right on first 160m): solid white line separating pit exit lane
         const isPitExitBlend = dist >= 0.0 && dist <= 160.0;
@@ -474,7 +536,7 @@ export class TrackMeshGenerator {
         const isChevronBar = isPitEntry && ((dist % 3.0 + 3.0) % 3.0) < 0.50;
 
         // Concrete patches and Karussell concrete slab seams
-        const isConcretePatch = isConcretePatchZone(dist);
+        const isConcretePatch = isConcretePatchZone(config, dist);
         const isKarussellSeam = isKarussell && ((dist % 4.0 + 4.0) % 4.0) < 0.20;
         const isConcreteSeam = isConcretePatch && ((dist % 4.0 + 4.0) % 4.0) < 0.18;
 
@@ -499,9 +561,9 @@ export class TrackMeshGenerator {
           : [0.075, 0.075, 0.085]; // Dark rubbered racing line
 
         // Procedural Fan Graffiti Markings on Asphalt
-        const cGraffitiCenter = getGraffitiColor(dist, 0.0);
-        const cGraffitiLeft = getGraffitiColor(dist, -0.5);
-        const cGraffitiRight = getGraffitiColor(dist, 0.5);
+        const cGraffitiCenter = getGraffitiColor(config, dist, 0.0);
+        const cGraffitiLeft = getGraffitiColor(config, dist, -0.5);
+        const cGraffitiRight = getGraffitiColor(config, dist, 0.5);
 
         let cRoadCenter = isSectorLine ? cPaintMatte : (cGraffitiCenter ?? cRoad);
         let cGrooveLeft = isSectorLine ? cPaintMatte : (cGraffitiLeft ?? cGroove);
@@ -522,30 +584,146 @@ export class TrackMeshGenerator {
 
         const cWhiteLine = cPaintMatte; // Matte weathered white track boundary line
 
-        // Verges: Coarse gravel decelerator beds vs muted Eifel grass turf
+        // Verges & Embankments: Biome-aware turf / sand / urban runoff palettes
         const cGravelNear = [0.44, 0.40, 0.32]; // Coarse quarry gravel
         const cGravelFar = [0.36, 0.32, 0.26];  // Deep gravel trap
-        const cGrassNear = [0.11, 0.19, 0.09];  // Muted Eifel turf
-        const cGrassFar = [0.08, 0.15, 0.07];   // Dark meadow verge
+        let cGrassNear = [0.11, 0.19, 0.09];
+        let cGrassFar = [0.08, 0.15, 0.07];
+        let embBase = [0.09, 0.16, 0.07];
+        let embMidBase = [0.08, 0.14, 0.06];
+        let embOuterBase = [0.07, 0.13, 0.06];
 
-        const cVergeNearL = isGravelL ? cGravelNear : cGrassNear;
-        const cVergeFarL = isGravelL ? cGravelFar : cGrassFar;
-        const cVergeNearR = isChevronBar ? cPaintMatte : (isGravelR ? cGravelNear : cGrassNear);
-        const cVergeFarR = isChevronBar ? cPaintMatte : (isGravelR ? cGravelFar : cGrassFar);
+        if (config.biome === 'pine_us') {
+          cGrassNear = [0.13, 0.20, 0.09];
+          cGrassFar = [0.10, 0.16, 0.07];
+          embBase = [0.11, 0.17, 0.08];
+          embMidBase = [0.09, 0.15, 0.07];
+          embOuterBase = [0.08, 0.14, 0.06];
+        } else if (config.biome === 'california_hills') {
+          cGrassNear = [0.38, 0.33, 0.17];
+          cGrassFar = [0.34, 0.29, 0.15];
+          embBase = [0.36, 0.31, 0.16];
+          embMidBase = [0.32, 0.27, 0.14];
+          embOuterBase = [0.28, 0.24, 0.13];
+        } else if (config.biome === 'airfield_flat') {
+          cGrassNear = [0.15, 0.24, 0.10];
+          cGrassFar = [0.13, 0.21, 0.09];
+          embBase = [0.14, 0.22, 0.09];
+          embMidBase = [0.12, 0.19, 0.08];
+          embOuterBase = [0.11, 0.17, 0.08];
+        } else if (config.biome === 'tarmac_runoff_modern') {
+          if (config.id === 'paul_ricard') {
+            // Paul Ricard signature blue/red high-friction asphalt runoff stripes
+            const stripeBand = Math.floor(dist / 8.0) % 2 === 0;
+            cGrassNear = stripeBand ? [0.14, 0.27, 0.54] : [0.54, 0.15, 0.15];
+            cGrassFar = stripeBand ? [0.10, 0.20, 0.44] : [0.44, 0.12, 0.12];
+          } else {
+            cGrassNear = [0.16, 0.17, 0.19];
+            cGrassFar = [0.14, 0.15, 0.17];
+          }
+          embBase = [0.17, 0.22, 0.11];
+          embMidBase = [0.15, 0.19, 0.10];
+          embOuterBase = [0.14, 0.17, 0.09];
+        } else if (config.biome === 'eucalyptus_au') {
+          cGrassNear = [0.24, 0.26, 0.14];
+          cGrassFar = [0.21, 0.22, 0.12];
+          embBase = [0.22, 0.23, 0.13];
+          embMidBase = [0.20, 0.20, 0.12];
+          embOuterBase = [0.18, 0.18, 0.11];
+        } else if (config.biome === 'desert_middle_east') {
+          cGrassNear = [0.52, 0.44, 0.32];
+          cGrassFar = [0.48, 0.40, 0.29];
+          embBase = [0.54, 0.46, 0.34];
+          embMidBase = [0.49, 0.41, 0.30];
+          embOuterBase = [0.46, 0.39, 0.29];
+        } else if (config.biome === 'harbor_street') {
+          cGrassNear = [0.28, 0.28, 0.30];
+          cGrassFar = [0.24, 0.24, 0.26];
+          embBase = [0.25, 0.25, 0.27];
+          embMidBase = [0.22, 0.22, 0.24];
+          embOuterBase = [0.20, 0.20, 0.22];
+        } else if (config.biome === 'urban_street') {
+          cGrassNear = [0.22, 0.22, 0.24];
+          cGrassFar = [0.18, 0.18, 0.20];
+          embBase = [0.19, 0.19, 0.21];
+          embMidBase = [0.17, 0.17, 0.19];
+          embOuterBase = [0.15, 0.15, 0.17];
+        }
 
-        const cKerb = isCornerApex
-          ? [0.70, 0.70, 0.70] // Neutral matte tint; anti-aliased detailMap renders crisp crimson/white kerbs
-          : cGrassNear;        // Clean grass verge on straights
+        const getRunoffColors = (code: RunoffSurfaceCode): { near: number[]; far: number[] } => {
+          switch (code) {
+            case 1:
+              return { near: cGravelNear, far: cGravelFar };
+            case 2:
+              return { near: [0.15, 0.16, 0.18], far: [0.13, 0.14, 0.16] }; // Tarmac runoff
+            case 3:
+              return { near: [0.52, 0.44, 0.32], far: [0.48, 0.40, 0.29] }; // Desert sand / dry chaparral
+            case 4:
+              return { near: [0.29, 0.29, 0.31], far: [0.25, 0.25, 0.27] }; // Concrete apron
+            case 5: {
+              const band = Math.floor(dist / 8.0) % 2 === 0;
+              return {
+                near: band ? [0.14, 0.27, 0.54] : [0.54, 0.15, 0.15],
+                far: band ? [0.10, 0.20, 0.44] : [0.44, 0.12, 0.12],
+              };
+            }
+            case 6:
+              return { near: [0.06, 0.45, 0.52], far: [0.04, 0.36, 0.44] }; // Yas Marina turquoise
+            case 7: {
+              const band3 = Math.floor(dist / 7.0) % 3;
+              const col =
+                band3 === 0 ? [0.12, 0.12, 0.13] : band3 === 1 ? [0.68, 0.54, 0.12] : [0.58, 0.14, 0.14];
+              return { near: col, far: col };
+            }
+            default:
+              return { near: cGrassNear, far: cGrassFar };
+          }
+        };
 
-        const uKerbLeft = isCornerApex ? 0.26 : 0.22;
-        const uKerbInnerLeft = isCornerApex ? 0.29 : 0.23;
-        const uKerbInnerRight = isCornerApex ? 0.71 : 0.77;
-        const uKerbRight = isCornerApex ? 0.74 : 0.78;
+        const roL = getRunoffColors(surfCodeL);
+        const roR = getRunoffColors(surfCodeR);
+        const cVergeNearL = roL.near;
+        const cVergeFarL = roL.far;
+        const cVergeNearR = isChevronBar ? cPaintMatte : roR.near;
+        const cVergeFarR = isChevronBar ? cPaintMatte : roR.far;
 
-        // 3-Tier Weathered Galvanized Armco Steel Crash Barriers
-        const cBarrierTop = [0.34, 0.37, 0.40];       // Weathered top rail
-        const cBarrierMid = [0.20, 0.22, 0.25];       // Corrugated trough shadow
-        const cBarrierLower = [0.28, 0.30, 0.34];     // Bottom rail
+        const cKerbNeutral = [0.72, 0.72, 0.72]; // Neutral matte tint; detailMap carries exact circuit kerb palette
+        const cKerbL = hasKerbL ? cKerbNeutral : cVergeNearL;
+        const cKerbR = hasKerbR ? cKerbNeutral : cVergeNearR;
+
+        const inSpecialKerb =
+          Boolean(features?.kerbPalette.specialZones?.some((z) => dist >= z.startM && dist <= z.endM));
+
+        const uKerbLeft = hasKerbL ? (inSpecialKerb ? 0.238 : 0.26) : 0.22;
+        const uKerbInnerLeft = hasKerbL ? (inSpecialKerb ? 0.251 : 0.29) : 0.23;
+        const uKerbInnerRight = hasKerbR ? (inSpecialKerb ? 0.749 : 0.71) : 0.77;
+        const uKerbRight = hasKerbR ? (inSpecialKerb ? 0.762 : 0.74) : 0.78;
+
+        // 3-Tier Barriers: Weathered Galvanized Armco, Monaco red/white street rails, or Bathurst concrete mountain walls
+        const isMonacoWall = config.biome === 'harbor_street';
+        const isMonacoRed = isMonacoWall && Math.floor(dist / 6.0) % 2 === 0;
+        const isBathurstWall = config.id === 'bathurst' && pCenter.y > 760;
+        const cBarrierTop = isDaytonaOval
+          ? [0.76, 0.76, 0.78]
+          : isMonacoWall
+            ? (isMonacoRed ? [0.64, 0.14, 0.14] : [0.68, 0.68, 0.68])
+            : isBathurstWall
+              ? [0.52, 0.50, 0.46]
+              : [0.34, 0.37, 0.40];
+        const cBarrierMid = isDaytonaOval
+          ? [0.66, 0.66, 0.68]
+          : isMonacoWall
+            ? [0.50, 0.50, 0.52]
+            : isBathurstWall
+              ? [0.42, 0.40, 0.37]
+              : [0.20, 0.22, 0.25];
+        const cBarrierLower = isDaytonaOval
+          ? [0.62, 0.62, 0.64]
+          : isMonacoWall
+            ? (isMonacoRed ? [0.54, 0.12, 0.12] : [0.58, 0.58, 0.58])
+            : isBathurstWall
+              ? [0.46, 0.44, 0.41]
+              : [0.28, 0.30, 0.34];
         const cBarrierBaseColor = [0.16, 0.18, 0.20]; // Post mount base
 
         const cBarrierTopL = hasBarrierL ? cBarrierTop : cVergeFarL;
@@ -553,17 +731,29 @@ export class TrackMeshGenerator {
         const cBarrierLowerL = hasBarrierL ? cBarrierLower : cVergeFarL;
         const cBarrierBaseColorL = hasBarrierL ? cBarrierBaseColor : cVergeFarL;
 
-        const cBarrierTopR = hasBarrierR ? cBarrierTop : cVergeFarR;
-        const cBarrierMidR = hasBarrierR ? cBarrierMid : cVergeFarR;
-        const cBarrierLowerR = hasBarrierR ? cBarrierLower : cVergeFarR;
+        const cBarrierTopR = isDaytonaOval
+          ? [0.34, 0.37, 0.40]
+          : hasBarrierR
+            ? cBarrierTop
+            : cVergeFarR;
+        const cBarrierMidR = isDaytonaOval
+          ? [0.20, 0.22, 0.25]
+          : hasBarrierR
+            ? cBarrierMid
+            : cVergeFarR;
+        const cBarrierLowerR = isDaytonaOval
+          ? [0.28, 0.30, 0.34]
+          : hasBarrierR
+            ? cBarrierLower
+            : cVergeFarR;
         const cBarrierBaseColorR = hasBarrierR ? cBarrierBaseColor : cVergeFarR;
 
-        // Embankments matching muted Eifel mountain forest colors with baked canopy-edge AO behind Armco
+        // Embankments matching biome colors with baked canopy-edge AO behind Armco
         const embAo = 0.72 + 0.14 * (0.5 + 0.5 * Math.sin(dist * 0.14));
         const embMidAo = 0.64 + 0.14 * (0.5 + 0.5 * Math.cos(dist * 0.11));
-        const cEmbankNear = [0.09 * embAo, 0.16 * embAo, 0.07 * embAo];
-        const cEmbankMid = [0.08 * embMidAo, 0.14 * embMidAo, 0.06 * embMidAo];
-        const cEmbankOuter = [0.07 * embMidAo, 0.13 * embMidAo, 0.06 * embMidAo];
+        const cEmbankNear = [embBase[0] * embAo, embBase[1] * embAo, embBase[2] * embAo];
+        const cEmbankMid = [embMidBase[0] * embMidAo, embMidBase[1] * embMidAo, embMidBase[2] * embMidAo];
+        const cEmbankOuter = [embOuterBase[0] * embMidAo, embOuterBase[1] * embMidAo, embOuterBase[2] * embMidAo];
 
         // 32 Cross-Section Nodes strictly ordered Left-to-Right (-b to +b):
         const section = [
@@ -576,8 +766,8 @@ export class TrackMeshGenerator {
           { p: pBarrierLowerLeft, u: 0.16, c: cBarrierLowerL },
           { p: pGrassFarLeft, u: 0.19, c: cVergeFarL },
           { p: pGrassNearLeft, u: 0.23, c: cVergeNearL },
-          { p: pKerbOuterLeft, u: uKerbLeft, c: cKerb },
-          { p: pKerbInnerLeft, u: uKerbInnerLeft, c: cKerb },
+          { p: pKerbOuterLeft, u: uKerbLeft, c: cKerbL },
+          { p: pKerbInnerLeft, u: uKerbInnerLeft, c: cKerbL },
           { p: pRoadLeft, u: 0.308, c: cWhiteLine }, // Left white line outer
           { p: pWhiteLineInnerLeft, u: 0.332, c: cWhiteLine }, // Left white line inner
           { p: pRoadEdgeLeft, u: 0.36, c: cRoadLeft }, // Left asphalt edge
@@ -588,8 +778,8 @@ export class TrackMeshGenerator {
           { p: pRoadEdgeRight, u: 0.64, c: cRoadEdgeR }, // Right asphalt edge (with pit blend line)
           { p: pWhiteLineInnerRight, u: 0.668, c: cWhiteLine }, // Right white line inner
           { p: pRoadRight, u: 0.692, c: cWhiteLine }, // Right white line outer
-          { p: pKerbInnerRight, u: uKerbInnerRight, c: cKerb },
-          { p: pKerbOuterRight, u: uKerbRight, c: cKerb },
+          { p: pKerbInnerRight, u: uKerbInnerRight, c: cKerbR },
+          { p: pKerbOuterRight, u: uKerbRight, c: cKerbR },
           { p: pGrassNearRight, u: 0.77, c: cVergeNearR },
           { p: pGrassFarRight, u: 0.81, c: cVergeFarR },
           { p: pBarrierLowerRight, u: 0.84, c: cBarrierLowerR },
@@ -699,28 +889,39 @@ export class TrackMeshGenerator {
           .addScaledVector(m1, dh11)
           .normalize();
 
-        const dist = THREE.MathUtils.lerp(sp0.distance, sp1.distance, t);
-        const bankingRad = Math.max(
+        const rawColBank = Math.max(
           0,
           sp0.bankingRad * h00 + mBank0 * h10 + sp1.bankingRad * h01 + mBank1 * h11
         );
+        const bankingRad =
+          config.id === 'nordschleife' || config.id === '24h'
+            ? Math.min(rawColBank, 0.38)
+            : rawColBank;
         const trackWidth = sp0.trackWidth * h00 + mWidth0 * h10 + sp1.trackWidth * h01 + mWidth1 * h11;
 
         const hRight = new THREE.Vector3(tangent.z, 0, -tangent.x).normalize();
         const n = new THREE.Vector3().crossVectors(tangent, hRight).normalize();
         if (bankingRad > 1e-5) {
-          n.applyAxisAngle(tangent, -bankingRad);
+          const avgTurn = THREE.MathUtils.lerp(sp0.turnRate, sp1.turnRate, t);
+          const bankSign = avgTurn > 0.001 ? 1 : -1;
+          n.applyAxisAngle(tangent, bankSign * bankingRad);
         }
         const b = new THREE.Vector3().crossVectors(n, tangent).normalize();
 
         const halfW = trackWidth / 2;
         const kerbW = 1.25; // 1:1 match with visual 1.25m FIA kerb
 
-        // Dynamic verge runoff matching visual mesh: gravel runoff zones are 5.50m wide, grass 3.80m
-        const isGravelL = isGravelRunoff(dist, true);
-        const isGravelR = isGravelRunoff(dist, false);
-        const vergeWidthL = isGravelL ? 5.50 : 3.80;
-        const vergeWidthR = isGravelR ? 5.50 : 3.80;
+        // Dynamic variable barrier setbacks bounded by same-level Voronoi
+        const vergeWidthL = THREE.MathUtils.lerp(
+          getSampleVerge(idx0, 'left', smoothMaxSameL[idx0]),
+          getSampleVerge(idx1, 'left', smoothMaxSameL[idx1]),
+          t
+        );
+        const vergeWidthR = THREE.MathUtils.lerp(
+          getSampleVerge(idx0, 'right', smoothMaxSameR[idx0]),
+          getSampleVerge(idx1, 'right', smoothMaxSameR[idx1]),
+          t
+        );
 
         const pRoadLeft = pCenter.clone().addScaledVector(b, -halfW);
         const pRoadGrooveLeft = pCenter.clone().addScaledVector(b, -halfW * 0.46);
@@ -731,32 +932,37 @@ export class TrackMeshGenerator {
         const pKerbLeft = pRoadLeft.clone().addScaledVector(b, -kerbW);
         const pKerbRight = pRoadRight.clone().addScaledVector(b, kerbW);
 
-        // Barrier base at the outer edge of the verge runoff (never intrudes on track)
-        const pGrassLeft = pRoadLeft.clone().addScaledVector(b, -kerbW - vergeWidthL);
-        const pGrassRight = pRoadRight.clone().addScaledVector(b, kerbW + vergeWidthR);
+        // Horizontal verges match visual mesh & never fold upward/downward on banked turns
+        const pGrassLeft = pKerbLeft.clone().addScaledVector(hRight, -vergeWidthL);
+        const pGrassRight = pKerbRight.clone().addScaledVector(hRight, vergeWidthR);
 
-        // Continuous basic Armco steel safety guardrails lining both flanks of the track
+        // Continuous safety guardrails lining both flanks
         const hasBarrierL = true;
         const hasBarrierR = true;
+        const vUp = new THREE.Vector3(0, 1, 0);
 
-        // Heavy-impact impenetrable safety barrier: 4.00m collision wall height
-        // Completely eliminates ramp-over noclipping on high-speed 300+ km/h impacts
         const colBarrierHL = hasBarrierL ? 4.00 : 0.0;
         const colBarrierHR = hasBarrierR ? 4.00 : 0.0;
 
         const barrierDepth = 0.60;
-        const pBarrierTopLeft = pGrassLeft.clone().addScaledVector(n, colBarrierHL);
-        const pBarrierBackTopLeft = pBarrierTopLeft.clone().addScaledVector(b, -barrierDepth);
-        const pGrassBackLeft = pGrassLeft.clone().addScaledVector(b, -barrierDepth).addScaledVector(n, hasBarrierL ? -1.0 : 0.0);
+        const pBarrierTopLeft = pGrassLeft.clone().addScaledVector(vUp, colBarrierHL);
+        const pBarrierBackTopLeft = pBarrierTopLeft.clone().addScaledVector(hRight, -barrierDepth);
+        const pGrassBackLeft = pGrassLeft.clone().addScaledVector(hRight, -barrierDepth).addScaledVector(vUp, hasBarrierL ? -1.0 : 0.0);
 
-        const pBarrierTopRight = pGrassRight.clone().addScaledVector(n, colBarrierHR);
-        const pBarrierBackTopRight = pBarrierTopRight.clone().addScaledVector(b, barrierDepth);
-        const pGrassBackRight = pGrassRight.clone().addScaledVector(b, barrierDepth).addScaledVector(n, hasBarrierR ? -1.0 : 0.0);
+        const pBarrierTopRight = pGrassRight.clone().addScaledVector(vUp, colBarrierHR);
+        const pBarrierBackTopRight = pBarrierTopRight.clone().addScaledVector(hRight, barrierDepth);
+        const pGrassBackRight = pGrassRight.clone().addScaledVector(hRight, barrierDepth).addScaledVector(vUp, hasBarrierR ? -1.0 : 0.0);
 
-        const pEmbankOuterLeft = pGrassLeft.clone().addScaledVector(hRight, -25.0);
-        pEmbankOuterLeft.y = Math.min(getTerrainElevation(pEmbankOuterLeft.x, pEmbankOuterLeft.z), pGrassLeft.y - 0.80);
-        const pEmbankOuterRight = pGrassRight.clone().addScaledVector(hRight, 25.0);
-        pEmbankOuterRight.y = Math.min(getTerrainElevation(pEmbankOuterRight.x, pEmbankOuterRight.z), pGrassRight.y - 0.80);
+        // Clamp collision embankment horizontally by multi-level Voronoi so upper embankments never spill onto lower legs
+        const colMaxEmbL = Math.min(25.0, smoothMaxEmbankL[idx0]);
+        const colMaxEmbR = Math.min(25.0, smoothMaxEmbankR[idx0]);
+        const colFloorL = Math.min(pGrassLeft.y, minNearbyYL[idx0]);
+        const colFloorR = Math.min(pGrassRight.y, minNearbyYR[idx0]);
+
+        const pEmbankOuterLeft = pGrassLeft.clone().addScaledVector(hRight, -colMaxEmbL);
+        pEmbankOuterLeft.y = Math.min(sampleGround(pEmbankOuterLeft.x, pEmbankOuterLeft.z, pGrassLeft.y - 0.35), colFloorL - 0.80);
+        const pEmbankOuterRight = pGrassRight.clone().addScaledVector(hRight, colMaxEmbR);
+        pEmbankOuterRight.y = Math.min(sampleGround(pEmbankOuterRight.x, pEmbankOuterRight.z, pGrassRight.y - 0.35), colFloorR - 0.80);
 
         const colSection = [
           pEmbankOuterLeft,

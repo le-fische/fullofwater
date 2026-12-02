@@ -3,6 +3,29 @@ export enum TrackMode {
   NORDSCHLEIFE = 'nordschleife',
   GP_STRECKE = 'gp_strecke',
   PROVING_GROUND = 'proving_ground',
+  SPA_FRANCORCHAMPS = 'spa_francorchamps',
+  MONZA = 'monza',
+  LE_MANS = 'le_mans',
+  IMOLA = 'imola',
+  BATHURST = 'bathurst',
+  LAGUNA_SECA = 'laguna_seca',
+  SILVERSTONE = 'silverstone',
+  BARCELONA = 'barcelona',
+  PAUL_RICARD = 'paul_ricard',
+  BRANDS_HATCH = 'brands_hatch',
+  WATKINS_GLEN = 'watkins_glen',
+  ROAD_AMERICA = 'road_america',
+  ROAD_ATLANTA = 'road_atlanta',
+  SEBRING = 'sebring',
+  COTA = 'cota',
+  INTERLAGOS = 'interlagos',
+  FUJI = 'fuji',
+  BAHRAIN = 'bahrain',
+  LUSAIL = 'lusail',
+  YAS_MARINA = 'yas_marina',
+  DAYTONA = 'daytona',
+  SUZUKA = 'suzuka',
+  MONACO = 'monaco',
 }
 
 export type SteeringInputMode = 'keyboard' | 'wheel';
@@ -16,7 +39,7 @@ export interface ControllerInput {
   timestamp: number;
 }
 
-export type TireCompound = 'slick_soft' | 'slick_medium' | 'slick_hard' | 'wet';
+export type TireCompound = 'slick_soft' | 'slick_medium' | 'slick_hard' | 'wet' | 'street_sport';
 
 export interface VehicleTelemetry {
   speedKmh: number;

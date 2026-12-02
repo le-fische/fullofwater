@@ -14,6 +14,22 @@ import {
   LeaderboardEntry,
   InputCategory,
 } from '../../common/auth/driver-types';
+import {
+  AdminChatResponse,
+  AdminOverviewResponse,
+  AdminTimesResponse,
+  AdminUsersResponse,
+  ApiResult,
+  AuditLogEntry,
+  ChatHistoryResponse,
+  ChatSendResponse,
+  CheckoutResponse,
+  CurrencyCode,
+  CustomizationLoadout,
+  PurchaseResponse,
+  SocialAccountState,
+  SocialStateResponse,
+} from '../../common/auth/social-types';
 
 const STORAGE_KEY_TOKEN = 'fullofwater_driver_token';
 const STORAGE_KEY_GUEST_TAG = 'fullofwater_guest_tag';
@@ -55,11 +71,17 @@ export class DriverManager {
   private currentProfile: DriverProfile | null = null;
   private currentStats: DriverStats | null = null;
   private currentRecords: PersonalRecord[] = [];
+  private currentSocial: SocialAccountState | null = null;
   private sessionToken: string | null = null;
 
   // Active Pairing Session
   private activePairToken: string | null = null;
+  private activePairExpiresAt = 0;
+  private activePairDriverTag: string | null = null;
+  private activePairServerConfirmed = false;
+  private activePairHostIp = 'localhost';
   private pairingSessionPromise: Promise<string | null> | null = null;
+  private initSessionPromise: Promise<void>;
   private isPhonePairingVerified = false;
   private pairingPollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -71,11 +93,12 @@ export class DriverManager {
 
   // Event callbacks
   public onAuthChange?: (account: UserAccount | null, stats: DriverStats | null) => void;
+  public onSocialChange?: (social: SocialAccountState | null) => void;
   public onPairingStatusChange?: (isPaired: boolean, pairToken: string) => void;
   public onPairTokenCreated?: (pairToken: string) => void;
 
   constructor() {
-    this.initSession();
+    this.initSessionPromise = this.initSession();
   }
 
   private async initSession(): Promise<void> {
@@ -111,6 +134,7 @@ export class DriverManager {
           }
           localStorage.setItem(STORAGE_KEY_CACHED_ACCOUNT, JSON.stringify(data.account));
           this.notifyAuthChange();
+          void this.refreshSocialState();
           return;
         }
       }
@@ -138,6 +162,7 @@ export class DriverManager {
             };
             this.sessionToken = savedToken;
             this.notifyAuthChange();
+            void this.refreshSocialState();
             return;
           }
         } catch {
@@ -177,6 +202,7 @@ export class DriverManager {
             setClientCookie(COOKIE_NAME_SESSION, this.sessionToken, 30);
           }
           this.notifyAuthChange();
+          void this.refreshSocialState();
           return;
         }
       }
@@ -237,6 +263,212 @@ export class DriverManager {
 
   public getPersonalRecords(): PersonalRecord[] {
     return this.currentRecords;
+  }
+
+  public getSocialState(): SocialAccountState | null {
+    return this.currentSocial;
+  }
+
+  private async authenticatedRequest<T>(pathname: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (init.body) headers.set('Content-Type', 'application/json');
+    if (this.sessionToken) headers.set('Authorization', `Bearer ${this.sessionToken}`);
+    const res = await fetch(pathname, {
+      ...init,
+      headers,
+      credentials: 'same-origin',
+    });
+    return await res.json();
+  }
+
+  private applySocialState(social: SocialAccountState | null | undefined): void {
+    this.currentSocial = social || null;
+    this.onSocialChange?.(this.currentSocial);
+  }
+
+  public async refreshSocialState(): Promise<SocialAccountState | null> {
+    const account = this.currentAccount;
+    if (!account || !this.sessionToken) {
+      this.applySocialState(null);
+      return null;
+    }
+    try {
+      const data = await this.authenticatedRequest<SocialStateResponse>('/api/social/state');
+      if (this.currentAccount?.id !== account.id) return this.currentSocial;
+      this.applySocialState(data.social);
+      return this.currentSocial;
+    } catch {
+      return this.currentSocial;
+    }
+  }
+
+  public async updateCustomization(loadout: Partial<CustomizationLoadout>): Promise<SocialStateResponse> {
+    try {
+      const data = await this.authenticatedRequest<SocialStateResponse>('/api/social/customization', {
+        method: 'POST',
+        body: JSON.stringify(loadout),
+      });
+      if (data.success) this.applySocialState(data.social);
+      return data;
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Could not update customization.' };
+    }
+  }
+
+  public async purchaseCosmetic(cosmeticId: string): Promise<PurchaseResponse> {
+    try {
+      const data = await this.authenticatedRequest<PurchaseResponse>('/api/shop/purchase', {
+        method: 'POST',
+        body: JSON.stringify({ cosmeticId }),
+      });
+      if (data.success) this.applySocialState(data.social);
+      return data;
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Purchase could not be completed.' };
+    }
+  }
+
+  public async checkoutProduct(productId: string): Promise<CheckoutResponse> {
+    try {
+      const data = await this.authenticatedRequest<CheckoutResponse>('/api/shop/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ productId, paymentMethod: 'test' }),
+      });
+      if (data.success) this.applySocialState(data.social);
+      return data;
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Test checkout could not be completed.' };
+    }
+  }
+
+  public async fetchChatHistory(scope: 'global' | 'room', roomCode?: string, limit = 50): Promise<ChatHistoryResponse> {
+    const params = new URLSearchParams({ scope, limit: String(limit) });
+    if (roomCode) params.set('room', roomCode);
+    try {
+      return await this.authenticatedRequest<ChatHistoryResponse>(`/api/chat/history?${params.toString()}`);
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Chat history is unavailable.' };
+    }
+  }
+
+  public async sendChatMessage(scope: 'global' | 'room', roomCode: string | undefined, body: string): Promise<ChatSendResponse> {
+    try {
+      return await this.authenticatedRequest<ChatSendResponse>('/api/chat/send', {
+        method: 'POST',
+        body: JSON.stringify({ scope, roomCode, body }),
+      });
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Message could not be sent.' };
+    }
+  }
+
+  public async fetchAdminOverview(): Promise<AdminOverviewResponse> {
+    try {
+      return await this.authenticatedRequest<AdminOverviewResponse>('/api/admin/overview');
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Admin overview is unavailable.' };
+    }
+  }
+
+  public async fetchAdminUsers(): Promise<AdminUsersResponse> {
+    try {
+      return await this.authenticatedRequest<AdminUsersResponse>('/api/admin/users');
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Driver list is unavailable.' };
+    }
+  }
+
+  public async fetchAdminTimes(circuitId?: string, search = ''): Promise<AdminTimesResponse> {
+    const params = new URLSearchParams();
+    if (circuitId) params.set('circuit', circuitId);
+    if (search) params.set('search', search);
+    try {
+      return await this.authenticatedRequest<AdminTimesResponse>(`/api/admin/times?${params.toString()}`);
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Timing moderation is unavailable.' };
+    }
+  }
+
+  public async deleteAdminTime(circuitId: string, entryId: string, reason: string): Promise<ApiResult> {
+    try {
+      return await this.authenticatedRequest<ApiResult>('/api/admin/times/delete', {
+        method: 'POST',
+        body: JSON.stringify({ circuitId, entryId, reason }),
+      });
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Timed entry could not be deleted.' };
+    }
+  }
+
+  public async fetchAdminChat(): Promise<AdminChatResponse> {
+    try {
+      return await this.authenticatedRequest<AdminChatResponse>('/api/admin/chat');
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Chat moderation is unavailable.' };
+    }
+  }
+
+  public async moderateAdminChat(messageId: string, action: 'delete' | 'restore', reason: string): Promise<ApiResult> {
+    try {
+      return await this.authenticatedRequest<ApiResult>('/api/admin/chat/moderate', {
+        method: 'POST',
+        body: JSON.stringify({ messageId, action, reason }),
+      });
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Moderation action could not be completed.' };
+    }
+  }
+
+  public async muteChat(userId: string, minutes: number, reason: string): Promise<ApiResult> {
+    try {
+      return await this.authenticatedRequest<ApiResult>('/api/admin/users/mute', {
+        method: 'POST',
+        body: JSON.stringify({ userId, minutes, reason }),
+      });
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Chat mute could not be applied.' };
+    }
+  }
+
+  public async adjustCurrency(userId: string, currency: CurrencyCode, amount: number, reason: string): Promise<ApiResult> {
+    try {
+      return await this.authenticatedRequest<ApiResult>('/api/admin/economy/adjust', {
+        method: 'POST',
+        body: JSON.stringify({ userId, currency, amount, reason }),
+      });
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Currency adjustment could not be completed.' };
+    }
+  }
+
+  public async grantMembership(userId: string, days: number, reason: string): Promise<ApiResult> {
+    try {
+      return await this.authenticatedRequest<ApiResult>('/api/admin/membership/grant', {
+        method: 'POST',
+        body: JSON.stringify({ userId, days, reason }),
+      });
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Membership could not be granted.' };
+    }
+  }
+
+  public async grantCosmetic(userId: string, cosmeticId: string, reason: string): Promise<ApiResult> {
+    try {
+      return await this.authenticatedRequest<ApiResult>('/api/admin/cosmetics/grant', {
+        method: 'POST',
+        body: JSON.stringify({ userId, cosmeticId, reason }),
+      });
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Cosmetic could not be granted.' };
+    }
+  }
+
+  public async fetchAuditLog(): Promise<{ success: boolean; message?: string; audit?: AuditLogEntry[] }> {
+    try {
+      return await this.authenticatedRequest('/api/admin/audit');
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Audit log is unavailable.' };
+    }
   }
 
   public isGuest(): boolean {
@@ -327,6 +559,10 @@ export class DriverManager {
     if (this.onAuthChange) {
       this.onAuthChange(this.currentAccount, this.currentStats);
     }
+    const currentTag = this.getDriverTag().trim().toUpperCase();
+    if (this.activePairToken && this.activePairDriverTag && this.activePairDriverTag !== currentTag) {
+      this.activePairServerConfirmed = false;
+    }
   }
 
   // ==========================================
@@ -357,6 +593,7 @@ export class DriverManager {
           }
         }
         this.notifyAuthChange();
+        void this.refreshSocialState();
       }
       return data;
     } catch (err: any) {
@@ -388,6 +625,7 @@ export class DriverManager {
           }
         }
         this.notifyAuthChange();
+        void this.refreshSocialState();
       }
       return data;
     } catch (err: any) {
@@ -419,6 +657,7 @@ export class DriverManager {
           }
         }
         this.notifyAuthChange();
+        void this.refreshSocialState();
       }
       return data;
     } catch (err: any) {
@@ -473,6 +712,7 @@ export class DriverManager {
     this.currentProfile = null;
     this.currentStats = null;
     this.currentRecords = [];
+    this.applySocialState(null);
     this.initSession();
   }
 
@@ -481,28 +721,59 @@ export class DriverManager {
   // ==========================================
 
   public async startPairingSession(hostIp: string, forceNew: boolean = false): Promise<string | null> {
-    if (!forceNew && this.activePairToken) {
+    if (hostIp) {
+      this.activePairHostIp = hostIp;
+    }
+    const tag = this.getDriverTag().trim().toUpperCase();
+    if (
+      !forceNew &&
+      this.activePairToken &&
+      this.activePairServerConfirmed &&
+      Date.now() < this.activePairExpiresAt - 60_000 &&
+      this.activePairDriverTag === tag
+    ) {
       return this.activePairToken;
     }
     if (!forceNew && this.pairingSessionPromise) {
       return this.pairingSessionPromise;
     }
 
+    const preferredToken = !forceNew && this.activePairToken ? this.activePairToken : undefined;
     this.pairingSessionPromise = (async () => {
       this.stopPairingPoll();
-      const tag = this.getDriverTag();
 
+      // Wait briefly for initial session/cookie hydration so the server records the real driverTag.
+      let initTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          this.initSessionPromise,
+          new Promise<void>((resolve) => {
+            initTimer = setTimeout(resolve, 250);
+          }),
+        ]);
+      } finally {
+        if (initTimer !== null) clearTimeout(initTimer);
+      }
+
+      const resolvedTag = this.getDriverTag().trim().toUpperCase();
       try {
         const res = await fetch('/api/pair/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ driverTag: tag, hostIp }),
+          body: JSON.stringify({
+            driverTag: resolvedTag,
+            hostIp: this.activePairHostIp,
+            ...(preferredToken ? { preferredToken } : {}),
+          }),
         });
         if (res.ok) {
           const data = await res.json();
           if (data.success && data.pairing) {
             this.activePairToken = data.pairing.pairToken;
-            this.isPhonePairingVerified = false;
+            this.activePairExpiresAt = data.pairing.expiresAt || Date.now() + 15 * 60 * 1000;
+            this.activePairDriverTag = resolvedTag;
+            this.activePairServerConfirmed = true;
+            this.isPhonePairingVerified = Boolean(data.pairing.paired);
             this.startPairingPoll();
             if (this.onPairTokenCreated && this.activePairToken) {
               this.onPairTokenCreated(this.activePairToken);
@@ -514,7 +785,12 @@ export class DriverManager {
         // Fallback local 6-digit PIN
       }
 
-      this.activePairToken = Math.floor(100000 + Math.random() * 900000).toString();
+      if (forceNew || !this.activePairToken) {
+        this.activePairToken = Math.floor(100000 + Math.random() * 900000).toString();
+      }
+      this.activePairExpiresAt = Date.now() + 15 * 60 * 1000;
+      this.activePairDriverTag = resolvedTag;
+      this.activePairServerConfirmed = false;
       this.isPhonePairingVerified = false;
       this.startPairingPoll();
       if (this.onPairTokenCreated && this.activePairToken) {
@@ -536,6 +812,37 @@ export class DriverManager {
     return this.isPhonePairingVerified;
   }
 
+  private async ensureServerPairingAlive(): Promise<void> {
+    if (!this.activePairToken) return;
+    const tag = this.getDriverTag().trim().toUpperCase();
+    try {
+      const res = await fetch('/api/pair/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          driverTag: tag,
+          hostIp: this.activePairHostIp,
+          preferredToken: this.activePairToken,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.pairing) {
+          const prevToken = this.activePairToken;
+          this.activePairToken = data.pairing.pairToken;
+          this.activePairExpiresAt = data.pairing.expiresAt || Date.now() + 15 * 60 * 1000;
+          this.activePairDriverTag = tag;
+          this.activePairServerConfirmed = true;
+          if (this.activePairToken !== prevToken && this.onPairTokenCreated && this.activePairToken) {
+            this.onPairTokenCreated(this.activePairToken);
+          }
+        }
+      }
+    } catch {
+      // Retry on next poll
+    }
+  }
+
   private startPairingPoll(): void {
     if (this.pairingPollTimer !== null) return;
     this.pairingPollTimer = setInterval(async () => {
@@ -549,6 +856,12 @@ export class DriverManager {
             if (this.onPairingStatusChange) {
               this.onPairingStatusChange(true, this.activePairToken!);
             }
+          } else if (
+            data.known === false ||
+            !this.activePairServerConfirmed ||
+            Date.now() >= this.activePairExpiresAt - 120_000
+          ) {
+            await this.ensureServerPairingAlive();
           }
         }
       } catch {
@@ -610,7 +923,11 @@ export class DriverManager {
     try {
       const res = await fetch('/api/stats/telemetry', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.sessionToken ? { Authorization: `Bearer ${this.sessionToken}` } : {}),
+        },
+        credentials: 'same-origin',
         body: JSON.stringify({
           driverTag: this.getDriverTag(),
           deltaKm,
@@ -626,6 +943,7 @@ export class DriverManager {
         const data = await res.json();
         if (data.success && data.stats) {
           this.currentStats = data.stats;
+          if (data.social) this.applySocialState(data.social);
           this.notifyAuthChange();
         }
       }
@@ -687,6 +1005,7 @@ export class DriverManager {
         body: JSON.stringify(payload),
       });
       const data: LapSubmissionResult = await res.json();
+      if (data.social) this.applySocialState(data.social);
       return data;
     } catch (err: any) {
       return {

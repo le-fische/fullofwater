@@ -1,0 +1,10 @@
+{
+  "id": "corvette_z06_gt3_r_wec_lmgt3",
+  "vehicleId": "corvette_z06_gt3_r",
+  "series": "FIA WEC (LMGT3)",
+  "ballastKg": 25,
+  "restrictorPercent": 94,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.95,
+  "downforceScale": 0.93
+}

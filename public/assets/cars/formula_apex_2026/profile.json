@@ -1,0 +1,193 @@
+{
+  "id": "formula_apex_2026",
+  "name": "Formula Apex 2026",
+  "class": "Formula 1",
+  "category": "f1",
+  "trim": "race",
+  "year": 2026,
+  "description": "1.6L V6 Turbo-hybrid 1000 PS open-wheel single seater with extreme ground effect downforce.",
+  "modelPath": "/assets/cars/formula_apex_2026/model.glb",
+  "modelOffset": [
+    0,
+    -0.4,
+    0
+  ],
+  "wrapBounds": {
+    "zMin": -2.8,
+    "zMax": 3.2,
+    "yMin": 0.05,
+    "yMax": 1.15,
+    "xMin": -1,
+    "xMax": 1,
+    "frontBumperZ": 2.3,
+    "frontBumperYMax": 0.55
+  },
+  "cockpitType": "f1",
+  "cockpitEyeOffset": [
+    0,
+    0.65,
+    -0.24
+  ],
+  "audioProfile": {
+    "architecture": "v6turbo",
+    "baseFreqHz": 250,
+    "cylinders": 6,
+    "turboBoost": 1.8,
+    "redlineRpm": 15000
+  },
+  "specs": {
+    "engine": "1.6L V6 Turbo-Hybrid (ICE + MGU-K)",
+    "powerPS": 1000,
+    "torqueNm": 650,
+    "weightKg": 798,
+    "topSpeedKmh": 355,
+    "topSpeedDrsKmh": 368
+  },
+  "chassis": {
+    "massKg": 798,
+    "cgHeightM": 0.28,
+    "frontWeightFraction": 0.46,
+    "wheelbaseM": 3.6,
+    "trackFrontM": 1.6,
+    "trackRearM": 1.55,
+    "inertiaTensor": [
+      850,
+      240,
+      950
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 84000,
+      "bumpNsPerM": 9200,
+      "reboundNsPerM": 10800,
+      "travelM": 0.088,
+      "antiRollNmPerRad": 65000
+    },
+    "rear": {
+      "springNPerM": 98000,
+      "bumpNsPerM": 10700,
+      "reboundNsPerM": 12500,
+      "travelM": 0.088,
+      "antiRollNmPerRad": 72000
+    }
+  },
+  "tires": {
+    "compound": "slick_soft",
+    "front": {
+      "radiusM": 0.36,
+      "widthM": 0.305,
+      "pacejkaLat": {
+        "B": 15,
+        "C": 1.9,
+        "D": 1.85,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 16,
+        "C": 1.7,
+        "D": 1.9,
+        "E": 0.95
+      }
+    },
+    "rear": {
+      "radiusM": 0.36,
+      "widthM": 0.405,
+      "pacejkaLat": {
+        "B": 15,
+        "C": 1.9,
+        "D": 2.15,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 16,
+        "C": 1.7,
+        "D": 2.2,
+        "E": 0.95
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 16,
+    "maxRateDegPerS": 380,
+    "highSpeedLockFraction": 0.28,
+    "speedSensitivityStartKmh": 25
+  },
+  "engine": {
+    "type": "hybrid",
+    "idleRpm": 4000,
+    "redlineRpm": 15000,
+    "limiterRpm": 15250,
+    "inertiaKgM2": 0.055,
+    "engineBrakeNm": 60,
+    "regenBrakeNm": 350,
+    "torqueCurve": [
+      [
+        4000,
+        320
+      ],
+      [
+        7000,
+        480
+      ],
+      [
+        10500,
+        650
+      ],
+      [
+        12500,
+        620
+      ],
+      [
+        14500,
+        560
+      ],
+      [
+        15250,
+        490
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "sequential",
+    "auto": true,
+    "ratios": [
+      3.2,
+      2.52,
+      2.04,
+      1.7,
+      1.46,
+      1.28,
+      1.15,
+      1.06
+    ],
+    "reverse": -3.5,
+    "finalDrive": 4.95,
+    "shiftTimeS": 0.02,
+    "upshiftRpm": 14500,
+    "downshiftRpm": 10500
+  },
+  "brakes": {
+    "maxTorqueNm": 8500,
+    "frontBias": 0.55,
+    "padFrictionCoeff": 0.55,
+    "initialTempC": 350
+  },
+  "aero": {
+    "dragCdA": 1,
+    "downforceClA": 5.2,
+    "aeroBalanceFront": 0.44,
+    "drs": {
+      "dragReduction": 0.38,
+      "downforceReduction": 0.42
+    }
+  },
+  "assists": {
+    "tractionControl": 0,
+    "abs": false,
+    "stability": 0.2,
+    "counterSteer": 0.25,
+    "throttleRampS": 0.08,
+    "brakeRampS": 0.06
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "id": "fuji",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.32,
+    0.66,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 4563,
+  "sectors": [
+    "TGR–Coca-Cola",
+    "100R–Hairpin",
+    "Dunlop–Panasonic"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

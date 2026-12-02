@@ -1,0 +1,25 @@
+{
+  "id": "laguna_seca",
+  "biome": "california_hills",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.35,
+    0.69,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 3602,
+  "sectors": [
+    "Andretti–Turn 5",
+    "Rahal–Corkscrew",
+    "Rainey–Turn 11"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

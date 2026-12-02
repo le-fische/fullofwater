@@ -222,8 +222,11 @@ async function runValidationTests() {
     throw new Error(`Landscape-Secondary level angle is ${telLevelSecondary.angleDeg.toFixed(2)} deg, expected 0.0`);
   }
 
-  // 5. Vertical Portrait Mode (gx = 0.0, gy = 9.8) -> must NOT be flat 0.0 deg (should be ~90 deg)
+  // 5. Vertical Portrait Mode after landscape latch (gx = 0.0, gy = 9.8) -> must be ~90 deg
   orientMgr.calibrate();
+  for (let i = 0; i < 30; i++) {
+    handleMotionPrivate({ accelerationIncludingGravity: { x: 9.8, y: 0.0, z: 0.0 } });
+  }
   for (let i = 0; i < 30; i++) {
     handleMotionPrivate({ accelerationIncludingGravity: { x: 0.0, y: 9.8, z: 0.0 } });
   }

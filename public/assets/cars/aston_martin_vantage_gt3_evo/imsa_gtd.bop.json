@@ -1,0 +1,10 @@
+{
+  "id": "aston_martin_vantage_gt3_evo_imsa_gtd",
+  "vehicleId": "aston_martin_vantage_gt3_evo",
+  "series": "IMSA (GTD / GTD PRO)",
+  "ballastKg": 20,
+  "restrictorPercent": 96,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.99,
+  "downforceScale": 0.96
+}

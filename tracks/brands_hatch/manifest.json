@@ -1,0 +1,65 @@
+{
+  "trackName": "Brands Hatch",
+  "circuitId": "brands_hatch",
+  "totalLength": 3894.6105830519145,
+  "totalLengthMeters": 3894.6105830519145,
+  "sampleCount": 779,
+  "sampleSpacingM": 5,
+  "chunkCount": 2,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 390,
+      "collisionStartSample": 0,
+      "collisionEndSample": 415,
+      "startDistanceM": 0,
+      "endDistanceM": 1947.3052915259573,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 2072.453446508345,
+      "bounds": {
+        "min": [
+          -320.7291542853788,
+          118.08594676259541,
+          -544.9485746116427
+        ],
+        "max": [
+          355.29417717672266,
+          138.97481366451615,
+          54.30436822756484
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/brands_hatch_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/brands_hatch_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 390,
+      "endSample": 779,
+      "collisionStartSample": 365,
+      "collisionEndSample": 779,
+      "startDistanceM": 1947.3052915259573,
+      "endDistanceM": 3894.6105830519145,
+      "collisionStartDistanceM": 1822.1571365435693,
+      "collisionEndDistanceM": 3894.6105830519145,
+      "bounds": {
+        "min": [
+          -459.4915120906785,
+          129.46541948075352,
+          -452.414964162106
+        ],
+        "max": [
+          373.73139215361425,
+          148.17286943258358,
+          388.06083481213665
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/brands_hatch_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/brands_hatch_chunk_01.col.glb"
+    }
+  ]
+}

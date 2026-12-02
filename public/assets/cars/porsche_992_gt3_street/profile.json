@@ -1,0 +1,195 @@
+{
+  "id": "porsche_992_gt3_street",
+  "name": "Porsche 911 GT3 RS (992 Street)",
+  "class": "Street Supercar",
+  "category": "street",
+  "trim": "stock",
+  "year": 2023,
+  "description": "Production road-legal track weapon with active aero, street Michelin Cup 2 R tires, and road compliance.",
+  "modelPath": "/assets/cars/porsche_992_rsr/model.glb",
+  "modelOffset": [
+    0,
+    -0.305,
+    0.23
+  ],
+  "wrapBounds": {
+    "zMin": -2.36,
+    "zMax": 2.2,
+    "yMin": 0.15,
+    "yMax": 1.26,
+    "xMin": -0.95,
+    "xMax": 0.95,
+    "frontBumperZ": 1.68,
+    "frontBumperYMax": 0.75
+  },
+  "cockpitType": "street",
+  "cockpitEyeOffset": [
+    0.35,
+    0.72,
+    -0.26
+  ],
+  "audioProfile": {
+    "architecture": "flat6",
+    "baseFreqHz": 90,
+    "cylinders": 6,
+    "turboBoost": 1,
+    "redlineRpm": 9000
+  },
+  "specs": {
+    "engine": "4.0L Naturally Aspirated Flat-6",
+    "powerPS": 525,
+    "torqueNm": 465,
+    "weightKg": 1450,
+    "topSpeedKmh": 296,
+    "topSpeedDrsKmh": 305
+  },
+  "chassis": {
+    "massKg": 1450,
+    "cgHeightM": 0.44,
+    "frontWeightFraction": 0.41,
+    "wheelbaseM": 2.457,
+    "trackFrontM": 1.63,
+    "trackRearM": 1.6,
+    "inertiaTensor": [
+      1850,
+      480,
+      2050
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 100000,
+      "bumpNsPerM": 12600,
+      "reboundNsPerM": 14800,
+      "travelM": 0.11,
+      "antiRollNmPerRad": 65000
+    },
+    "rear": {
+      "springNPerM": 140000,
+      "bumpNsPerM": 17800,
+      "reboundNsPerM": 20900,
+      "travelM": 0.11,
+      "antiRollNmPerRad": 75000
+    }
+  },
+  "tires": {
+    "compound": "street_sport",
+    "front": {
+      "radiusM": 0.34,
+      "widthM": 0.275,
+      "pacejkaLat": {
+        "B": 11,
+        "C": 1.7,
+        "D": 1.38,
+        "E": 0.9
+      },
+      "pacejkaLong": {
+        "B": 12,
+        "C": 1.6,
+        "D": 1.42,
+        "E": 0.9
+      }
+    },
+    "rear": {
+      "radiusM": 0.365,
+      "widthM": 0.335,
+      "pacejkaLat": {
+        "B": 11,
+        "C": 1.7,
+        "D": 1.44,
+        "E": 0.9
+      },
+      "pacejkaLong": {
+        "B": 12,
+        "C": 1.6,
+        "D": 1.48,
+        "E": 0.9
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 32,
+    "maxRateDegPerS": 420,
+    "highSpeedLockFraction": 0.4,
+    "speedSensitivityStartKmh": 75
+  },
+  "engine": {
+    "type": "ice",
+    "idleRpm": 1200,
+    "redlineRpm": 9000,
+    "limiterRpm": 9200,
+    "inertiaKgM2": 0.14,
+    "engineBrakeNm": 75,
+    "torqueCurve": [
+      [
+        1200,
+        240
+      ],
+      [
+        3000,
+        340
+      ],
+      [
+        5000,
+        420
+      ],
+      [
+        6300,
+        465
+      ],
+      [
+        8500,
+        450
+      ],
+      [
+        9000,
+        425
+      ],
+      [
+        9200,
+        390
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "dual_clutch",
+    "auto": true,
+    "ratios": [
+      3.75,
+      2.38,
+      1.72,
+      1.34,
+      1.11,
+      0.96,
+      0.84
+    ],
+    "reverse": -3.4,
+    "finalDrive": 4.1,
+    "shiftTimeS": 0.08,
+    "upshiftRpm": 8800,
+    "downshiftRpm": 5500
+  },
+  "brakes": {
+    "maxTorqueNm": 5800,
+    "frontBias": 0.56,
+    "padFrictionCoeff": 0.44,
+    "initialTempC": 80
+  },
+  "aero": {
+    "dragCdA": 0.86,
+    "downforceClA": 1.45,
+    "aeroBalanceFront": 0.4,
+    "drs": {
+      "dragReduction": 0.22,
+      "downforceReduction": 0.3
+    }
+  },
+  "assists": {
+    "tractionControl": 0.8,
+    "abs": true,
+    "stability": 0.7,
+    "counterSteer": 0.4,
+    "throttleRampS": 0.12,
+    "brakeRampS": 0.1
+  }
+}

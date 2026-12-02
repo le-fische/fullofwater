@@ -1,6 +1,13 @@
 import * as THREE from 'three';
-import { PRESET_LIVERIES, VehicleModelAdapter, LiveryTheme } from './livery-system';
-import { clonePorscheModel, loadPorscheTemplate } from './porsche-model-cache';
+import {
+  PRESET_LIVERIES,
+  VehicleModelAdapter,
+  LiveryTheme,
+  getDefaultLiveryIndexForVehicle,
+  isLiveryCompatibleWithVehicle,
+} from './livery-system';
+import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
+import { cloneVehicleModel, loadVehicleTemplate } from './vehicle-model-cache';
 
 export class ShowroomStage {
   public readonly scene: THREE.Scene;
@@ -13,6 +20,9 @@ export class ShowroomStage {
   private carModel: THREE.Object3D | null = null;
   public isModelLoaded = false;
   private currentLiveryIndex = 0;
+  private vehicleId = 'porsche_911_rsr_19_992';
+  private catalogEntry: VehicleCatalogEntry = VehicleRegistry.getVehicle(this.vehicleId);
+  private modelGeneration = 0;
   public selectedCarNumber: string = PRESET_LIVERIES[0]?.carNumber || '80';
 
   // Materials
@@ -221,9 +231,14 @@ export class ShowroomStage {
    * Loads the authentic Porsche 911 GT3 RS 3D model via shared preloaded template cache.
    */
   private loadVehicleModel(): void {
-    loadPorscheTemplate()
+    const generation = ++this.modelGeneration;
+    const entry = this.catalogEntry;
+    this.isModelLoaded = false;
+    this.carPivot.clear();
+    loadVehicleTemplate(entry.id)
       .then((template) => {
-        const carModel = clonePorscheModel(template);
+        if (generation !== this.modelGeneration) return;
+        const carModel = cloneVehicleModel(entry.id, template);
         if (!carModel) return;
         this.carModel = carModel;
 
@@ -235,14 +250,15 @@ export class ShowroomStage {
           this.caliperMaterial,
           this.rimMaterial,
           this.wingEndplateMaterial,
-          this.selectedCarNumber
+          this.selectedCarNumber,
+          entry.wrapBounds
         );
 
-        // 2. Extract and attach 4 authentic 3D wheels to the turntable with 1:1 concentric hub mounting
-        this.extractAndAttachWheels(carModel);
+        this.extractAndAttachWheels(carModel, entry);
 
-        // 3. Position chassis on turntable: sits flush with podium surface at Y = 0.2144m, Z = 0.0m
-        carModel.position.set(0, 0.2144, 0);
+        // 3. Position chassis on turntable: sits flush with podium surface
+        const isShared992 = entry.modelPath === '/assets/cars/porsche_992_rsr/model.glb';
+        carModel.position.set(0, isShared992 ? 0.2144 : 0.166, 0);
         carModel.scale.set(1.0, 1.0, 1.0);
 
         // Enable shadows across all meshes
@@ -255,7 +271,7 @@ export class ShowroomStage {
 
         this.carPivot.add(carModel);
         this.isModelLoaded = true;
-        console.log('✅ Showroom Stage: Porsche 911 RSR loaded onto 3D turntable platform.');
+        console.log(`✅ Showroom Stage: ${entry.name} loaded onto 3D turntable platform.`);
       })
       .catch((err) => {
         console.warn('Showroom Stage: Failed to load 3D GLB model:', err);
@@ -266,24 +282,34 @@ export class ShowroomStage {
    * Extracts and mounts all 4 wheels (calipers, ventilated discs, rims, tires) to the showroom platform.
    * Concurrently centered with 1:1 precision inside the wheel well arches.
    */
-  private extractAndAttachWheels(carModel: THREE.Object3D): void {
+  private extractAndAttachWheels(carModel: THREE.Object3D, entry: VehicleCatalogEntry): void {
     const wheelNodeFL = carModel.getObjectByName('Wheel_Node_FL');
     const wheelNodeFR = carModel.getObjectByName('Wheel_Node_FR');
+    const wheelNodeRL = carModel.getObjectByName('Wheel_Node_RL') ?? wheelNodeFL;
+    const wheelNodeRR = carModel.getObjectByName('Wheel_Node_RR') ?? wheelNodeFR;
 
-    if (!wheelNodeFL || !wheelNodeFR) {
+    if (!wheelNodeFL || !wheelNodeFR || !wheelNodeRL || !wheelNodeRR) {
       console.warn('Showroom Stage: Could not locate Wheel_Node_FL / Wheel_Node_FR in model.');
       return;
     }
 
-    // Exact surveyed wheel hub centers from 3D model geometry:
-    // Front Hub: X = ±0.770m, Y = 0.5190m (podium 0.2144 + hub 0.3046), Z = +1.1688m
-    // Rear Hub:  X = ±0.770m, Y = 0.5190m, Z = -1.2867m
-    const wheelConfigs = [
-      { node: wheelNodeFL, isRight: false, pos: new THREE.Vector3(-0.7693, 0.5190,  1.1688) },
-      { node: wheelNodeFR, isRight: true,  pos: new THREE.Vector3( 0.7701, 0.5190,  1.1688) },
-      { node: wheelNodeFL, isRight: false, pos: new THREE.Vector3(-0.7693, 0.5190, -1.2867) },
-      { node: wheelNodeFR, isRight: true,  pos: new THREE.Vector3( 0.7701, 0.5190, -1.2867) },
-    ];
+    const isShared992 = entry.modelPath === '/assets/cars/porsche_992_rsr/model.glb';
+    const frontZ = (1.0 - entry.chassis.frontWeightFraction) * entry.chassis.wheelbaseM;
+    const rearZ = -entry.chassis.frontWeightFraction * entry.chassis.wheelbaseM;
+    const podiumTopY = 0.166;
+    const wheelConfigs = isShared992
+      ? [
+        { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190,  1.1688) },
+        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3( 0.7701, 0.5190,  1.1688) },
+        { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190, -1.2867) },
+        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3( 0.7701, 0.5190, -1.2867) },
+      ]
+      : [
+        { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-entry.chassis.trackFrontM / 2, podiumTopY + entry.tires.front.radiusM, frontZ) },
+        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(entry.chassis.trackFrontM / 2, podiumTopY + entry.tires.front.radiusM, frontZ) },
+        { node: wheelNodeRL, spinName: wheelNodeRL === wheelNodeFL ? 'Spin_Node_FL' : 'Spin_Node_RL', pos: new THREE.Vector3(-entry.chassis.trackRearM / 2, podiumTopY + entry.tires.rear.radiusM, rearZ) },
+        { node: wheelNodeRR, spinName: wheelNodeRR === wheelNodeFR ? 'Spin_Node_FR' : 'Spin_Node_RR', pos: new THREE.Vector3(entry.chassis.trackRearM / 2, podiumTopY + entry.tires.rear.radiusM, rearZ) },
+      ];
 
     for (const config of wheelConfigs) {
       const wheelAssembly = new THREE.Group();
@@ -298,10 +324,13 @@ export class ShowroomStage {
         }
       });
 
-      // Spin container with rims and Michelin tires
-      const spinNode = config.node.getObjectByName(config.isRight ? 'Spin_Node_FR' : 'Spin_Node_FL');
+      // Spin container with rims and tires
+      const spinNode =
+        config.node.getObjectByName(config.spinName) ??
+        config.node.getObjectByName(config.spinName.endsWith('R') ? 'Spin_Node_FR' : 'Spin_Node_FL');
       if (spinNode) {
         const clonedSpin = spinNode.clone(true);
+        clonedSpin.position.set(0, 0, 0);
         clonedSpin.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             const name = child.name.toLowerCase();
@@ -327,7 +356,10 @@ export class ShowroomStage {
    * Switches livery in real-time on the turntable.
    */
   public setLivery(index: number): LiveryTheme {
-    this.currentLiveryIndex = (index + PRESET_LIVERIES.length) % PRESET_LIVERIES.length;
+    const normalized = (index + PRESET_LIVERIES.length) % PRESET_LIVERIES.length;
+    this.currentLiveryIndex = isLiveryCompatibleWithVehicle(normalized, this.catalogEntry.id, this.catalogEntry.class)
+      ? normalized
+      : getDefaultLiveryIndexForVehicle(this.catalogEntry.id, this.catalogEntry.class);
     const livery = PRESET_LIVERIES[this.currentLiveryIndex];
 
     if (this.carModel) {
@@ -338,7 +370,8 @@ export class ShowroomStage {
         this.caliperMaterial,
         this.rimMaterial,
         this.wingEndplateMaterial,
-        this.selectedCarNumber
+        this.selectedCarNumber,
+        this.catalogEntry.wrapBounds
       );
     }
 
@@ -358,9 +391,21 @@ export class ShowroomStage {
         this.caliperMaterial,
         this.rimMaterial,
         this.wingEndplateMaterial,
-        this.selectedCarNumber
+        this.selectedCarNumber,
+        this.catalogEntry.wrapBounds
       );
     }
+  }
+
+  public setVehicleId(vehicleId: string): void {
+    if (this.vehicleId === vehicleId) return;
+    this.vehicleId = vehicleId;
+    this.catalogEntry = VehicleRegistry.getVehicle(vehicleId);
+    if (!isLiveryCompatibleWithVehicle(this.currentLiveryIndex, this.catalogEntry.id, this.catalogEntry.class)) {
+      this.currentLiveryIndex = getDefaultLiveryIndexForVehicle(this.catalogEntry.id, this.catalogEntry.class);
+      this.selectedCarNumber = PRESET_LIVERIES[this.currentLiveryIndex]?.carNumber || '1';
+    }
+    this.loadVehicleModel();
   }
 
   public nextLivery(): LiveryTheme {

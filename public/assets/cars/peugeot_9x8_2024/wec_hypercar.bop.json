@@ -1,0 +1,10 @@
+{
+  "id": "peugeot_9x8_2024_wec_hypercar",
+  "vehicleId": "peugeot_9x8_2024",
+  "series": "FIA WEC (Hypercar)",
+  "massKg": 1042,
+  "restrictorPercent": 98,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.98,
+  "downforceScale": 0.98
+}

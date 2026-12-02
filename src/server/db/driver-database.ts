@@ -25,6 +25,28 @@ import {
   DEVELOPER_EMAIL,
 } from '../../common/auth/moderation';
 import { SECTOR_LAYOUT_VERSION } from '../../common/track-sectors';
+import {
+  AdminAction,
+  AdminDriverRow,
+  AdminOverview,
+  AuditLogEntry,
+  ChatMessage,
+  CheckoutReceipt,
+  CheckoutRequest,
+  COSMETIC_CATALOG,
+  COSMETICS_BY_ID,
+  CurrencyCode,
+  CurrencyLedgerEntry,
+  CustomizationLoadout,
+  InventoryEntry,
+  LedgerReason,
+  Membership,
+  SocialAccountState,
+  Wallet,
+  getCosmetic,
+} from '../../common/auth/social-types';
+
+const MAX_CREDITED_DISTANCE_KM_PER_REQUEST = 5;
 
 export interface ServerlessSignalMessage {
   id: string;
@@ -80,6 +102,17 @@ export class DriverDatabase {
 
   // World Record Ghost Trajectories: key `${circuitId}_${vehicleClass}_${weather}` -> GhostKeyframePayload[]
   private wrGhosts = new Map<string, GhostKeyframePayload[]>();
+
+  private wallets = new Map<string, Wallet>();
+  private ledgers = new Map<string, CurrencyLedgerEntry[]>();
+  private inventories = new Map<string, InventoryEntry[]>();
+  private loadouts = new Map<string, CustomizationLoadout>();
+  private memberships = new Map<string, Membership>();
+  private chatMessages: ChatMessage[] = [];
+  private auditLogs: AuditLogEntry[] = [];
+  private chatMutes = new Map<string, number>();
+  private testOrders = new Map<string, CheckoutReceipt & { userId: string; createdAt: number }>();
+  private chatLastSentAt = new Map<string, number>();
 
   // Pairing tokens: pairToken -> SessionPairingToken
   private pairingTokens = new Map<string, SessionPairingToken>();
@@ -194,20 +227,34 @@ export class DriverDatabase {
     }
   }
 
+  private serializeState() {
+    return {
+      version: 3,
+      users: Array.from(this.users.entries()),
+      passwords: Array.from(this.passwords.entries()),
+      sessions: Array.from(this.sessions.entries()),
+      profiles: Array.from(this.profiles.entries()),
+      stats: Array.from(this.stats.entries()),
+      personalRecords: Array.from(this.personalRecords.entries()),
+      leaderboards: Array.from(this.leaderboards.entries()),
+      wrGhosts: Array.from(this.wrGhosts.entries()),
+      wallets: Array.from(this.wallets.entries()),
+      ledgers: Array.from(this.ledgers.entries()),
+      inventories: Array.from(this.inventories.entries()),
+      loadouts: Array.from(this.loadouts.entries()),
+      memberships: Array.from(this.memberships.entries()),
+      chatMessages: this.chatMessages,
+      auditLogs: this.auditLogs,
+      chatMutes: Array.from(this.chatMutes.entries()),
+      testOrders: Array.from(this.testOrders.entries()),
+      authorizedShortTags: Array.from(this.authorizedShortTags),
+    };
+  }
+
   public saveToDisk(): void {
     if (!this.enablePersistence || !this.persistPath) return;
     try {
-      const data = {
-        version: 2,
-        users: Array.from(this.users.entries()),
-        passwords: Array.from(this.passwords.entries()),
-        sessions: Array.from(this.sessions.entries()),
-        profiles: Array.from(this.profiles.entries()),
-        stats: Array.from(this.stats.entries()),
-        personalRecords: Array.from(this.personalRecords.entries()),
-        leaderboards: Array.from(this.leaderboards.entries()),
-        authorizedShortTags: Array.from(this.authorizedShortTags),
-      };
+      const data = this.serializeState();
       const dir = path.dirname(this.persistPath);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
@@ -217,18 +264,7 @@ export class DriverDatabase {
       if (this.persistPath !== '/tmp/fullofwater-driver-database.json') {
         try {
           this.persistPath = '/tmp/fullofwater-driver-database.json';
-          const data = {
-            version: 2,
-            users: Array.from(this.users.entries()),
-            passwords: Array.from(this.passwords.entries()),
-            sessions: Array.from(this.sessions.entries()),
-            profiles: Array.from(this.profiles.entries()),
-            stats: Array.from(this.stats.entries()),
-            personalRecords: Array.from(this.personalRecords.entries()),
-            leaderboards: Array.from(this.leaderboards.entries()),
-            authorizedShortTags: Array.from(this.authorizedShortTags),
-          };
-          fs.writeFileSync(this.persistPath, JSON.stringify(data, null, 2), 'utf-8');
+          fs.writeFileSync(this.persistPath, JSON.stringify(this.serializeState(), null, 2), 'utf-8');
         } catch {
           // Ignore fallback failure
         }
@@ -282,6 +318,36 @@ export class DriverDatabase {
       if (Array.isArray(data.leaderboards)) {
         this.leaderboards = new Map(data.leaderboards);
       }
+      if (Array.isArray(data.wrGhosts)) {
+        this.wrGhosts = new Map(data.wrGhosts);
+      }
+      if (Array.isArray(data.wallets)) {
+        this.wallets = new Map(data.wallets);
+      }
+      if (Array.isArray(data.ledgers)) {
+        this.ledgers = new Map(data.ledgers);
+      }
+      if (Array.isArray(data.inventories)) {
+        this.inventories = new Map(data.inventories);
+      }
+      if (Array.isArray(data.loadouts)) {
+        this.loadouts = new Map(data.loadouts);
+      }
+      if (Array.isArray(data.memberships)) {
+        this.memberships = new Map(data.memberships);
+      }
+      if (Array.isArray(data.chatMessages)) {
+        this.chatMessages = data.chatMessages;
+      }
+      if (Array.isArray(data.auditLogs)) {
+        this.auditLogs = data.auditLogs;
+      }
+      if (Array.isArray(data.chatMutes)) {
+        this.chatMutes = new Map(data.chatMutes);
+      }
+      if (Array.isArray(data.testOrders)) {
+        this.testOrders = new Map(data.testOrders);
+      }
       if (Array.isArray(data.authorizedShortTags)) {
         for (const tag of data.authorizedShortTags) {
           this.authorizedShortTags.add(tag.trim().toLowerCase());
@@ -289,6 +355,10 @@ export class DriverDatabase {
       }
       this.migratePasswordHashes();
       this.migrateSectorLayouts();
+      for (const userId of this.users.keys()) {
+        this.ensureSocialState(userId);
+      }
+      this.saveToDisk();
     } catch (err) {
       console.warn('[DriverDatabase] Error reading persisted state:', err);
     }
@@ -396,6 +466,480 @@ export class DriverDatabase {
   }
 
   // ==========================================
+  // COMMUNITY, CUSTOMIZATION, ECONOMY & ADMIN
+  // ==========================================
+
+  private ensureSocialState(userId: string): void {
+    if (!this.users.has(userId)) return;
+    if (!this.wallets.has(userId)) this.wallets.set(userId, { credits: 0, tokens: 0 });
+    if (!this.ledgers.has(userId)) this.ledgers.set(userId, []);
+    if (!this.inventories.has(userId)) {
+      const starters = COSMETIC_CATALOG.filter((item) => item.source === 'starter').map((item) => ({
+        cosmeticId: item.id,
+        acquiredAt: Date.now(),
+        source: item.source,
+      }));
+      this.inventories.set(userId, starters);
+    }
+    if (!this.loadouts.has(userId)) {
+      this.loadouts.set(userId, { bannerId: 'banner_obsidian', iconId: 'icon_helmet', badgeIds: ['badge_rookie'] });
+    }
+    const membership = this.getActiveMembership(userId);
+    if (membership) {
+      this.grantCosmetic(userId, membership.badgeId, 'membership', membership.expiresAt);
+      this.grantCosmetic(userId, 'banner_member_gold', 'membership', membership.expiresAt);
+    }
+    const loadout = this.loadouts.get(userId);
+    if (loadout) this.loadouts.set(userId, this.sanitizeLoadout(userId, loadout));
+  }
+
+  private getActiveMembership(userId: string): Membership | null {
+    const membership = this.memberships.get(userId);
+    return membership && membership.expiresAt > Date.now() ? membership : null;
+  }
+
+  private getOwnedCosmetic(userId: string, cosmeticId: string): InventoryEntry | undefined {
+    const now = Date.now();
+    return this.inventories.get(userId)?.find((item) => item.cosmeticId === cosmeticId && (!item.expiresAt || item.expiresAt > now));
+  }
+
+  private grantCosmetic(userId: string, cosmeticId: string, source: InventoryEntry['source'], expiresAt?: number): boolean {
+    const definition = getCosmetic(cosmeticId);
+    if (!definition) return false;
+    const inventory = this.inventories.get(userId) || [];
+    const existing = inventory.find((item) => item.cosmeticId === cosmeticId);
+    if (existing && (!existing.expiresAt || existing.expiresAt > Date.now())) {
+      if (expiresAt && (!existing.expiresAt || existing.expiresAt < expiresAt)) {
+        existing.expiresAt = expiresAt;
+        this.inventories.set(userId, inventory);
+        return true;
+      }
+      return false;
+    }
+    const next = inventory.filter((item) => item.cosmeticId !== cosmeticId);
+    next.push({ cosmeticId, acquiredAt: Date.now(), source, ...(expiresAt ? { expiresAt } : {}) });
+    this.inventories.set(userId, next);
+    return true;
+  }
+
+  private sanitizeLoadout(userId: string, candidate: CustomizationLoadout): CustomizationLoadout {
+    const ownsActive = (id: string | null, kind: 'banner' | 'icon' | 'badge') =>
+      Boolean(id && getCosmetic(id)?.kind === kind && this.getOwnedCosmetic(userId, id));
+    const badgeIds = Array.isArray(candidate.badgeIds)
+      ? candidate.badgeIds.filter((id, index, list) => ownsActive(id, 'badge') && list.indexOf(id) === index).slice(0, 3)
+      : [];
+    return {
+      bannerId: ownsActive(candidate.bannerId, 'banner') ? candidate.bannerId : 'banner_obsidian',
+      iconId: ownsActive(candidate.iconId, 'icon') ? candidate.iconId : 'icon_helmet',
+      badgeIds: badgeIds.length > 0 ? badgeIds : ['badge_rookie'],
+    };
+  }
+
+  private addCurrency(
+    userId: string,
+    currency: CurrencyCode,
+    amount: number,
+    reason: LedgerReason,
+    reference?: string
+  ): CurrencyLedgerEntry | null {
+    this.ensureSocialState(userId);
+    const wallet = this.wallets.get(userId);
+    if (!wallet || !Number.isFinite(amount)) return null;
+    const rounded = Math.trunc(amount);
+    const nextBalance = wallet[currency] + rounded;
+    if (nextBalance < 0) return null;
+    wallet[currency] = nextBalance;
+    const entry: CurrencyLedgerEntry = {
+      id: crypto.randomUUID(),
+      userId,
+      currency,
+      amount: rounded,
+      balanceAfter: nextBalance,
+      reason,
+      reference,
+      createdAt: Date.now(),
+    };
+    const ledger = this.ledgers.get(userId) || [];
+    ledger.unshift(entry);
+    this.ledgers.set(userId, ledger.slice(0, 100));
+    return entry;
+  }
+
+  private refreshAchievementBadges(userId: string): void {
+    const stats = this.stats.get(userId);
+    const records = this.personalRecords.get(userId) || [];
+    const account = this.users.get(userId);
+    const isWorldRecord = account
+      ? Array.from(this.leaderboards.values()).some((board) =>
+          board.some((entry) => entry.rank === 1 && (entry.userId === userId || entry.id.startsWith(`${userId}_`) || entry.driverTag.toLowerCase() === account.driverTag.toLowerCase()))
+        )
+      : false;
+    if (stats && stats.totalLapsCompleted >= 1) this.grantCosmetic(userId, 'badge_first_lap', 'achievement');
+    if (stats && stats.cleanLapsCompleted >= 10) this.grantCosmetic(userId, 'badge_clean_10', 'achievement');
+    if (stats && stats.totalDistanceKm >= 100) this.grantCosmetic(userId, 'badge_distance_100', 'achievement');
+    if (records.length > 0) this.grantCosmetic(userId, 'badge_personal_best', 'achievement');
+    if (isWorldRecord) this.grantCosmetic(userId, 'badge_world_record', 'achievement');
+  }
+
+  private requireDeveloper(userId: string): boolean {
+    return this.users.get(userId)?.isDeveloper === true;
+  }
+
+  private recordAudit(
+    adminUserId: string,
+    action: AdminAction,
+    targetType: AuditLogEntry['targetType'],
+    targetId: string,
+    reason: string,
+    metadata?: Record<string, unknown>
+  ): void {
+    const admin = this.users.get(adminUserId);
+    if (!admin) return;
+    this.auditLogs.unshift({
+      id: crypto.randomUUID(),
+      actorUserId: adminUserId,
+      actorTag: admin.driverTag,
+      action,
+      targetType,
+      targetId,
+      reason,
+      metadata,
+      createdAt: Date.now(),
+    });
+    this.auditLogs = this.auditLogs.slice(0, 500);
+  }
+
+  public getSocialAccountState(userId: string): SocialAccountState | null {
+    if (!this.users.has(userId)) return null;
+    this.ensureSocialState(userId);
+    const loadout = this.loadouts.get(userId) || { bannerId: null, iconId: null, badgeIds: [] };
+    return {
+      wallet: { ...(this.wallets.get(userId) || { credits: 0, tokens: 0 }) },
+      inventory: (this.inventories.get(userId) || []).filter((item) => !item.expiresAt || item.expiresAt > Date.now()),
+      loadout: this.sanitizeLoadout(userId, loadout),
+      membership: this.getActiveMembership(userId),
+      ledger: (this.ledgers.get(userId) || []).slice(0, 20),
+    };
+  }
+
+  public updateCustomization(userId: string, input: Partial<CustomizationLoadout>): SocialAccountState | null {
+    this.ensureSocialState(userId);
+    const current = this.loadouts.get(userId) || { bannerId: null, iconId: null, badgeIds: [] };
+    const next = this.sanitizeLoadout(userId, {
+      bannerId: input.bannerId !== undefined ? input.bannerId : current.bannerId,
+      iconId: input.iconId !== undefined ? input.iconId : current.iconId,
+      badgeIds: input.badgeIds !== undefined ? input.badgeIds : current.badgeIds,
+    });
+    this.loadouts.set(userId, next);
+    this.saveToDisk();
+    return this.getSocialAccountState(userId);
+  }
+
+  public purchaseCosmetic(userId: string, cosmeticId: string): { success: boolean; message?: string; social?: SocialAccountState } {
+    const definition = COSMETICS_BY_ID.get(cosmeticId);
+    if (!definition || definition.source !== 'shop' || !definition.price) {
+      return { success: false, message: 'This item is not available in the shop.' };
+    }
+    if (this.getOwnedCosmetic(userId, cosmeticId)) {
+      return { success: false, message: 'You already own this item.' };
+    }
+    const payment = this.addCurrency(userId, definition.price.currency, -definition.price.amount, 'purchase', cosmeticId);
+    if (!payment) return { success: false, message: 'Insufficient balance.' };
+    this.grantCosmetic(userId, cosmeticId, 'shop');
+    this.saveToDisk();
+    return { success: true, social: this.getSocialAccountState(userId) || undefined };
+  }
+
+  private extendMembership(userId: string, days: number): Membership {
+    const now = Date.now();
+    const current = this.getActiveMembership(userId);
+    const startedAt = current?.startedAt || now;
+    const base = current?.expiresAt || now;
+    const expiresAt = base + Math.max(1, Math.trunc(days)) * 24 * 60 * 60 * 1000;
+    const badgeYear = new Date(startedAt).getFullYear();
+    const badge = COSMETIC_CATALOG.find((item) => item.kind === 'badge' && item.membershipYear === badgeYear)
+      || COSMETIC_CATALOG.find((item) => item.kind === 'badge' && item.source === 'membership');
+    const membership: Membership = {
+      tier: 'annual',
+      startedAt,
+      expiresAt,
+      badgeId: badge?.id || 'badge_annual_2026',
+    };
+    this.memberships.set(userId, membership);
+    this.grantCosmetic(userId, membership.badgeId, 'membership', expiresAt);
+    this.grantCosmetic(userId, 'banner_member_gold', 'membership', expiresAt);
+    return membership;
+  }
+
+  public checkoutProduct(userId: string, request: CheckoutRequest): { success: boolean; message?: string; receipt?: CheckoutReceipt; social?: SocialAccountState } {
+    if (process.env.NODE_ENV === 'production') {
+      return { success: false, message: 'Test checkout is disabled in production.' };
+    }
+    if (request.paymentMethod !== 'test') return { success: false, message: 'Only the local test checkout is available.' };
+    const tokenPack = ['tokens_500', 'tokens_1200', 'tokens_2500']
+      .map((id, index) => [{ id, tokens: [500, 1200, 2500][index] }] as const)
+      .flat()
+      .find((pack) => pack.id === request.productId);
+    const orderId = `test_${crypto.randomUUID()}`;
+    if (tokenPack) {
+      this.addCurrency(userId, 'tokens', tokenPack.tokens, 'test_checkout', orderId);
+      const receipt: CheckoutReceipt = { orderId, productId: tokenPack.id, testMode: true, tokensAdded: tokenPack.tokens };
+      this.testOrders.set(orderId, { ...receipt, userId, createdAt: Date.now() });
+      this.saveToDisk();
+      return { success: true, receipt, social: this.getSocialAccountState(userId) || undefined };
+    }
+    if (request.productId === 'membership_annual') {
+      const membership = this.extendMembership(userId, 365);
+      const receipt: CheckoutReceipt = {
+        orderId,
+        productId: request.productId,
+        testMode: true,
+        tokensAdded: 0,
+        membershipExpiresAt: membership.expiresAt,
+      };
+      this.testOrders.set(orderId, { ...receipt, userId, createdAt: Date.now() });
+      this.saveToDisk();
+      return { success: true, receipt, social: this.getSocialAccountState(userId) || undefined };
+    }
+    return { success: false, message: 'Unknown checkout product.' };
+  }
+
+  public getChatHistory(scope: 'global' | 'room', roomCode?: string, limit = 50, includeHidden = false): ChatMessage[] {
+    const normalizedRoom = scope === 'room' ? (roomCode || '').trim().toUpperCase() : undefined;
+    if (scope === 'room' && !normalizedRoom) return [];
+    const boundedLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 50));
+    return this.chatMessages
+      .filter((message) =>
+        message.scope === scope &&
+        (!normalizedRoom || message.roomCode === normalizedRoom) &&
+        (includeHidden || !message.hidden)
+      )
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .slice(-boundedLimit);
+  }
+
+  public sendChatMessage(userId: string, scope: 'global' | 'room', roomCode: string | undefined, body: string): { success: boolean; message?: string; chatMessage?: ChatMessage; mutedUntil?: number } {
+    const account = this.users.get(userId);
+    if (!account) return { success: false, message: 'Sign in to chat.' };
+    const cleanBody = String(body || '').replace(/\s+/g, ' ').trim();
+    if (!cleanBody) return { success: false, message: 'Message cannot be empty.' };
+    if (cleanBody.length > 300) return { success: false, message: 'Messages are limited to 300 characters.' };
+    const now = Date.now();
+    const mutedUntil = this.chatMutes.get(userId) || 0;
+    if (mutedUntil > now) {
+      return { success: false, message: 'Chat is muted for this account.', mutedUntil };
+    }
+    if (now - (this.chatLastSentAt.get(userId) || 0) < 1200) {
+      return { success: false, message: 'Slow down slightly before sending another message.' };
+    }
+    const normalizedRoom = scope === 'room' ? String(roomCode || '').trim().toUpperCase().slice(0, 16) : undefined;
+    if (scope === 'room' && !normalizedRoom) return { success: false, message: 'Room code is required.' };
+    this.ensureSocialState(userId);
+    const loadout = this.loadouts.get(userId) || { bannerId: null, iconId: null, badgeIds: [] };
+    const icon = getCosmetic(loadout.iconId);
+    const chatMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      scope,
+      roomCode: normalizedRoom,
+      userId,
+      driverTag: account.driverTag,
+      displayName: account.displayName,
+      avatarColor: account.avatarColor,
+      iconGlyph: icon?.glyph || account.driverTag.slice(0, 2).toUpperCase(),
+      iconAccent: icon?.accent || account.avatarColor,
+      badgeGlyphs: loadout.badgeIds.map((id) => getCosmetic(id)?.glyph).filter((glyph): glyph is string => Boolean(glyph)),
+      body: cleanBody,
+      createdAt: now,
+    };
+    this.chatMessages.push(chatMessage);
+    this.chatMessages = this.chatMessages.slice(-1000);
+    this.chatLastSentAt.set(userId, now);
+    this.saveToDisk();
+    return { success: true, chatMessage };
+  }
+
+  public getAdminOverview(adminUserId: string): AdminOverview | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    let creditsOutstanding = 0;
+    let tokensOutstanding = 0;
+    let activeMemberships = 0;
+    for (const userId of this.users.keys()) {
+      const wallet = this.wallets.get(userId);
+      creditsOutstanding += wallet?.credits || 0;
+      tokensOutstanding += wallet?.tokens || 0;
+      if (this.getActiveMembership(userId)) activeMemberships += 1;
+    }
+    return {
+      drivers: this.users.size,
+      verifiedTimes: Array.from(this.leaderboards.values()).reduce((sum, board) => sum + board.length, 0),
+      chatMessages: this.chatMessages.filter((message) => !message.hidden).length,
+      creditsOutstanding,
+      tokensOutstanding,
+      activeMemberships,
+      recentAudit: this.auditLogs.slice(0, 12),
+    };
+  }
+
+  public listAdminUsers(adminUserId: string): AdminDriverRow[] | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    return Array.from(this.users.values())
+      .map((account) => ({
+        userId: account.id,
+        driverTag: account.driverTag,
+        displayName: account.displayName,
+        countryCode: account.countryCode,
+        isGuest: account.isGuest,
+        isDeveloper: Boolean(account.isDeveloper),
+        createdAt: account.createdAt,
+        stats: this.stats.get(account.id) || null,
+        wallet: this.wallets.get(account.id) || { credits: 0, tokens: 0 },
+        membershipExpiresAt: this.memberships.get(account.id)?.expiresAt || null,
+      }))
+      .sort((a, b) => (b.stats?.lastActive || b.createdAt) - (a.stats?.lastActive || a.createdAt));
+  }
+
+  private enrichLeaderboardEntry(entry: LeaderboardEntry): LeaderboardEntry {
+    const userId = entry.userId || this.tagToUserId.get(entry.driverTag.trim().toLowerCase());
+    if (!userId) return entry;
+    this.ensureSocialState(userId);
+    const loadout = this.loadouts.get(userId);
+    const banner = getCosmetic(loadout?.bannerId);
+    const icon = getCosmetic(loadout?.iconId);
+    return {
+      ...entry,
+      userId,
+      bannerBackground: banner?.background,
+      iconGlyph: icon?.glyph,
+      iconAccent: icon?.accent,
+      badgeGlyphs: (loadout?.badgeIds || []).map((id) => getCosmetic(id)?.glyph).filter((glyph): glyph is string => Boolean(glyph)),
+    };
+  }
+
+  public listAdminTimes(adminUserId: string, circuitId?: string, search = '', limit = 100): { entries: LeaderboardEntry[]; total: number } | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    const query = search.trim().toLowerCase();
+    const all = Array.from(this.leaderboards.entries())
+      .filter(([circuit]) => !circuitId || circuit === circuitId.toLowerCase())
+      .flatMap(([, board]) => board)
+      .map((entry) => this.enrichLeaderboardEntry(entry))
+      .filter((entry) => !query || entry.driverTag.toLowerCase().includes(query) || entry.displayName.toLowerCase().includes(query))
+      .sort((a, b) => b.timestamp - a.timestamp);
+    return { entries: all.slice(0, Math.max(1, Math.min(200, limit))), total: all.length };
+  }
+
+  public deleteLeaderboardTime(adminUserId: string, circuitId: string, entryId: string, reason: string): { success: boolean; message?: string } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3 || cleanReason.length > 300) return { success: false, message: 'Provide a moderation reason between 3 and 300 characters.' };
+    const cid = circuitId.trim().toLowerCase();
+    const board = this.leaderboards.get(cid);
+    if (!board) return { success: false, message: 'Leaderboard not found.' };
+    const index = board.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return { success: false, message: 'Timed entry not found.' };
+    const [removed] = board.splice(index, 1);
+    const wasLeader = removed.rank === 1;
+    const records = this.personalRecords.get(removed.userId || '') || [];
+    const nextRecords = records.filter((record) =>
+      !(record.circuitId === removed.circuitId && record.vehicleId === removed.vehicleId && record.weather === removed.weather && Math.abs(record.bestLapTimeMs - removed.lapTimeMs) <= 1)
+    );
+    if (removed.userId) this.personalRecords.set(removed.userId, nextRecords);
+    board.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    const leaderTime = board[0]?.lapTimeMs || 0;
+    board.forEach((entry, idx) => {
+      entry.rank = idx + 1;
+      entry.deltaToLeaderMs = Math.round(entry.lapTimeMs - leaderTime);
+      if (wasLeader) entry.hasGhostTrajectory = false;
+    });
+    if (wasLeader) {
+      this.wrGhosts.delete(`${cid}_${removed.vehicleClass}_${removed.weather}`);
+    }
+    this.recordAudit(adminUserId, 'delete_time', 'time', removed.id, cleanReason, {
+      circuitId: cid,
+      driverTag: removed.driverTag,
+      lapTimeMs: removed.lapTimeMs,
+    });
+    this.saveToDisk();
+    return { success: true };
+  }
+
+  public listAdminChat(adminUserId: string, limit = 100): ChatMessage[] | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    return this.chatMessages.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, Math.max(1, Math.min(200, limit)));
+  }
+
+  public moderateChatMessage(adminUserId: string, messageId: string, action: 'delete' | 'restore', reason: string): { success: boolean; message?: string } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) return { success: false, message: 'Provide a moderation reason.' };
+    const message = this.chatMessages.find((item) => item.id === messageId);
+    if (!message) return { success: false, message: 'Message not found.' };
+    const admin = this.users.get(adminUserId);
+    message.hidden = action === 'delete';
+    message.moderatedAt = Date.now();
+    message.moderatedBy = admin?.driverTag;
+    this.recordAudit(adminUserId, action === 'delete' ? 'delete_chat' : 'restore_chat', 'chat', message.id, cleanReason, {
+      driverTag: message.driverTag,
+      scope: message.scope,
+    });
+    this.saveToDisk();
+    return { success: true };
+  }
+
+  public setChatMute(adminUserId: string, targetUserId: string, minutes: number, reason: string): { success: boolean; message?: string } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    if (!this.users.has(targetUserId)) return { success: false, message: 'Driver not found.' };
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) return { success: false, message: 'Provide a moderation reason.' };
+    const duration = Math.max(1, Math.min(10080, Math.trunc(minutes) || 60));
+    this.chatMutes.set(targetUserId, Date.now() + duration * 60 * 1000);
+    this.recordAudit(adminUserId, 'mute_chat', 'user', targetUserId, cleanReason, { minutes: duration });
+    this.saveToDisk();
+    return { success: true };
+  }
+
+  public adjustCurrency(adminUserId: string, targetUserId: string, currency: CurrencyCode, amount: number, reason: string): { success: boolean; message?: string } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    if (!this.users.has(targetUserId)) return { success: false, message: 'Driver not found.' };
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) return { success: false, message: 'Provide an adjustment reason.' };
+    if (!Number.isFinite(amount) || Math.trunc(amount) === 0) return { success: false, message: 'Amount must be a non-zero whole number.' };
+    const result = this.addCurrency(targetUserId, currency, Math.trunc(amount), 'admin_adjustment', cleanReason);
+    if (!result) return { success: false, message: 'Adjustment would create a negative balance.' };
+    this.recordAudit(adminUserId, 'adjust_currency', 'economy', targetUserId, cleanReason, { currency, amount: Math.trunc(amount) });
+    this.saveToDisk();
+    return { success: true };
+  }
+
+  public grantMembership(adminUserId: string, targetUserId: string, days: number, reason: string): { success: boolean; message?: string } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    if (!this.users.has(targetUserId)) return { success: false, message: 'Driver not found.' };
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) return { success: false, message: 'Provide a grant reason.' };
+    const membership = this.extendMembership(targetUserId, days);
+    this.recordAudit(adminUserId, 'grant_membership', 'membership', targetUserId, cleanReason, { expiresAt: membership.expiresAt });
+    this.saveToDisk();
+    return { success: true };
+  }
+
+  public grantCosmeticToUser(adminUserId: string, targetUserId: string, cosmeticId: string, reason: string): { success: boolean, message?: string } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    if (!this.users.has(targetUserId)) return { success: false, message: 'Driver not found.' };
+    if (!getCosmetic(cosmeticId)) return { success: false, message: 'Cosmetic not found.' };
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) return { success: false, message: 'Provide a grant reason.' };
+    this.ensureSocialState(targetUserId);
+    this.grantCosmetic(targetUserId, cosmeticId, 'admin');
+    this.recordAudit(adminUserId, 'grant_cosmetic', 'cosmetic', targetUserId, cleanReason, { cosmeticId });
+    this.saveToDisk();
+    return { success: true };
+  }
+
+  public listAuditLog(adminUserId: string, limit = 100): AuditLogEntry[] | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    return this.auditLogs.slice(0, Math.max(1, Math.min(200, limit)));
+  }
+
+  // ==========================================
   // AUTHENTICATION & DRIVER ACCOUNTS
   // ==========================================
 
@@ -488,6 +1032,7 @@ export class DriverDatabase {
     this.profiles.set(userId, profile);
     this.stats.set(userId, initialStats);
     this.personalRecords.set(userId, []);
+    this.ensureSocialState(userId);
 
     const sessionToken = this.createSignedSessionToken(account);
     this.sessions.set(sessionToken, userId);
@@ -620,6 +1165,7 @@ export class DriverDatabase {
     if (!account) {
       return { success: false, message: 'User not found.' };
     }
+    this.ensureSocialState(userId);
     return {
       success: true,
       account,
@@ -729,6 +1275,7 @@ export class DriverDatabase {
     this.profiles.set(userId, profile);
     this.stats.set(userId, stats);
     this.personalRecords.set(userId, existingRecords);
+    this.ensureSocialState(userId);
 
     // Update driver tag across existing leaderboard submissions
     for (const [circuitId, entries] of this.leaderboards.entries()) {
@@ -773,7 +1320,8 @@ export class DriverDatabase {
     vehicleId: string,
     liveryName: string,
     flightTimeDeltaSeconds: number,
-    currentSpeedKmh: number
+    currentSpeedKmh: number,
+    rewardUserId?: string
   ): DriverStats | null {
     const key = driverTag.trim().toLowerCase();
     const userId = this.tagToUserId.get(key);
@@ -826,6 +1374,16 @@ export class DriverDatabase {
 
     stats.lastActive = Date.now();
     this.stats.set(userId, stats);
+    if (rewardUserId === userId) {
+      const creditedDistanceKm = Math.min(Math.max(0, deltaKm), MAX_CREDITED_DISTANCE_KM_PER_REQUEST);
+      const distanceCredits = Math.round(creditedDistanceKm * 20);
+      if (distanceCredits > 0) this.addCurrency(userId, 'credits', distanceCredits, 'driving_distance');
+      if (lapCompleted) {
+        this.addCurrency(userId, 'credits', 150, 'clean_lap');
+        if (isCleanLap) this.addCurrency(userId, 'credits', 50, 'clean_lap');
+      }
+    }
+    this.refreshAchievementBadges(userId);
     this.saveToDisk();
     return stats;
   }
@@ -854,6 +1412,15 @@ export class DriverDatabase {
 
   public submitLap(submission: LapSubmissionPayload): LapSubmissionResult {
     const tagKey = submission.driverTag.trim().toLowerCase();
+    if (submission.sessionToken) {
+      const session = this.getAccountBySession(submission.sessionToken);
+      if (!session.success || !session.account) {
+        return { accepted: false, reason: 'Invalid or expired lap submission session.', newPersonalBest: false, newWorldRecord: false };
+      }
+      if (session.account.driverTag.trim().toLowerCase() !== tagKey) {
+        return { accepted: false, reason: 'Lap driverTag does not match the signed-in account.', newPersonalBest: false, newWorldRecord: false };
+      }
+    }
     let userId = this.tagToUserId.get(tagKey);
 
     // Auto-create guest user if not yet known
@@ -1028,6 +1595,7 @@ export class DriverDatabase {
     const newEntry: LeaderboardEntry = {
       rank: 1,
       id: entryId,
+      userId,
       driverTag: account.driverTag,
       displayName: account.displayName,
       countryCode: account.countryCode,
@@ -1078,6 +1646,12 @@ export class DriverDatabase {
       this.wrGhosts.set(wrKey, submission.ghostTrajectory);
     }
 
+    const session = submission.sessionToken ? this.getAccountBySession(submission.sessionToken) : null;
+    if (session?.success && session.account?.id === userId) {
+      if (newPersonalBest) this.addCurrency(userId, 'credits', 250, 'personal_best', entryId);
+      if (isWorldRecord) this.addCurrency(userId, 'credits', 500, 'world_record', entryId);
+    }
+    this.refreshAchievementBadges(userId);
     this.saveToDisk();
 
     return {
@@ -1131,7 +1705,7 @@ export class DriverDatabase {
     const total = board.length;
     const offset = filter.offset || 0;
     const limit = Math.min(filter.limit || 25, 25);
-    const paged = board.slice(offset, offset + limit);
+    const paged = board.slice(offset, offset + limit).map((entry) => this.enrichLeaderboardEntry(entry));
 
     return { total, entries: paged };
   }
@@ -1190,31 +1764,54 @@ export class DriverDatabase {
   // AUTOMATED PHONE CONTROLLER DEVICE PAIRING
   // ==========================================
 
-  public createPairingSession(driverTag: string, hostIp = 'localhost'): SessionPairingToken {
+  public createPairingSession(
+    driverTag: string,
+    hostIp = 'localhost',
+    preferredToken?: string
+  ): SessionPairingToken {
     const cleanTag = driverTag.trim().toUpperCase();
+    const cleanPreferred = (preferredToken || '').replace(/[\s-]+/g, '').trim();
+    const now = Date.now();
     let pairToken = '';
-    for (let attempt = 0; attempt < 1000; attempt++) {
-      const candidate = Math.floor(100000 + Math.random() * 900000).toString();
-      if (!this.pairingTokens.has(candidate)) {
-        pairToken = candidate;
-        break;
+    let preservePaired = false;
+
+    if (/^\d{6}$/.test(cleanPreferred)) {
+      const existing = this.pairingTokens.get(cleanPreferred);
+      if (!existing || now > existing.expiresAt || existing.driverTag === cleanTag) {
+        pairToken = cleanPreferred;
+        preservePaired = Boolean(
+          existing && now <= existing.expiresAt && existing.driverTag === cleanTag && existing.paired
+        );
+      }
+    }
+
+    if (!pairToken) {
+      for (let attempt = 0; attempt < 1000; attempt++) {
+        const candidate = Math.floor(100000 + Math.random() * 900000).toString();
+        if (!this.pairingTokens.has(candidate)) {
+          pairToken = candidate;
+          break;
+        }
       }
     }
     if (!pairToken) {
       throw new Error('Unable to allocate a unique pairing token.');
     }
-    const now = Date.now();
     const tokenObj: SessionPairingToken = {
       pairToken,
       driverTag: cleanTag,
       hostIp,
       createdAt: now,
       expiresAt: now + 15 * 60 * 1000, // 15 minutes validity
-      paired: false,
+      paired: preservePaired,
     };
 
     this.pairingTokens.set(pairToken, tokenObj);
     return tokenObj;
+  }
+
+  public upsertPairingSession(tokenObj: SessionPairingToken): void {
+    this.pairingTokens.set(tokenObj.pairToken, tokenObj);
   }
 
   public verifyPairingSession(pairToken: string, driverTag?: string): {
@@ -1242,17 +1839,19 @@ export class DriverDatabase {
   }
 
   public checkPairingStatus(pairToken: string): {
+    known: boolean;
     paired: boolean;
     driverTag?: string;
     expiresAt?: number;
   } {
     const tokenObj = this.pairingTokens.get(pairToken);
-    if (!tokenObj) return { paired: false };
+    if (!tokenObj) return { known: false, paired: false };
     if (Date.now() > tokenObj.expiresAt) {
       this.pairingTokens.delete(pairToken);
-      return { paired: false };
+      return { known: false, paired: false };
     }
     return {
+      known: true,
       paired: tokenObj.paired,
       driverTag: tokenObj.driverTag,
       expiresAt: tokenObj.expiresAt,

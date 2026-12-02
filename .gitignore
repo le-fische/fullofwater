@@ -28,3 +28,9 @@ yarn-error.log*
 
 # Local runtime JSON database
 data/
+
+# Local track & vehicle import caches
+scratch/osm-map-scans/
+scratch/dem-tiles/
+scratch/osm-raw/
+scratch/car-imports/

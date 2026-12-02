@@ -1,0 +1,8 @@
+{
+  "id": "mercedes_amg_gt3_evo_sro_gt3",
+  "vehicleId": "mercedes_amg_gt3_evo",
+  "series": "GT World Challenge (SRO)",
+  "ballastKg": 15,
+  "restrictorPercent": 97,
+  "tireCompound": "slick_medium"
+}

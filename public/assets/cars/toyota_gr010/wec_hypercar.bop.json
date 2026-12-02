@@ -1,0 +1,10 @@
+{
+  "id": "toyota_gr010_wec_hypercar",
+  "vehicleId": "toyota_gr010",
+  "series": "FIA WEC (Hypercar)",
+  "massKg": 1052,
+  "restrictorPercent": 98,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.98,
+  "downforceScale": 0.98
+}

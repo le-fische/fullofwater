@@ -1,0 +1,13 @@
+{
+  "id": "porsche_911_rsr_wec_lmgt3",
+  "vehicleId": "porsche_911_rsr_19_992",
+  "series": "FIA WEC (LMGT3)",
+  "massKg": 1305,
+  "ballastKg": 20,
+  "restrictorPercent": 96,
+  "tireCompound": "slick_medium",
+  "tireGripScale": 0.98,
+  "dragScale": 0.94,
+  "downforceScale": 0.92,
+  "aeroBalanceFront": 0.45
+}

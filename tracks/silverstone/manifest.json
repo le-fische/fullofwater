@@ -1,0 +1,91 @@
+{
+  "trackName": "Silverstone Circuit",
+  "circuitId": "silverstone",
+  "totalLength": 5880.7579503186935,
+  "totalLengthMeters": 5880.7579503186935,
+  "sampleCount": 1176,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 392,
+      "collisionStartSample": 0,
+      "collisionEndSample": 417,
+      "startDistanceM": 0,
+      "endDistanceM": 1960.2526501062312,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 2085.37515968748,
+      "bounds": {
+        "min": [
+          -352.54103571993386,
+          147.91901892727952,
+          -685.1323507257592
+        ],
+        "max": [
+          380.7123677697586,
+          157.50748173682018,
+          185.16973535647458
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/silverstone_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/silverstone_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 392,
+      "endSample": 784,
+      "collisionStartSample": 367,
+      "collisionEndSample": 809,
+      "startDistanceM": 1960.2526501062312,
+      "endDistanceM": 3920.5053002124623,
+      "collisionStartDistanceM": 1835.1301405249824,
+      "collisionEndDistanceM": 4045.627809793711,
+      "bounds": {
+        "min": [
+          -321.70416472713225,
+          152.15452148171173,
+          -883.6955336222562
+        ],
+        "max": [
+          527.5787312099035,
+          157.8965490311295,
+          114.30998460618412
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/silverstone_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/silverstone_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 784,
+      "endSample": 1176,
+      "collisionStartSample": 759,
+      "collisionEndSample": 1176,
+      "startDistanceM": 3920.5053002124623,
+      "endDistanceM": 5880.7579503186935,
+      "collisionStartDistanceM": 3795.3827906312135,
+      "collisionEndDistanceM": 5880.7579503186935,
+      "bounds": {
+        "min": [
+          -501.1888966451918,
+          145.45545238475952,
+          -65.3717796710876
+        ],
+        "max": [
+          527.5787312099035,
+          154.89197426087463,
+          832.8958098553021
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/silverstone_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/silverstone_chunk_02.col.glb"
+    }
+  ]
+}

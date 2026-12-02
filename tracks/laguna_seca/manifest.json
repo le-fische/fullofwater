@@ -1,0 +1,65 @@
+{
+  "trackName": "WeatherTech Raceway Laguna Seca",
+  "circuitId": "laguna_seca",
+  "totalLength": 3598.373262230471,
+  "totalLengthMeters": 3598.373262230471,
+  "sampleCount": 720,
+  "sampleSpacingM": 5,
+  "chunkCount": 2,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 360,
+      "collisionStartSample": 0,
+      "collisionEndSample": 385,
+      "startDistanceM": 0,
+      "endDistanceM": 1799.1866311152355,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1924.3039211788819,
+      "bounds": {
+        "min": [
+          -427.0586790754168,
+          229.13071888413225,
+          -107.8556895033761
+        ],
+        "max": [
+          335.32766646794295,
+          260.08730188582217,
+          458.2740253516697
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/laguna_seca_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/laguna_seca_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 360,
+      "endSample": 720,
+      "collisionStartSample": 335,
+      "collisionEndSample": 720,
+      "startDistanceM": 1799.1866311152355,
+      "endDistanceM": 3598.373262230471,
+      "collisionStartDistanceM": 1674.0693410515892,
+      "collisionEndDistanceM": 3598.373262230471,
+      "bounds": {
+        "min": [
+          -409.2499520241553,
+          232.76459525186618,
+          -520.5375446677638
+        ],
+        "max": [
+          358.0268828286328,
+          282.37779510491407,
+          419.3901368002176
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/laguna_seca_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/laguna_seca_chunk_01.col.glb"
+    }
+  ]
+}

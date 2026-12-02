@@ -1,0 +1,91 @@
+{
+  "trackName": "Daytona International Speedway",
+  "circuitId": "daytona",
+  "totalLength": 5762.760574781442,
+  "totalLengthMeters": 5762.760574781442,
+  "sampleCount": 1153,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 384,
+      "collisionStartSample": 0,
+      "collisionEndSample": 409,
+      "startDistanceM": 0,
+      "endDistanceM": 1920.920191593814,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 2045.980099900703,
+      "bounds": {
+        "min": [
+          -388.59820757735645,
+          7.953901340911654,
+          -461.85910086181065
+        ],
+        "max": [
+          42.83442806730672,
+          10.915388129702997,
+          561.1697994598395
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/daytona_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/daytona_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 384,
+      "endSample": 769,
+      "collisionStartSample": 359,
+      "collisionEndSample": 794,
+      "startDistanceM": 1920.920191593814,
+      "endDistanceM": 3841.840383187628,
+      "collisionStartDistanceM": 1795.860283286925,
+      "collisionEndDistanceM": 3966.9002914945168,
+      "bounds": {
+        "min": [
+          -476.2859276749199,
+          7.918682183736094,
+          178.2445806644971
+        ],
+        "max": [
+          370.40712356337934,
+          12.138890177148477,
+          709.2499706064297
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/daytona_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/daytona_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 769,
+      "endSample": 1153,
+      "collisionStartSample": 744,
+      "collisionEndSample": 1153,
+      "startDistanceM": 3841.840383187628,
+      "endDistanceM": 5762.760574781442,
+      "collisionStartDistanceM": 3716.7804748807393,
+      "collisionEndDistanceM": 5762.760574781442,
+      "bounds": {
+        "min": [
+          -85.16090493839408,
+          8.022558319983993,
+          -725.3350754822075
+        ],
+        "max": [
+          728.5489689315295,
+          13.096821424515149,
+          376.6574082230403
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/daytona_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/daytona_chunk_02.col.glb"
+    }
+  ]
+}

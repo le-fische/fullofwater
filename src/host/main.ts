@@ -11,17 +11,22 @@ import { EngineAudioSynth } from './audio/engine-synth';
 import { HostNetworkBridge } from './net/host-server';
 import { CarProfile, SteeringInputMode, TrackMode, WeatherCondition } from '../common/types';
 import { VehicleRegistry } from '../common/vehicle-registry';
+import { getCarContent, getTrackContent } from '../common/content-registry';
 import { ControllerButtons, DriverRaceTimingUpdate, RaceTimingSnapshot } from '../common/protocol';
 import { NordschleifeCenterline } from './streaming/centerline';
 import { NordschleifeChunkStreamer } from './streaming/chunk-streamer';
 import { TrackLapTimer, LapTelemetry } from './streaming/lap-timer';
 import { FloatingOriginManager } from './streaming/floating-origin';
-import { EifelTerrain } from './render/terrain';
+import { loadCircuitRuntimeAssets } from './streaming/circuit-loader';
+import { CircuitTerrain, EifelTerrain } from './render/terrain';
+import { DemGrid, sampleDem } from '../common/circuit-registry';
 import { ShowroomStage } from './render/showroom-stage';
-import { loadPorscheTemplate } from './render/porsche-model-cache';
+import { resolveVehicleProfile } from '../common/vehicle-bop';
+import { loadVehicleTemplate } from './render/vehicle-model-cache';
 import { MainMenu } from './ui/main-menu';
 import { PRESET_LIVERIES } from './render/livery-system';
 import { StadiumAssets } from './render/stadium-assets';
+import { CircuitArchitecture } from './render/circuit-architecture';
 import { TracksideAssetsManager } from './render/trackside-assets';
 import { CompetitionField, RaceFlagStatus } from './gameplay/competition-field';
 import { TrackDryingLine } from './physics/drying-line';
@@ -33,28 +38,15 @@ import { DriverManager } from './auth/driver-manager';
 import { LeaderboardModal } from './ui/leaderboard-modal';
 import { DriverProfileModal } from './ui/driver-profile-modal';
 import { SettingsModal } from './ui/settings-modal';
+import { ChatPanel } from './ui/chat-panel';
+import { CustomizationModal } from './ui/customization-modal';
+import { ShopModal } from './ui/shop-modal';
+import { AdminDashboardModal } from './ui/admin-dashboard-modal';
 import { RaceResultsModal } from './ui/race-results-modal';
 import { KeyboardSteeringFilter } from './physics/keyboard-steering';
 import { InputCategory } from '../common/auth/driver-types';
 import { GraphicsSettings, GraphicsSettingsManager } from './render/graphics-settings';
 import demData from '../../tracks/nordschleife/dem.json';
-
-function getTerrainElevationAt(x: number, z: number): number {
-  const gx = (x - demData.x0) / demData.step;
-  const gz = (z - demData.z0) / demData.step;
-  if (gx < 0 || gx >= demData.nx - 1 || gz < 0 || gz >= demData.nz - 1) return 300.0;
-  const ix = Math.floor(gx);
-  const iz = Math.floor(gz);
-  const fx = gx - ix;
-  const fz = gz - iz;
-  const h = demData.h;
-  const nx = demData.nx;
-  const h00 = h[iz * nx + ix];
-  const h10 = h[iz * nx + (ix + 1)];
-  const h01 = h[(iz + 1) * nx + ix];
-  const h11 = h[(iz + 1) * nx + (ix + 1)];
-  return h00 * (1 - fx) * (1 - fz) + h10 * fx * (1 - fz) + h01 * (1 - fx) * fz + h11 * fx * fz;
-}
 
 export enum AppState {
   SHOWROOM = 'SHOWROOM',
@@ -76,6 +68,7 @@ class HostApplication {
   private mainMenu!: MainMenu;
   private selectedLiveryIndex = 0;
   private selectedCarNumber = '80';
+  private selectedVehicleId = 'porsche_911_rsr_19_992';
   private carProfile!: CarProfile;
 
   // Racing physics & rendering components
@@ -94,7 +87,10 @@ class HostApplication {
   public currentTrack: TrackMode = TrackMode.NORDSCHLEIFE;
   public centerline?: NordschleifeCenterline;
   public streamer?: NordschleifeChunkStreamer;
-  public terrain?: EifelTerrain;
+  public terrain?: CircuitTerrain;
+  private activeDem: DemGrid = demData;
+  private activeMinTrackY = 315.0;
+  private activeTerrainKey = 'eifel';
   public lapTimer?: TrackLapTimer;
   public originManager?: FloatingOriginManager;
   private lastSampleIndex = 0;
@@ -102,6 +98,7 @@ class HostApplication {
   private latestLapTelemetry?: LapTelemetry;
   public competitionField = new CompetitionField();
   private stadiumAssets?: StadiumAssets;
+  private circuitArchitecture?: CircuitArchitecture;
   public tracksideAssets?: TracksideAssetsManager;
 
   // Phase 3 Advanced Motorsport Subsystems
@@ -129,11 +126,17 @@ class HostApplication {
   public driverManager = new DriverManager();
   public leaderboardModal!: LeaderboardModal;
   public driverProfileModal!: DriverProfileModal;
+  public chatPanel!: ChatPanel;
+  public customizationModal!: CustomizationModal;
+  public shopModal!: ShopModal;
+  public adminDashboardModal!: AdminDashboardModal;
   public settingsModal!: SettingsModal;
   private raceResultsModal!: RaceResultsModal;
   public graphicsSettings = new GraphicsSettingsManager();
   private rolloverTimer = 0;
   private offTrackStuckTimer = 0;
+  private spawnGraceTimer = 0;
+  private lastKnownCredits: number | null = null;
 
   // Reusable per-frame scratch vectors (zero heap allocations in render loop)
   private camForwardScratch = new THREE.Vector3();
@@ -192,15 +195,15 @@ class HostApplication {
 
   async start(): Promise<void> {
     console.log('Initializing Full of Water Host...');
-    this.setLoading(true, 'INITIALIZING PHYSICS', 0.06);
+    this.setLoading(true, 'INITIALIZING SIMULATION', 0.06);
 
     // 1. Initialize Rapier 3D physics
     await this.physicsWorld.init();
-    this.setLoading(true, 'LOADING VEHICLE DATA', 0.24);
+    this.setLoading(true, 'LOADING VEHICLE PROFILE', 0.24);
 
     // 2. Fetch or load vehicle profile
-    this.carProfile = await this.loadCarProfile();
-    this.setLoading(true, 'BUILDING SHOWROOM', 0.52);
+    this.carProfile = await this.loadCarProfile(this.selectedVehicleId);
+    this.setLoading(true, 'PREPARING GARAGE', 0.52);
 
     // 3. Setup Three.js rendering stage
     const canvasContainer = document.getElementById('canvas-container');
@@ -234,9 +237,39 @@ class HostApplication {
       },
     });
 
-    this.driverProfileModal = new DriverProfileModal(menuContainer, {
+    this.chatPanel = new ChatPanel(menuContainer, {
+      driverManager: this.driverManager,
+      getRoomCode: () => this.webrtcLobby?.getRoomCode() || '',
+      isRoomAvailable: () => this.webrtcLobby?.isConnectedToRoom() ?? false,
+    });
+
+    this.customizationModal = new CustomizationModal(menuContainer, {
       driverManager: this.driverManager,
     });
+
+    this.shopModal = new ShopModal(menuContainer, {
+      driverManager: this.driverManager,
+    });
+
+    this.adminDashboardModal = new AdminDashboardModal(menuContainer, {
+      driverManager: this.driverManager,
+    });
+
+    this.driverProfileModal = new DriverProfileModal(menuContainer, {
+      driverManager: this.driverManager,
+      onOpenCustomization: () => this.customizationModal.open(),
+      onOpenShop: () => this.shopModal.open(),
+      onOpenAdmin: () => this.adminDashboardModal.open(),
+    });
+
+    this.driverManager.onSocialChange = (social) => {
+      const credits = social?.wallet.credits || 0;
+      if (this.lastKnownCredits !== null && credits > this.lastKnownCredits && this.hud) {
+        this.hud.showNotification(`+${(credits - this.lastKnownCredits).toLocaleString()} CREDITS EARNED`);
+      }
+      this.lastKnownCredits = credits;
+      this.mainMenu?.updateWalletUI();
+    };
 
     this.settingsModal = new SettingsModal(menuContainer, {
       audio: this.audio,
@@ -317,7 +350,7 @@ class HostApplication {
       onButtonPress: (buttons) => {
         if (this.appState !== AppState.RACING) return;
         if ((buttons & ControllerButtons.RESET) !== 0) {
-          this.respawnCarNearCrash(true);
+          this.respawnCarNearCrash('manual');
         }
         if ((buttons & ControllerButtons.CYCLE_CAMERA) !== 0 && this.cameraCtrl) {
           this.cameraCtrl.cycleView();
@@ -351,13 +384,21 @@ class HostApplication {
     }
 
     this.mainMenu = new MainMenu(menuContainer, {
-      onStartRace: (trackId, liveryIdx, carNumber, weather, timeOfDay, lapCount, mode) =>
-        this.startRace(trackId, liveryIdx, carNumber, weather, timeOfDay, lapCount, mode),
+      onStartRace: (trackId, liveryIdx, carNumber, weather, timeOfDay, lapCount, mode, vehicleId) =>
+        this.startRace(trackId, liveryIdx, carNumber, weather, timeOfDay, lapCount, mode, undefined, undefined, vehicleId),
       onLiveryChanged: (idx, carNumber) => {
         this.selectedLiveryIndex = idx;
         this.selectedCarNumber = carNumber;
         this.showroomStage.setLivery(idx);
         this.showroomStage.setCarNumber(carNumber);
+      },
+      onCarChanged: (vehicleId) => {
+        this.selectedVehicleId = VehicleRegistry.getVehicle(vehicleId).id;
+        this.showroomStage.setVehicleId(this.selectedVehicleId);
+        this.webrtcLobby.setVehicleId(this.selectedVehicleId);
+      },
+      onCarPreviewChanged: (vehicleId) => {
+        if (getCarContent(vehicleId).status === 'available') this.showroomStage.setVehicleId(vehicleId);
       },
       onCarNumberChanged: (carNumber) => {
         this.selectedCarNumber = carNumber;
@@ -384,6 +425,10 @@ class HostApplication {
       onOpenDriverProfile: () => {
         this.driverProfileModal.open();
       },
+      onOpenChat: () => this.openChat(),
+      onOpenShop: () => this.shopModal.open(),
+      onOpenCustomization: () => this.customizationModal.open(),
+      onOpenAdmin: () => this.adminDashboardModal.open(),
       onOpenSettings: () => {
         this.settingsModal.open();
       },
@@ -412,6 +457,7 @@ class HostApplication {
     this.hud = new HostHud(hudContainer);
     this.hud.setDriverManager(this.driverManager);
     this.hud.onOpenSettings = () => this.settingsModal.open();
+    this.hud.onOpenChat = () => this.openChat();
     this.hud.onPaintCycle = () => {
       if (this.carMesh) {
         const name = this.carMesh.cyclePaintColor();
@@ -450,8 +496,9 @@ class HostApplication {
       this.stage.hemiLight,
       this.stage.skyIbl
     );
-    this.ghostCarManager = new GhostCarManager(this.stage.scene, this.currentTrack);
+    this.ghostCarManager = new GhostCarManager(this.stage.scene, this.currentTrack, this.selectedVehicleId);
     this.webrtcLobby = new WebRTCMultiplayerLobby(this.stage.scene);
+    this.webrtcLobby.setVehicleId(this.selectedVehicleId);
     this.webrtcLobby.setPhysicsWorld(this.physicsWorld.world, this.physicsWorld.rapier);
     this.webrtcLobby.setDriverTag(this.driverManager.getDriverTag());
     this.webrtcLobby.onStartQualifying = (cfg) => {
@@ -461,12 +508,15 @@ class HostApplication {
       this.startRace(cfg.circuit, this.selectedLiveryIndex, this.selectedCarNumber, undefined, undefined, cfg.lapCount, 'race', gridOrder, cfg.startHoldDurationSec);
     };
     this.webrtcLobby.onEnterPaddock = (roomCode, isHost) => {
+      this.syncChatAvailability();
       this.mainMenu.enterPaddock(roomCode, isHost);
     };
     this.webrtcLobby.onPaddockRosterUpdate = (roster) => {
+      this.syncChatAvailability();
       this.mainMenu.updatePaddockRoster(roster);
     };
     this.webrtcLobby.onPaddockReturn = () => {
+      this.syncChatAvailability();
       if (this.appState === AppState.RACING) {
         this.leaveRaceToMenu();
       }
@@ -510,9 +560,9 @@ class HostApplication {
     this.bindKeyboardEvents();
     this.setupAudioTrigger();
 
-    this.setLoading(true, 'LOADING PORSCHE 911 GT3 RS', 0.82);
+    this.setLoading(true, 'VERIFYING VEHICLE ASSETS', 0.82);
     try {
-      await loadPorscheTemplate();
+      await loadVehicleTemplate(this.selectedVehicleId);
     } catch (err) {
       console.warn('Porsche template unavailable; using built-in fallback model.', err);
     }
@@ -623,25 +673,30 @@ class HostApplication {
     lapCount?: number,
     mode?: string,
     gridOrder?: string[],
-    startHoldDurationSec?: number
+    startHoldDurationSec?: number,
+    vehicleId?: string
   ): Promise<void> {
     const generation = ++this.raceStartGeneration;
+    if (vehicleId) this.selectedVehicleId = VehicleRegistry.getVehicle(vehicleId).id;
     if (this.appState === AppState.RACING) {
       this.disposeRaceSession();
     }
     this.appState = AppState.LOADING;
-    this.setLoading(true, `PREPARING ${this.getTrackDisplayName(targetTrack).toUpperCase()}`, 0.08);
+    this.setLoading(true, 'PREPARING SESSION', 0.08);
     this.showroomStage.setEnabled(false);
     this.mainMenu.hide();
     this.hud.hide();
 
     try {
-      this.setLoading(true, 'VERIFYING VEHICLE ASSETS', 0.28);
+      this.setLoading(true, 'VERIFYING SESSION ASSETS', 0.28);
       try {
-        await loadPorscheTemplate();
+        await loadVehicleTemplate(this.selectedVehicleId);
       } catch (err) {
-        console.warn('Porsche template unavailable; using built-in fallback model.', err);
+        console.warn('Vehicle template unavailable; using built-in fallback model.', err);
       }
+      this.carProfile = await this.loadCarProfile(this.selectedVehicleId);
+      const activeCatalogEntry = VehicleRegistry.getVehicle(this.selectedVehicleId);
+      this.audio.setVehicleProfile(activeCatalogEntry);
       if (generation !== this.raceStartGeneration) return;
       await this.yieldToBrowser();
 
@@ -706,14 +761,55 @@ class HostApplication {
     this.raceDirector = new RaceProcedureDirector(this.stage.scene, this.currentTrack);
 
     if (this.currentTrack !== TrackMode.PROVING_GROUND) {
+      const circuitAssets = await loadCircuitRuntimeAssets(this.currentTrack);
+      this.activeDem = circuitAssets.dem;
+      const isEifelTrack =
+        this.currentTrack === TrackMode.NORDSCHLEIFE ||
+        this.currentTrack === TrackMode.NURBURGRING_24H ||
+        this.currentTrack === TrackMode.GP_STRECKE;
+      const desiredTerrainKey = isEifelTrack ? 'eifel' : this.currentTrack;
+      if (this.activeTerrainKey !== desiredTerrainKey || !this.terrain) {
+        if (this.terrain) {
+          this.stage.scene.remove(this.terrain.mesh);
+          this.terrain.dispose();
+        }
+        this.terrain = isEifelTrack
+          ? new EifelTerrain(this.stage.scene)
+          : new CircuitTerrain(this.stage.scene, {
+              circuitId: this.currentTrack,
+              dem: circuitAssets.dem,
+              trackPointSets: [circuitAssets.rawData.points],
+              config: circuitAssets.config,
+              features: circuitAssets.features,
+            });
+        this.activeTerrainKey = desiredTerrainKey;
+      }
+
       this.terrain?.setEnabled(true);
       this.arena.setEnabled(false);
-      this.centerline = new NordschleifeCenterline(this.currentTrack);
+      this.environmentManager.setCircuitNightLighting(circuitAssets.features?.nightLighting ?? 'none');
+      this.centerline = new NordschleifeCenterline(
+        this.currentTrack,
+        circuitAssets.rawData,
+        circuitAssets.config
+      );
+      this.activeMinTrackY = this.centerline.samples.reduce(
+        (minY, sample) => Math.min(minY, sample.position.y),
+        Infinity
+      );
       this.streamer = new NordschleifeChunkStreamer(
         this.stage.scene,
         this.physicsWorld.world,
         this.physicsWorld.rapier,
-        this.centerline
+        this.centerline,
+        {
+          dem: circuitAssets.dem,
+          config: circuitAssets.config,
+          features: circuitAssets.features,
+          sampleGroundY: !isEifelTrack && this.terrain
+            ? (x, z, fb) => this.terrain!.sampleSculptedHeight(x, z, fb)
+            : undefined,
+        }
       );
       this.lapTimer = new TrackLapTimer(this.centerline.totalLengthM, this.currentTrack);
       this.originManager = new FloatingOriginManager();
@@ -733,80 +829,139 @@ class HostApplication {
 
       // Phase 5 Trackside Realism: Sponsor bridges, catch fences, red/white barriers, dedicated pit lane
       this.tracksideAssets?.dispose();
+      const useCustomArch = !isEifelTrack && Boolean(circuitAssets.features);
       this.tracksideAssets = new TracksideAssetsManager(
         this.stage.scene,
         this.physicsWorld.world,
-        this.centerline.samples
+        this.centerline.samples,
+        this.currentTrack,
+        {
+          skipGenericBridges: useCustomArch && (circuitAssets.features?.bridges.length ?? 0) > 0,
+          nightLighting: circuitAssets.features?.nightLighting ?? 'none',
+        }
       );
+
+      if (this.circuitArchitecture) {
+        this.stage.scene.remove(this.circuitArchitecture.group);
+        this.circuitArchitecture.dispose();
+        this.circuitArchitecture = undefined;
+      }
+      if (useCustomArch && circuitAssets.features) {
+        this.circuitArchitecture = new CircuitArchitecture(this.centerline.samples, {
+          dem: circuitAssets.dem,
+          features: circuitAssets.features,
+          trackside: this.tracksideAssets,
+          sampleGroundY: this.terrain
+            ? (x, z, fb) => this.terrain!.sampleSculptedHeight(x, z, fb)
+            : undefined,
+        });
+        this.stage.scene.add(this.circuitArchitecture.group);
+      }
 
       // Spawn vehicle on circuit:
       // Qualifying and Time Trial spawn before Start/Finish with rolling momentum for a flying lap.
       // Races spawn in the standing grid with a 5-light start.
       if (usesFlyingLapStart(mode)) {
-        const distanceBehind = this.currentTrack === TrackMode.GP_STRECKE ? 450.0 : 800.0;
-        const targetDistance = Math.max(0, this.centerline.totalLengthM - distanceBehind);
-
         let bestIdx = 0;
-        let minDiff = Infinity;
-        for (let i = 0; i < this.centerline.samples.length; i++) {
-          const diff = Math.abs(this.centerline.samples[i].distance - targetDistance);
-          if (diff < minDiff) {
-            minDiff = diff;
-            bestIdx = i;
+        let targetDistance = 0;
+        if (isEifelTrack) {
+          const distanceBehind = this.currentTrack === TrackMode.GP_STRECKE ? 450.0 : 800.0;
+          targetDistance = Math.max(0, this.centerline.totalLengthM - distanceBehind);
+          let minDiff = Infinity;
+          for (let i = 0; i < this.centerline.samples.length; i++) {
+            const diff = Math.abs(this.centerline.samples[i].distance - targetDistance);
+            if (diff < minDiff) {
+              minDiff = diff;
+              bestIdx = i;
+            }
           }
+        } else {
+          // Pick the straightest, flattest 60m approach window before S/F so flying starts never drop in front of a hairpin
+          const totalLen = this.centerline.totalLengthM;
+          const minD = Math.max(0, totalLen - Math.min(460.0, totalLen * 0.25));
+          const maxD = Math.max(0, totalLen - Math.min(80.0, totalLen * 0.06));
+          let bestScore = Infinity;
+          for (let i = 0; i < this.centerline.samples.length; i++) {
+            const s = this.centerline.samples[i];
+            if (s.distance < minD || s.distance > maxD) continue;
+            let maxAheadTurn = 0;
+            for (let k = 0; k <= 12 && i + k < this.centerline.samples.length; k++) {
+              const t = Math.abs(this.centerline.samples[i + k].turnRate);
+              if (t > maxAheadTurn) maxAheadTurn = t;
+            }
+            const score = maxAheadTurn + 0.5 * Math.abs(s.turnRate) + 0.15 * Math.abs(s.bankingRad);
+            if (score < bestScore) {
+              bestScore = score;
+              bestIdx = i;
+            }
+          }
+          targetDistance = this.centerline.samples[bestIdx].distance;
         }
 
         const spawnSample = this.centerline.samples[bestIdx];
         const spawnYaw = Math.atan2(spawnSample.tangent.x, spawnSample.tangent.z);
-        const spawnPos = spawnSample.position.clone().add(new THREE.Vector3(0, 0.6, 0));
+        const spawnNormal = spawnSample.normal.clone().normalize();
+        const spawnPos = spawnSample.position.clone().addScaledVector(spawnNormal, 0.55);
 
         this.vehicle = new RaycastVehicle(
           this.physicsWorld.world,
           this.physicsWorld.rapier,
           this.carProfile,
           { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
-          spawnYaw
+          spawnYaw,
+          spawnNormal
         );
         this.vehicle.setReverseLock(true);
 
-        // Rolling out-lap momentum (~144 km/h = 40 m/s in 4th gear at 6,500 RPM)
-        const initialSpeedMs = 40.0;
+        // Rolling out-lap momentum scaled safely for curvature
+        const initialSpeedMs = isEifelTrack
+          ? 40.0
+          : Math.min(36.0, Math.max(18.0, 36.0 - Math.abs(spawnSample.turnRate) * 900.0));
         const rollVel = spawnSample.tangent.clone().multiplyScalar(initialSpeedMs);
         this.vehicle.setRollingVelocity(rollVel, 4, 6500);
 
-        this.streamer.update(targetDistance);
+        this.streamer.update(spawnSample.distance);
         this.lastSampleIndex = bestIdx;
 
         this.raceDirector.setImmediateRacing();
         this.hud.showNotification('⚡ FLYING LAP OUT-LAP: ACCELERATE THROUGH S/F LINE TO COMMENCE TIMED HOTLAP');
       } else {
-        // Standing start: spawn in authentic 2x2 grid box behind Start/Finish line (sample 0)
-        const spawnYaw = Math.atan2(sp0.tangent.x, sp0.tangent.z);
-        this.streamer.update(0);
-        this.lastSampleIndex = 0;
-
+        // Standing start: spawn in authentic 2x2 grid box along the spline behind Start/Finish line
         let gridSlot = 0;
         if (gridOrder && gridOrder.length > 0) {
           const idx = gridOrder.indexOf(this.webrtcLobby.getLocalPeerId());
           if (idx !== -1) gridSlot = idx;
         }
 
-        // Staggered 2x2 grid slots behind Start/Finish line
         const slotDistanceBehindLine = 6.0 + gridSlot * 8.0;
-        const fwdOffset = sp0.tangent.clone().multiplyScalar(-slotDistanceBehindLine);
+        const totalLen = this.centerline.totalLengthM;
+        const slotDist = (((totalLen - slotDistanceBehindLine) % totalLen) + totalLen) % totalLen;
+        const slotIdx = Math.min(
+          this.centerline.samples.length - 1,
+          Math.max(0, Math.round(slotDist / this.centerline.sampleSpacingM))
+        );
+        const slotSample = this.centerline.samples[slotIdx];
+        const spawnYaw = Math.atan2(slotSample.tangent.x, slotSample.tangent.z);
+        this.streamer.update(slotSample.distance);
+        this.lastSampleIndex = slotIdx;
+
         const latSign = gridSlot % 2 === 0 ? -1 : 1;
-        const latOffset = new THREE.Vector3(-sp0.tangent.z, 0, sp0.tangent.x).normalize().multiplyScalar(latSign * 1.8);
-        const spawnPos = sp0.position.clone().add(fwdOffset).add(latOffset);
+        const slotNormal = slotSample.normal.clone().normalize();
+        const spawnPos = slotSample.position
+          .clone()
+          .addScaledVector(slotSample.binormal, latSign * 1.8)
+          .addScaledVector(slotNormal, 0.55);
 
         this.vehicle = new RaycastVehicle(
           this.physicsWorld.world,
           this.physicsWorld.rapier,
           this.carProfile,
-          { x: spawnPos.x, y: spawnPos.y + 0.6, z: spawnPos.z },
-          spawnYaw
+          { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
+          spawnYaw,
+          slotNormal
         );
         this.vehicle.setReverseLock(true);
-        this.raceDirector.startProcedure(new THREE.Vector3(spawnPos.x, spawnPos.y + 0.6, spawnPos.z), startHoldDurationSec);
+        this.raceDirector.startProcedure(spawnPos.clone(), startHoldDurationSec);
       }
     } else {
       this.terrain?.setEnabled(false);
@@ -832,13 +987,14 @@ class HostApplication {
     this.dryingLine = new TrackDryingLine(trackLen, 256, 7);
     this.dryingLine.setRainIntensity(this.environmentManager.getState().rainIntensity);
     this.vehicle.dryingLine = this.dryingLine;
+    this.ghostCarManager.setVehicleId(this.selectedVehicleId);
     this.ghostCarManager.setTrackKey(this.currentTrack);
     this.ghostCarManager.startLapRecording();
     this.lastLapCountForGhost = 0;
     this.qualifyingTimedLapStarted = false;
 
     // 3. Visual Car Mesh Rig with selected competition livery
-    this.setLoading(true, 'ASSEMBLING COCKPIT & VEHICLE', 0.76);
+    this.setLoading(true, 'ASSEMBLING VEHICLE SYSTEMS', 0.76);
     await this.yieldToBrowser();
     if (generation !== this.raceStartGeneration) return;
     this.carMesh = new CarMeshRig(this.stage.scene, this.vehicle);
@@ -865,6 +1021,10 @@ class HostApplication {
     this.stage.render();
     await this.yieldToBrowser();
     if (generation !== this.raceStartGeneration) return;
+
+    this.spawnGraceTimer = 3.0;
+    this.rolloverTimer = 0;
+    this.offTrackStuckTimer = 0;
 
     // 8. Lock state to RACING
     this.clearDrivingInput();
@@ -895,6 +1055,7 @@ class HostApplication {
 
     this.hud.hide();
     this.showroomStage.setEnabled(true);
+    this.showroomStage.setVehicleId(this.selectedVehicleId);
     this.showroomStage.setCarNumber(this.selectedCarNumber);
     this.showroomStage.setLivery(this.selectedLiveryIndex);
     this.mainMenu.setLiveryIndex(this.selectedLiveryIndex);
@@ -920,8 +1081,15 @@ class HostApplication {
     this.originManager = undefined;
     this.terrain?.setEnabled(false);
     this.arena?.setEnabled(false);
+    this.environmentManager?.setCircuitNightLighting('none');
     this.tracksideAssets?.dispose();
     this.tracksideAssets = undefined;
+
+    if (this.circuitArchitecture) {
+      this.stage.scene.remove(this.circuitArchitecture.group);
+      this.circuitArchitecture.dispose();
+      this.circuitArchitecture = undefined;
+    }
 
     if (this.stadiumAssets) {
       this.stage.scene.remove(this.stadiumAssets.group);
@@ -934,6 +1102,7 @@ class HostApplication {
     this.ghostInvulnerableTimer = 0;
     this.rolloverTimer = 0;
     this.offTrackStuckTimer = 0;
+    this.spawnGraceTimer = 0;
     this.hasPrevChassisPose = false;
     this.latestLapTelemetry = undefined;
     this.lastLapCountForGhost = 0;
@@ -966,17 +1135,31 @@ class HostApplication {
     this.appState = AppState.SHOWROOM;
   }
 
-  private async loadCarProfile(): Promise<CarProfile> {
+  private async loadCarProfile(vehicleId = this.selectedVehicleId): Promise<CarProfile> {
+    const entry = VehicleRegistry.getVehicle(vehicleId);
     try {
-      const resp = await fetch('/assets/cars/porsche_992_rsr/profile.json');
+      const resp = await fetch(`/assets/cars/${entry.id}/profile.json`);
       if (resp.ok) {
-        return (await resp.json()) as CarProfile;
+        const profile = (await resp.json()) as CarProfile;
+        if (profile.id === entry.id) return profile;
       }
     } catch (e) {
       console.warn('Failed to fetch profile.json, using VehicleRegistry baseline', e);
     }
 
-    return VehicleRegistry.getVehicle('porsche_911_rsr_19_992');
+    return resolveVehicleProfile(entry.id);
+  }
+
+  private syncChatAvailability(): void {
+    const available = this.webrtcLobby?.isConnectedToRoom() ?? false;
+    this.hud?.setChatAvailable(available);
+    this.chatPanel?.syncRoomAvailability();
+  }
+
+  private openChat(): void {
+    if (!this.webrtcLobby?.isConnectedToRoom()) return;
+    this.clearDrivingInput();
+    this.chatPanel.toggle();
   }
 
   private hasOpenModal(): boolean {
@@ -984,6 +1167,10 @@ class HostApplication {
       this.settingsModal?.isOpen?.() ||
       this.leaderboardModal?.isModalOpen?.() ||
       this.driverProfileModal?.isModalOpen?.() ||
+      this.chatPanel?.isOpen?.() ||
+      this.customizationModal?.isModalOpen?.() ||
+      this.shopModal?.isModalOpen?.() ||
+      this.adminDashboardModal?.isModalOpen?.() ||
       this.webrtcLobby?.isModalOpen?.() ||
       this.mainMenu?.isQrModalActive?.() ||
       this.raceResultsModal?.isModalOpen?.()
@@ -1094,11 +1281,15 @@ class HostApplication {
       const isSettingsOpen = this.settingsModal?.isOpen?.() ?? false;
       const isLeaderboardOpen = this.leaderboardModal?.isModalOpen?.() ?? false;
       const isProfileOpen = this.driverProfileModal?.isModalOpen?.() ?? false;
+      const isChatOpen = this.chatPanel?.isOpen?.() ?? false;
+      const isCustomizationOpen = this.customizationModal?.isModalOpen?.() ?? false;
+      const isShopOpen = this.shopModal?.isModalOpen?.() ?? false;
+      const isAdminOpen = this.adminDashboardModal?.isModalOpen?.() ?? false;
       const isLobbyOpen = this.webrtcLobby?.isModalOpen?.() ?? false;
       const isQrOpen = this.mainMenu?.isQrModalActive?.() ?? false;
       const isRaceResultsOpen = this.raceResultsModal?.isModalOpen?.() ?? false;
 
-      const isAnyModalOpen = isSettingsOpen || isLeaderboardOpen || isProfileOpen || isLobbyOpen || isQrOpen || isRaceResultsOpen;
+      const isAnyModalOpen = isSettingsOpen || isLeaderboardOpen || isProfileOpen || isChatOpen || isCustomizationOpen || isShopOpen || isAdminOpen || isLobbyOpen || isQrOpen || isRaceResultsOpen;
 
       if (e.code === 'Escape' || e.key === 'Escape') {
         e.preventDefault();
@@ -1106,6 +1297,10 @@ class HostApplication {
         if (isSettingsOpen) this.settingsModal.close();
         if (isLeaderboardOpen) this.leaderboardModal.close();
         if (isProfileOpen) this.driverProfileModal.close();
+        if (isChatOpen) this.chatPanel.close();
+        if (isCustomizationOpen) this.customizationModal.close();
+        if (isShopOpen) this.shopModal.close();
+        if (isAdminOpen) this.adminDashboardModal.close();
         if (isLobbyOpen) {
           this.webrtcLobby.closeModal();
           this.webrtcLobby.closeGridModal();
@@ -1155,10 +1350,16 @@ class HostApplication {
         return;
       }
 
+      if (this.appState === AppState.RACING && e.code === 'Enter') {
+        e.preventDefault();
+        if (!e.repeat) this.openChat();
+        return;
+      }
+
       // In Showroom mode: Enter launches race
       if (this.appState === AppState.SHOWROOM) {
         if (e.code === 'Enter') {
-          this.startRace(this.mainMenu.getSelectedTrack(), this.mainMenu.getSelectedLiveryIndex());
+          this.startRace(this.mainMenu.getSelectedTrack(), this.mainMenu.getSelectedLiveryIndex(), this.mainMenu.getSelectedCarNumber(), undefined, undefined, this.sessionLapCount, this.sessionMode, this.lastGridOrder, undefined, this.selectedVehicleId);
         }
         return;
       }
@@ -1267,7 +1468,7 @@ class HostApplication {
             if (this.manualTransmission && Math.abs(this.vehicle?.getTelemetry().speedKmh ?? 0) < 1.0) {
               this.vehicle?.requestReverse();
             } else {
-              this.respawnCarNearCrash(true);
+              this.respawnCarNearCrash('manual');
             }
           }
           break;
@@ -1341,13 +1542,8 @@ class HostApplication {
   }
 
   private getTrackDisplayName(track = this.currentTrack): string {
-    switch (track) {
-      case TrackMode.NURBURGRING_24H: return '24h Layout (25.4 km)';
-      case TrackMode.NORDSCHLEIFE: return 'Nordschleife (20.8 km)';
-      case TrackMode.GP_STRECKE: return 'GP-Strecke (5.1 km)';
-      case TrackMode.PROVING_GROUND: return 'Proving Ground Runway';
-      default: return 'Track';
-    }
+    const content = getTrackContent(track);
+    return `${content.name} (${content.length})`;
   }
 
   /**
@@ -1360,7 +1556,7 @@ class HostApplication {
    * - 3.0s translucent non-colliding ghost invulnerability state with cyan shield aura.
    * - Latches lap timing to invalid (isLapValid = false).
    */
-  public respawnCarNearCrash(isManual = true): void {
+  public respawnCarNearCrash(reason: 'manual' | 'rollover' | 'offtrack' = 'manual'): void {
     if (!this.vehicle) return;
 
     const chassisPos = this.vehicle.chassisBody.translation();
@@ -1369,17 +1565,21 @@ class HostApplication {
     if (this.currentTrack !== TrackMode.PROVING_GROUND && this.centerline) {
       const proj = this.centerline.projectPosition(currentPos, this.lastSampleIndex);
       const s_crash = proj.distanceMeters;
-      const s_respawn = Math.max(0, s_crash - 8.0);
+      const totalLen = this.centerline.totalLengthM;
+      const s_respawn = (((s_crash - 8.0) % totalLen) + totalLen) % totalLen;
 
-      const sampleIdx = Math.floor(s_respawn / this.centerline.sampleSpacingM);
+      const sampleIdx = Math.min(
+        this.centerline.samples.length - 1,
+        Math.max(0, Math.floor(s_respawn / this.centerline.sampleSpacingM))
+      );
       const sample = this.centerline.getSample(sampleIdx);
 
       const normal = sample.normal.clone().normalize();
-      const spawnPos = sample.position.clone().addScaledVector(normal, 0.35);
+      const spawnPos = sample.position.clone().addScaledVector(normal, 0.55);
       const tangent = sample.tangent.clone().normalize();
       const spawnYaw = Math.atan2(tangent.x, tangent.z);
 
-      this.vehicle.respawn(spawnPos.x, spawnPos.y, spawnPos.z, spawnYaw);
+      this.vehicle.respawn(spawnPos.x, spawnPos.y, spawnPos.z, spawnYaw, normal);
       this.streamer?.update(s_respawn);
       this.lastSampleIndex = sampleIdx;
     } else {
@@ -1394,12 +1594,20 @@ class HostApplication {
 
     // 3.0s Translucent Ghost Invulnerability with cyan shield aura
     this.ghostInvulnerableTimer = 3.0;
+    this.spawnGraceTimer = 3.0;
+    this.rolloverTimer = 0;
+    this.offTrackStuckTimer = 0;
     this.carMesh?.setGhostMode(true);
     this.webrtcLobby.setLocalGhostInvulnerable(true);
     this.keyboardSteeringFilter.reset();
 
     this.cameraCtrl?.reset();
-    const triggerLabel = isManual ? 'RESPAWNED NEAR TRACK (-8M)' : 'ROLLOVER RECOVERY (-8M)';
+    const triggerLabel =
+      reason === 'manual'
+        ? 'RESPAWNED NEAR TRACK (-8M)'
+        : reason === 'rollover'
+          ? 'ROLLOVER RECOVERY (-8M)'
+          : 'OFF-TRACK RECOVERY (-8M)';
     this.hud.showNotification(`${triggerLabel} • GHOST INVULNERABLE`);
   }
 
@@ -1589,14 +1797,20 @@ class HostApplication {
       this.vehicle.currentLateralOffsetM = proj.distanceFromCenterlineMeters * latSign;
 
       // Instant Safety Catch: If vehicle breached barrier/terrain or fell below road/terrain level
-      const terrainY = getTerrainElevationAt(this.carPosScratch.x, this.carPosScratch.z);
+      const terrainY = sampleDem(
+        this.activeDem,
+        this.carPosScratch.x,
+        this.carPosScratch.z,
+        proj.projectedPosition.y
+      );
+      const isFarOutsideRoadCut = Math.abs(this.vehicle.currentLateralOffsetM) > 16.0;
       const isBreached =
-        this.carPosScratch.y < terrainY - 0.25 ||
+        (isFarOutsideRoadCut && this.carPosScratch.y < terrainY - 1.5) ||
         this.carPosScratch.y < proj.projectedPosition.y - 3.2 ||
-        this.carPosScratch.y < 285.0 ||
+        this.carPosScratch.y < this.activeMinTrackY - 30.0 ||
         Math.abs(this.vehicle.currentLateralOffsetM) > 28.0;
       if (isBreached) {
-        this.respawnCarNearCrash(false);
+        this.respawnCarNearCrash('offtrack');
       }
 
       // Dynamic 3-chunk window streaming
@@ -1801,6 +2015,10 @@ class HostApplication {
         this.graphicsSettings.getActiveProfile().maxFloodlights
       );
     }
+    this.circuitArchitecture?.update(
+      frameDelta,
+      envState.headlightsOn || this.environmentManager.getSolarElevationFactor() < 0.0
+    );
 
     // Step Phase 3.4C & Phase II-A WebRTC DataChannel P2P Multiplayer
     this.webrtcLobby.update(
@@ -1855,33 +2073,39 @@ class HostApplication {
       }
     }
 
-    // Step Phase 4.5 Rollover Detection (>78° tilt for >2.5s)
-    this.carUpScratch.set(0, 1, 0).applyQuaternion(this.currChassisQuat);
-    if (this.carUpScratch.y < 0.20) {
-      this.rolloverTimer += frameDelta;
-      if (this.rolloverTimer >= 2.5) {
-        this.rolloverTimer = 0;
-        this.respawnCarNearCrash(false);
-      }
-    } else {
+    if (this.spawnGraceTimer > 0) {
+      this.spawnGraceTimer = Math.max(0, this.spawnGraceTimer - frameDelta);
       this.rolloverTimer = 0;
-    }
-
-    // Step Phase 4.5 Barrier stuck detection (off-track stationary for >4.0s)
-    if (
-      this.currentTrack !== TrackMode.PROVING_GROUND &&
-      this.latestLapTelemetry &&
-      !this.latestLapTelemetry.isLapValid &&
-      speed < 2.0 &&
-      this.ghostInvulnerableTimer <= 0
-    ) {
-      this.offTrackStuckTimer += frameDelta;
-      if (this.offTrackStuckTimer >= 4.0) {
-        this.offTrackStuckTimer = 0;
-        this.respawnCarNearCrash(false);
-      }
-    } else {
       this.offTrackStuckTimer = 0;
+    } else {
+      // Step Phase 4.5 Rollover Detection (>78° tilt for >2.5s)
+      this.carUpScratch.set(0, 1, 0).applyQuaternion(this.currChassisQuat);
+      if (this.carUpScratch.y < 0.20) {
+        this.rolloverTimer += frameDelta;
+        if (this.rolloverTimer >= 2.5) {
+          this.rolloverTimer = 0;
+          this.respawnCarNearCrash('rollover');
+        }
+      } else {
+        this.rolloverTimer = 0;
+      }
+
+      // Step Phase 4.5 Barrier stuck detection (off-track stationary for >4.0s)
+      if (
+        this.currentTrack !== TrackMode.PROVING_GROUND &&
+        this.latestLapTelemetry &&
+        !this.latestLapTelemetry.isLapValid &&
+        speed < 2.0 &&
+        this.ghostInvulnerableTimer <= 0
+      ) {
+        this.offTrackStuckTimer += frameDelta;
+        if (this.offTrackStuckTimer >= 4.0) {
+          this.offTrackStuckTimer = 0;
+          this.respawnCarNearCrash('offtrack');
+        }
+      } else {
+        this.offTrackStuckTimer = 0;
+      }
     }
 
     // Render live in-cockpit digital rear-view mirror & micro radar if in cockpit view

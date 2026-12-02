@@ -2,30 +2,33 @@ import * as THREE from 'three';
 import { SplinePoint } from './centerline';
 import demData from '../../../tracks/nordschleife/dem.json';
 import { applyEifelAtmosphericFog } from '../render/atmospheric-fog';
+import {
+  CircuitRuntimeConfig,
+  DemGrid,
+  getCircuitRuntimeConfig,
+  isInsidePolygon,
+  sampleDem,
+} from '../../common/circuit-registry';
+import {
+  CircuitFeatures,
+  buildPolygonBounds,
+  isPointInPolygons,
+} from '../../common/circuit-features';
+
+export interface ForestFoliageOptions {
+  circuitId?: string;
+  config?: CircuitRuntimeConfig;
+  dem?: DemGrid;
+  features?: CircuitFeatures;
+  sampleGroundY?: (x: number, z: number, fallback: number) => number;
+}
 
 /**
  * Samples the 3D SRTM DEM terrain elevation at any (x, z) world coordinate.
  * Plants tree roots securely on the terrain surface with zero floating.
  */
-function getTerrainElevation(x: number, z: number): number {
-  const gx = (x - demData.x0) / demData.step;
-  const gz = (z - demData.z0) / demData.step;
-  if (gx < 0 || gx >= demData.nx - 1 || gz < 0 || gz >= demData.nz - 1) {
-    return 600.0;
-  }
-  const ix = Math.floor(gx);
-  const iz = Math.floor(gz);
-  const fx = gx - ix;
-  const fz = gz - iz;
-  const i00 = iz * demData.nx + ix;
-  const i10 = i00 + 1;
-  const i01 = i00 + demData.nx;
-  const i11 = i01 + 1;
-  const h00 = demData.h[i00];
-  const h10 = demData.h[i10];
-  const h01 = demData.h[i01];
-  const h11 = demData.h[i11];
-  return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+function getTerrainElevation(dem: DemGrid, x: number, z: number, fallback = 600.0): number {
+  return sampleDem(dem, x, z, fallback);
 }
 
 function hash2f(x: number, y: number): number {
@@ -356,14 +359,35 @@ export class ForestFoliage {
     samples: SplinePoint[],
     startIndex: number,
     endIndex: number,
-    chunkIndex: number
+    chunkIndex: number,
+    options: ForestFoliageOptions = {}
   ): THREE.InstancedMesh {
     const { geometry, material } = getSharedSpruceResources();
+    const config = options.config ?? getCircuitRuntimeConfig(options.circuitId ?? 'nordschleife');
+    const dem = options.dem ?? demData;
+    const features = options.features;
+    const forestPolyBounds = features?.hasRealForestMap
+      ? buildPolygonBounds(features.forestPolygons)
+      : null;
     const grid = this.getSpatialGrid(samples);
 
     const sampleCount = endIndex - startIndex;
     const totalSamples = samples.length;
     const totalLengthM = samples[totalSamples - 1]?.distance || 20832.0;
+
+    if (
+      config.biome === 'desert_middle_east' ||
+      config.biome === 'urban_street' ||
+      config.biome === 'harbor_street' ||
+      (forestPolyBounds !== null && forestPolyBounds.length === 0)
+    ) {
+      const emptyGeo = geometry.clone();
+      emptyGeo.setAttribute('aTreeVariant', new THREE.InstancedBufferAttribute(new Float32Array(1), 1));
+      const emptyMesh = new THREE.InstancedMesh(emptyGeo, material, 1);
+      emptyMesh.name = `foliage_chunk_${chunkIndex}`;
+      emptyMesh.count = 0;
+      return emptyMesh;
+    }
 
     // Scale buffer capacity proportionally to chunk length so 24h/Nordschleife chunks never truncate early
     const maxTrees = Math.max(920, Math.ceil(sampleCount * 2.6));
@@ -378,7 +402,7 @@ export class ForestFoliage {
     instancedMesh.castShadow = false;
     instancedMesh.frustumCulled = true;
 
-    const rng = seededRandom(chunkIndex * 7919 + 43);
+    const rng = seededRandom(chunkIndex * 7919 + 43 + config.seed);
     const step = sampleCount < 180 ? 1 : 2;
 
     const dummy = new THREE.Object3D();
@@ -394,16 +418,17 @@ export class ForestFoliage {
       const pos = sp.position;
       hRight.set(sp.tangent.z, 0, -sp.tangent.x).normalize();
 
-      const onGpPaddockRight = pos.x > -1310 && pos.x < -1130 && pos.z > 3200 && pos.z < 3440;
+      const onGpPaddockRight =
+        (pos.x > -1310 && pos.x < -1130 && pos.z > 3200 && pos.z < 3440) ||
+        config.pitExclusionPolygons.some((poly) => isInsidePolygon(pos.x, pos.z, poly));
       const inPitZoneRight = sp.distance >= totalLengthM - 300.0 || sp.distance <= 320.0;
       const baseBarrierOffset = sp.trackWidth * 0.5 + 5.0;
 
-      const getGroundY = (tx: number, tz: number, latDist: number) => {
-        const latMag = Math.abs(latDist);
-        const embT = Math.min(1.0, Math.max(0.0, (latMag - baseBarrierOffset) / 35.0));
-        const demY = getTerrainElevation(tx, tz);
-        const embSurfaceY = THREE.MathUtils.lerp(pos.y, demY, embT * 0.75);
-        return Math.max(demY, embSurfaceY);
+      const getGroundY = (tx: number, tz: number, _latDist: number) => {
+        const groundY = options.sampleGroundY
+          ? options.sampleGroundY(tx, tz, pos.y)
+          : getTerrainElevation(dem, tx, tz, pos.y);
+        return groundY - 1.5;
       };
 
       const placeTree = (lateralDist: number, longJitter: number, scaleH: number, widthScale: number) => {
@@ -418,6 +443,9 @@ export class ForestFoliage {
         treePos.y = getGroundY(treePos.x, treePos.z, lateralDist);
 
         if (!grid.isNearAnyTrackSegment(treePos.x, treePos.z, minClearance, idx)) {
+          if (forestPolyBounds && !isPointInPolygons(treePos.x, treePos.z, forestPolyBounds)) {
+            return;
+          }
           dummy.position.copy(treePos);
           dummy.rotation.set((rng() - 0.5) * 0.08, rng() * Math.PI * 2, (rng() - 0.5) * 0.08);
           dummy.scale.set(widthScale, scaleH, widthScale);
@@ -430,16 +458,27 @@ export class ForestFoliage {
         }
       };
 
+      const isAirfield = config.biome === 'airfield_flat';
+      const isOpenGpHills = config.biome === 'california_hills' || config.biome === 'tarmac_runoff_modern';
+      const lateralPad = isOpenGpHills || isAirfield ? 8.0 : 0.0;
+
       for (const side of [-1, 1] as const) {
         if (instanceIdx >= maxTrees) break;
         if (side === 1 && onGpPaddockRight) continue;
 
+        const scannedVerge =
+          side === -1
+            ? (features?.leftBarrierM?.[idx] ?? 5.0)
+            : (features?.rightBarrierM?.[idx] ?? 5.0);
+        const sideBarrierOffset = Math.max(baseBarrierOffset, sp.trackWidth * 0.5 + 1.25 + scannedVerge + 2.5);
+
         // Keep right-flank foliage well outside the drivable Start-Ziel pit apron (11.5m + 7.5m = 19m)
         const barrierOffset =
-          side === 1 && inPitZoneRight ? Math.max(baseBarrierOffset, 22.5) : baseBarrierOffset;
+          (side === 1 && inPitZoneRight ? Math.max(sideBarrierOffset, 22.5) : sideBarrierOffset) + lateralPad;
 
-        // Tier 1: Roadside spruce safely behind Armco outer branch margin
-        if (rng() > 0.22) {
+        // Tier 1: Roadside spruce safely behind Armco outer branch margin (suppressed on airfields, sparser on open GP/hills)
+        const tier1Chance = isAirfield ? 0.0 : isOpenGpHills ? 0.25 : 0.78;
+        if (rng() < tier1Chance) {
           const scaleH = 0.85 + rng() * 0.35;
           const widthScale = scaleH * (0.88 + rng() * 0.22);
           const canopyR = 3.5 * widthScale;
@@ -452,7 +491,8 @@ export class ForestFoliage {
         }
 
         // Tier 2: Mid canopy spruce
-        if (rng() > 0.18) {
+        const tier2Chance = isAirfield ? 0.08 : isOpenGpHills ? 0.35 : 0.82;
+        if (rng() < tier2Chance) {
           const scaleH = 1.00 + rng() * 0.45;
           const widthScale = scaleH * (0.88 + rng() * 0.22);
           placeTree(
@@ -464,7 +504,8 @@ export class ForestFoliage {
         }
 
         // Tier 3: Outer ridge spruce
-        if (rng() > 0.44) {
+        const tier3Chance = isAirfield ? 0.22 : isOpenGpHills ? 0.35 : 0.56;
+        if (rng() < tier3Chance) {
           const scaleH = 1.15 + rng() * 0.52;
           const widthScale = scaleH * (0.88 + rng() * 0.22);
           placeTree(

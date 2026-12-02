@@ -10,6 +10,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
@@ -23,6 +24,13 @@ import {
   updateEifelFogUniforms,
 } from '../src/host/render/atmospheric-fog';
 import { VehicleRegistry } from '../src/common/vehicle-registry';
+import {
+  CAR_CONTENT,
+  DEFAULT_CAR_ID,
+  TRACK_CONTENT,
+  getCarContent,
+  getTrackContent,
+} from '../src/common/content-registry';
 import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
 import {
   CameraViewMode,
@@ -231,26 +239,33 @@ async function runPhase5eValidation(): Promise<void> {
   // 4. Cold-Start-Proof Stateless Cookie Session Rehydration
   console.log('\n--- 5E.4: Vercel Serverless Cold-Start Cookie Rehydration ---');
   {
-    const dbWarm = new DriverDatabase({ enablePersistence: false });
-    const reg = dbWarm.register({
-      driverTag: 'EIFEL_PRO',
-      email: 'pro@eifel.de',
-      password: 'Password!992',
-      displayName: 'Eifel Pro',
-    });
-    assert(Boolean(reg.success && reg.sessionToken), 'Registered account returns signed session token');
+    const previousSessionSecret = process.env.SESSION_SECRET;
+    process.env.SESSION_SECRET = randomUUID();
+    try {
+      const dbWarm = new DriverDatabase({ enablePersistence: false });
+      const reg = dbWarm.register({
+        driverTag: 'EIFEL_PRO',
+        email: 'pro@eifel.de',
+        password: 'Password!992',
+        displayName: 'Eifel Pro',
+      });
+      assert(Boolean(reg.success && reg.sessionToken), 'Registered account returns signed session token');
 
-    // Simulate a cold Vercel serverless instance with empty in-memory maps
-    const dbColdStart = new DriverDatabase({ enablePersistence: false });
-    const restored = dbColdStart.getAccountBySession(reg.sessionToken!);
-    assert(
-      restored.success && restored.account?.driverTag === 'EIFEL_PRO' && restored.account?.email === 'pro@eifel.de',
-      `Cold serverless instance rehydrates signed session token (${restored.account?.driverTag}) cleanly`
-    );
+      // Simulate a cold Vercel serverless instance with empty in-memory maps
+      const dbColdStart = new DriverDatabase({ enablePersistence: false });
+      const restored = dbColdStart.getAccountBySession(reg.sessionToken!);
+      assert(
+        restored.success && restored.account?.driverTag === 'EIFEL_PRO' && restored.account?.email === 'pro@eifel.de',
+        `Cold serverless instance rehydrates signed session token (${restored.account?.driverTag}) cleanly`
+      );
 
-    dbColdStart.deleteSession(reg.sessionToken!);
-    const afterLogout = dbColdStart.getAccountBySession(reg.sessionToken!);
-    assert(!afterLogout.success, 'Revoked session token rejected immediately after logout');
+      dbColdStart.deleteSession(reg.sessionToken!);
+      const afterLogout = dbColdStart.getAccountBySession(reg.sessionToken!);
+      assert(!afterLogout.success, 'Revoked session token rejected immediately after logout');
+    } finally {
+      if (previousSessionSecret === undefined) delete process.env.SESSION_SECRET;
+      else process.env.SESSION_SECRET = previousSessionSecret;
+    }
   }
 
   // 5. Low-Text Premium Studio UI Contracts & Zero Emojis
@@ -310,11 +325,83 @@ async function runPhase5eValidation(): Promise<void> {
     const showroomSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/render/showroom-stage.ts'), 'utf-8');
     const lobbySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/net/webrtc-lobby.ts'), 'utf-8');
     assert(
-      carMeshSrc.includes('clonePorscheModel') &&
+      carMeshSrc.includes('cloneVehicleModel') &&
         carMeshSrc.includes('this.proxyGroup.visible = false') &&
-        showroomSrc.includes('loadPorscheTemplate') &&
-        lobbySrc.includes('clonePorscheModel'),
-      'ShowroomStage, CarMeshRig, and WebRTCMultiplayerLobby share preloaded Porsche GLB cache with proxyGroup hidden in browser'
+        showroomSrc.includes('loadVehicleTemplate') &&
+        lobbySrc.includes('cloneVehicleModel'),
+      'ShowroomStage, CarMeshRig, and WebRTCMultiplayerLobby share the keyed vehicle template cache with proxyGroup hidden in browser'
+    );
+  }
+
+  // 7. Content-Ready Registry, Carousels, Generalized Loading & Session-Only Chat
+  console.log('\n--- 5E.7: Content-Ready Racing UX & Session-Only Chat ---');
+  {
+    assert(
+      TRACK_CONTENT.length >= 4 &&
+        new Set(TRACK_CONTENT.map((track) => track.id)).size === TRACK_CONTENT.length &&
+        TRACK_CONTENT.every((track) => track.name && track.fullName && track.lengthKm > 0 && track.accent && track.gradient),
+      'Shared track registry exposes unique, presentation-ready circuit metadata'
+    );
+    assert(
+      getTrackContent('nordschleife').name === 'Nordschleife' &&
+        getTrackContent('unknown').id === TRACK_CONTENT[0].id,
+      'Track content lookup resolves known circuits and falls back safely for unknown IDs'
+    );
+    assert(
+      CAR_CONTENT.length === VehicleRegistry.getAllVehicles().length &&
+        CAR_CONTENT.filter((car) => car.status === 'available').length >= 1 &&
+        DEFAULT_CAR_ID === 'porsche_911_rsr_19_992' &&
+        getCarContent(DEFAULT_CAR_ID).status === 'available',
+      'Car catalog mirrors physics profiles and exposes runtime-ready baseline vehicles'
+    );
+
+    const menuUxSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/ui/main-menu.ts'), 'utf-8');
+    assert(
+      menuUxSrc.includes('id="studio-track-carousel"') &&
+        menuUxSrc.includes('id="studio-car-carousel"') &&
+        menuUxSrc.includes('data-track-step') &&
+        menuUxSrc.includes('data-car-step') &&
+        menuUxSrc.includes("'pointerdown'") &&
+        menuUxSrc.includes("'ArrowLeft'") &&
+        menuUxSrc.includes("'ArrowRight'") &&
+        menuUxSrc.includes("available ? '' : 'disabled'"),
+      'Track and car carousels provide arrows, indicators, swipe/keyboard input, and disabled future-car selection'
+    );
+
+    const loadingHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+    const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/main.ts'), 'utf-8');
+    assert(
+      loadingHtml.includes('id="loading-screen"') &&
+        loadingHtml.includes('SESSION INITIALIZATION') &&
+        !/(porsche|911 gt3)/i.test(loadingHtml) &&
+        !/LOADING PORSCHE/i.test(mainSrc) &&
+        mainSrc.includes("'VERIFYING VEHICLE ASSETS'"),
+      'Loading presentation is generalized and contains no Porsche-specific screen copy'
+    );
+
+    const chatSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/ui/chat-panel.ts'), 'utf-8');
+    const profileUxSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/ui/driver-profile-modal.ts'), 'utf-8');
+    const hudSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/render/hud.ts'), 'utf-8');
+    assert(
+      !chatSrc.includes("'global'") &&
+        !chatSrc.includes('chat-tabs') &&
+        !chatSrc.includes('USE GLOBAL CHAT') &&
+        chatSrc.includes("fetchChatHistory('room', roomCode, 50)") &&
+        chatSrc.includes("sendChatMessage('room', roomCode, body)") &&
+        chatSrc.includes('isRoomAvailable') &&
+        chatSrc.includes('syncRoomAvailability'),
+      'ChatPanel is room-only and refuses to open or request history without an active room'
+    );
+    assert(
+      mainSrc.includes('getRoomCode: () => this.webrtcLobby?.getRoomCode()') &&
+        mainSrc.includes('isRoomAvailable: () => this.webrtcLobby?.isConnectedToRoom()') &&
+        mainSrc.includes('this.hud?.setChatAvailable(available)') &&
+        mainSrc.includes('if (!this.webrtcLobby?.isConnectedToRoom()) return;') &&
+        !profileUxSrc.includes('COMMUNITY CHAT') &&
+        !profileUxSrc.includes('profile-chat-btn') &&
+        menuUxSrc.includes("this.viewMode === 'paddock'") &&
+        hudSrc.includes('id="hud-chat-btn" type="button" title="Session Chat [Enter]" hidden'),
+      'Landing, profile, and singleplayer expose no chat; HUD chat stays hidden until a live multiplayer room exists'
     );
   }
 

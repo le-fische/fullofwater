@@ -1,0 +1,25 @@
+{
+  "id": "lusail",
+  "biome": "desert_middle_east",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.33,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 5419,
+  "sectors": [
+    "Turn 1–Turn 6",
+    "Turn 7–Turn 12",
+    "Triple Right–Finish"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

@@ -1,0 +1,91 @@
+{
+  "trackName": "Sebring International Raceway",
+  "circuitId": "sebring",
+  "totalLength": 5864.810485090214,
+  "totalLengthMeters": 5864.810485090214,
+  "sampleCount": 1173,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 391,
+      "collisionStartSample": 0,
+      "collisionEndSample": 416,
+      "startDistanceM": 0,
+      "endDistanceM": 1954.9368283634046,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 2080.0394410999706,
+      "bounds": {
+        "min": [
+          -1014.0283608148437,
+          17.941433906965546,
+          -10.94773637665623
+        ],
+        "max": [
+          -47.094538588389035,
+          19.833274686101266,
+          530.1256071422029
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/sebring_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/sebring_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 391,
+      "endSample": 782,
+      "collisionStartSample": 366,
+      "collisionEndSample": 807,
+      "startDistanceM": 1954.9368283634046,
+      "endDistanceM": 3909.8736567268093,
+      "collisionStartDistanceM": 1829.8342156268386,
+      "collisionEndDistanceM": 4034.976269463375,
+      "bounds": {
+        "min": [
+          -938.8720554399117,
+          17.933922720713078,
+          -249.66707772121745
+        ],
+        "max": [
+          189.78230887429214,
+          20.012907794500183,
+          745.4437065087478
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/sebring_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/sebring_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 782,
+      "endSample": 1173,
+      "collisionStartSample": 757,
+      "collisionEndSample": 1173,
+      "startDistanceM": 3909.8736567268093,
+      "endDistanceM": 5864.810485090214,
+      "collisionStartDistanceM": 3784.7710439902435,
+      "collisionEndDistanceM": 5864.810485090214,
+      "bounds": {
+        "min": [
+          -946.7737889523646,
+          17.9598935603661,
+          530.141086108901
+        ],
+        "max": [
+          163.87771623632818,
+          18.886172000873387,
+          749.4991080821476
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/sebring_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/sebring_chunk_02.col.glb"
+    }
+  ]
+}

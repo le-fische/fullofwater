@@ -1,0 +1,11 @@
+{
+  "id": "cadillac_v_series_r_imsa_gtp",
+  "vehicleId": "cadillac_v_series_r",
+  "series": "IMSA WeatherTech (GTP)",
+  "massKg": 1030,
+  "restrictorPercent": 100,
+  "tireCompound": "slick_soft",
+  "tireGripScale": 1.01,
+  "dragScale": 1.01,
+  "downforceScale": 1.02
+}

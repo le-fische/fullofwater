@@ -1,0 +1,11 @@
+{
+  "id": "acura_arx_06_imsa_gtp",
+  "vehicleId": "acura_arx_06",
+  "series": "IMSA WeatherTech (GTP)",
+  "massKg": 1030,
+  "restrictorPercent": 100,
+  "tireCompound": "slick_soft",
+  "tireGripScale": 1.01,
+  "dragScale": 1.01,
+  "downforceScale": 1.02
+}

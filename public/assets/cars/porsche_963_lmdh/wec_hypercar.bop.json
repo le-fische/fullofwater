@@ -1,0 +1,10 @@
+{
+  "id": "porsche_963_lmdh_wec_hypercar",
+  "vehicleId": "porsche_963_lmdh",
+  "series": "FIA WEC (Hypercar)",
+  "massKg": 1042,
+  "restrictorPercent": 98,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.98,
+  "downforceScale": 0.98
+}

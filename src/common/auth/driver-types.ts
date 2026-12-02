@@ -1,5 +1,7 @@
 import { TrackMode, WeatherCondition } from '../types';
 import { getTrackSectorCount } from '../track-sectors';
+import { CIRCUITS } from '../circuit-registry';
+import type { SocialAccountState } from './social-types';
 
 export interface UserAccount {
   id: string;
@@ -58,10 +60,15 @@ export type InputCategory = 'gyro' | 'keyboard' | 'wheel';
 export interface LeaderboardEntry {
   rank: number;
   id: string;
+  userId?: string;
   driverTag: string;
   displayName: string;
   countryCode: string;
   avatarColor: string;
+  bannerBackground?: string;
+  iconGlyph?: string;
+  iconAccent?: string;
+  badgeGlyphs?: string[];
   circuitId: string;
   vehicleId: string;
   vehicleName: string;
@@ -123,6 +130,7 @@ export interface LapSubmissionResult {
   leaderboardRank?: number;
   deltaToLeaderMs?: number;
   entry?: LeaderboardEntry;
+  social?: SocialAccountState;
 }
 
 export interface SessionPairingToken {
@@ -196,7 +204,7 @@ export interface CircuitHomologationBounds {
   sectorCount: number;
 }
 
-export const CIRCUIT_HOMOLOGATION: Record<string, CircuitHomologationBounds> = {
+const BASELINE_CIRCUIT_HOMOLOGATION: Record<string, CircuitHomologationBounds> = {
   nordschleife: {
     circuitId: 'nordschleife',
     name: 'Nürburgring Nordschleife',
@@ -225,4 +233,22 @@ export const CIRCUIT_HOMOLOGATION: Record<string, CircuitHomologationBounds> = {
     maxPlausibleAverageSpeedKmh: 350.0,
     sectorCount: getTrackSectorCount(TrackMode.PROVING_GROUND),
   },
+};
+
+const registeredHomologation = Object.fromEntries(
+  CIRCUITS.filter((circuit) => !(circuit.id in BASELINE_CIRCUIT_HOMOLOGATION)).map((circuit) => {
+    const maxSpeedKmh = circuit.id === 'monaco' ? 220 : circuit.id === 'proving_ground' ? 350 : 310;
+    return [circuit.id, {
+      circuitId: circuit.id,
+      name: circuit.name,
+      minPlausibleLapTimeMs: Math.round((circuit.expectedLengthM / (maxSpeedKmh * 0.95)) * 3600),
+      maxPlausibleAverageSpeedKmh: maxSpeedKmh,
+      sectorCount: getTrackSectorCount(circuit.id),
+    }];
+  })
+);
+
+export const CIRCUIT_HOMOLOGATION: Record<string, CircuitHomologationBounds> = {
+  ...BASELINE_CIRCUIT_HOMOLOGATION,
+  ...registeredHomologation,
 };

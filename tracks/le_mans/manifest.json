@@ -1,0 +1,195 @@
+{
+  "trackName": "Circuit de la Sarthe",
+  "circuitId": "le_mans",
+  "totalLength": 13618.15554082123,
+  "totalLengthMeters": 13618.15554082123,
+  "sampleCount": 2724,
+  "sampleSpacingM": 5,
+  "chunkCount": 7,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 389,
+      "collisionStartSample": 0,
+      "collisionEndSample": 414,
+      "startDistanceM": 0,
+      "endDistanceM": 1945.45079154589,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 2070.479762724932,
+      "bounds": {
+        "min": [
+          -1227.082115088766,
+          55.45373705889249,
+          -653.4310033921512
+        ],
+        "max": [
+          -60.457548858090355,
+          82.53190040841822,
+          682.1912127387466
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/le_mans_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/le_mans_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 389,
+      "endSample": 778,
+      "collisionStartSample": 364,
+      "collisionEndSample": 803,
+      "startDistanceM": 1945.45079154589,
+      "endDistanceM": 3890.90158309178,
+      "collisionStartDistanceM": 1820.4218203668484,
+      "collisionEndDistanceM": 4015.930554270822,
+      "bounds": {
+        "min": [
+          -279.8585567553107,
+          49.91857733449805,
+          -653.4310033921512
+        ],
+        "max": [
+          682.389714978899,
+          78.36959550871059,
+          1194.660584908726
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/le_mans_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/le_mans_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 778,
+      "endSample": 1167,
+      "collisionStartSample": 753,
+      "collisionEndSample": 1192,
+      "startDistanceM": 3890.90158309178,
+      "endDistanceM": 5836.3523746376695,
+      "collisionStartDistanceM": 3765.872611912738,
+      "collisionEndDistanceM": 5961.3813458167115,
+      "bounds": {
+        "min": [
+          607.5970371843175,
+          49.64961287196661,
+          961.3742561465228
+        ],
+        "max": [
+          1269.3145219978962,
+          58.71100819740317,
+          3016.84571952658
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/le_mans_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/le_mans_chunk_02.col.glb"
+    },
+    {
+      "index": 3,
+      "name": "chunk_03",
+      "startSample": 1167,
+      "endSample": 1557,
+      "collisionStartSample": 1142,
+      "collisionEndSample": 1582,
+      "startDistanceM": 5836.3523746376695,
+      "endDistanceM": 7781.80316618356,
+      "collisionStartDistanceM": 5711.323403458628,
+      "collisionEndDistanceM": 7906.832137362602,
+      "bounds": {
+        "min": [
+          1194.221137719283,
+          52.351517752887226,
+          2783.6559404718682
+        ],
+        "max": [
+          1481.5173680222076,
+          70.14875460812307,
+          4738.622925760372
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/le_mans_chunk_03.glb",
+      "collisionMesh": "/assets/track/chunks/le_mans_chunk_03.col.glb"
+    },
+    {
+      "index": 4,
+      "name": "chunk_04",
+      "startSample": 1557,
+      "endSample": 1946,
+      "collisionStartSample": 1532,
+      "collisionEndSample": 1971,
+      "startDistanceM": 7781.80316618356,
+      "endDistanceM": 9727.25395772945,
+      "collisionStartDistanceM": 7656.774195004518,
+      "collisionEndDistanceM": 9852.282928908491,
+      "bounds": {
+        "min": [
+          -338.1118688786799,
+          56.76981047400638,
+          3745.3667755083634
+        ],
+        "max": [
+          1464.7016936102286,
+          73.72566114835674,
+          4738.622925760372
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/le_mans_chunk_04.glb",
+      "collisionMesh": "/assets/track/chunks/le_mans_chunk_04.col.glb"
+    },
+    {
+      "index": 5,
+      "name": "chunk_05",
+      "startSample": 1946,
+      "endSample": 2335,
+      "collisionStartSample": 1921,
+      "collisionEndSample": 2360,
+      "startDistanceM": 9727.25395772945,
+      "endDistanceM": 11672.704749275339,
+      "collisionStartDistanceM": 9602.224986550409,
+      "collisionEndDistanceM": 11797.73372045438,
+      "bounds": {
+        "min": [
+          -1119.1206062390745,
+          47.58096316806715,
+          2359.293152364174
+        ],
+        "max": [
+          -224.86619307966407,
+          57.206555807328286,
+          3952.5284222030923
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/le_mans_chunk_05.glb",
+      "collisionMesh": "/assets/track/chunks/le_mans_chunk_05.col.glb"
+    },
+    {
+      "index": 6,
+      "name": "chunk_06",
+      "startSample": 2335,
+      "endSample": 2724,
+      "collisionStartSample": 2310,
+      "collisionEndSample": 2724,
+      "startDistanceM": 11672.704749275339,
+      "endDistanceM": 13618.15554082123,
+      "collisionStartDistanceM": 11547.675778096298,
+      "collisionEndDistanceM": 13618.15554082123,
+      "bounds": {
+        "min": [
+          -1233.2371495420919,
+          45.42760173868643,
+          687.1887508690074
+        ],
+        "max": [
+          -977.1047467554131,
+          55.348054079485564,
+          2559.5417975914156
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/le_mans_chunk_06.glb",
+      "collisionMesh": "/assets/track/chunks/le_mans_chunk_06.col.glb"
+    }
+  ]
+}

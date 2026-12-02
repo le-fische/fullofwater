@@ -1,0 +1,25 @@
+{
+  "id": "cota",
+  "biome": "tarmac_runoff_modern",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.69,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 13,
+  "seed": 5513,
+  "sectors": [
+    "Big Red–Esses",
+    "Backstraight–Turn 12",
+    "Stadium–Turn 20"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

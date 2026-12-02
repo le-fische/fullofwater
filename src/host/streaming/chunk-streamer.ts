@@ -5,6 +5,15 @@ import { TrackMeshGenerator, ChunkGeometryData } from './track-mesh-generator';
 import { TrackSweeper, ChunkManifest } from '../../../scripts/track-pipeline/sweep-track';
 import { ForestFoliage } from './forest-foliage';
 import { applyEifelAtmosphericFog } from '../render/atmospheric-fog';
+import { CircuitRuntimeConfig, DemGrid, getCircuitRuntimeConfig } from '../../common/circuit-registry';
+import type { CircuitFeatures, KerbPalette } from '../../common/circuit-features';
+
+export interface ChunkStreamerOptions {
+  dem?: DemGrid;
+  config?: CircuitRuntimeConfig;
+  features?: CircuitFeatures;
+  sampleGroundY?: (x: number, z: number, fallback: number) => number;
+}
 
 export interface ActiveChunk {
   index: number;
@@ -26,7 +35,14 @@ export interface ActiveChunk {
  * - Anti-aliased white boundary edge lines (u in [0.305, 0.335] and [0.665, 0.695])
  * - Micro-aggregate asphalt grain (u in [0.335, 0.665]) and turf/barrier stippling (edges)
  */
-function createTrackDetailTexture(): THREE.Texture {
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const num = parseInt(clean, 16);
+  if (!Number.isFinite(num)) return [188, 28, 28];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function createTrackDetailTexture(kerbPalette?: KerbPalette): THREE.Texture {
   const width = 512;
   const height = 512;
   const data = new Uint8Array(width * height * 4);
@@ -36,16 +52,38 @@ function createTrackDetailTexture(): THREE.Texture {
     return t * t * (3 - 2 * t);
   };
 
+  const c1 = kerbPalette ? parseHexRgb(kerbPalette.primaryHex) : [188, 28, 28];
+  const c2 = kerbPalette ? parseHexRgb(kerbPalette.secondaryHex) : [218, 222, 228];
+  const c3 = kerbPalette?.tertiaryHex ? parseHexRgb(kerbPalette.tertiaryHex) : null;
+  const spec = kerbPalette?.specialZones?.[0];
+  const sc1 = spec ? parseHexRgb(spec.primaryHex) : [234, 179, 8];
+  const sc2 = spec ? parseHexRgb(spec.secondaryHex) : [24, 24, 27];
+
   for (let y = 0; y < height; y++) {
-    const v = y / height; // 0..1 across one 2.0m kerb repeat cycle
-    // 1.0m red / 1.0m white alternation with 4-texel anti-aliased transitions
-    const stepA = smoothstep(0.02, 0.04, v);
-    const stepB = smoothstep(0.48, 0.50, v);
-    const stepC = smoothstep(0.50, 0.52, v);
-    const stepD = smoothstep(0.96, 0.98, v);
-    const isWhitePhase = stepC * (1.0 - stepD);
-    const isRedPhase = stepA * (1.0 - stepB);
-    const seamDarken = 1.0 - 0.55 * (Math.max(stepD, 1.0 - stepA) + smoothstep(0.48, 0.50, v) * (1.0 - stepC));
+    const v = y / height; // 0..1 across one repeat cycle
+    let mainR: number, mainG: number, mainB: number, seamDarken: number;
+    if (c3) {
+      // 3-color tricolore kerbs (Monza, Imola, Interlagos)
+      const band = v < 0.333 ? c1 : v < 0.666 ? c2 : c3;
+      const bandEdge = Math.min(Math.abs(v - 0.333), Math.abs(v - 0.666), v, 1.0 - v);
+      seamDarken = bandEdge < 0.02 ? 0.55 + 0.45 * (bandEdge / 0.02) : 1.0;
+      mainR = band[0];
+      mainG = band[1];
+      mainB = band[2];
+    } else {
+      const stepA = smoothstep(0.02, 0.04, v);
+      const stepB = smoothstep(0.48, 0.50, v);
+      const stepC = smoothstep(0.50, 0.52, v);
+      const stepD = smoothstep(0.96, 0.98, v);
+      const isSecond = stepC * (1.0 - stepD);
+      const isFirst = stepA * (1.0 - stepB);
+      const wMix = Math.max(0, 1.0 - isSecond - isFirst);
+      seamDarken = 1.0 - 0.55 * (Math.max(stepD, 1.0 - stepA) + smoothstep(0.48, 0.50, v) * (1.0 - stepC));
+      mainR = isSecond * c2[0] + isFirst * c1[0] + wMix * (c1[0] + c2[0]) * 0.5;
+      mainG = isSecond * c2[1] + isFirst * c1[1] + wMix * (c1[1] + c2[1]) * 0.5;
+      mainB = isSecond * c2[2] + isFirst * c1[2] + wMix * (c1[2] + c2[2]) * 0.5;
+    }
+    const specCol = v < 0.5 ? sc1 : sc2;
 
     for (let x = 0; x < width; x++) {
       const u = x / (width - 1);
@@ -60,18 +98,26 @@ function createTrackDetailTexture(): THREE.Texture {
       let g = lumMod;
       let b = lumMod;
 
-      // FIA Kerb zones: Left [0.255, 0.298], Right [0.702, 0.745]
+      // Special Kerb Override Zone UV bands: Left [0.236, 0.253], Right [0.747, 0.764]
+      const inSpecLeft = Boolean(spec) && u >= 0.236 && u <= 0.253;
+      const inSpecRight = Boolean(spec) && u >= 0.747 && u <= 0.764;
+      // Primary FIA Kerb zones: Left [0.255, 0.298], Right [0.702, 0.745]
       const inLeftKerb = u >= 0.255 && u <= 0.298;
       const inRightKerb = u >= 0.702 && u <= 0.745;
-      if (inLeftKerb || inRightKerb) {
+
+      if (inSpecLeft || inSpecRight) {
+        const scuffed = 0.88 + (rand - 0.5) * 0.10;
+        r = Math.round(specCol[0] * scuffed * seamDarken);
+        g = Math.round(specCol[1] * scuffed * seamDarken);
+        b = Math.round(specCol[2] * scuffed * seamDarken);
+      } else if (inLeftKerb || inRightKerb) {
         const edgeAA = inLeftKerb
           ? smoothstep(0.255, 0.260, u) * (1.0 - smoothstep(0.293, 0.298, u))
           : smoothstep(0.702, 0.707, u) * (1.0 - smoothstep(0.740, 0.745, u));
-        // Blend white vs FIA crimson with subtle aggregate scuff
         const scuffed = 0.88 + (rand - 0.5) * 0.10;
-        const kr = (isWhitePhase * 218 + isRedPhase * 188 + (1.0 - isWhitePhase - isRedPhase) * 95) * scuffed * seamDarken;
-        const kg = (isWhitePhase * 222 + isRedPhase * 28 + (1.0 - isWhitePhase - isRedPhase) * 52) * scuffed * seamDarken;
-        const kb = (isWhitePhase * 228 + isRedPhase * 28 + (1.0 - isWhitePhase - isRedPhase) * 52) * scuffed * seamDarken;
+        const kr = mainR * scuffed * seamDarken;
+        const kg = mainG * scuffed * seamDarken;
+        const kb = mainB * scuffed * seamDarken;
         r = Math.round(lumMod * (1.0 - edgeAA) + kr * edgeAA);
         g = Math.round(lumMod * (1.0 - edgeAA) + kg * edgeAA);
         b = Math.round(lumMod * (1.0 - edgeAA) + kb * edgeAA);
@@ -232,20 +278,34 @@ export class NordschleifeChunkStreamer {
   private chunkCache = new Map<number, ActiveChunk>();
   private trackMaterial: THREE.MeshStandardMaterial;
   private trackTextures: THREE.Texture[] = [];
+  private dem?: DemGrid;
+  private config: CircuitRuntimeConfig;
+  private features?: CircuitFeatures;
+  private sampleGroundY?: (x: number, z: number, fallback: number) => number;
 
   constructor(
     scene: THREE.Scene,
     world: RAPIER.World,
     rapier: typeof RAPIER,
-    centerline: NordschleifeCenterline
+    centerline: NordschleifeCenterline,
+    options: ChunkStreamerOptions = {}
   ) {
     this.scene = scene;
     this.world = world;
     this.rapier = rapier;
     this.centerline = centerline;
-    this.manifest = TrackSweeper.generateChunkManifest(this.centerline.totalLengthM);
+    this.dem = options.dem;
+    this.config = options.config ?? getCircuitRuntimeConfig(this.centerline.circuitId);
+    this.features = options.features;
+    this.sampleGroundY = options.sampleGroundY;
+    this.manifest = TrackSweeper.generateChunkManifest(
+      this.centerline.totalLengthM,
+      this.centerline.samples.length,
+      this.centerline.circuitId
+    );
+    this.totalChunks = this.manifest.chunkCount;
 
-    const detailMap = createTrackDetailTexture();
+    const detailMap = createTrackDetailTexture(this.features?.kerbPalette);
     const normalMap = createTrackNormalTexture();
     const roughnessMap = createTrackRoughnessTexture();
     this.trackTextures.push(detailMap, normalMap, roughnessMap);
@@ -354,32 +414,51 @@ export class NordschleifeChunkStreamer {
    */
   private buildChunk(index: number): ActiveChunk {
     const totalSamples = this.centerline.samples.length;
+    const chunkDef = this.manifest.chunks[index];
     const samplesPerChunk = Math.floor(totalSamples / this.totalChunks);
 
-    const startIdx = index * samplesPerChunk;
-    const endIdx = (index === this.totalChunks - 1) ? totalSamples : (index + 1) * samplesPerChunk;
+    const startIdx = chunkDef ? chunkDef.startSample : index * samplesPerChunk;
+    const endIdx = chunkDef
+      ? chunkDef.endSample
+      : index === this.totalChunks - 1
+        ? totalSamples
+        : (index + 1) * samplesPerChunk;
 
     const data: ChunkGeometryData = TrackMeshGenerator.generateChunkMesh(
       this.centerline.samples,
       startIdx,
       endIdx,
-      25 // ~100m collision overlap
+      25, // ~100m collision overlap
+      {
+        circuitId: this.centerline.circuitId,
+        config: this.config,
+        dem: this.dem,
+        features: this.features,
+        sampleGroundY: this.sampleGroundY,
+      }
     );
 
     // Visual mesh
     const visualMesh = new THREE.Mesh(data.visualGeometry, this.trackMaterial);
-    visualMesh.name = `nordschleife_chunk_${index}`;
+    visualMesh.name = `${this.centerline.circuitId}_chunk_${index}`;
     visualMesh.receiveShadow = true;
     visualMesh.castShadow = false; // Optimize shadow map draw calls
 
-    // Dense 3D Eifel mountain forest foliage (InstancedMesh)
+    // Dense 3D circuit foliage (InstancedMesh)
     let foliageMesh: THREE.InstancedMesh | undefined;
     try {
       foliageMesh = ForestFoliage.createChunkFoliage(
         this.centerline.samples,
         startIdx,
         endIdx,
-        index
+        index,
+        {
+          circuitId: this.centerline.circuitId,
+          config: this.config,
+          dem: this.dem,
+          features: this.features,
+          sampleGroundY: this.sampleGroundY,
+        }
       );
     } catch (err) {
       console.warn(`[ChunkStreamer] Foliage creation skipped for chunk ${index}:`, err);

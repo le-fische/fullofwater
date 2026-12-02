@@ -228,6 +228,7 @@ export class EnvironmentManager {
   private dirLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private fog: THREE.FogExp2;
+  private circuitNightLighting: 'full' | 'partial' | 'none' = 'none';
 
   private state: EnvironmentState = {
     timeOfDayHours: 14.0,     // 14:00 afternoon start
@@ -472,6 +473,10 @@ export class EnvironmentManager {
     this.autoCycleTime = enabled;
   }
 
+  public setCircuitNightLighting(mode: 'full' | 'partial' | 'none'): void {
+    this.circuitNightLighting = mode;
+  }
+
   public setManualHeadlights(enabled: boolean | null): void {
     this.manualHeadlightOverride = enabled;
     if (enabled !== null) {
@@ -682,13 +687,30 @@ export class EnvironmentManager {
       this.dirLight.intensity = (1.25 + 0.65 * twilightT) * cloudDimming;
       this.hemiLight.intensity = (0.10 + 0.06 * twilightT) * cloudDimming;
     } else {
-      // Nighttime endurance conditions: crushed ambient outside headlights and floodlights
-      this.skyColor.setHex(0x040712);
-      this.sunColor.setHex(0x7aa7e8);
-      this.groundColor.setHex(0x020308);
+      if (this.circuitNightLighting === 'full') {
+        // Floodlit FIA Grade 1 night circuit (Bahrain, Lusail, Yas Marina, Daytona)
+        this.skyColor.setHex(0x162238);
+        this.sunColor.setHex(0xfff1d6);
+        this.groundColor.setHex(0x12161e);
 
-      this.dirLight.intensity = 0.14 * (1.0 - this.state.rainIntensity * 0.18);
-      this.hemiLight.intensity = 0.06;
+        this.dirLight.intensity = 0.62 * (1.0 - this.state.rainIntensity * 0.14);
+        this.hemiLight.intensity = 0.34;
+      } else if (this.circuitNightLighting === 'partial') {
+        this.skyColor.setHex(0x0a1020);
+        this.sunColor.setHex(0xa8c5ef);
+        this.groundColor.setHex(0x070a10);
+
+        this.dirLight.intensity = 0.24 * (1.0 - this.state.rainIntensity * 0.16);
+        this.hemiLight.intensity = 0.12;
+      } else {
+        // Nighttime endurance conditions: crushed ambient outside headlights and floodlights
+        this.skyColor.setHex(0x040712);
+        this.sunColor.setHex(0x7aa7e8);
+        this.groundColor.setHex(0x020308);
+
+        this.dirLight.intensity = 0.14 * (1.0 - this.state.rainIntensity * 0.18);
+        this.hemiLight.intensity = 0.06;
+      }
     }
 
     // Horizon-synced atmospheric fog (eliminates distant treeline pop-in like Driftmas)

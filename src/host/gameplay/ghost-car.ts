@@ -1,10 +1,7 @@
 import * as THREE from 'three';
 import { lerp } from '../../common/math';
-import {
-  buildPorscheWireframeGroup,
-  getCachedPorscheTemplate,
-  loadPorscheTemplate,
-} from '../render/porsche-model-cache';
+import { VehicleRegistry } from '../../common/vehicle-registry';
+import { buildVehicleWireframeGroup, getCachedVehicleTemplate, loadVehicleTemplate } from '../render/vehicle-model-cache';
 
 export interface GhostKeyframe {
   timeMs: number;
@@ -34,6 +31,7 @@ export class GhostCarManager {
   private lastRecordTimeMs = -1000;
   private isEnabled = true;
   private currentTrackId = 'nordschleife';
+  private vehicleId = 'porsche_911_rsr_19_992';
 
   private ghostMaterials: THREE.Material[] = [];
   private ghostGeometries: THREE.BufferGeometry[] = [];
@@ -41,7 +39,7 @@ export class GhostCarManager {
   private fillGroup = new THREE.Group();
   private wireLineMaterial!: THREE.LineBasicMaterial;
   private holoFillMaterial!: THREE.MeshStandardMaterial;
-  private hasPorscheSilhouette = false;
+  private hasVehicleSilhouette = false;
   private wireframeMode = true;
   private tempPos0 = new THREE.Vector3();
   private tempPos1 = new THREE.Vector3();
@@ -50,12 +48,13 @@ export class GhostCarManager {
   private interpolatedPos = new THREE.Vector3();
   private interpolatedQuat = new THREE.Quaternion();
 
-  constructor(scene?: THREE.Scene, trackId = 'nordschleife') {
+  constructor(scene?: THREE.Scene, trackId = 'nordschleife', vehicleId = 'porsche_911_rsr_19_992') {
     this.currentTrackId = trackId;
+    this.vehicleId = VehicleRegistry.getVehicle(vehicleId).id;
     this.meshGroup.name = 'Local_Ghost_Car_Rig';
     this.meshGroup.visible = false;
     this.buildGhostCarMesh();
-    this.upgradeToPorscheWireframe();
+    this.upgradeToVehicleWireframe();
     if (scene) {
       scene.add(this.meshGroup);
     }
@@ -178,16 +177,24 @@ export class GhostCarManager {
     }
   }
 
-  private upgradeToPorscheWireframe(): void {
-    const cached = getCachedPorscheTemplate();
+  public setVehicleId(vehicleId: string): void {
+    const resolved = VehicleRegistry.getVehicle(vehicleId).id;
+    if (this.vehicleId === resolved) return;
+    this.vehicleId = resolved;
+    this.upgradeToVehicleWireframe();
+  }
+
+  private upgradeToVehicleWireframe(): void {
+    const cached = getCachedVehicleTemplate(this.vehicleId);
     if (cached) {
-      this.applyPorscheTemplateToGhost(cached);
+      this.applyVehicleTemplateToGhost(cached);
       return;
     }
     if (typeof window === 'undefined') return;
-    loadPorscheTemplate()
+    const requestedVehicleId = this.vehicleId;
+    loadVehicleTemplate(requestedVehicleId)
       .then((template) => {
-        this.applyPorscheTemplateToGhost(template);
+        if (this.vehicleId === requestedVehicleId) this.applyVehicleTemplateToGhost(template);
       })
       .catch(() => {
         // Keep primitive wireframe only if GLB fails to load
@@ -199,9 +206,13 @@ export class GhostCarManager {
    * Porsche 911 GT3 RS (992) GLB geometry.
    */
   public applyPorscheTemplateToGhost(template: THREE.Group): void {
-    if (this.hasPorscheSilhouette) return;
-    const { wireframeGroup, fillGroup } = buildPorscheWireframeGroup(
+    this.applyVehicleTemplateToGhost(template);
+  }
+
+  public applyVehicleTemplateToGhost(template: THREE.Group): void {
+    const { wireframeGroup, fillGroup } = buildVehicleWireframeGroup(
       template,
+      VehicleRegistry.getVehicle(this.vehicleId),
       this.wireLineMaterial,
       this.holoFillMaterial,
       28
@@ -222,11 +233,15 @@ export class GhostCarManager {
         this.ghostGeometries.push(child.geometry);
       }
     });
-    this.hasPorscheSilhouette = true;
+    this.hasVehicleSilhouette = true;
   }
 
   public hasPorscheWireframe(): boolean {
-    return this.hasPorscheSilhouette;
+    return this.hasVehicleSilhouette && this.vehicleId === 'porsche_911_rsr_19_992';
+  }
+
+  public hasVehicleWireframe(): boolean {
+    return this.hasVehicleSilhouette;
   }
 
   public setWireframeMode(enabled: boolean): void {

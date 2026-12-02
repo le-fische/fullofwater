@@ -1,0 +1,25 @@
+{
+  "id": "silverstone",
+  "biome": "airfield_flat",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.31,
+    0.67,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 5891,
+  "sectors": [
+    "Abbey–Wellington",
+    "Copse–Maggotts",
+    "Stowe–Club"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

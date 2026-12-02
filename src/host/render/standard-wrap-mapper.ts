@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VehicleWrapBounds } from '../../common/vehicle-registry';
 
 /**
  * Standardized Vehicle Wrap UV Mapping Pipeline.
@@ -27,9 +28,20 @@ export class StandardWrapMapper {
   /**
    * Applies the standardized flat wrap UV coordinates across all exterior body meshes.
    */
-  public static applyToModel(modelRoot: THREE.Object3D): void {
+  public static applyToModel(modelRoot: THREE.Object3D, bounds?: VehicleWrapBounds): void {
     modelRoot.updateMatrixWorld(true);
     const rootInvMatrix = new THREE.Matrix4().copy(modelRoot.matrixWorld).invert();
+    const zMin = bounds?.zMin ?? StandardWrapMapper.Z_MIN;
+    const zMax = bounds?.zMax ?? StandardWrapMapper.Z_MAX;
+    const zSpan = bounds ? zMax - zMin : StandardWrapMapper.Z_SPAN;
+    const yMin = bounds?.yMin ?? StandardWrapMapper.Y_MIN;
+    const yMax = bounds?.yMax ?? StandardWrapMapper.Y_MAX;
+    const ySpan = bounds ? yMax - yMin : StandardWrapMapper.Y_SPAN;
+    const xMin = bounds?.xMin ?? StandardWrapMapper.X_MIN;
+    const xMax = bounds?.xMax ?? StandardWrapMapper.X_MAX;
+    const xSpan = bounds ? xMax - xMin : StandardWrapMapper.X_SPAN;
+    const frontBumperZ = bounds?.frontBumperZ ?? 1.68;
+    const frontBumperYMax = bounds?.frontBumperYMax ?? 0.75;
 
     const vPos = new THREE.Vector3();
     const vNorm = new THREE.Vector3();
@@ -102,19 +114,18 @@ export class StandardWrapMapper {
         const absNy = Math.abs(ny);
         const absNz = Math.abs(nz);
 
-        if (z >= 1.68 && y < 0.75) {
-          // --- Front Nose, Splitter & Bumper (Grille / Mouth) ---
-          // Cylindrical / panoramic unwrapping around the full curved front bumper
-          const normX = THREE.MathUtils.clamp((x - StandardWrapMapper.X_MIN) / StandardWrapMapper.X_SPAN, 0, 1);
-          const normY = THREE.MathUtils.clamp((y - StandardWrapMapper.Y_MIN) / 0.58, 0, 1);
+        if (z >= frontBumperZ && y < frontBumperYMax && (nz >= 0.22 || !normAttr)) {
+          // --- Front Nose, Splitter & Bumper (forward-facing faces only so side fenders keep Side UVs) ---
+          const normX = THREE.MathUtils.clamp((x - xMin) / xSpan, 0, 1);
+          const normY = THREE.MathUtils.clamp((y - yMin) / 0.58, 0, 1);
 
           // Front Bumper Zone: U in [0.60, 0.95], V in [0.86, 0.99]
           u = 0.60 + 0.35 * normX;
           v = 0.86 + 0.13 * normY;
         } else if (absNx >= 0.30 && absNx >= absNy && absNx >= absNz) {
           // --- Side Profiles (Left or Right) ---
-          const normZ = THREE.MathUtils.clamp((z - StandardWrapMapper.Z_MIN) / StandardWrapMapper.Z_SPAN, 0, 1);
-          const normY = THREE.MathUtils.clamp((y - StandardWrapMapper.Y_MIN) / StandardWrapMapper.Y_SPAN, 0, 1);
+          const normZ = THREE.MathUtils.clamp((z - zMin) / zSpan, 0, 1);
+          const normY = THREE.MathUtils.clamp((y - yMin) / ySpan, 0, 1);
 
           if (nx < 0) {
             // Left Side Profile: Tail on left (U=0.03), Nose on right (U=0.97)
@@ -123,27 +134,25 @@ export class StandardWrapMapper {
             v = 0.05 + 0.38 * normY;
           } else {
             // Right Side Profile: Nose on left (U=0.03), Tail on right (U=0.97)
-            // When looking at the right side of the vehicle, nose (+Z) is on the viewer's left.
-            // Inverting normZ ensures un-mirrored, 1:1 left-to-right text and numbers.
             u = 0.03 + 0.94 * (1.0 - normZ);
             // V in [0.48, 0.86]
             v = 0.48 + 0.38 * normY;
           }
-        } else if (ny >= 0.28 && y >= 0.38) {
-          // --- Top / Plan View (Hood, Roof, Engine Deck, Rear Wing) ---
-          const normX = THREE.MathUtils.clamp((x - StandardWrapMapper.X_MIN) / StandardWrapMapper.X_SPAN, 0, 1);
-          const normZ = THREE.MathUtils.clamp((z - StandardWrapMapper.Z_MIN) / StandardWrapMapper.Z_SPAN, 0, 1);
+        } else if (ny >= 0.28 && y >= 0.16) {
+          // --- Top / Plan View (Hood, Nose Top, Roof, Engine Deck, Rear Wing) ---
+          const normX = THREE.MathUtils.clamp((x - xMin) / xSpan, 0, 1);
+          const normZ = THREE.MathUtils.clamp((z - zMin) / zSpan, 0, 1);
 
           // Top View: U in [0.05, 0.55], V in [0.86, 0.99]
           u = 0.05 + 0.50 * normX;
           v = 0.86 + 0.13 * normZ;
         } else {
-          // --- Rear Bumper, Diffuser & Under-sill ---
-          const normX = THREE.MathUtils.clamp((x - StandardWrapMapper.X_MIN) / StandardWrapMapper.X_SPAN, 0, 1);
-          const normY = THREE.MathUtils.clamp((y - StandardWrapMapper.Y_MIN) / StandardWrapMapper.Y_SPAN, 0, 1);
+          // --- Rear Bumper, Diffuser, Forward Non-nose & Under-sill (solid primary paint patch, never door numbers) ---
+          const normX = THREE.MathUtils.clamp((x - xMin) / xSpan, 0, 1);
+          const normY = THREE.MathUtils.clamp((y - yMin) / ySpan, 0, 1);
 
-          u = 0.60 + 0.35 * normX;
-          v = 0.48 + 0.38 * normY;
+          u = 0.06 + 0.08 * normX;
+          v = 0.06 + 0.08 * normY;
         }
 
         uvAttr.setXY(i, u, v);

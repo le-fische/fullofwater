@@ -1,0 +1,185 @@
+{
+  "id": "bmw_m4_gt3",
+  "name": "BMW M4 GT3",
+  "class": "GT3",
+  "category": "gt",
+  "trim": "race",
+  "year": 2024,
+  "description": "Front-mid P58 3.0L twin-turbo inline-six endurance GT3 with planted front stability.",
+  "modelPath": "/assets/cars/bmw_m4_gt3/model.glb",
+  "modelOffset": [
+    0,
+    -0.388,
+    0
+  ],
+  "wrapBounds": {
+    "zMin": -2.4,
+    "zMax": 2.4,
+    "yMin": 0.12,
+    "yMax": 1.22,
+    "xMin": -0.98,
+    "xMax": 0.98,
+    "frontBumperZ": 1.75,
+    "frontBumperYMax": 0.7
+  },
+  "cockpitType": "gt",
+  "cockpitEyeOffset": [
+    0.35,
+    0.72,
+    -0.28
+  ],
+  "audioProfile": {
+    "architecture": "inline6turbo",
+    "baseFreqHz": 92,
+    "cylinders": 6,
+    "turboBoost": 1.5,
+    "redlineRpm": 7400
+  },
+  "specs": {
+    "engine": "3.0L Twin-Turbo Inline-6",
+    "powerPS": 590,
+    "torqueNm": 700,
+    "weightKg": 1265,
+    "topSpeedKmh": 293
+  },
+  "chassis": {
+    "massKg": 1265,
+    "cgHeightM": 0.41,
+    "frontWeightFraction": 0.52,
+    "wheelbaseM": 2.917,
+    "trackFrontM": 1.67,
+    "trackRearM": 1.66,
+    "inertiaTensor": [
+      1681,
+      428,
+      1884
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 122000,
+      "bumpNsPerM": 14569,
+      "reboundNsPerM": 17103,
+      "travelM": 0.092,
+      "antiRollNmPerRad": 87840
+    },
+    "rear": {
+      "springNPerM": 140000,
+      "bumpNsPerM": 14995,
+      "reboundNsPerM": 17603,
+      "travelM": 0.092,
+      "antiRollNmPerRad": 100800
+    }
+  },
+  "tires": {
+    "compound": "slick_medium",
+    "front": {
+      "radiusM": 0.342,
+      "widthM": 0.305,
+      "pacejkaLat": {
+        "B": 12.8,
+        "C": 1.85,
+        "D": 1.76,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 14.5,
+        "C": 1.65,
+        "D": 1.6896,
+        "E": 0.95
+      }
+    },
+    "rear": {
+      "radiusM": 0.354,
+      "widthM": 0.315,
+      "pacejkaLat": {
+        "B": 12.8,
+        "C": 1.85,
+        "D": 1.8304,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 14.5,
+        "C": 1.65,
+        "D": 1.7247999999999999,
+        "E": 0.95
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 32,
+    "maxRateDegPerS": 440,
+    "highSpeedLockFraction": 0.42,
+    "speedSensitivityStartKmh": 80
+  },
+  "engine": {
+    "type": "ice",
+    "idleRpm": 1800,
+    "redlineRpm": 7400,
+    "limiterRpm": 7650,
+    "inertiaKgM2": 0.115,
+    "engineBrakeNm": 80,
+    "torqueCurve": [
+      [
+        1800,
+        392
+      ],
+      [
+        4152,
+        602
+      ],
+      [
+        5608,
+        700
+      ],
+      [
+        6728,
+        665
+      ],
+      [
+        7400,
+        560
+      ],
+      [
+        7650,
+        459
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "sequential",
+    "auto": true,
+    "ratios": [
+      3.12,
+      2.24,
+      1.72,
+      1.38,
+      1.15,
+      0.98
+    ],
+    "reverse": -3.2,
+    "finalDrive": 3.25,
+    "shiftTimeS": 0.042,
+    "upshiftRpm": 7178,
+    "downshiftRpm": 5032
+  },
+  "brakes": {
+    "maxTorqueNm": 6800,
+    "frontBias": 0.54,
+    "padFrictionCoeff": 0.49,
+    "initialTempC": 190
+  },
+  "aero": {
+    "dragCdA": 0.92,
+    "downforceClA": 3.28,
+    "aeroBalanceFront": 0.46
+  },
+  "assists": {
+    "tractionControl": 0.65,
+    "abs": true,
+    "stability": 0.38,
+    "counterSteer": 0.28,
+    "throttleRampS": 0.06,
+    "brakeRampS": 0.05
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "id": "sebring",
+  "biome": "airfield_flat",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [
+    {
+      "start": 0,
+      "end": 420
+    },
+    {
+      "start": 4800,
+      "end": 5850
+    }
+  ],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 6019,
+  "sectors": [
+    "Turn 1–Hairpin",
+    "Fangio–Tower",
+    "Ullman–Sunset Bend"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

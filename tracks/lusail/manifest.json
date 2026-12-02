@@ -1,0 +1,91 @@
+{
+  "trackName": "Lusail International Circuit",
+  "circuitId": "lusail",
+  "totalLength": 5426.35000107648,
+  "totalLengthMeters": 5426.35000107648,
+  "sampleCount": 1085,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 362,
+      "collisionStartSample": 0,
+      "collisionEndSample": 387,
+      "startDistanceM": 0,
+      "endDistanceM": 1808.78333369216,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1933.92978205647,
+      "bounds": {
+        "min": [
+          -650.4739681400081,
+          9.144410752919264,
+          -793.6433477806378
+        ],
+        "max": [
+          110.91980104628523,
+          14.864821264467054,
+          -92.82514921548731
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/lusail_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/lusail_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 362,
+      "endSample": 723,
+      "collisionStartSample": 337,
+      "collisionEndSample": 748,
+      "startDistanceM": 1808.78333369216,
+      "endDistanceM": 3617.56666738432,
+      "collisionStartDistanceM": 1683.6368853278502,
+      "collisionEndDistanceM": 3742.71311574863,
+      "bounds": {
+        "min": [
+          -89.40556168962274,
+          9.825882305462745,
+          -542.8229964067332
+        ],
+        "max": [
+          603.4756480376769,
+          17.360193729714414,
+          345.56247044861783
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/lusail_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/lusail_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 723,
+      "endSample": 1085,
+      "collisionStartSample": 698,
+      "collisionEndSample": 1085,
+      "startDistanceM": 3617.56666738432,
+      "endDistanceM": 5426.35000107648,
+      "collisionStartDistanceM": 3492.4202190200103,
+      "collisionEndDistanceM": 5426.35000107648,
+      "bounds": {
+        "min": [
+          -534.7071962545724,
+          10.244410198067147,
+          -88.58059892405376
+        ],
+        "max": [
+          603.4756480376769,
+          17.360193729714414,
+          685.2632863133961
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/lusail_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/lusail_chunk_02.col.glb"
+    }
+  ]
+}

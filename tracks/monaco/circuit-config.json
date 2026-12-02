@@ -1,0 +1,25 @@
+{
+  "id": "monaco",
+  "biome": "harbor_street",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.32,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 1.5,
+  "trackWidthM": 10,
+  "seed": 3337,
+  "sectors": [
+    "Sainte Dévote–Massenet",
+    "Fairmont–Tunnel",
+    "Swimming Pool–Rascasse"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

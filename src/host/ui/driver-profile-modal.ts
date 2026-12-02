@@ -1,21 +1,27 @@
 import { DriverManager } from '../auth/driver-manager';
 import { COUNTRIES, formatCountryBadge } from '../../common/auth/countries';
 import { isDeveloperTag } from '../../common/auth/driver-types';
+import { getCosmetic } from '../../common/auth/social-types';
 
 export interface DriverProfileModalOptions {
   driverManager: DriverManager;
+  onOpenCustomization?: () => void;
+  onOpenShop?: () => void;
+  onOpenAdmin?: () => void;
 }
 
 export class DriverProfileModal {
   private container: HTMLElement;
   private modalEl: HTMLElement;
   private driverManager: DriverManager;
+  private options: DriverProfileModalOptions;
   private isOpen = false;
   private activeTab: 'stats' | 'claim' | 'login' = 'stats';
 
   constructor(container: HTMLElement, options: DriverProfileModalOptions) {
     this.container = container;
     this.driverManager = options.driverManager;
+    this.options = options;
 
     this.modalEl = document.createElement('div');
     this.modalEl.className = 'driver-modal-backdrop';
@@ -56,6 +62,9 @@ export class DriverProfileModal {
     this.isOpen = true;
     this.modalEl.style.display = 'flex';
     this.render();
+    void this.driverManager.refreshSocialState().then(() => {
+      if (this.isOpen) this.render();
+    });
   }
 
   public close(): void {
@@ -82,13 +91,16 @@ export class DriverProfileModal {
     const records = this.driverManager.getPersonalRecords();
     const driverTag = this.driverManager.getDriverTag();
     const isDev = account?.isDeveloper || isDeveloperTag(driverTag);
+    const social = this.driverManager.getSocialState();
+    const icon = getCosmetic(social?.loadout.iconId);
+    const equippedBadges = (social?.loadout.badgeIds || []).map((id) => getCosmetic(id)).filter(Boolean);
 
     this.modalEl.innerHTML = `
       <div class="driver-modal-window">
         <header class="driver-modal-header">
           <div class="driver-header-id-row">
             <span class="driver-avatar-circle" style="background-color: ${account?.avatarColor || (isDev ? '#f59e0b' : '#dc2626')};">
-              ${driverTag.substring(0, 2).toUpperCase()}
+              ${icon?.glyph || driverTag.substring(0, 2).toUpperCase()}
             </span>
             <div class="driver-id-meta">
               <div class="driver-tag-row">
@@ -96,6 +108,9 @@ export class DriverProfileModal {
                 <span class="driver-tag-badge">${driverTag}</span>
                 ${isDev ? '<span class="dev-badge">DEV</span>' : ''}
                 <span class="driver-country-tag">${formatCountryBadge(account?.countryCode || 'GLOBAL')}</span>
+                <span class="driver-equipped-badges">
+                  ${equippedBadges.map((badge) => `<span class="driver-equipped-badge" title="${badge!.name}">${badge!.glyph}</span>`).join('')}
+                </span>
                 ${
                   isGuest
                     ? '<span class="guest-pill">GUEST</span>'
@@ -112,6 +127,12 @@ export class DriverProfileModal {
             </svg>
           </button>
         </header>
+
+        <div class="driver-account-actions">
+          <button class="driver-account-action-btn" id="profile-customize-btn" type="button">CUSTOMIZE ACCOUNT</button>
+          <button class="driver-account-action-btn" id="profile-shop-btn" type="button">GARAGE SHOP</button>
+          ${isDev ? '<button class="driver-account-action-btn is-admin" id="profile-admin-btn" type="button">ADMIN DASHBOARD</button>' : ''}
+        </div>
 
         <div class="driver-tabs">
           <button class="driver-tab-btn ${this.activeTab === 'stats' ? 'active' : ''}" id="tab-btn-stats" type="button">STATS</button>
@@ -351,6 +372,19 @@ export class DriverProfileModal {
   private bindEvents(): void {
     const closeBtn = this.modalEl.querySelector('#driver-close-btn');
     closeBtn?.addEventListener('click', () => this.close());
+
+    this.modalEl.querySelector('#profile-customize-btn')?.addEventListener('click', () => {
+      this.close();
+      this.options.onOpenCustomization?.();
+    });
+    this.modalEl.querySelector('#profile-shop-btn')?.addEventListener('click', () => {
+      this.close();
+      this.options.onOpenShop?.();
+    });
+    this.modalEl.querySelector('#profile-admin-btn')?.addEventListener('click', () => {
+      this.close();
+      this.options.onOpenAdmin?.();
+    });
 
     const tabStats = this.modalEl.querySelector('#tab-btn-stats');
     tabStats?.addEventListener('click', () => {

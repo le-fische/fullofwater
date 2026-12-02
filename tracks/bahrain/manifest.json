@@ -1,0 +1,91 @@
+{
+  "trackName": "Bahrain International Circuit",
+  "circuitId": "bahrain",
+  "totalLength": 5416.3909519530225,
+  "totalLengthMeters": 5416.3909519530225,
+  "sampleCount": 1083,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 361,
+      "collisionStartSample": 0,
+      "collisionEndSample": 386,
+      "startDistanceM": 0,
+      "endDistanceM": 1805.4636506510076,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1930.6113158994601,
+      "bounds": {
+        "min": [
+          31.812226791944134,
+          6.168890727150601,
+          -544.6845660279627
+        ],
+        "max": [
+          834.804783073847,
+          26.85145526302593,
+          391.7894128902267
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/bahrain_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/bahrain_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 361,
+      "endSample": 722,
+      "collisionStartSample": 336,
+      "collisionEndSample": 747,
+      "startDistanceM": 1805.4636506510076,
+      "endDistanceM": 3610.927301302015,
+      "collisionStartDistanceM": 1680.315985402555,
+      "collisionEndDistanceM": 3736.0749665504677,
+      "bounds": {
+        "min": [
+          231.1307570903912,
+          11.355872870636421,
+          -417.91464182548015
+        ],
+        "max": [
+          834.804783073847,
+          26.85145526302593,
+          363.7995891703475
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/bahrain_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/bahrain_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 722,
+      "endSample": 1083,
+      "collisionStartSample": 697,
+      "collisionEndSample": 1083,
+      "startDistanceM": 3610.927301302015,
+      "endDistanceM": 5416.3909519530225,
+      "collisionStartDistanceM": 3485.7796360535626,
+      "collisionEndDistanceM": 5416.3909519530225,
+      "bounds": {
+        "min": [
+          25.49601258588009,
+          9.16869377967658,
+          136.2398919547779
+        ],
+        "max": [
+          747.5887081895163,
+          27.879858855982743,
+          659.2158110842081
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/bahrain_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/bahrain_chunk_02.col.glb"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "bathurst",
+  "biome": "eucalyptus_au",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 6213,
+  "sectors": [
+    "Hell Corner–Skyline",
+    "Esses–Forrest's Elbow",
+    "Conrod Straight–Finish"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

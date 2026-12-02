@@ -18,10 +18,11 @@ import {
   PRESET_LIVERIES,
   VehicleModelAdapter,
 } from '../render/livery-system';
+import { VehicleRegistry } from '../../common/vehicle-registry';
 import {
-  clonePorscheModel,
-  loadPorscheTemplate,
-} from '../render/porsche-model-cache';
+  cloneVehicleModel,
+  loadVehicleTemplate,
+} from '../render/vehicle-model-cache';
 import {
   RemoteCarRig,
   RemoteWheelVisualState,
@@ -618,6 +619,8 @@ interface RemotePeerSession {
   peerId: string;
   driverTag?: string;
   liveryIndex?: number;
+  vehicleId?: string;
+  mountedVehicleId?: string;
   rttMs?: number;
   carNumber: string;
   isReady: boolean;
@@ -670,6 +673,12 @@ export class WebRTCMultiplayerLobby {
   private roomGeneration = 0;
   private processedBrokerMessageIds = new Set<string>();
   private peers: Map<string, RemotePeerSession> = new Map();
+  private pendingIceCandidates = new Map<string, RTCIceCandidateInit[]>();
+  private pendingPeerReady = new Map<string, boolean>();
+  private pendingPeerCustomization = new Map<
+    string,
+    { driverTag?: string; liveryIndex?: number; carNumber?: string; vehicleId?: string; isHost?: boolean }
+  >();
   private poseSequence = 0;
   private poseSendAccumulatorMs = 0;
   private readonly poseSendIntervalMs = 1000 / 60;
@@ -703,6 +712,7 @@ export class WebRTCMultiplayerLobby {
   public onRaceTimingFinal?: (snapshot: RaceTimingSnapshot) => void;
 
   public localLiveryIndex = 0;
+  public localVehicleId = 'porsche_911_rsr_19_992';
   public localCarNumber = '80';
   public qualiResults: Map<string, { carNumber: string; bestLapMs: number }> = new Map();
   public isGridReady: boolean = false;
@@ -1145,17 +1155,30 @@ export class WebRTCMultiplayerLobby {
       liveryIndex: this.localLiveryIndex,
       carNumber: this.localCarNumber,
       driverTag: tag,
+      vehicleId: this.localVehicleId,
     });
   }
 
-  public setLocalCustomization(liveryIndex: number, carNumber: string, tag?: string): void {
+  public setVehicleId(vehicleId: string): void {
+    this.localVehicleId = VehicleRegistry.getVehicle(vehicleId).id;
+    this.broadcastCustomization({
+      liveryIndex: this.localLiveryIndex,
+      carNumber: this.localCarNumber,
+      driverTag: this.driverTag || this.localPeerId,
+      vehicleId: this.localVehicleId,
+    });
+  }
+
+  public setLocalCustomization(liveryIndex: number, carNumber: string, tag?: string, vehicleId?: string): void {
     this.localLiveryIndex = liveryIndex;
     this.localCarNumber = carNumber;
+    if (vehicleId) this.localVehicleId = VehicleRegistry.getVehicle(vehicleId).id;
     if (tag) this.driverTag = tag;
     this.broadcastCustomization({
       liveryIndex: this.localLiveryIndex,
       carNumber: this.localCarNumber,
       driverTag: this.driverTag || this.localPeerId,
+      vehicleId: this.localVehicleId,
     });
   }
 
@@ -1195,10 +1218,11 @@ export class WebRTCMultiplayerLobby {
     return this.isLocalReady;
   }
 
-  public broadcastCustomization(cust: { liveryIndex: number; carNumber: string; driverTag: string }): void {
+  public broadcastCustomization(cust: { liveryIndex: number; carNumber: string; driverTag: string; vehicleId?: string }): void {
     if (cust.driverTag) this.driverTag = cust.driverTag;
     if (typeof cust.liveryIndex === 'number') this.localLiveryIndex = cust.liveryIndex;
     if (cust.carNumber) this.localCarNumber = cust.carNumber;
+    if (cust.vehicleId) this.localVehicleId = VehicleRegistry.getVehicle(cust.vehicleId).id;
     void this.sendSignalBrokerMessage('peer_customization', cust);
     this.onPaddockRosterUpdate?.(this.getPaddockRoster());
   }
@@ -1226,6 +1250,9 @@ export class WebRTCMultiplayerLobby {
 
   private detachFromRoom(): void {
     this.processedBrokerMessageIds.clear();
+    this.pendingIceCandidates.clear();
+    this.pendingPeerReady.clear();
+    this.pendingPeerCustomization.clear();
     for (const peerId of Array.from(this.peers.keys())) {
       this.removePeer(peerId);
     }
@@ -1272,7 +1299,7 @@ export class WebRTCMultiplayerLobby {
 
   public launchHostRace(): void {
     if (!this.canLaunchSession()) {
-      this.notifySessionLocked('All connected drivers must be ready before the race can start.');
+      this.notifySessionLocked('All drivers in the room must be ready before the race can start.');
       return;
     }
     this.closeModal();
@@ -1349,8 +1376,9 @@ export class WebRTCMultiplayerLobby {
 
   private canLaunchSession(): boolean {
     if (!this.isHost) return false;
-    return this.getPaddockRoster().every((entry) =>
-      entry.peerId === 'RSR-PACE-91' || (entry.isConnected && entry.isReady)
+    const roster = this.getPaddockRoster();
+    return roster.length > 0 && roster.every((entry) =>
+      entry.peerId === 'RSR-PACE-91' || entry.isReady
     );
   }
 
@@ -1846,24 +1874,74 @@ export class WebRTCMultiplayerLobby {
         });
       }
 
-      // Check active peers: if host, connect to any newly discovered peers
-      if (Array.isArray(data.activePeers) && this.isHost) {
-        for (const peerId of data.activePeers) {
-          if (!this.peers.has(peerId) && this.canAcceptPeer(peerId)) {
-            await this.initiatePeerConnection(peerId);
+      // Reconcile active peers reported by signaling broker
+      if (Array.isArray(data.activePeers)) {
+        const activeSet = new Set<string>(data.activePeers);
+        for (const existingPeerId of Array.from(this.peers.keys())) {
+          if (existingPeerId === 'RSR-PACE-91' || existingPeerId.startsWith('MANUAL-')) continue;
+          if (!activeSet.has(existingPeerId)) {
+            this.removePeer(existingPeerId);
+          }
+        }
+        if (this.isHost) {
+          for (const peerId of data.activePeers) {
+            if (!this.peers.has(peerId) && this.canAcceptPeer(peerId)) {
+              await this.initiatePeerConnection(peerId);
+              this.syncLocalStateToPeer(peerId);
+            }
           }
         }
       }
 
-      // Process pending queued messages
+      // Process pending queued messages (never abort batch on a single ICE/signal error)
       if (Array.isArray(data.messages)) {
         for (const msg of data.messages) {
           if (generation !== this.roomGeneration || roomId !== this.roomId) return;
-          await this.handleIncomingBrokerMessage(msg);
+          try {
+            await this.handleIncomingBrokerMessage(msg);
+          } catch (_err) {
+            // Keep processing subsequent signaling/ready messages
+          }
         }
       }
     } catch (_e) {
       // Ignore poll network failures
+    }
+  }
+
+  private async flushPendingIceCandidates(remotePeerId: string, session: RemotePeerSession): Promise<void> {
+    const queued = this.pendingIceCandidates.get(remotePeerId);
+    if (!queued || queued.length === 0) return;
+    this.pendingIceCandidates.delete(remotePeerId);
+    for (const candidate of queued) {
+      try {
+        await session.pc.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (_err) {
+        // Ignore stale or duplicate ICE candidates
+      }
+    }
+  }
+
+  private syncLocalStateToPeer(remotePeerId: string): void {
+    if (!remotePeerId || remotePeerId === this.localPeerId) return;
+    void this.sendSignalBrokerMessage(
+      'peer_ready_sync',
+      { isReady: this.isLocalReady, isHost: this.isHost },
+      remotePeerId
+    );
+    void this.sendSignalBrokerMessage(
+      'peer_customization',
+      {
+        liveryIndex: this.localLiveryIndex,
+        carNumber: this.localCarNumber,
+        driverTag: this.driverTag || this.localPeerId,
+        vehicleId: this.localVehicleId,
+        isHost: this.isHost,
+      },
+      remotePeerId
+    );
+    if (this.isHost) {
+      void this.sendSignalBrokerMessage('lobby_config_update', { config: this.lobbyConfig }, remotePeerId);
     }
   }
 
@@ -1879,14 +1957,32 @@ export class WebRTCMultiplayerLobby {
     }
 
     if (msg.type === 'peer_joined' && msg.from) {
+      const joinedHost = !!(msg.payload?.isHost ?? msg.isHost);
+      const joinedTag = msg.payload?.driverTag ?? msg.driverTag;
       if (this.isHost && !this.peers.has(msg.from) && this.canAcceptPeer(msg.from)) {
         await this.initiatePeerConnection(msg.from);
-        const session = this.peers.get(msg.from);
-        if (session) session.isHost = !!(msg.payload?.isHost ?? msg.isHost);
       }
+      const session = this.peers.get(msg.from);
+      if (session) {
+        session.isHost = joinedHost;
+        if (joinedTag) session.driverTag = joinedTag;
+        this.refreshLobbyUI();
+        this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+      } else {
+        const prev = this.pendingPeerCustomization.get(msg.from) || {};
+        this.pendingPeerCustomization.set(msg.from, {
+          ...prev,
+          isHost: joinedHost,
+          ...(joinedTag ? { driverTag: joinedTag } : {}),
+        });
+      }
+      this.syncLocalStateToPeer(msg.from);
     } else if (msg.type === 'host_changed' && (msg.hostPeerId || msg.payload?.hostPeerId)) {
       const hostPeerId = msg.hostPeerId || msg.payload.hostPeerId;
       const promoted = hostPeerId === this.localPeerId;
+      for (const session of this.peers.values()) {
+        session.isHost = session.peerId === hostPeerId;
+      }
       this.setIsHost(promoted);
       if (promoted) {
         this.broadcastLobbyConfig();
@@ -1898,6 +1994,7 @@ export class WebRTCMultiplayerLobby {
         for (const remotePeerId of msg.peers) {
           if (!this.peers.has(remotePeerId) && this.canAcceptPeer(remotePeerId)) {
             await this.initiatePeerConnection(remotePeerId);
+            this.syncLocalStateToPeer(remotePeerId);
           }
         }
       }
@@ -1908,40 +2005,75 @@ export class WebRTCMultiplayerLobby {
     } else if (msg.type === 'webrtc_answer' && msg.from && (msg.sdp || msg.payload?.sdp)) {
       await this.handleIncomingAnswer(msg.from, msg.sdp || msg.payload?.sdp);
     } else if (msg.type === 'webrtc_ice' && msg.from && (msg.candidate || msg.payload?.candidate)) {
+      const candidate = msg.candidate || msg.payload?.candidate;
       const session = this.peers.get(msg.from);
-      if (session) {
-        await session.pc.addIceCandidate(new RTCIceCandidate(msg.candidate || msg.payload?.candidate));
+      if (!session || !session.pc.remoteDescription) {
+        const queue = this.pendingIceCandidates.get(msg.from) || [];
+        if (queue.length < 64) {
+          queue.push(candidate);
+          this.pendingIceCandidates.set(msg.from, queue);
+        }
+      } else {
+        try {
+          await session.pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (_err) {
+          // Ignore invalid or late ICE candidate
+        }
       }
     } else if (msg.type === 'lobby_config_update' && (msg.config || msg.payload?.config)) {
       this.applyIncomingLobbyConfig(msg.config || msg.payload?.config);
     } else if (msg.type === 'peer_ready_sync' && msg.from) {
+      const isReady = !!(msg.isReady ?? msg.payload?.isReady);
+      const isPeerHost = msg.isHost ?? msg.payload?.isHost;
       const session = this.peers.get(msg.from);
       if (session) {
-        session.isReady = !!(msg.isReady ?? msg.payload?.isReady);
+        session.isReady = isReady;
+        if (typeof isPeerHost === 'boolean') session.isHost = isPeerHost;
         this.refreshLobbyUI();
         this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+      } else {
+        this.pendingPeerReady.set(msg.from, isReady);
+        if (typeof isPeerHost === 'boolean') {
+          const prev = this.pendingPeerCustomization.get(msg.from) || {};
+          this.pendingPeerCustomization.set(msg.from, { ...prev, isHost: isPeerHost });
+        }
       }
     } else if (msg.type === 'peer_customization' && msg.from) {
+      const driverTag = msg.driverTag || msg.payload?.driverTag;
+      const liveryIndex = msg.liveryIndex ?? msg.payload?.liveryIndex;
+      const carNumber = msg.carNumber || msg.payload?.carNumber;
+      const rawVehicleId = msg.vehicleId || msg.payload?.vehicleId;
+      const isPeerHost = msg.isHost ?? msg.payload?.isHost;
       const session = this.peers.get(msg.from);
       if (session) {
-        if (msg.driverTag || msg.payload?.driverTag) {
-          session.driverTag = msg.driverTag || msg.payload?.driverTag;
+        if (driverTag) session.driverTag = driverTag;
+        if (typeof liveryIndex === 'number') session.liveryIndex = liveryIndex;
+        if (carNumber) session.carNumber = carNumber;
+        if (rawVehicleId) {
+          session.vehicleId = VehicleRegistry.getVehicle(rawVehicleId).id;
         }
-        if (typeof (msg.liveryIndex ?? msg.payload?.liveryIndex) === 'number') {
-          session.liveryIndex = msg.liveryIndex ?? msg.payload?.liveryIndex;
-        }
-        if (msg.carNumber || msg.payload?.carNumber) {
-          session.carNumber = msg.carNumber || msg.payload?.carNumber;
-        }
-        const peerPorsche = session.meshGroup.getObjectByName('Peer_Porsche_911_Model');
-        if (peerPorsche) {
-          this.applyPeerPorscheLivery(peerPorsche, session.liveryIndex ?? 0, session.carNumber || '80');
+        if (typeof isPeerHost === 'boolean') session.isHost = isPeerHost;
+        const peerModel = session.meshGroup.getObjectByName('Peer_Vehicle_Model');
+        if (peerModel) {
+          this.applyPeerVehicleLivery(peerModel, session.vehicleId, session.liveryIndex ?? 0, session.carNumber || '80');
+          if (session.vehicleId && session.vehicleId !== session.mountedVehicleId) this.mountRemoteVehicle(session, true);
         }
         this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+      } else {
+        const prev = this.pendingPeerCustomization.get(msg.from) || {};
+        this.pendingPeerCustomization.set(msg.from, {
+          ...prev,
+          ...(driverTag ? { driverTag } : {}),
+          ...(typeof liveryIndex === 'number' ? { liveryIndex } : {}),
+          ...(carNumber ? { carNumber } : {}),
+          ...(rawVehicleId ? { vehicleId: VehicleRegistry.getVehicle(rawVehicleId).id } : {}),
+          ...(typeof isPeerHost === 'boolean' ? { isHost: isPeerHost } : {}),
+        });
       }
     } else if (msg.type === 'paddock_return') {
       this.lobbyConfig.sessionStage = 'paddock';
       this.isLocalReady = false;
+      this.pendingPeerReady.clear();
       for (const session of this.peers.values()) {
         session.isReady = false;
       }
@@ -1957,7 +2089,16 @@ export class WebRTCMultiplayerLobby {
     } else if (msg.type === 'quali_lap_result' && msg.from) {
       this.recordQualiResult(msg.from, msg.carNumber || msg.payload?.carNumber, msg.bestLapMs || msg.payload?.bestLapMs);
     } else if (msg.type === 'grid_ready_sync' && msg.from) {
+      const isGridReady = !!(msg.isReady ?? msg.payload?.isReady);
+      const session = this.peers.get(msg.from);
+      if (session) {
+        session.isReady = isGridReady;
+      } else {
+        this.pendingPeerReady.set(msg.from, isGridReady);
+      }
       this.refreshGridStagingUI();
+      this.refreshLobbyUI();
+      this.onPaddockRosterUpdate?.(this.getPaddockRoster());
     } else if (msg.type === 'grid_order_update' && (Array.isArray(msg.gridOrder) || Array.isArray(msg.payload?.gridOrder))) {
       this.customGridOrder = msg.gridOrder || msg.payload?.gridOrder;
       this.refreshGridStagingUI();
@@ -1969,8 +2110,11 @@ export class WebRTCMultiplayerLobby {
       this.applyIncomingLobbyConfig(config);
       this.beginTimingSession('race', config.timingSessionId);
       this.onStartRace?.(this.lobbyConfig, msg.gridOrder || msg.payload?.gridOrder);
-    } else if (msg.type === 'webrtc_peer_left' && msg.peerId) {
-      this.removePeer(msg.peerId);
+    } else if (msg.type === 'webrtc_peer_left') {
+      const departedPeerId = msg.peerId || msg.payload?.peerId || msg.from;
+      if (departedPeerId && departedPeerId !== this.localPeerId) {
+        this.removePeer(departedPeerId);
+      }
     }
   }
 
@@ -1979,7 +2123,7 @@ export class WebRTCMultiplayerLobby {
   }
 
   private broadcastReadyState(): void {
-    void this.sendSignalBrokerMessage('peer_ready_sync', { isReady: this.isLocalReady });
+    void this.sendSignalBrokerMessage('peer_ready_sync', { isReady: this.isLocalReady, isHost: this.isHost });
   }
 
   private applyIncomingLobbyConfig(config: Partial<LobbyConfig>): void {
@@ -1997,7 +2141,7 @@ export class WebRTCMultiplayerLobby {
 
   public launchHostQualifying(): void {
     if (!this.canLaunchSession()) {
-      this.notifySessionLocked('All connected drivers must be ready before qualifying can start.');
+      this.notifySessionLocked('All drivers in the room must be ready before qualifying can start.');
       return;
     }
     this.closeModal();
@@ -2142,11 +2286,13 @@ export class WebRTCMultiplayerLobby {
 
     this.gridReadyBtnEl?.addEventListener('click', () => {
       this.isGridReady = !this.isGridReady;
+      this.isLocalReady = this.isGridReady;
       if (this.gridReadyBtnEl) {
         this.gridReadyBtnEl.textContent = this.isGridReady ? 'RACE READY: ✅ READY' : 'RACE READY: NOT READY';
         this.gridReadyBtnEl.classList.toggle('ready-active', this.isGridReady);
       }
       void this.sendSignalBrokerMessage('grid_ready_sync', { isReady: this.isGridReady });
+      this.onPaddockRosterUpdate?.(this.getPaddockRoster());
     });
 
     this.gridShuffleBtnEl?.addEventListener('click', () => {
@@ -2231,7 +2377,7 @@ export class WebRTCMultiplayerLobby {
 
   public launchHostRaceWithRandomGrid(): void {
     if (!this.canLaunchSession()) {
-      this.notifySessionLocked('All connected drivers must be ready before the race can start.');
+      this.notifySessionLocked('All drivers in the room must be ready before the race can start.');
       return;
     }
     this.closeModal();
@@ -2250,7 +2396,7 @@ export class WebRTCMultiplayerLobby {
 
   public launchHostRaceFromGrid(): void {
     if (!this.canLaunchSession()) {
-      this.notifySessionLocked('All connected drivers must be ready before the race can start.');
+      this.notifySessionLocked('All drivers in the room must be ready before the race can start.');
       return;
     }
     this.closeModal();
@@ -2281,11 +2427,19 @@ export class WebRTCMultiplayerLobby {
     const rig = new RemoteCarRig(remotePeerId);
     this.scene.add(rig.root);
 
+    const pendingCust = this.pendingPeerCustomization.get(remotePeerId);
+    const pendingReady = this.pendingPeerReady.get(remotePeerId);
+    this.pendingPeerCustomization.delete(remotePeerId);
+    this.pendingPeerReady.delete(remotePeerId);
+
     const session: RemotePeerSession = {
       peerId: remotePeerId,
-      carNumber: remotePeerId.replace(/\D/g, '').slice(0, 2) || '92',
-      isReady: false,
-      isHost: false,
+      driverTag: pendingCust?.driverTag,
+      liveryIndex: pendingCust?.liveryIndex,
+      vehicleId: pendingCust?.vehicleId,
+      carNumber: pendingCust?.carNumber || remotePeerId.replace(/\D/g, '').slice(0, 2) || '92',
+      isReady: pendingReady ?? false,
+      isHost: pendingCust?.isHost ?? false,
       pc,
       dc: null,
       meshGroup: rig.root,
@@ -2312,7 +2466,7 @@ export class WebRTCMultiplayerLobby {
     };
 
     this.peers.set(remotePeerId, session);
-    this.mountRemotePorsche(session);
+    this.mountRemoteVehicle(session);
 
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
@@ -2337,10 +2491,13 @@ export class WebRTCMultiplayerLobby {
     pc.onconnectionstatechange = () => {
       if (this.peers.get(remotePeerId) !== session) return;
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        this.removePeer(remotePeerId);
+        session.dc = null;
+        this.refreshLobbyUI();
+        this.onPaddockRosterUpdate?.(this.getPaddockRoster());
       }
     };
     this.refreshLobbyUI();
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
     return session;
   }
 
@@ -2354,11 +2511,17 @@ export class WebRTCMultiplayerLobby {
       session.lastPoseSequence = null;
       session.meshGroup.visible = false;
       this.refreshLobbyUI();
+      this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+      this.syncLocalStateToPeer(session.peerId);
     };
 
     dc.onclose = () => {
       if (this.peers.get(session.peerId) !== session) return;
-      this.removePeer(session.peerId);
+      if (session.dc === dc) {
+        session.dc = null;
+        this.refreshLobbyUI();
+        this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+      }
     };
 
     dc.onmessage = (ev) => {
@@ -2448,6 +2611,7 @@ export class WebRTCMultiplayerLobby {
     const session = this.createPeerSession(remotePeerId, false);
     if (!session) return;
     await session.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await this.flushPendingIceCandidates(remotePeerId, session);
     const answer = await session.pc.createAnswer();
     await session.pc.setLocalDescription(answer);
 
@@ -2456,6 +2620,7 @@ export class WebRTCMultiplayerLobby {
       { sdp: session.pc.localDescription },
       remotePeerId
     );
+    this.syncLocalStateToPeer(remotePeerId);
   }
 
   private async handleIncomingAnswer(
@@ -2465,7 +2630,9 @@ export class WebRTCMultiplayerLobby {
     const session = this.peers.get(remotePeerId);
     if (!session) return;
     await session.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await this.flushPendingIceCandidates(remotePeerId, session);
     this.refreshLobbyUI();
+    this.onPaddockRosterUpdate?.(this.getPaddockRoster());
   }
 
   public async createManualOfferInvite(): Promise<string | null> {
@@ -2553,6 +2720,9 @@ export class WebRTCMultiplayerLobby {
   }
 
   public removePeer(peerId: string): void {
+    this.pendingIceCandidates.delete(peerId);
+    this.pendingPeerReady.delete(peerId);
+    this.pendingPeerCustomization.delete(peerId);
     const session = this.peers.get(peerId);
     if (!session) return;
     this.peers.delete(peerId);
@@ -2802,7 +2972,7 @@ export class WebRTCMultiplayerLobby {
     }
   }
 
-  private applyPeerPorscheLivery(peerModel: THREE.Object3D, liveryIndex: number, carNumber: string): void {
+  private applyPeerVehicleLivery(peerModel: THREE.Object3D, vehicleId: string | undefined, liveryIndex: number, carNumber: string): void {
     const liv = PRESET_LIVERIES[liveryIndex] || PRESET_LIVERIES[0];
     const paintMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(liv.primaryColor),
@@ -2827,26 +2997,30 @@ export class WebRTCMultiplayerLobby {
       roughness: 0.3,
       metalness: 0.4,
     });
-    VehicleModelAdapter.applyLivery(peerModel, liv, paintMat, caliperMat, rimMat, endplateMat, carNumber);
+    const entry = VehicleRegistry.getVehicle(vehicleId || 'porsche_911_rsr_19_992');
+    VehicleModelAdapter.applyLivery(peerModel, liv, paintMat, caliperMat, rimMat, endplateMat, carNumber, entry.wrapBounds);
   }
 
-  private mountRemotePorsche(session: RemotePeerSession): void {
+  private mountRemoteVehicle(session: RemotePeerSession, force = false): void {
     if (typeof window === 'undefined') return;
+    const vehicleId = VehicleRegistry.getVehicle(session.vehicleId || 'porsche_911_rsr_19_992').id;
+    if (!force && session.mountedVehicleId === vehicleId) return;
     const mount = (model?: THREE.Object3D) => {
       if (!model || this.peers.get(session.peerId) !== session) return;
-      this.applyPeerPorscheLivery(model, session.liveryIndex ?? 0, session.carNumber);
-      session.rig.mountPorscheModel(model);
+      this.applyPeerVehicleLivery(model, vehicleId, session.liveryIndex ?? 0, session.carNumber);
+      session.rig.mountVehicleModel(model, vehicleId);
+      session.mountedVehicleId = vehicleId;
     };
 
-    const cached = clonePorscheModel();
+    const cached = cloneVehicleModel(vehicleId);
     if (cached) {
       mount(cached);
       this.addRemoteDriverTag(session);
       return;
     }
 
-    void loadPorscheTemplate()
-      .then((template) => mount(clonePorscheModel(template) ?? undefined))
+    void loadVehicleTemplate(vehicleId)
+      .then((template) => mount(cloneVehicleModel(vehicleId, template) ?? undefined))
       .catch(() => {
         // The procedural fallback remains visible until a model is available.
       });

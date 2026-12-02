@@ -1,79 +1,107 @@
-/**
- * Track Pipeline CLI: Generate Nürburgring Nordschleife Manifest & Assets
- */
-
 import fs from 'fs';
 import path from 'path';
-import { NordschleifeCenterline } from '../../src/host/streaming/centerline';
+import { getArtifactPaths, getCircuitRuntimeConfig, normalizeCircuitId } from '../../src/common/circuit-registry';
+import { CircuitCenterline } from '../../src/host/streaming/centerline';
+import { getArgument, getCircuitArgument, hasFlag } from './cli';
+import { fetchCircuitOsm } from './fetch-osm';
+import { ensureCircuitDem } from './parse-dgm1';
 import { TrackSweeper } from './sweep-track';
-import { NORDSCHLEIFE_LANDMARKS } from '../../src/host/streaming/landmarks';
 
-export async function generateNordschleifeData(): Promise<void> {
-  console.log('🏁 Starting Nürburgring Nordschleife 20.8 km Track Asset Generation...');
-
-  const outputDir = path.resolve(process.cwd(), 'tracks/nordschleife');
-  fs.mkdirSync(outputDir, { recursive: true });
-
-  // 1. Initialize mathematical centerline spline
-  console.log('1. Building 20,832m centerline spline & parallel transport frames...');
-  const centerline = new NordschleifeCenterline();
-  console.log(`   Generated ${centerline.samples.length} equidistant samples at ${centerline.sampleSpacingM}m spacing.`);
-
-  // 2. Generate Partition Manifest
-  console.log('2. Partitioning into 11 chunks with 100m collision overlaps...');
-  const manifest = TrackSweeper.generateChunkManifest();
-
-  const manifestPath = path.join(outputDir, 'manifest.json');
-  fs.writeFileSync(
-    manifestPath,
-    JSON.stringify(
-      {
-        trackName: 'Nürburgring Nordschleife',
-        lengthMeters: centerline.totalLengthM,
-        chunkCount: TrackSweeper.CHUNK_COUNT,
-        landmarks: NORDSCHLEIFE_LANDMARKS,
-        chunks: manifest.chunks,
-      },
-      null,
-      2
-    )
-  );
-  console.log(`   ✅ Manifest written -> ${manifestPath}`);
-
-  // 3. Export binary centerline data for high-speed runtime loading
-  console.log('3. Exporting binary centerline buffer (centerline.bin)...');
-  const sampleCount = centerline.samples.length;
-  // Format per sample (60 bytes):
-  // float32 dist, pos.x, pos.y, pos.z, tan.x, tan.y, tan.z, norm.x, norm.y, norm.z, binorm.x, binorm.y, binorm.z, bankingRad, trackWidth
-  const buffer = new Float32Array(sampleCount * 15);
-
-  let offset = 0;
-  for (const sp of centerline.samples) {
-    buffer[offset++] = sp.distance;
-    buffer[offset++] = sp.position.x;
-    buffer[offset++] = sp.position.y;
-    buffer[offset++] = sp.position.z;
-    buffer[offset++] = sp.tangent.x;
-    buffer[offset++] = sp.tangent.y;
-    buffer[offset++] = sp.tangent.z;
-    buffer[offset++] = sp.normal.x;
-    buffer[offset++] = sp.normal.y;
-    buffer[offset++] = sp.normal.z;
-    buffer[offset++] = sp.binormal.x;
-    buffer[offset++] = sp.binormal.y;
-    buffer[offset++] = sp.binormal.z;
-    buffer[offset++] = sp.bankingRad;
-    buffer[offset++] = sp.trackWidth;
-  }
-
-  const binaryPath = path.join(outputDir, 'centerline.bin');
-  fs.writeFileSync(binaryPath, Buffer.from(buffer.buffer));
-  console.log(`   ✅ Binary centerline written -> ${binaryPath} (${(buffer.byteLength / 1024).toFixed(1)} KB)`);
-
-  console.log('🎉 Nordschleife Track Generation Completed Successfully!');
+function writeMinimap(centerline: CircuitCenterline): string {
+  const xs = centerline.samples.map((sample) => sample.position.x);
+  const zs = centerline.samples.map((sample) => sample.position.z);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const width = 1000;
+  const height = 620;
+  const padding = 36;
+  const scale = Math.min((width - padding * 2) / Math.max(1, maxX - minX), (height - padding * 2) / Math.max(1, maxZ - minZ));
+  const offsetX = (width - (maxX - minX) * scale) / 2;
+  const offsetY = (height - (maxZ - minZ) * scale) / 2;
+  const points = centerline.samples.map((sample) => {
+    const x = offsetX + (sample.position.x - minX) * scale;
+    const y = height - (offsetY + (sample.position.z - minZ) * scale);
+    return `${x.toFixed(2)},${y.toFixed(2)}`;
+  }).join(' ');
+  const start = centerline.samples[0].position;
+  const startX = offsetX + (start.x - minX) * scale;
+  const startY = height - (offsetY + (start.z - minZ) * scale);
+  const escapedName = centerline.trackName.replace(/[<>&"]/g, '');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapedName}">
+  <rect width="100%" height="100%" rx="24" fill="#090d14"/>
+  <polyline points="${points} ${points.split(' ')[0]}" fill="none" stroke="#334155" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="${points} ${points.split(' ')[0]}" fill="none" stroke="#e2e8f0" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="${startX.toFixed(2)}" cy="${startY.toFixed(2)}" r="9" fill="#ef4444" stroke="#fff" stroke-width="3"/>
+  <text x="${padding}" y="${height - padding}" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="20">${escapedName}</text>
+</svg>
+`;
 }
 
-generateNordschleifeData().catch((err) => {
-  console.error('Track generation failed:', err);
-  process.exit(1);
-});
+export async function generateCircuitData(circuitId: string): Promise<void> {
+  const id = normalizeCircuitId(circuitId);
+  const paths = getArtifactPaths(id);
+  const definition = paths.definition;
+  if (definition.source === 'procedural') throw new Error('Proving Ground is rendered by SkidpadArena; external track generation is not applicable.');
+  await fetchCircuitOsm(id, hasFlag('force'));
+  await ensureCircuitDem(id, getArgument('input'), hasFlag('force'));
+  const conditioned = JSON.parse(fs.readFileSync(paths.osm, 'utf8'));
+  const centerline = new CircuitCenterline(id, conditioned, getCircuitRuntimeConfig(id));
+  const manifest = TrackSweeper.generateChunkManifest(centerline.totalLengthM, centerline.samples.length, id);
+  TrackSweeper.populateChunkBounds(manifest, centerline.samples.map((sample) => [sample.position.x, sample.position.y, sample.position.z] as [number, number, number]).map((position) => ({ position })));
+
+  const binary = new Float32Array(centerline.samples.length * 15);
+  let offset = 0;
+  for (const sample of centerline.samples) {
+    binary[offset++] = sample.distance;
+    binary[offset++] = sample.position.x;
+    binary[offset++] = sample.position.y;
+    binary[offset++] = sample.position.z;
+    binary[offset++] = sample.tangent.x;
+    binary[offset++] = sample.tangent.y;
+    binary[offset++] = sample.tangent.z;
+    binary[offset++] = sample.normal.x;
+    binary[offset++] = sample.normal.y;
+    binary[offset++] = sample.normal.z;
+    binary[offset++] = sample.binormal.x;
+    binary[offset++] = sample.binormal.y;
+    binary[offset++] = sample.binormal.z;
+    binary[offset++] = sample.bankingRad;
+    binary[offset++] = sample.trackWidth;
+  }
+
+  fs.mkdirSync(paths.directory, { recursive: true });
+  fs.mkdirSync(path.dirname(paths.minimap), { recursive: true });
+  fs.writeFileSync(paths.manifest, JSON.stringify({
+    trackName: centerline.trackName,
+    circuitId: id,
+    totalLength: centerline.totalLengthM,
+    totalLengthMeters: centerline.totalLengthM,
+    sampleCount: centerline.samples.length,
+    sampleSpacingM: centerline.sampleSpacingM,
+    chunkCount: manifest.chunkCount,
+    collisionOverlapSamples: TrackSweeper.COLLISION_OVERLAP_SAMPLES,
+    startFinishDistanceM: 0,
+    chunks: manifest.chunks,
+  }, null, 2));
+  fs.writeFileSync(paths.centerline, Buffer.from(binary.buffer));
+  fs.writeFileSync(paths.config, JSON.stringify({
+    ...getCircuitRuntimeConfig(id),
+    sectors: definition.sectors,
+    elevationSmoothingSigmaM: definition.elevationSmoothingSigmaM,
+  }, null, 2));
+  fs.writeFileSync(paths.minimap, writeMinimap(centerline));
+  console.log(`Generated ${id}: ${centerline.samples.length} samples, ${manifest.chunkCount} chunks, ${paths.manifest}`);
+}
+
+export async function generateNordschleifeData(): Promise<void> {
+  await generateCircuitData('nordschleife');
+}
+
+if (process.argv[1]?.endsWith('generate-track.ts')) {
+  generateCircuitData(getCircuitArgument('nordschleife')).catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

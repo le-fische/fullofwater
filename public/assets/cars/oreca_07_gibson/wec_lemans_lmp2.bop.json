@@ -1,0 +1,11 @@
+{
+  "id": "oreca_07_gibson_wec_lemans_lmp2",
+  "vehicleId": "oreca_07_gibson",
+  "series": "WEC Le Mans (LMP2 550 HP)",
+  "massKg": 970,
+  "restrictorPercent": 92,
+  "powerPS": 550,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.91,
+  "downforceScale": 0.88
+}

@@ -15,6 +15,7 @@
     "test:phase5d": "tsx scripts/test-phase5d.ts",
     "test:phase5e": "tsx scripts/test-phase5e.ts",
     "test:phase-I": "tsx scripts/test-phase-I.ts",
+    "test:phase-I-C": "tsx scripts/test-phase-I-C.ts",
     "test:phase-II-A": "tsx scripts/test-phase-II-A.ts",
     "test:input-guard": "tsx scripts/test-input-focus-hotkeys.ts",
     "test:keyboard": "tsx scripts/test-keyboard-steering.ts",
@@ -23,6 +24,8 @@
     "test:mobile-steer": "tsx scripts/test-mobile-steering.ts",
     "test:paddock": "tsx scripts/test-paddock-lobby-flow.ts",
     "test:cookie-auth": "tsx scripts/test-cookie-auth.ts",
+    "test:vehicles": "tsx scripts/test-vehicle-roster.ts",
+    "test:tracks": "tsx scripts/test-track-roster.ts",
     "generate:track": "tsx scripts/track-pipeline/generate-track.ts",
     "build": "tsc && vite build && esbuild api/handler.ts --bundle --platform=node --format=esm --external:@vercel/functions --external:ws --outfile=api/[...route].js",
     "preview": "vite preview --host"

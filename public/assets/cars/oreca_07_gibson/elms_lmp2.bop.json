@@ -1,0 +1,11 @@
+{
+  "id": "oreca_07_gibson_elms_lmp2",
+  "vehicleId": "oreca_07_gibson",
+  "series": "ELMS (LMP2 600 HP)",
+  "massKg": 950,
+  "restrictorPercent": 100,
+  "powerPS": 600,
+  "tireCompound": "slick_soft",
+  "dragScale": 1.02,
+  "downforceScale": 1.04
+}

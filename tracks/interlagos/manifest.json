@@ -1,0 +1,91 @@
+{
+  "trackName": "Autódromo José Carlos Pace",
+  "circuitId": "interlagos",
+  "totalLength": 4306.746495456424,
+  "totalLengthMeters": 4306.746495456424,
+  "sampleCount": 861,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 287,
+      "collisionStartSample": 0,
+      "collisionEndSample": 312,
+      "startDistanceM": 0,
+      "endDistanceM": 1435.5821651521412,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1560.778284206107,
+      "bounds": {
+        "min": [
+          -303.74266263137747,
+          745.3635551955346,
+          -184.07726161773365
+        ],
+        "max": [
+          299.63753177532504,
+          787.7238201682347,
+          605.3257392639696
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/interlagos_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/interlagos_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 287,
+      "endSample": 574,
+      "collisionStartSample": 262,
+      "collisionEndSample": 599,
+      "startDistanceM": 1435.5821651521412,
+      "endDistanceM": 2871.1643303042824,
+      "collisionStartDistanceM": 1310.3860460981755,
+      "collisionEndDistanceM": 2996.3604493582484,
+      "bounds": {
+        "min": [
+          -305.63371059813727,
+          745.3635551955346,
+          -284.5926110534145
+        ],
+        "max": [
+          299.63753177532504,
+          773.8790472033909,
+          157.1024460928161
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/interlagos_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/interlagos_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 574,
+      "endSample": 861,
+      "collisionStartSample": 549,
+      "collisionEndSample": 861,
+      "startDistanceM": 2871.1643303042824,
+      "endDistanceM": 4306.746495456424,
+      "collisionStartDistanceM": 2745.9682112503165,
+      "collisionEndDistanceM": 4306.746495456424,
+      "bounds": {
+        "min": [
+          -367.55339663765614,
+          751.426057022601,
+          -445.723161310888
+        ],
+        "max": [
+          87.12752478881166,
+          786.557017296228,
+          300.9077641261341
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/interlagos_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/interlagos_chunk_02.col.glb"
+    }
+  ]
+}

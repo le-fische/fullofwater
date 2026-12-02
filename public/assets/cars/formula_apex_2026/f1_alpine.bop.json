@@ -1,0 +1,11 @@
+{
+  "id": "f1_alpine",
+  "vehicleId": "formula_apex_2026",
+  "series": "BWT Alpine F1 Team",
+  "massKg": 802,
+  "torqueScale": 0.975,
+  "dragScale": 1.01,
+  "downforceScale": 0.98,
+  "aeroBalanceFront": 0.435,
+  "powerPS": 975
+}

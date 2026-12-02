@@ -1,0 +1,117 @@
+{
+  "trackName": "Circuit de Spa-Francorchamps",
+  "circuitId": "spa_francorchamps",
+  "totalLength": 6993.583707450182,
+  "totalLengthMeters": 6993.583707450182,
+  "sampleCount": 1399,
+  "sampleSpacingM": 5,
+  "chunkCount": 4,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 350,
+      "collisionStartSample": 0,
+      "collisionEndSample": 375,
+      "startDistanceM": 0,
+      "endDistanceM": 1748.3959268625456,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1873.4600131903385,
+      "bounds": {
+        "min": [
+          -542.4114888978598,
+          392.4371278744862,
+          -1029.8521203165112
+        ],
+        "max": [
+          316.75589169052836,
+          441.96638750561,
+          88.07125327381422
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/spa_francorchamps_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/spa_francorchamps_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 350,
+      "endSample": 700,
+      "collisionStartSample": 325,
+      "collisionEndSample": 725,
+      "startDistanceM": 1748.3959268625456,
+      "endDistanceM": 3496.791853725091,
+      "collisionStartDistanceM": 1623.3318405347527,
+      "collisionEndDistanceM": 3621.8559400528843,
+      "bounds": {
+        "min": [
+          85.72101668619355,
+          412.0328600938096,
+          -147.33549510254326
+        ],
+        "max": [
+          464.5513721823923,
+          469.7472113254359,
+          1037.7528346525003
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/spa_francorchamps_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/spa_francorchamps_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 700,
+      "endSample": 1049,
+      "collisionStartSample": 675,
+      "collisionEndSample": 1074,
+      "startDistanceM": 3496.791853725091,
+      "endDistanceM": 5245.187780587637,
+      "collisionStartDistanceM": 3371.727767397298,
+      "collisionEndDistanceM": 5370.25186691543,
+      "bounds": {
+        "min": [
+          -809.8780533488937,
+          366.4668557827622,
+          308.44029811491197
+        ],
+        "max": [
+          222.06309912322686,
+          436.51771904757885,
+          916.6388951758815
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/spa_francorchamps_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/spa_francorchamps_chunk_02.col.glb"
+    },
+    {
+      "index": 3,
+      "name": "chunk_03",
+      "startSample": 1049,
+      "endSample": 1399,
+      "collisionStartSample": 1024,
+      "collisionEndSample": 1399,
+      "startDistanceM": 5245.187780587637,
+      "endDistanceM": 6993.583707450182,
+      "collisionStartDistanceM": 5120.123694259843,
+      "collisionEndDistanceM": 6993.583707450182,
+      "bounds": {
+        "min": [
+          -809.8780533488937,
+          366.47396799904635,
+          -674.4772689678666
+        ],
+        "max": [
+          -207.36367398814374,
+          416.7335244714985,
+          836.803060187178
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/spa_francorchamps_chunk_03.glb",
+      "collisionMesh": "/assets/track/chunks/spa_francorchamps_chunk_03.col.glb"
+    }
+  ]
+}

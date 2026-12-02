@@ -11,11 +11,21 @@
   <div id="hud-root"></div>
   <div id="menu-container"></div>
   <div id="loading-screen" class="loading-screen" role="status" aria-live="polite">
+    <div class="loading-grid" aria-hidden="true"></div>
+    <div class="loading-accent" aria-hidden="true"></div>
     <div class="loading-panel">
       <span class="loading-kicker">FULL OF WATER</span>
-      <p id="loading-label">INITIALIZING SYSTEMS</p>
+      <span class="loading-subtitle">RACING SIMULATOR</span>
+      <div class="loading-status-row">
+        <span>SESSION INITIALIZATION</span>
+        <span id="loading-percent" class="loading-percent">0%</span>
+      </div>
+      <p id="loading-label">PREPARING SYSTEMS</p>
       <div class="loading-track"><div id="loading-bar" class="loading-bar"></div></div>
-      <span id="loading-percent" class="loading-percent">0%</span>
+      <div class="loading-footer">
+        <span>SIMULATION CORE</span>
+        <span>PLEASE STAND BY</span>
+      </div>
     </div>
   </div>
   <script type="module" src="/src/host/main.ts"></script>

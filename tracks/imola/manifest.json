@@ -1,0 +1,91 @@
+{
+  "trackName": "Autodromo Enzo e Dino Ferrari",
+  "circuitId": "imola",
+  "totalLength": 4903.195544800204,
+  "totalLengthMeters": 4903.195544800204,
+  "sampleCount": 981,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 327,
+      "collisionStartSample": 0,
+      "collisionEndSample": 352,
+      "startDistanceM": 0,
+      "endDistanceM": 1634.3985149334012,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1759.4800339334065,
+      "bounds": {
+        "min": [
+          -632.2421358246961,
+          40.705392663190764,
+          -503.7028128687223
+        ],
+        "max": [
+          299.3861186737664,
+          64.82340481274277,
+          393.20463226477904
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/imola_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/imola_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 327,
+      "endSample": 654,
+      "collisionStartSample": 302,
+      "collisionEndSample": 679,
+      "startDistanceM": 1634.3985149334012,
+      "endDistanceM": 3268.7970298668024,
+      "collisionStartDistanceM": 1509.316995933396,
+      "collisionEndDistanceM": 3393.8785488668077,
+      "bounds": {
+        "min": [
+          -600.4596540514855,
+          53.72993551170654,
+          -150.15608317553497
+        ],
+        "max": [
+          808.6498320932321,
+          72.26533939308321,
+          393.20463226477904
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/imola_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/imola_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 654,
+      "endSample": 981,
+      "collisionStartSample": 629,
+      "collisionEndSample": 981,
+      "startDistanceM": 3268.7970298668024,
+      "endDistanceM": 4903.195544800204,
+      "collisionStartDistanceM": 3143.715510866797,
+      "collisionEndDistanceM": 4903.195544800204,
+      "bounds": {
+        "min": [
+          304.29307943648547,
+          38.61361502869613,
+          -561.8557764563147
+        ],
+        "max": [
+          1209.7115501132757,
+          70.31981758418796,
+          -53.264109742773186
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/imola_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/imola_chunk_02.col.glb"
+    }
+  ]
+}

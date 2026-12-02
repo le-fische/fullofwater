@@ -1,0 +1,25 @@
+{
+  "id": "imola",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.33,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 4909,
+  "sectors": [
+    "Tamburello–Piratella",
+    "Acque Minerali–Variante Alta",
+    "Rivazza–Finish"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

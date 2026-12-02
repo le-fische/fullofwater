@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
 
 export interface RemoteWheelVisualState {
   steerRad: [number, number, number, number];
@@ -30,9 +31,12 @@ export class RemoteCarRig {
   private readonly steerGroups: THREE.Group[] = [];
   private readonly spinGroups: THREE.Group[] = [];
   private readonly wheelBaseY: number[] = [];
+  private catalogEntry: VehicleCatalogEntry;
+  private mountedModel: THREE.Object3D | null = null;
   private disposed = false;
 
-  constructor(peerId: string) {
+  constructor(peerId: string, vehicleId = 'porsche_911_rsr_19_992') {
+    this.catalogEntry = VehicleRegistry.getVehicle(vehicleId);
     this.root.name = `WebRTC_Peer_Car_${peerId}`;
     this.root.visible = false;
     this.fallbackGroup.name = 'Peer_Proxy_Fallback';
@@ -43,14 +47,22 @@ export class RemoteCarRig {
   }
 
   public mountPorscheModel(model: THREE.Object3D): void {
+    this.mountVehicleModel(model, 'porsche_911_rsr_19_992');
+  }
+
+  public mountVehicleModel(model: THREE.Object3D, vehicleId: string): void {
     if (this.disposed) return;
-    model.name = 'Peer_Porsche_911_Model';
-    model.position.set(0, -0.305, 0.23);
+    this.mountedModel?.removeFromParent();
+    this.catalogEntry = VehicleRegistry.getVehicle(vehicleId);
+    model.name = 'Peer_Vehicle_Model';
+    model.position.fromArray(this.catalogEntry.modelOffset);
     model.traverse((child) => {
-      child.userData.sharedPorscheGeometry = true;
+      child.userData.sharedVehicleGeometry = true;
+      if (vehicleId === 'porsche_911_rsr_19_992') child.userData.sharedPorscheGeometry = true;
     });
+    this.mountedModel = model;
     this.root.add(model);
-    this.extractPorscheWheels(model);
+    this.extractVehicleWheels(model);
     this.fallbackGroup.visible = false;
   }
 
@@ -79,7 +91,7 @@ export class RemoteCarRig {
     this.disposed = true;
     this.root.traverse((child) => {
       if (!(child instanceof THREE.Mesh) && !(child instanceof THREE.Sprite)) return;
-      if (child instanceof THREE.Mesh && child.userData.sharedPorscheGeometry) return;
+      if (child instanceof THREE.Mesh && (child.userData.sharedPorscheGeometry || child.userData.sharedVehicleGeometry)) return;
       child.geometry?.dispose();
       const materials = Array.isArray(child.material) ? child.material : [child.material];
       for (const material of materials) {
@@ -118,6 +130,23 @@ export class RemoteCarRig {
     this.fallbackGroup.add(wing);
   }
 
+  private getWheelLayout(): [number, number, number][] {
+    if (this.catalogEntry.modelPath === '/assets/cars/porsche_992_rsr/model.glb') {
+      return WHEEL_LAYOUT;
+    }
+    const { wheelbaseM, trackFrontM, trackRearM, frontWeightFraction } = this.catalogEntry.chassis;
+    const frontZ = (1.0 - frontWeightFraction) * wheelbaseM;
+    const rearZ = -frontWeightFraction * wheelbaseM;
+    const frontY = 0.05 - 0.13;
+    const rearY = 0.05 - 0.12;
+    return [
+      [-trackFrontM / 2, frontY, frontZ],
+      [trackFrontM / 2, frontY, frontZ],
+      [-trackRearM / 2, rearY, rearZ],
+      [trackRearM / 2, rearY, rearZ],
+    ];
+  }
+
   private buildFallbackWheels(): void {
     const tireMat = new THREE.MeshStandardMaterial({
       color: 0x1c1917,
@@ -126,8 +155,9 @@ export class RemoteCarRig {
     const tireGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.3, 20);
     tireGeo.rotateZ(Math.PI / 2);
 
+    const layout = this.getWheelLayout();
     for (let i = 0; i < 4; i++) {
-      const [x, y, z] = WHEEL_LAYOUT[i];
+      const [x, y, z] = layout[i];
       const wheelGroup = new THREE.Group();
       const steerGroup = new THREE.Group();
       const spinGroup = new THREE.Group();
@@ -148,37 +178,54 @@ export class RemoteCarRig {
     }
   }
 
-  private extractPorscheWheels(model: THREE.Object3D): void {
+  private extractVehicleWheels(model: THREE.Object3D): void {
     const wheelNodeFL = model.getObjectByName('Wheel_Node_FL');
     const wheelNodeFR = model.getObjectByName('Wheel_Node_FR');
-    if (!wheelNodeFL || !wheelNodeFR) return;
+    const wheelNodeRL = model.getObjectByName('Wheel_Node_RL') ?? wheelNodeFL;
+    const wheelNodeRR = model.getObjectByName('Wheel_Node_RR') ?? wheelNodeFR;
+    if (!wheelNodeFL || !wheelNodeFR || !wheelNodeRL || !wheelNodeRR) return;
+
+    const layout = this.getWheelLayout();
+    const sources = [wheelNodeFL, wheelNodeFR, wheelNodeRL, wheelNodeRR];
+    const spinNames = [
+      'Spin_Node_FL',
+      'Spin_Node_FR',
+      wheelNodeRL === wheelNodeFL ? 'Spin_Node_FL' : 'Spin_Node_RL',
+      wheelNodeRR === wheelNodeFR ? 'Spin_Node_FR' : 'Spin_Node_RR',
+    ];
 
     for (let i = 0; i < 4; i++) {
       const wheelGroup = this.wheelGroups[i];
       const steerGroup = this.steerGroups[i];
       const spinGroup = this.spinGroups[i];
+      const [lx, ly, lz] = layout[i];
+      wheelGroup.position.set(lx, ly, lz);
+      this.wheelBaseY[i] = ly;
       wheelGroup.removeFromParent();
       steerGroup.clear();
       spinGroup.clear();
       steerGroup.add(spinGroup);
 
-      const source = i % 2 === 0 ? wheelNodeFL : wheelNodeFR;
-      const isRight = i % 2 === 1;
+      const source = sources[i];
       const caliperContainer = new THREE.Group();
       source.traverse((child) => {
         if (child instanceof THREE.Mesh && child.name.toLowerCase().includes('caliper')) {
           const caliper = child.clone(true);
-          caliper.userData.sharedPorscheGeometry = true;
+          caliper.userData.sharedVehicleGeometry = true;
+          if (this.catalogEntry.id === 'porsche_911_rsr_19_992') caliper.userData.sharedPorscheGeometry = true;
           caliperContainer.add(caliper);
         }
       });
 
-      const spinNode = source.getObjectByName(isRight ? 'Spin_Node_FR' : 'Spin_Node_FL');
+      const spinNode =
+        source.getObjectByName(spinNames[i]) ??
+        source.getObjectByName(i % 2 === 1 ? 'Spin_Node_FR' : 'Spin_Node_FL');
       if (spinNode) {
         const spinClone = spinNode.clone(true);
         spinClone.position.set(0, 0, 0);
         spinClone.traverse((child) => {
-          child.userData.sharedPorscheGeometry = true;
+          child.userData.sharedVehicleGeometry = true;
+          if (this.catalogEntry.id === 'porsche_911_rsr_19_992') child.userData.sharedPorscheGeometry = true;
         });
         spinGroup.add(spinClone);
       }

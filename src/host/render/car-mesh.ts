@@ -6,8 +6,12 @@ import {
   LiveryTheme,
   PRESET_LIVERIES,
   VehicleModelAdapter,
+  getCompatibleLiveryIndices,
+  getDefaultLiveryIndexForVehicle,
+  isLiveryCompatibleWithVehicle,
 } from './livery-system';
-import { clonePorscheModel, loadPorscheTemplate } from './porsche-model-cache';
+import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
+import { cloneVehicleModel, loadVehicleTemplate } from './vehicle-model-cache';
 import type { RemoteWheelVisualState } from './remote-car-rig';
 
 export class CarMeshRig {
@@ -54,10 +58,12 @@ export class CarMeshRig {
   private isModelLoaded = false;
   private vehicle: RaycastVehicle;
   private scene: THREE.Scene;
+  private catalogEntry: VehicleCatalogEntry;
 
   constructor(scene: THREE.Scene, vehicle: RaycastVehicle) {
     this.scene = scene;
     this.vehicle = vehicle;
+    this.catalogEntry = VehicleRegistry.getVehicle(vehicle.profile.id);
     this.rootGroup.add(this.chassisGroup);
     scene.add(this.rootGroup);
 
@@ -184,7 +190,9 @@ export class CarMeshRig {
       this.paintMaterial,
       this.caliperMaterial,
       this.rimMaterial,
-      this.wingEndplateMaterial
+      this.wingEndplateMaterial,
+      undefined,
+      this.catalogEntry.wrapBounds
     );
   }
 
@@ -251,7 +259,10 @@ export class CarMeshRig {
    * Sets the standardized competition livery by index and optional custom car number.
    */
   public setLivery(index: number, customCarNumber?: string): string {
-    this.currentLiveryIndex = (index + PRESET_LIVERIES.length) % PRESET_LIVERIES.length;
+    const normalized = (index + PRESET_LIVERIES.length) % PRESET_LIVERIES.length;
+    this.currentLiveryIndex = isLiveryCompatibleWithVehicle(normalized, this.catalogEntry.id, this.catalogEntry.class)
+      ? normalized
+      : getDefaultLiveryIndexForVehicle(this.catalogEntry.id, this.catalogEntry.class);
     const livery = PRESET_LIVERIES[this.currentLiveryIndex];
     if (customCarNumber !== undefined && customCarNumber.trim().length > 0) {
       this.activeCarNumber = customCarNumber.trim();
@@ -265,7 +276,8 @@ export class CarMeshRig {
         this.caliperMaterial,
         this.rimMaterial,
         this.wingEndplateMaterial,
-        this.activeCarNumber
+        this.activeCarNumber,
+        this.catalogEntry.wrapBounds
       );
       this.bindRecessedLightMeshes(this.carModelRoot);
     } else {
@@ -276,7 +288,8 @@ export class CarMeshRig {
         this.caliperMaterial,
         this.rimMaterial,
         this.wingEndplateMaterial,
-        this.activeCarNumber
+        this.activeCarNumber,
+        this.catalogEntry.wrapBounds
       );
     }
 
@@ -289,10 +302,13 @@ export class CarMeshRig {
   }
 
   /**
-   * Cycles to the next standardized competition livery.
+   * Cycles to the next vehicle-compatible competition livery.
    */
   public cyclePaintColor(): string {
-    return this.setLivery(this.currentLiveryIndex + 1);
+    const valid = getCompatibleLiveryIndices(this.catalogEntry.id, this.catalogEntry.class);
+    const pos = valid.indexOf(this.currentLiveryIndex);
+    const nextIdx = pos >= 0 ? valid[(pos + 1) % valid.length] : getDefaultLiveryIndexForVehicle(this.catalogEntry.id, this.catalogEntry.class);
+    return this.setLivery(nextIdx);
   }
 
   public get currentLivery(): LiveryTheme {
@@ -313,8 +329,8 @@ export class CarMeshRig {
   }
 
   private setupCockpit(): void {
-    const carClass = this.vehicle.profile.class || 'GTE';
-    this.cockpit = CockpitFactory.createCockpit(carClass);
+    this.cockpit = CockpitFactory.createCockpit(this.catalogEntry.cockpitType);
+    this.cockpit.driverEyeOffset.fromArray(this.catalogEntry.cockpitEyeOffset);
     this.chassisGroup.add(this.cockpit.group);
   }
 
@@ -501,26 +517,25 @@ export class CarMeshRig {
   private loadGlbModel(): void {
     if (typeof window === 'undefined') return;
 
-    const cachedClone = clonePorscheModel();
+    const vehicleId = this.catalogEntry.id;
+    const cachedClone = cloneVehicleModel(vehicleId);
     if (cachedClone) {
-      this.applyLoadedPorscheModel(cachedClone);
+      this.applyLoadedVehicleModel(cachedClone);
       return;
     }
 
-    loadPorscheTemplate()
+    loadVehicleTemplate(vehicleId)
       .then((template) => {
-        const carModel = clonePorscheModel(template);
-        if (carModel) {
-          this.applyLoadedPorscheModel(carModel);
-        }
+        const carModel = cloneVehicleModel(vehicleId, template);
+        if (carModel) this.applyLoadedVehicleModel(carModel);
       })
       .catch((err) => {
-        console.warn('Porsche 911 GT3 RS GLB failed to load; falling back to procedural proxy:', err);
+        console.warn(`${this.catalogEntry.name} GLB failed to load; falling back to procedural proxy:`, err);
         this.proxyGroup.visible = true;
       });
   }
 
-  private applyLoadedPorscheModel(carModel: THREE.Object3D): void {
+  private applyLoadedVehicleModel(carModel: THREE.Object3D): void {
     this.carModelRoot = carModel;
 
     // 1. Sanitize model: strip all civilian license plates, helper dummies, and cameras
@@ -537,7 +552,8 @@ export class CarMeshRig {
       this.caliperMaterial,
       this.rimMaterial,
       this.wingEndplateMaterial,
-      this.activeCarNumber
+      this.activeCarNumber,
+      this.catalogEntry.wrapBounds
     );
 
     // 4. Bind recessed 3D model headlight & brake/taillight emissive meshes directly to dynamic materials
@@ -546,13 +562,13 @@ export class CarMeshRig {
     // 5. Align chassis body with Rapier physics center of mass and wheelbase
     // Offset Y -0.305m aligns wheel hubs with Rapier physics contact line; Z +0.230m aligns wheel arches with frontZ (+1.399m) and rearZ (-1.056m)
     this.modelGroup.scale.set(1.0, 1.0, 1.0);
-    this.modelGroup.position.set(0, -0.305, 0.230);
+    this.modelGroup.position.fromArray(this.catalogEntry.modelOffset);
     this.modelGroup.add(carModel);
 
     // 6. Hide procedural proxy body
     this.proxyGroup.visible = false;
     this.isModelLoaded = true;
-    console.log('✅ Porsche 911 RSR 3D model loaded and mapped into standardized livery system.');
+    console.log(`✅ ${this.catalogEntry.name} 3D model loaded and mapped into standardized livery system.`);
   }
 
   /**
@@ -598,20 +614,22 @@ export class CarMeshRig {
   private extractAndAttachWheels(carModel: THREE.Object3D): void {
     const wheelNodeFL = carModel.getObjectByName('Wheel_Node_FL');
     const wheelNodeFR = carModel.getObjectByName('Wheel_Node_FR');
+    const wheelNodeRL = carModel.getObjectByName('Wheel_Node_RL') ?? wheelNodeFL;
+    const wheelNodeRR = carModel.getObjectByName('Wheel_Node_RR') ?? wheelNodeFR;
 
-    if (!wheelNodeFL || !wheelNodeFR) {
+    if (!wheelNodeFL || !wheelNodeFR || !wheelNodeRL || !wheelNodeRR) {
       console.warn('Could not locate Wheel_Node_FL / Wheel_Node_FR in model.');
       return;
     }
 
     // FL: Front Left (wheel 0)
-    this.buildWheelFromNode(0, wheelNodeFL, false);
+    this.buildWheelFromNode(0, wheelNodeFL, 'Spin_Node_FL');
     // FR: Front Right (wheel 1)
-    this.buildWheelFromNode(1, wheelNodeFR, true);
+    this.buildWheelFromNode(1, wheelNodeFR, 'Spin_Node_FR');
     // RL: Rear Left (wheel 2)
-    this.buildWheelFromNode(2, wheelNodeFL, false);
+    this.buildWheelFromNode(2, wheelNodeRL, wheelNodeRL === wheelNodeFL ? 'Spin_Node_FL' : 'Spin_Node_RL');
     // RR: Rear Right (wheel 3)
-    this.buildWheelFromNode(3, wheelNodeFR, true);
+    this.buildWheelFromNode(3, wheelNodeRR, wheelNodeRR === wheelNodeFR ? 'Spin_Node_FR' : 'Spin_Node_RR');
 
     // Hide static in-chassis wheel nodes from carModel
     const groupDynamics = carModel.getObjectByName('Group_Dynamics');
@@ -623,7 +641,7 @@ export class CarMeshRig {
   private buildWheelFromNode(
     wheelIndex: number,
     sourceWheelNode: THREE.Object3D,
-    isRight: boolean
+    spinNodeName: string
   ): void {
     const steerGroup = this.steerGroups[wheelIndex];
     const spinGroup = this.spinGroups[wheelIndex];
@@ -644,7 +662,9 @@ export class CarMeshRig {
 
     // 2. Spinning Wheel Assembly (rims, tires, ventilated disc, hub)
     const spinContainer = new THREE.Group();
-    const spinNode = sourceWheelNode.getObjectByName(isRight ? 'Spin_Node_FR' : 'Spin_Node_FL');
+    const spinNode =
+      sourceWheelNode.getObjectByName(spinNodeName) ??
+      sourceWheelNode.getObjectByName(wheelIndex % 2 === 1 ? 'Spin_Node_FR' : 'Spin_Node_FL');
 
     if (spinNode) {
       const clonedSpin = spinNode.clone(true);

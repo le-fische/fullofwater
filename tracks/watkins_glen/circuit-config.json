@@ -1,0 +1,25 @@
+{
+  "id": "watkins_glen",
+  "biome": "pine_us",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.69,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 5470,
+  "sectors": [
+    "Turn 1–Inner Loop",
+    "Outer Loop–Chute",
+    "Boot–Front Straight"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

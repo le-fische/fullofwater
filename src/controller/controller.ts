@@ -76,16 +76,22 @@ class MobileControllerApp {
 
   private getPairingContext(): { pairToken: string; driverTag: string } {
     const urlParams = new URLSearchParams(window.location.search);
-    const urlToken = urlParams.get('pairToken')?.trim() || '';
+    const urlToken = (urlParams.get('pairToken') || '').replace(/[\s-]+/g, '').trim();
     const urlTag = urlParams.get('driverTag')?.trim() || '';
 
     const storedToken =
-      typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_pair_token') || '' : '';
+      typeof localStorage !== 'undefined'
+        ? (localStorage.getItem('fullofwater_pair_token') || '').replace(/[\s-]+/g, '').trim()
+        : '';
     const storedTag =
       typeof localStorage !== 'undefined' ? localStorage.getItem('fullofwater_driver_tag') || '' : '';
 
     const pairToken = urlToken || storedToken;
-    const driverTag = urlTag || storedTag;
+    const isDifferentUrlPin = Boolean(urlToken && storedToken && urlToken !== storedToken);
+    if (isDifferentUrlPin && !urlTag && typeof localStorage !== 'undefined') {
+      localStorage.removeItem('fullofwater_driver_tag');
+    }
+    const driverTag = urlTag || (isDifferentUrlPin ? '' : storedTag);
 
     if (urlToken && typeof localStorage !== 'undefined') {
       localStorage.setItem('fullofwater_pair_token', urlToken);
@@ -201,8 +207,9 @@ class MobileControllerApp {
           statusEl.textContent = detail;
           statusEl.className = cls;
         }
-        if (inputRow) inputRow.style.display = 'none';
-        if (changePinBtn) changePinBtn.style.display = 'inline-block';
+        const showPinInput = this.pairingPhase === 'ERR';
+        if (inputRow) inputRow.style.display = showPinInput ? 'flex' : 'none';
+        if (changePinBtn) changePinBtn.style.display = showPinInput ? 'none' : 'inline-block';
       }
     };
 
@@ -244,7 +251,7 @@ class MobileControllerApp {
     const handlePinSubmit = (e?: Event) => {
       e?.preventDefault();
       e?.stopPropagation();
-      const enteredPin = pinInput?.value.trim().toUpperCase();
+      const enteredPin = (pinInput?.value || '').replace(/[\s-]+/g, '').trim().toUpperCase();
       if (enteredPin && enteredPin.length >= 4) {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('fullofwater_pair_token', enteredPin);
@@ -255,6 +262,7 @@ class MobileControllerApp {
         updatedUrl.searchParams.delete('driverTag');
         window.history.replaceState({}, '', updatedUrl.toString());
         this.manualPinEditMode = false;
+        this.activeWebRtcToken = null;
         this.connectTransports(true);
         updatePairUI();
       }
@@ -509,12 +517,14 @@ class MobileControllerApp {
       });
       const verifyData = await verifyRes.json();
       if (!verifyRes.ok || !verifyData?.success) {
+        this.activeWebRtcToken = null;
         this.pairingPhase = 'ERR';
         this.lastSignalError = verifyData?.message || `API ERR ${verifyRes.status}`;
         this.onPairStatusChange?.();
         return;
       }
     } catch (_err) {
+      this.activeWebRtcToken = null;
       this.pairingPhase = 'ERR';
       this.lastSignalError = 'NETWORK ERR';
       this.onPairStatusChange?.();

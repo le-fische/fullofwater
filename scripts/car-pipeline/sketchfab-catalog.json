@@ -1,0 +1,994 @@
+{
+  "generatedAt": "2026-12-02T01:24:14.659Z",
+  "entries": [
+    {
+      "vehicleId": "formula_apex_2026",
+      "name": "Formula Apex 2026",
+      "class": "Formula 1",
+      "query": "Formula 1 F1 car",
+      "candidates": [
+        {
+          "uid": "3059d4532ecd48ca8da41e1cac971f22",
+          "name": "McLaren MP4/5 || Formula 1",
+          "license": "CC Attribution",
+          "author": "dark_igorek",
+          "faceCount": 328961,
+          "likeCount": 679,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-3059d4532ecd48ca8da41e1cac971f22"
+        },
+        {
+          "uid": "ecb0f812bc454331bbe721655b0780ec",
+          "name": "Scuderia Ferrari F1 SF23 2023",
+          "license": "CC Attribution",
+          "author": "Redgrund",
+          "faceCount": 713064,
+          "likeCount": 461,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-ecb0f812bc454331bbe721655b0780ec"
+        },
+        {
+          "uid": "d08e707e8d4442469f3bfacd5d5d3441",
+          "name": "Formula 1 || Lotus 49c",
+          "license": "CC Attribution",
+          "author": "dark_igorek",
+          "faceCount": 299622,
+          "likeCount": 404,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-d08e707e8d4442469f3bfacd5d5d3441"
+        },
+        {
+          "uid": "1b050bffe4e749b586b4782ee7ff4fd0",
+          "name": "Ferrari F1 2019",
+          "license": "CC Attribution",
+          "author": "valvetin",
+          "faceCount": 654656,
+          "likeCount": 321,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-1b050bffe4e749b586b4782ee7ff4fd0"
+        },
+        {
+          "uid": "f43c294909a84c7a9f3981111a5aa506",
+          "name": "2022 | Mercedes-AMG Project ONE",
+          "license": "CC Attribution",
+          "author": "kevin (ケビン)",
+          "faceCount": 387826,
+          "likeCount": 262,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-f43c294909a84c7a9f3981111a5aa506"
+        }
+      ]
+    },
+    {
+      "vehicleId": "porsche_963_lmdh",
+      "name": "Porsche 963 LMDh",
+      "class": "Hypercar",
+      "query": "Porsche 963 LMDh",
+      "candidates": [
+        {
+          "uid": "d786aa263a804254aa92543dda11dba0",
+          "name": "Porsche 963 LMDh Hypercar",
+          "license": "CC Attribution",
+          "author": "kilianhoffmann13",
+          "faceCount": 918746,
+          "likeCount": 76,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-d786aa263a804254aa92543dda11dba0"
+        },
+        {
+          "uid": "fc2f034f9c2a4030a0e2cb8c487b2763",
+          "name": "Porsche 963 LMDh",
+          "license": "CC Attribution",
+          "author": "Keijibi",
+          "faceCount": 889255,
+          "likeCount": 44,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-fc2f034f9c2a4030a0e2cb8c487b2763"
+        },
+        {
+          "uid": "03f9725ce3b44683ab8e345c015565fd",
+          "name": "Porsche 963 LMDh 2023",
+          "license": "CC Attribution",
+          "author": "MattDoesBlender",
+          "faceCount": 354762,
+          "likeCount": 9,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-03f9725ce3b44683ab8e345c015565fd"
+        }
+      ]
+    },
+    {
+      "vehicleId": "oreca_07_gibson",
+      "name": "Oreca 07 Gibson",
+      "class": "LMP2",
+      "query": "Oreca 07 LMP2",
+      "candidates": []
+    },
+    {
+      "vehicleId": "ferrari_296_gt3",
+      "name": "Ferrari 296 GT3",
+      "class": "GT3",
+      "query": "Ferrari 296 GT3",
+      "candidates": [
+        {
+          "uid": "98767072b9f94f8eb6c4512b7be891c4",
+          "name": "Porsche 991 GT2 RS CS EVO | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 387181,
+          "likeCount": 287,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-98767072b9f94f8eb6c4512b7be891c4"
+        },
+        {
+          "uid": "f84da5945d9148dfb231db9af8c213cf",
+          "name": "Ferrari 488 GT3 VistaJet | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 338098,
+          "likeCount": 160,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-f84da5945d9148dfb231db9af8c213cf"
+        },
+        {
+          "uid": "5b5b07c776294f1ba0a045e0f5987316",
+          "name": "GT‑R NISMO GT3 | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 288903,
+          "likeCount": 141,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-5b5b07c776294f1ba0a045e0f5987316"
+        },
+        {
+          "uid": "b2dcbf78f04a4e108321f7cdfc2a5c44",
+          "name": "2025 Ferrari 296 GT3 Verstappen Racing",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 464053,
+          "likeCount": 74,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-b2dcbf78f04a4e108321f7cdfc2a5c44"
+        },
+        {
+          "uid": "e6760847bb2d4b579d43cf916f348526",
+          "name": "Ferrari 296 GT3",
+          "license": "CC Attribution",
+          "author": "MattDoesBlender",
+          "faceCount": 411804,
+          "likeCount": 24,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-e6760847bb2d4b579d43cf916f348526"
+        }
+      ]
+    },
+    {
+      "vehicleId": "bmw_m4_gt3",
+      "name": "BMW M4 GT3",
+      "class": "GT3",
+      "query": "BMW M4 GT3",
+      "candidates": [
+        {
+          "uid": "b59764e454d54f73a6b745408f56cd3f",
+          "name": "Volvo Polestar One K.S edition",
+          "license": "CC Attribution",
+          "author": "3D Cars Studio",
+          "faceCount": 213164,
+          "likeCount": 225,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-b59764e454d54f73a6b745408f56cd3f"
+        },
+        {
+          "uid": "cb6ce32d23e549a289dcc264008abcda",
+          "name": "BMW M4 GT3",
+          "license": "CC Attribution",
+          "author": "kevin (ケビン)",
+          "faceCount": 169940,
+          "likeCount": 156,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-cb6ce32d23e549a289dcc264008abcda"
+        },
+        {
+          "uid": "cbf6fd3ea47f41b3aad3f385ee0ee853",
+          "name": "BMW M4 GT3",
+          "license": "CC Attribution",
+          "author": "toddeppe",
+          "faceCount": 2560923,
+          "likeCount": 74,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-cbf6fd3ea47f41b3aad3f385ee0ee853"
+        },
+        {
+          "uid": "9b44e0f0cc234328a9381d889b61f890",
+          "name": "2022 Full Carbon BMW M4 GT3 G82",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 609727,
+          "likeCount": 73,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-9b44e0f0cc234328a9381d889b61f890"
+        },
+        {
+          "uid": "abb8e1f61ffc439487e43408a4960145",
+          "name": "2023 BMW M4 GT3 (G82)",
+          "license": "CC Attribution-ShareAlike",
+          "author": "DisneyCars",
+          "faceCount": 494847,
+          "likeCount": 72,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-abb8e1f61ffc439487e43408a4960145"
+        }
+      ]
+    },
+    {
+      "vehicleId": "corvette_z06_gt3_r",
+      "name": "Chevrolet Corvette Z06 GT3.R",
+      "class": "GT3",
+      "query": "Corvette GT3",
+      "candidates": [
+        {
+          "uid": "82fe57ca25ee4e09a8b787ed9a2be3c0",
+          "name": "Corvette C8R GT3TF Sport | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 218147,
+          "likeCount": 179,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-82fe57ca25ee4e09a8b787ed9a2be3c0"
+        },
+        {
+          "uid": "45c41f5c4a4a4c1daf4142a2dba057b9",
+          "name": "2010 Chevrolet Corvette C6.R ZR1 GT2",
+          "license": "CC Attribution",
+          "author": "Ddiaz Design",
+          "faceCount": 70102,
+          "likeCount": 129,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-45c41f5c4a4a4c1daf4142a2dba057b9"
+        },
+        {
+          "uid": "4f351ff764c74a398e15b648c3b7928c",
+          "name": "Corvette C8R GT3-TF Sport",
+          "license": "CC Attribution",
+          "author": "toddeppe",
+          "faceCount": 218147,
+          "likeCount": 111,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-4f351ff764c74a398e15b648c3b7928c"
+        },
+        {
+          "uid": "c0039978bbfc47f89cbff8dd4aca570d",
+          "name": "2013 | Chevrolet Corvette C7 Gr.3",
+          "license": "CC Attribution",
+          "author": "kevin (ケビン)",
+          "faceCount": 261078,
+          "likeCount": 96,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-c0039978bbfc47f89cbff8dd4aca570d"
+        },
+        {
+          "uid": "afd6fe7ef9eb47d7b34bcbaf80474aee",
+          "name": "2017 Chevrolet Corvette Grand Sport Convertible",
+          "license": "CC Attribution",
+          "author": "Ddiaz Design",
+          "faceCount": 142450,
+          "likeCount": 89,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-afd6fe7ef9eb47d7b34bcbaf80474aee"
+        }
+      ]
+    },
+    {
+      "vehicleId": "ferrari_499p",
+      "name": "Ferrari 499P LMH",
+      "class": "Hypercar",
+      "query": "Ferrari 499P",
+      "candidates": [
+        {
+          "uid": "f87c672819f34a759ee171733284c53c",
+          "name": "Ferrari 499p | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 464150,
+          "likeCount": 236,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-f87c672819f34a759ee171733284c53c"
+        },
+        {
+          "uid": "bed18b70ae904a3792a316d9327d5942",
+          "name": "2024 Ferrari 499P",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 464150,
+          "likeCount": 61,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-bed18b70ae904a3792a316d9327d5942"
+        },
+        {
+          "uid": "1d9a06dfe2c749698dc37650f3f7facb",
+          "name": "Ferrari 499p For (vecarz)",
+          "license": "CC Attribution",
+          "author": "clementinaferreiro19",
+          "faceCount": 464150,
+          "likeCount": 20,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-1d9a06dfe2c749698dc37650f3f7facb"
+        },
+        {
+          "uid": "7e37d7b293dd423a93563cb10b5a46d1",
+          "name": "2026 AF Corsa Ferrari 499P",
+          "license": "CC Attribution",
+          "author": "typh12",
+          "faceCount": 255157,
+          "likeCount": 17,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-7e37d7b293dd423a93563cb10b5a46d1"
+        },
+        {
+          "uid": "bce2effe6b5b4ee6920534f20d64cded",
+          "name": "ferrari 499p",
+          "license": "CC Attribution",
+          "author": "MattDoesBlender",
+          "faceCount": 420938,
+          "likeCount": 12,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-bce2effe6b5b4ee6920534f20d64cded"
+        }
+      ]
+    },
+    {
+      "vehicleId": "toyota_gr010",
+      "name": "Toyota GR010 Hybrid",
+      "class": "Hypercar",
+      "query": "Toyota GR010 Le Mans",
+      "candidates": []
+    },
+    {
+      "vehicleId": "cadillac_v_series_r",
+      "name": "Cadillac V-Series.R",
+      "class": "Hypercar",
+      "query": "Cadillac V-Series.R LMDh",
+      "candidates": [
+        {
+          "uid": "61280bb015234d46ae04e601de94ca0f",
+          "name": "2023 Cadillac V-Series.R",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 440584,
+          "likeCount": 42,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-61280bb015234d46ae04e601de94ca0f"
+        },
+        {
+          "uid": "efe600b0b1694e2aae055f35db3aaeda",
+          "name": "2023 - 2026 Cadillac V-Series.R LMDH Hypercar",
+          "license": "CC Attribution",
+          "author": "supranakamura",
+          "faceCount": 77396,
+          "likeCount": 0,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-efe600b0b1694e2aae055f35db3aaeda"
+        }
+      ]
+    },
+    {
+      "vehicleId": "bmw_m_hybrid_v8",
+      "name": "BMW M Hybrid V8",
+      "class": "Hypercar",
+      "query": "BMW M Hybrid V8",
+      "candidates": [
+        {
+          "uid": "beac4b9b7cb9407d865fa4ad3c4ee60b",
+          "name": "BMW M Hybrid V8 | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 432126,
+          "likeCount": 178,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-beac4b9b7cb9407d865fa4ad3c4ee60b"
+        },
+        {
+          "uid": "6262a64968fa4c23a0f0f4eb6c44cf98",
+          "name": "BMW M Hybrid V8",
+          "license": "CC Attribution",
+          "author": "kilianhoffmann13",
+          "faceCount": 400090,
+          "likeCount": 42,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-6262a64968fa4c23a0f0f4eb6c44cf98"
+        },
+        {
+          "uid": "9dc9e5c88bec4faa94552fdd0b76ed21",
+          "name": "BMW G90 M5",
+          "license": "CC Attribution",
+          "author": "JUSTGAME",
+          "faceCount": 378335,
+          "likeCount": 41,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-9dc9e5c88bec4faa94552fdd0b76ed21"
+        },
+        {
+          "uid": "7c2f50314164408a86c958077a644143",
+          "name": "2025 Bmw M5 G90",
+          "license": "CC Attribution",
+          "author": "Res1n",
+          "faceCount": 389102,
+          "likeCount": 40,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-7c2f50314164408a86c958077a644143"
+        },
+        {
+          "uid": "9871477854b64e82bd43438eb9b940fd",
+          "name": "BMW M Hybrid V8",
+          "license": "CC Attribution",
+          "author": "JUSTGAME",
+          "faceCount": 432150,
+          "likeCount": 39,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-9871477854b64e82bd43438eb9b940fd"
+        }
+      ]
+    },
+    {
+      "vehicleId": "acura_arx_06",
+      "name": "Acura ARX-06",
+      "class": "GTP",
+      "query": "Acura ARX-06 GTP",
+      "candidates": []
+    },
+    {
+      "vehicleId": "alpine_a424",
+      "name": "Alpine A424",
+      "class": "Hypercar",
+      "query": "Alpine A424 Hypercar",
+      "candidates": [
+        {
+          "uid": "a9e29a73196244979cce065fe25f9589",
+          "name": "2024 Alpine Racing A424",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 471685,
+          "likeCount": 83,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-a9e29a73196244979cce065fe25f9589"
+        }
+      ]
+    },
+    {
+      "vehicleId": "peugeot_9x8_2024",
+      "name": "Peugeot 9X8 (2024 Spec)",
+      "class": "Hypercar",
+      "query": "Peugeot 9X8 Hypercar",
+      "candidates": [
+        {
+          "uid": "b3efbf3a774c4411983e630d764c8cea",
+          "name": "2024 | Peugeot 9X8 EVO",
+          "license": "CC Attribution",
+          "author": "kevin (ケビン)",
+          "faceCount": 350020,
+          "likeCount": 203,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-b3efbf3a774c4411983e630d764c8cea"
+        },
+        {
+          "uid": "f77715deedb14cda8afe96a83c4daf31",
+          "name": "Peugeot 9x8 Hypercar",
+          "license": "CC Attribution",
+          "author": "kilianhoffmann13",
+          "faceCount": 604856,
+          "likeCount": 106,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-f77715deedb14cda8afe96a83c4daf31"
+        },
+        {
+          "uid": "97e09acd33dd48fcb61deb43d4b06173",
+          "name": "Lego 42156 PEUGEOT 9X8 24H Hybrid Hypercar",
+          "license": "CC Attribution",
+          "author": "hinata.hugu29",
+          "faceCount": 6670250,
+          "likeCount": 18,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-97e09acd33dd48fcb61deb43d4b06173"
+        }
+      ]
+    },
+    {
+      "vehicleId": "lamborghini_sc63",
+      "name": "Lamborghini SC63",
+      "class": "Hypercar",
+      "query": "Lamborghini SC63",
+      "candidates": [
+        {
+          "uid": "cd00b920fbbc4e00aeea0cd9385b5c26",
+          "name": "2024 Lamborghini SC63 LMDH",
+          "license": "CC Attribution",
+          "author": "Ddiaz Design",
+          "faceCount": 256704,
+          "likeCount": 207,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-cd00b920fbbc4e00aeea0cd9385b5c26"
+        },
+        {
+          "uid": "d5743416c58d46f4a4a95b7f6980684a",
+          "name": "Lamborghini SC63",
+          "license": "CC Attribution",
+          "author": "MattDoesBlender",
+          "faceCount": 401597,
+          "likeCount": 21,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-d5743416c58d46f4a4a95b7f6980684a"
+        },
+        {
+          "uid": "61ba321fba1041058ec79d6fd7f2bd7b",
+          "name": "2024 Lamborghini SC63 LMDH",
+          "license": "CC Attribution",
+          "author": "SRUSH651 2th☑ surreal rush",
+          "faceCount": 256704,
+          "likeCount": 9,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-61ba321fba1041058ec79d6fd7f2bd7b"
+        },
+        {
+          "uid": "ebf1f99ee52f47c49fb76183cbcc89f0",
+          "name": "2024-lamborghini-sc63-lmdh",
+          "license": "CC Attribution",
+          "author": "007",
+          "faceCount": 256704,
+          "likeCount": 6,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-ebf1f99ee52f47c49fb76183cbcc89f0"
+        },
+        {
+          "uid": "104f08a8a8c84c5dad97a31d59000dae",
+          "name": "Lamborghini Sc63",
+          "license": "CC Attribution",
+          "author": "MattDoesBlender",
+          "faceCount": 346757,
+          "likeCount": 1,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-104f08a8a8c84c5dad97a31d59000dae"
+        }
+      ]
+    },
+    {
+      "vehicleId": "ligier_js_p320",
+      "name": "Ligier JS P320",
+      "class": "LMP3",
+      "query": "Ligier LMP3",
+      "candidates": []
+    },
+    {
+      "vehicleId": "aston_martin_vantage_gt3_evo",
+      "name": "Aston Martin Vantage AMR GT3 Evo",
+      "class": "GT3",
+      "query": "Aston Martin Vantage GT3",
+      "candidates": [
+        {
+          "uid": "fbd3494e950c40ecb536f1335296345d",
+          "name": "Aston Martin Vantage GT3",
+          "license": "CC Attribution",
+          "author": "Design Studio Poland",
+          "faceCount": 447552,
+          "likeCount": 73,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-fbd3494e950c40ecb536f1335296345d"
+        },
+        {
+          "uid": "846a5731c4e84fffa11123e109eabf2a",
+          "name": "2012 Aston Martin Vantage GTE",
+          "license": "CC Attribution",
+          "author": "JUSTGAME",
+          "faceCount": 241370,
+          "likeCount": 47,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-846a5731c4e84fffa11123e109eabf2a"
+        },
+        {
+          "uid": "266d89d6ca944f1baa7ff232a615cfbd",
+          "name": "2019 Aston Martin Vantage DTM",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 96360,
+          "likeCount": 41,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-266d89d6ca944f1baa7ff232a615cfbd"
+        },
+        {
+          "uid": "173acbd2a68f4be78e358eb7ce0435c4",
+          "name": "Aston Martin V12 Vantage GT3",
+          "license": "CC Attribution",
+          "author": "MattDoesBlender",
+          "faceCount": 413759,
+          "likeCount": 22,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-173acbd2a68f4be78e358eb7ce0435c4"
+        },
+        {
+          "uid": "7640da26e7bf45b2ba924748c11a2234",
+          "name": "[Real Racing 3] \"19 Aston Martin Vantage AMR GT4",
+          "license": "CC Attribution",
+          "author": "VuckyZ",
+          "faceCount": 28421,
+          "likeCount": 17,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-7640da26e7bf45b2ba924748c11a2234"
+        }
+      ]
+    },
+    {
+      "vehicleId": "ford_mustang_gt3",
+      "name": "Ford Mustang GT3",
+      "class": "GT3",
+      "query": "Ford Mustang GT3",
+      "candidates": [
+        {
+          "uid": "0eaa7a16796540f29461ddae05ecdeb3",
+          "name": "Ford Mustang Shelby GT500",
+          "license": "CC Attribution",
+          "author": "Jiaxing",
+          "faceCount": 349291,
+          "likeCount": 858,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-0eaa7a16796540f29461ddae05ecdeb3"
+        },
+        {
+          "uid": "0312ea7877eb444e9849f523e700d1cc",
+          "name": "Ford Mustang GT Drift Spec",
+          "license": "CC Attribution",
+          "author": "blakebella",
+          "faceCount": 1029347,
+          "likeCount": 334,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-0312ea7877eb444e9849f523e700d1cc"
+        },
+        {
+          "uid": "d2b7823f48f147e99e857ee825d089cc",
+          "name": "2024 Ford Mustang GT3",
+          "license": "CC Attribution",
+          "author": "kevin (ケビン)",
+          "faceCount": 334418,
+          "likeCount": 313,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-d2b7823f48f147e99e857ee825d089cc"
+        },
+        {
+          "uid": "aa5dbdc7d492478ababfd4d385b8339f",
+          "name": "Muscle Car Concept",
+          "license": "CC Attribution",
+          "author": "ViktorKom",
+          "faceCount": 137282,
+          "likeCount": 242,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-aa5dbdc7d492478ababfd4d385b8339f"
+        },
+        {
+          "uid": "edc0d377ada74c8d8dcf12f719f81c65",
+          "name": "Ford Mustang® GT3 2024 | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 597232,
+          "likeCount": 232,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-edc0d377ada74c8d8dcf12f719f81c65"
+        }
+      ]
+    },
+    {
+      "vehicleId": "mercedes_amg_gt3_evo",
+      "name": "Mercedes-AMG GT3 Evo",
+      "class": "GT3",
+      "query": "Mercedes AMG GT3",
+      "candidates": [
+        {
+          "uid": "39e77243109f4e5cb7134b6f31c8f619",
+          "name": "Mercedes AMG GT3 Evo 2020 | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 496613,
+          "likeCount": 369,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-39e77243109f4e5cb7134b6f31c8f619"
+        },
+        {
+          "uid": "9b2ea34482654173a7f421aab8f1b287",
+          "name": "1982 Mercedes W201",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 185752,
+          "likeCount": 301,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-9b2ea34482654173a7f421aab8f1b287"
+        },
+        {
+          "uid": "26fda66f3e8a48d5a636056f8a64e299",
+          "name": "Mercedes F1 W14 [FREE!!]",
+          "license": "CC Attribution",
+          "author": "3dblender_1",
+          "faceCount": 232202,
+          "likeCount": 214,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-26fda66f3e8a48d5a636056f8a64e299"
+        },
+        {
+          "uid": "146766480dc348dbb95ec03c1bf33d0d",
+          "name": "2020 Mercedes-AMG GT3 Evo (C190)",
+          "license": "CC Attribution",
+          "author": "DisneyCars",
+          "faceCount": 496613,
+          "likeCount": 182,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-146766480dc348dbb95ec03c1bf33d0d"
+        },
+        {
+          "uid": "661dcab94455463784651a3ebc63cfb9",
+          "name": "Mercedes Benz AMG GT",
+          "license": "CC Attribution",
+          "author": "Yan Carvalho",
+          "faceCount": 175531,
+          "likeCount": 149,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-661dcab94455463784651a3ebc63cfb9"
+        }
+      ]
+    },
+    {
+      "vehicleId": "audi_r8_lms_gt3_evo2",
+      "name": "Audi R8 LMS GT3 Evo II",
+      "class": "GT3",
+      "query": "Audi R8 LMS GT3",
+      "candidates": [
+        {
+          "uid": "2fc189e4e2594af89d7f8d5e1c290513",
+          "name": "2020 Audi R8 LMS Evo",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 336193,
+          "likeCount": 82,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-2fc189e4e2594af89d7f8d5e1c290513"
+        },
+        {
+          "uid": "d446483c0dc44723a520d1dc5019ef41",
+          "name": "audi_r8_lms_gt3 (1)",
+          "license": "CC Attribution",
+          "author": "srush651",
+          "faceCount": 476358,
+          "likeCount": 45,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-d446483c0dc44723a520d1dc5019ef41"
+        },
+        {
+          "uid": "a5621c367db344ecb2b802daa8b0d88a",
+          "name": "2019 Audi R8 LMS GT3",
+          "license": "CC Attribution",
+          "author": "David_Holiday",
+          "faceCount": 476358,
+          "likeCount": 39,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-a5621c367db344ecb2b802daa8b0d88a"
+        },
+        {
+          "uid": "1d28b69978d245edb96fd48df7c2d866",
+          "name": "Audi R8 LMS",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 68001,
+          "likeCount": 37,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-1d28b69978d245edb96fd48df7c2d866"
+        },
+        {
+          "uid": "fb12e174f5744ed08ea44419ddd3068b",
+          "name": "2015 Audi R8 LMS ultra",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 25416,
+          "likeCount": 35,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-fb12e174f5744ed08ea44419ddd3068b"
+        }
+      ]
+    },
+    {
+      "vehicleId": "mclaren_720s_gt3_evo",
+      "name": "McLaren 720S GT3 Evo",
+      "class": "GT3",
+      "query": "McLaren 720S GT3",
+      "candidates": [
+        {
+          "uid": "de76e210eb574320997ba4b35e69e16e",
+          "name": "McLaren GT3",
+          "license": "CC Attribution",
+          "author": "toddeppe",
+          "faceCount": 229666,
+          "likeCount": 130,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-de76e210eb574320997ba4b35e69e16e"
+        },
+        {
+          "uid": "fd16600b1e594ceea5cec2470ab560c4",
+          "name": "2021 McLaren 720S GT3X",
+          "license": "CC Attribution",
+          "author": "Ddiaz Design",
+          "faceCount": 261513,
+          "likeCount": 129,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-fd16600b1e594ceea5cec2470ab560c4"
+        },
+        {
+          "uid": "c368cc22dcb8480e9e942e57fb63c635",
+          "name": "2020 McLaren 720S GT3",
+          "license": "CC Attribution",
+          "author": "Dave Love SketchFab",
+          "faceCount": 473493,
+          "likeCount": 88,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-c368cc22dcb8480e9e942e57fb63c635"
+        },
+        {
+          "uid": "d5600ac3eed54b808ad3c154ca2c8f69",
+          "name": "2019 McLaren 720S GT3",
+          "license": "CC Attribution",
+          "author": "Ddiaz Design",
+          "faceCount": 253472,
+          "likeCount": 80,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-d5600ac3eed54b808ad3c154ca2c8f69"
+        },
+        {
+          "uid": "c11f4fff3da24468bad7880337da519f",
+          "name": "2017 McLaren 720s GT3 DUKE DYNAMICS Widebody Kit",
+          "license": "CC Attribution",
+          "author": "Ddiaz Design",
+          "faceCount": 201882,
+          "likeCount": 63,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-c11f4fff3da24468bad7880337da519f"
+        }
+      ]
+    },
+    {
+      "vehicleId": "porsche_718_cayman_gt4_rs",
+      "name": "Porsche 718 Cayman GT4 RS Clubsport",
+      "class": "GT4",
+      "query": "Porsche 718 Cayman GT4 RS",
+      "candidates": [
+        {
+          "uid": "993ca5c984ef4ff0bbc4bab8a8e8ce72",
+          "name": "Porsche 718 Cayman GT4 RS",
+          "license": "CC Attribution",
+          "author": "Mona x Supercars",
+          "faceCount": 256256,
+          "likeCount": 31,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-993ca5c984ef4ff0bbc4bab8a8e8ce72"
+        },
+        {
+          "uid": "072191987313427a95d75284c521ede8",
+          "name": "2022 Porsche 718 Cayman GT4 RS",
+          "license": "CC Attribution",
+          "author": "007",
+          "faceCount": 256256,
+          "likeCount": 5,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-072191987313427a95d75284c521ede8"
+        },
+        {
+          "uid": "a71b6d54f71f43e28c019cdb42be55b9",
+          "name": "Porsche 718 Cayman GT4 RS",
+          "license": "CC Attribution",
+          "author": "Khetog",
+          "faceCount": 42201,
+          "likeCount": 3,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-a71b6d54f71f43e28c019cdb42be55b9"
+        },
+        {
+          "uid": "22e9b3e6f01a424bae3c51375b141282",
+          "name": "Porsche_718_Cayman_GT4_RS_Clubsport_JSB_Competit",
+          "license": "CC Attribution",
+          "author": "MattDoesBlender",
+          "faceCount": 60607,
+          "likeCount": 0,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-22e9b3e6f01a424bae3c51375b141282"
+        },
+        {
+          "uid": "07280fb8e2c844f4a9fb51f62bdceb7e",
+          "name": "Porsche_718_Cayman_GT4_RS_Clubsport_JSB_Competit",
+          "license": "CC Attribution",
+          "author": "MattDoesBlender",
+          "faceCount": 60607,
+          "likeCount": 0,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-07280fb8e2c844f4a9fb51f62bdceb7e"
+        }
+      ]
+    },
+    {
+      "vehicleId": "toyota_gr_supra_gt4_evo",
+      "name": "Toyota GR Supra GT4 EVO",
+      "class": "GT4",
+      "query": "Toyota GR Supra GT4",
+      "candidates": [
+        {
+          "uid": "9231f2d5e71a43dd87603dc0b339d99d",
+          "name": "Toyota GR Supra",
+          "license": "CC Attribution",
+          "author": "thelightning",
+          "faceCount": 1443778,
+          "likeCount": 716,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-9231f2d5e71a43dd87603dc0b339d99d"
+        },
+        {
+          "uid": "1666c35171b649a8a927da53bdadf228",
+          "name": "ToyotaGR Supra GT300 | www.vecarz.com",
+          "license": "CC Attribution",
+          "author": "vecarz",
+          "faceCount": 357094,
+          "likeCount": 585,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-1666c35171b649a8a927da53bdadf228"
+        },
+        {
+          "uid": "e43ee16157e4475ab486bc00e3db3949",
+          "name": "Toyota Supra A90 (3d printeble model)",
+          "license": "CC Attribution",
+          "author": "TunerKits",
+          "faceCount": 2091450,
+          "likeCount": 155,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-e43ee16157e4475ab486bc00e3db3949"
+        },
+        {
+          "uid": "e669453ec515472c99a2c9828c9324e2",
+          "name": "Toyota GR Supra Widebody",
+          "license": "CC Attribution",
+          "author": "David_Holiday",
+          "faceCount": 275676,
+          "likeCount": 101,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-e669453ec515472c99a2c9828c9324e2"
+        },
+        {
+          "uid": "a9c3e225932f41bb85d1e424b993de0e",
+          "name": "GR Supra 2020",
+          "license": "CC Attribution",
+          "author": "CARS2024",
+          "faceCount": 46769,
+          "likeCount": 50,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-a9c3e225932f41bb85d1e424b993de0e"
+        }
+      ]
+    },
+    {
+      "vehicleId": "autorickshaw_tuk_tuk",
+      "name": "Bajaj RE Auto Tuk-Tuk (Stock)",
+      "class": "Novelty / Micro",
+      "query": "Auto Rickshaw Tuk Tuk",
+      "candidates": [
+        {
+          "uid": "5775d012693741008acff9dad410e92d",
+          "name": "Autorikshaw - Indian Tuk Tuk",
+          "license": "CC Attribution",
+          "author": "bhagathartworks",
+          "faceCount": 8128,
+          "likeCount": 122,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-5775d012693741008acff9dad410e92d"
+        },
+        {
+          "uid": "011baf8efab94b37988e16756951a2b1",
+          "name": "CNG",
+          "license": "CC Attribution",
+          "author": "asrafullislamsiam",
+          "faceCount": 271297,
+          "likeCount": 39,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-011baf8efab94b37988e16756951a2b1"
+        },
+        {
+          "uid": "9075b08e08b149f099f601c3a239cfa1",
+          "name": "Indian Auto Rickshaw, Ahmedabad, Gujarat, India",
+          "license": "CC Attribution",
+          "author": "Doron Altaratz",
+          "faceCount": 116743,
+          "likeCount": 29,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-9075b08e08b149f099f601c3a239cfa1"
+        },
+        {
+          "uid": "e85c469ae3074ba9a8ed7c15340c178b",
+          "name": "Thai Tuk-Tuk / Auto Rickshaw (Scaniverse LIDAR)",
+          "license": "CC Attribution",
+          "author": "JFN",
+          "faceCount": 77570,
+          "likeCount": 28,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-e85c469ae3074ba9a8ed7c15340c178b"
+        },
+        {
+          "uid": "ebf9ffddb0a14a4da6efc0d1063bbd94",
+          "name": "Tuk Tuk Military",
+          "license": "CC Attribution",
+          "author": "madoublet1985",
+          "faceCount": 265140,
+          "likeCount": 12,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-ebf9ffddb0a14a4da6efc0d1063bbd94"
+        }
+      ]
+    },
+    {
+      "vehicleId": "tuk_tuk_turbo_hayabusa",
+      "name": "Tuk-Tuk Turbo Hayabusa (Sandbox Extreme)",
+      "class": "Sandbox Special",
+      "query": "Auto Rickshaw Tuk Tuk",
+      "candidates": [
+        {
+          "uid": "5775d012693741008acff9dad410e92d",
+          "name": "Autorikshaw - Indian Tuk Tuk",
+          "license": "CC Attribution",
+          "author": "bhagathartworks",
+          "faceCount": 8128,
+          "likeCount": 122,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-5775d012693741008acff9dad410e92d"
+        },
+        {
+          "uid": "011baf8efab94b37988e16756951a2b1",
+          "name": "CNG",
+          "license": "CC Attribution",
+          "author": "asrafullislamsiam",
+          "faceCount": 271297,
+          "likeCount": 39,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-011baf8efab94b37988e16756951a2b1"
+        },
+        {
+          "uid": "9075b08e08b149f099f601c3a239cfa1",
+          "name": "Indian Auto Rickshaw, Ahmedabad, Gujarat, India",
+          "license": "CC Attribution",
+          "author": "Doron Altaratz",
+          "faceCount": 116743,
+          "likeCount": 29,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-9075b08e08b149f099f601c3a239cfa1"
+        },
+        {
+          "uid": "e85c469ae3074ba9a8ed7c15340c178b",
+          "name": "Thai Tuk-Tuk / Auto Rickshaw (Scaniverse LIDAR)",
+          "license": "CC Attribution",
+          "author": "JFN",
+          "faceCount": 77570,
+          "likeCount": 28,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-e85c469ae3074ba9a8ed7c15340c178b"
+        },
+        {
+          "uid": "ebf9ffddb0a14a4da6efc0d1063bbd94",
+          "name": "Tuk Tuk Military",
+          "license": "CC Attribution",
+          "author": "madoublet1985",
+          "faceCount": 265140,
+          "likeCount": 12,
+          "viewerUrl": "https://sketchfab.com/3d-models/none-ebf9ffddb0a14a4da6efc0d1063bbd94"
+        }
+      ]
+    }
+  ]
+}

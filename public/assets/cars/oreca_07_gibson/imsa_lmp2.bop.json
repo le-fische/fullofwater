@@ -1,0 +1,11 @@
+{
+  "id": "oreca_07_gibson_imsa_lmp2",
+  "vehicleId": "oreca_07_gibson",
+  "series": "IMSA (LMP2)",
+  "massKg": 950,
+  "restrictorPercent": 96,
+  "powerPS": 575,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.98,
+  "downforceScale": 0.98
+}

@@ -1,0 +1,25 @@
+{
+  "id": "barcelona",
+  "biome": "tarmac_runoff_modern",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.31,
+    0.67,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 4675,
+  "sectors": [
+    "Elf–Turn 5",
+    "Wurth–Campsa",
+    "La Caixa–New Holland"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

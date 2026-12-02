@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated 2026-11-29 — 4-Variant Conifer Sprite Atlas, World-Space Eifel Terrain & Altitude/Sun-Scattered Fog, 240 Hz Interpolated Tear-Free Turning, Cold-Start-Proof 30-Day Cookie Auth, 1-Click `?room=` P2P Multiplayer & Streamlined Studio Menu).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (Cloud-Relayed WebRTC Multiplayer) Planned.
-**Last updated:** 2026-11-30 (iPad/Mobile Gravity-Axis Steering Fix)
+**Last updated:** 2026-12-01 (1:1 Elevation Fidelity, Zero-Moat Welded Terrain, Hairpin Spillover & Invisible-Bump Fix, Daytona Full-Width Oval Wall, Track-Facing Lively Grandstands, Grounded Bridges/Trees, and Spatial Wheel-Quadrant GLB Auto-Rigging)
 
 ---
 
@@ -1637,6 +1637,37 @@ Each remote peer session maintains a 100ms snapshot ring buffer holding the last
 
 ---
 
+### 8.5 Phase I-C: Community, Customization & Economy (Local-Only Future Development)
+
+User request & directive:
+> "i propose just giving me an admin dashboard as well where I can oversee everything liek times, i can delete illegal times etc. add a chat feature as well into the game. also account customization with icons etc and also badges for annual memberships etc like clash royal badges that they can equip to their accounts. so its like an account banner with backgrounds icons, badges etc. we can have a shop system setup as well wheer we can have some sort of currency either by driving or money. (not to be pushed) this is for future dev. just build this out for now for me to test but dont push."
+
+- **Admin Dashboard:** Developer-session-only overview of drivers, verified times, chat, economy, memberships, and audit history; illegal times can be deleted with a required reason, rank recalculation, ghost invalidation, and a persisted audit record.
+- **In-Game Chat:** Persistent global and room-scoped chat with timestamps, identity decoration, polling, rate limits, moderation, empty/error states, and safe escaped rendering.
+- **Account Banner:** Equipable banner background, icon, and up to three badges; the same identity presentation appears in the profile, main-menu header, leaderboard, customization preview, and chat contexts.
+- **Annual Membership & Badges:** Time-limited annual membership grants a year-specific badge while active; achievement badges unlock from real driving milestones.
+- **Shop & Dual Currency:** Credits are earned by distance, clean laps, personal bests, and world records; premium tokens can be acquired through an explicitly test-only checkout stub. No real payment is processed.
+- **Shop Standby Recovery:** Social modal roots honor their own `hidden` attribute, closing removes them from view and focus, and reopening the shop hydrates the wallet/catalog from the latest authenticated social state before refreshing.
+- **Phase I-C Hardening:** Room history requires an explicit room code, cookie-authenticated laps receive PB/WR credits, telemetry credit minting is capped at 5 km per request while stats retain full distance, WR ghost deletion stays within the deleted entry's class/weather, membership badges use the membership start year, and chat mutes expose an expiry that automatically restores the composer.
+- **Deployment Secret:** Vercel must define a long random `SESSION_SECRET`; the local workspace currently has no Vercel CLI, project link, or Vercel environment token, so the hosted value must be configured in the Vercel dashboard before the next deployment.
+- **Release Constraint:** This entire feature set is **local-only future development**. Do not commit, push, tag, release, or deploy it without new explicit authorization. Admin credentials and secrets remain out of git.
+
+### 8.6 Phase I-D: Content-Ready Racing Frontend & Session-Only Chat (Local-Only UX Overhaul)
+
+User direction:
+*"i meant for chat inside a session only. I'd like to get rid of the car in loading screen and get a more generalized loading screen. lets try to make the ui/ux like a real racing game like asseto corsa competizione and add support for more tracks in the future and cars in our ui and options design etc. sliders or carousels would be nice lets say for track selection etc with nice banners, etc. think f1 game style because I'm planning to really add more tracks and content soon"*
+
+- **Session-Only Chat:** Chat belongs to an active multiplayer paddock/session. Global chat is removed from the user-facing flow; room chat remains available only when a valid session room exists.
+- **Generalized Loading Screen:** Replace the car-centric loading visual with a premium, content-neutral racing loading experience that communicates loading stages without implying a single car or track.
+- **ACC/F1-Style Frontend:** Use a serious motorsport visual language with strong typography, cinematic banners, compact metadata, clear hierarchy, and controller-friendly selection controls.
+- **Scalable Content Selection:** Track and car choices should be driven by extensible content metadata rather than one-off layout assumptions, with carousel/slider browsing and room for future banners, previews, classes, and availability tags.
+- **Future Content Readiness:** Adding a track or car should primarily require registering content metadata and assets, not rebuilding the menu layout.
+- **Implemented UX:** Added a shared track/car content registry, cinematic circuit hero carousel with map/banner artwork and thumbnail rail, car catalog carousel with runtime-ready/in-development states, keyboard/swipe navigation, and responsive header wrapping.
+- **Implemented Chat Gate:** Removed global chat from landing/profile/singleplayer surfaces; chat opens only while `WebRTCMultiplayerLobby.isConnectedToRoom()` is true and closes immediately when the room detaches.
+- **Release Constraint:** This UX overhaul remains **local-only** until the user explicitly authorizes a commit, push, release, tag, or deployment.
+
+---
+
 ## 9. Idea Parking Lot
 
 Agent suggestions. **None of these are accepted yet.** Move an item into the main sections above once decided, or delete it.
@@ -1776,14 +1807,65 @@ Answers to project design questions.
 | 2026-11-29 | Track-Specific Sectors, Leaderboard Modes & Admin | User directive: *"every track has different sectors... leaderboard should show all time, sector time and also usernames dates... similar to faceit ranking with first second place on like a podium... make sure you give me an admin account"*. Use per-circuit sector definitions and counts; provide all-time and sector leaderboards with usernames/dates and a top-three podium; provision a user admin account without committing credentials. |
 | 2026-11-29 | Free-Look Camera & Keyboard Manual Gearbox | User directive: *"for wasd controls and overall can we make so the cam is 'free' so their right hand can click, maybe right click and turn around and look around. How long owuld it take to get a manual system with clutch upshift and downshift on keyboard? can we do it? if yes impliment and add to things to push"*. Add non-conflicting right-drag free look for desktop/WASD and a keyboard clutch/manual gearbox with upshift/downshift, preserve automatic mode, validate both, and include them in the final push. |
 | 2026-11-30 | Broadcast Timing Tower, Universal ESC Settings & First-Layer Room Code | User directives: *"i want to impliment a more realistic timing towerr like f1 and wec"*, *"lets make esc the universal settings key so all setting live here and can have multiple pages/categories of settings with buttons to switch between"*, *"we don't need to click advanced p2p to see room code make it so you can see it in the first layer after creating mp lobby"*, and *"session settings like leave resume etc just permanently stay on the bottom of the menu and not as its own tab"*. Adopt an F1/WEC broadcast timing presentation; make ESC the universal settings entry point with Display/Audio/Controls pages; pin Resume/Restart/confirmed Leave in a permanent bottom session dock; pause solo simulation and suspend multiplayer local input while settings is open; and show a prominent copyable room code on the first paddock layer. |
-
-| 2026-11-30 | Time-Trial Flying-Lap Spawn | User directive: *"time trial should be like qualifying so you spawn in before the line. do push this fix"*. Time Trial and Time Attack must share qualifying's pre-line run-up and rolling momentum; races retain standing starts. Commit and push only this fix, excluding the local-only social feature set. |
-
 | 2026-11-30 | iPad/Mobile Gravity-Axis Steering | User directive: *"ipad /mobile steering is broken do push this fix"*. Resolve steering from the measured gravity axis and neutral sign instead of screen-angle assumptions, preserve absolute zero, recalibrate after rotation, and push only this fix. |
+| 2026-11-30 | Time-Trial Flying-Lap Spawn | User directive: *"time trial should be like qualifying so you spawn in before the line. do push this fix"*. Time Trial and Time Attack must share qualifying's pre-line run-up and rolling momentum; races retain standing starts. Commit and push only this fix, excluding the local-only social feature set. |
+| 2026-11-30 | Local-Only Admin, Chat, Customization & Shop Foundation | User requested an admin dashboard for timing moderation, in-game chat, account banners/icons/annual membership badges, and a driving/money-funded shop, explicitly stating *"not to be pushed ... just build this out for now for me to test but dont push."* Build and validate locally only; no commit, push, release, tag, or deployment is authorized. |
+| 2026-11-30 | Shop Standby Recovery | User reported *"im just stuck on the shop standy page"*. Closed social backdrops must actually hide, focus must return before `aria-hidden` is applied, and the shop must reuse loaded social state when reopened so a cancelled refresh cannot leave a stale standby screen. |
+| 2026-11-30 | Phase I-C Hardening | User requested fixes for cold-start cookie rehydration, portrait orientation regression, cross-room chat leakage, cookie-only lap rewards, telemetry credit minting, WR ghost deletion scope, membership badge year, and sticky chat mutes. Harden the local-only implementation, add regression coverage, keep generated/untracked Phase I-C artifacts out of pushes, and require `SESSION_SECRET` in Vercel. |
+| 2026-11-30 | Content-Ready Racing Frontend & Session-Only Chat | User clarified that chat is for inside a session only, requested removal of the car from the loading screen, and asked for an ACC/F1-style UI with carousels/sliders and banners designed to support many future tracks and cars. Build a generalized loading experience and extensible selection UI locally; do not push without explicit authorization. |
+| 2026-11-30 | Autonomous Phase 7 Vehicle & Map Runbook (`1.md`) | User requested: *"build a full vehicle and map implimentation 1.md files with instructions. I won't be hunting down models I will let the agent do so"*. Created `1.md` with Phase 0 generalization prerequisites, three-tier autonomous 3D model sourcing (shared chassis reuse, unauthenticated CC0/CC-BY/MIT fetches without CAPTCHA/login bypassing, and procedural motorsport GLB fallback), automated Overpass OSM + open-elevation track pipeline execution, per-asset verification gates, and a live progress ledger across all 24 chassis (+ 2 sandbox) and 23 planned circuits. |
+| 2026-12-01 | Real GLB Quality Gate, Scoped Liveries, Stability & 23-Track Overhaul | User critiqued Phase 1–2 output: rejected boxy procedural placeholder cars in favor of real CC-BY/CC0 `.glb` imports matching the Porsche 992 standard, requested per-car/per-class livery scoping, flagged vehicle shaking/wobbling/oscillation, flagged track mirroring/direction/S-F/sector/terrain errors, and reported spawn rollover errors. Agreed to enforce real-GLB gating + Sketchfab importer (`import-sketchfab-glb.ts`), fix $2\sqrt{km}$ overdamped suspension, scope liveries cleanly, and overhaul all 23 tracks with `+X=East, +Z=South` Nordschleife orientation. |
+| 2026-12-01 | Aerial OSM Feature Scan & Track Individuality Overhaul | User critiqued that non-Eifel tracks still felt Nürburgring-styled (uniform ~3.8 m barriers, generic forest corridors, uniform red/white kerbs, missing grandstands/tunnels/bridges/night lights). User requested overhead map scanning for real grandstands, runoff/gravel areas, treelines, variable barrier setbacks, escape roads, tunnels & over-track buildings/bridges, stadium night lighting, iconic circuit landmarks, authentic kerb colors/continuity, and a checklist of the 23 pending GLB vehicle models for user-supplied links/files. |
+| 2026-12-01 | 1:1 Elevation, Zero-Moat Terrain, Daytona Oval & Grounded Architecture | User reported terrain spillover/invisible bumps on close-elevation hairpins (COTA, Monaco, Suzuka, Laguna Seca), overly flattened 1:1 elevation drops (Laguna Seca, Bathurst), steep Karussell/bankings, grass outside Daytona oval walls, terrain valleys surrounding tracks, dark/backward/floating grandstands & Dunlop bridge, floating trees, and asked how the Karol Miklas Porsche 992 was sourced without pre-named wheel nodes. Agreed to regenerate 25 m DEMs with tight 10–14 m 1:1 smoothing, weld terrain directly to roadbed without moats, enforce multi-level Voronoi + inside-radius caps, widen Daytona oval to full concrete wall, auto-orient/ground grandstands & bridges & trees, and add 3D spatial wheel-quadrant auto-clustering to `import-sketchfab-glb.ts`. |
 
 ---
 
 ## 11. Changelog
+
+- **2026-12-01** - 1:1 Elevation Fidelity, Terrain Weld, Spillover/Bump Fix & Grounded Architecture:
+  - Restored dramatic 1:1 real-world elevation fidelity via `25 m` Terrarium DEM grids and `10–14 m` jerk-bounded smoothing (`maxJerk <= 0.042 m`).
+  - Eliminated artificial terrain moats/valleys in `terrain.ts` by seamlessly welding a tight road corridor directly into 1:1 hillsides and exporting `sampleSculptedHeight(x, z)`.
+  - Fixed hairpin terrain spillover and invisible collision bumps in `track-mesh-generator.ts` (`idxDiff >= 5`, separate multi-level Voronoi checks, and inside-radius curvature caps), calibrated Karussell/banked cross-slopes with horizontal outer verges, and converted Daytona oval sections to an `18 m` full-width asphalt bowl against a `1.55 m` white concrete SAFER wall with zero outer grass.
+  - Auto-oriented all grandstands to face the track with bright lively concrete/crowd textures and `-10 m` foundation skirts, grounded Le Mans Dunlop Arch & Laguna Tire Bridge into concrete abutments, moved Yas Marina W Hotel to `4620 m` with grounded towers, grounded all buildings & trees (`sampleSculptedHeight`), and upgraded `import-sketchfab-glb.ts` with 3D spatial wheel-quadrant auto-clustering so arbitrary CC-BY `.glb` cars can be rigged without pre-named wheel meshes.
+
+- **2026-12-01** - Overhead OSM Map Feature Scan & Track Individuality Overhaul:
+  - Added automated OSM v0.6 aerial scanner (`scripts/track-pipeline/scan-circuit-features.ts`) extracting real grandstands, pit/urban buildings, forest/treeline polygons, gravel traps, escape roads, variable per-side barrier setbacks, tunnels, and bridges into `tracks/<id>/features.json`.
+  - Replaced uniform Nordschleife barrier offsets and blanket conifers with variable left/right runoff envelopes (visual + Rapier collision) and real-polygon treeline filtering in `track-mesh-generator.ts`, `forest-foliage.ts`, and `terrain.ts`.
+  - Built per-circuit authentic kerbs (2-color & 3-color tricolore palettes + independent left/right apex/exit continuity), illuminated tunnels (Monaco Louis II), overhead bridges (Le Mans Dunlop Arch, Yas Marina W Hotel shell, Laguna Seca Tire Bridge, OSM bridges), iconic landmarks (COTA Tower, Suzuka Ferris Wheel, Bahrain Sakhir Tower, Silverstone Wing, Bathurst Sign, Daytona Stadium, Mt. Fuji peak, Monaco yachts, Spa Raidillon, Monza banking), and full/partial stadium night floodlighting (`bahrain`, `lusail`, `yas_marina`, `daytona`, `le_mans`, `monaco`).
+  - Provided the 23-model GLB sourcing checklist (`docs/sketchfab-car-sources.md` + user handoff) for real-model normalization via `import-sketchfab-glb.ts`.
+
+- **2026-12-01** - Quality Critique Overhaul (Real GLBs, Scoped Liveries, Suspension Stability & 23-Track Overhaul):
+  - Enforced real CC-BY/CC0 `.glb` quality gate: only cars backed by high-detail real GLB models (matching the Karol Miklas Porsche 992 standard) remain driveable in the showroom, with procedural placeholders marked pending until imported via the automated Sketchfab/local GLB importer (`scripts/car-pipeline/import-sketchfab-glb.ts`).
+  - Scoped `PRESET_LIVERIES` per vehicle/class so Porsche wraps never leak onto F1/Hypercar/GT3/Tuk-Tuk chassis and F1 team liveries belong strictly to Formula Apex.
+  - Eliminated multi-car suspension wobble and pogo oscillation via proper $2\sqrt{km}$ overdamped critical damping ($\zeta \ge 1.15$), $\omega_n \le 21.5\text{ rad/s}$ spring caps, single-stage raw compression velocity differentiation, and lower-hull tire-radius clearance.
+  - Overhauled all 23 real-world tracks: restored `+X=East, +Z=South` projection matching Nordschleife, enforced verified CW/CCW racing directions via S/F compass headings and OSM metadata, calibrated accurate S/F positions and FIA/WEC/IMSA sector splits, aligned standing & flying spawns to road normals with 3.0 s rollover recovery grace, and added rich per-circuit biome terrain and water/runoff styling.
+
+- **2026-11-30** - Content-Ready Racing Frontend & Session-Only Chat (Local-Only):
+  - Replaced the car-centric loading presentation with a generalized motorsport boot screen, staged progress labels, abstract grid treatment, and reduced-motion support.
+  - Added shared track/car presentation metadata, a circuit hero carousel with banners/maps and thumbnail rail, and a six-car catalog carousel that clearly marks the single runtime-ready vehicle and disables future-car selection.
+  - Added carousel arrows, direct indicators, keyboard arrows, touch swipe, responsive wrapping, and centralized HUD/host track naming from the content registry.
+  - Removed global/community chat from landing, profile, and singleplayer; room chat now requires a live signaling connection, uses the real room ID, and closes when the session ends.
+  - Added Phase 5E regression contracts; TypeScript, Phase 1, Phase 5C, Phase 5E, Phase I-C, paddock, input-guard, production build, and whitespace checks pass. Structural browser checks confirmed carousel rendering, future-car disabling, loaded artwork, no narrow-viewport horizontal overflow, and a real local room's chat open/leave lifecycle; screenshots/physical pointer input were unavailable because the Browser panel was hidden.
+  - No commit, push, release, tag, or deployment performed.
+
+- **2026-11-30** - Autonomous Vehicle & Map Implementation Runbook (`1.md`, Local-Only):
+  - Created `1.md` as a standalone unattended execution playbook covering Phase 0 engine generalizations (`vehicle-model-cache` + parameterized `StandardWrapMapper` bounds + parameterized `scripts/track-pipeline/` + per-circuit terrain/biome loading), autonomous 3D vehicle sourcing (shared chassis reuse, permissive unauthenticated CC0/CC-BY/MIT downloads, and `procedural_spec` GLB generation fallback without bypassing logins or CAPTCHAs), real-world OSM + open-elevation circuit waves (including Suzuka overpass vertical separation and Daytona 31° cosine ramps), mandatory per-asset physics/mesh/browser QA gates, and a live progress ledger for all 24 vehicle chassis (+ 2 sandbox) and 23 planned circuits.
+
+- **2026-11-30** - Vehicle & Track Asset Import Playbooks (`docs/importing-vehicles.md`, `docs/importing-tracks.md`, Local-Only):
+  - Documented the full vehicle import pipeline in `docs/importing-vehicles.md`, covering GLB node/material naming, `VehicleModelAdapter.sanitizeModel()`, singleton template caching (`porsche-model-cache.ts`), `StandardWrapMapper` 4-zone flat-wrap UVs (including right-flank `1.0 - normZ` de-mirroring), Rapier dual-collider anti-noclip tuning, post-torque-clamp Pacejka friction-ellipse sequencing, critically damped suspension filters, steer-aware ABS, cockpit camera rigidity, lighting rules, and verification suites.
+  - Documented the full track and landscape import pipeline in `docs/importing-tracks.md`, covering `scripts/track-pipeline/` ingestion, S/F index alignment, 8-pass Taubin zero-shrinkage fairing, Gaussian DEM height smoothing, banking ramp rules, dual visual/flush-physics cross-sections, `512 x 512` mipmapped anisotropic kerbs, `chunkCache` streaming + `100 m` overlaps, `FloatingOriginManager`, Voronoi adjacent-leg embankment clamping, spatial DEM carving, 4-variant conifer sprite cards with pit-apron clearances, shared atmospheric fog, and circuit/sector/homologation wiring.
+
+- **2026-11-30** - Phase I-C Hardening & Regression Fixes (Local-Only):
+  - Fixed the Phase 5E cold-start cookie test to share one runtime `SESSION_SECRET` across warm/cold database instances, and corrected the Phase 1 portrait test to latch landscape before rotating vertical.
+  - Closed server-side room-history leakage, forwarded cookie-authenticated session tokens into lap validation/rewards, capped telemetry credit minting at 5 km per request, scoped WR ghost deletion to the deleted class/weather, and selected membership badges by start year.
+  - Replaced the chat UI's permanent mute latch with the server-provided expiry and an automatic composer unlock; browser-verified the muted state and scheduled recovery.
+  - Added Phase I-C regression coverage for all hardened edge cases; `npm test`, `npm run test:phase5e`, `npm run test:phase-I-C`, and TypeScript validation pass.
+  - Vercel `SESSION_SECRET` remains a dashboard action because this workspace has no Vercel CLI, project link, or API token. No Phase I-C commit, push, release, tag, or deployment performed.
+
+- **2026-11-30** - Shop Standby Recovery (Local-Only Fix):
+  - Fixed social modal backdrops so their own `hidden` attribute wins over the flex layout, allowing the shop and other social dialogs to close visually instead of remaining stuck on standby.
+  - Shop open/refresh now hydrates from the latest cached social state, and closing restores focus before applying `aria-hidden`.
+  - Browser-verified shop open, wallet/catalog render, tab switching, close, and reopen; no commit, push, release, tag, or deployment performed.
 
 - **2026-11-30** - iPad/Mobile Gravity-Axis Steering Fix (Implemented & Authorized to Push):
   - Replaced screen-angle-based X/Y steering assumptions with the measured dominant gravity axis and neutral direction, fixing false full-lock readings on native-landscape iPads.
@@ -1793,6 +1875,12 @@ Answers to project design questions.
 - **2026-11-30** - Time-Trial Flying-Lap Spawn Alignment (Implemented & Authorized to Push):
   - Qualifying, Time Attack, and Time Trial now share the same pre-line spawn, tangent alignment, and 144 km/h rolling run-up; races retain standing-grid starts.
   - Focused validation covers both hotlap mode aliases and the existing Nordschleife/GP-Strecke geometry; unrelated local-only social features remain excluded from the push.
+
+- **2026-11-30** - Community, Customization & Economy Foundation (Local-Only Future Development):
+  - **Scope Accepted:** Admin timing/chat/user/economy oversight, persisted in-game chat, equipable account banners/icons/badges, annual membership badges, and a dual-currency shop.
+  - **Safety:** Admin mutations require a verified developer session and an audit reason; chat is escaped, rate-limited, room/global scoped, and moderator-controlled.
+  - **Economy:** Driving awards credits; token packs and annual membership use a clearly labeled test-only checkout with no real payment processing.
+  - **Release:** Intentionally uncommitted and unpushed for local testing only, per explicit user instruction.
 
 - **2026-11-30** - Broadcast Timing Tower, Universal ESC Settings & First-Layer Room Code (Implemented):
   - **Timing Tower:** Added session mode/lap/clock, race `INT` and qualifying `GAP`, three-letter driver codes, car numbers, last-lap fastest/personal-best colors, sector progress dots, DNF/finished/offline/invalid status chips, local-player emphasis, and a structured overall-fastest footer.

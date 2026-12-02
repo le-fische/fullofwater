@@ -1,0 +1,25 @@
+{
+  "id": "monza",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.67,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 5793,
+  "sectors": [
+    "Rettifilo–Lesmo 1",
+    "Lesmo–Ascari",
+    "Parabolica–Rettifilo"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

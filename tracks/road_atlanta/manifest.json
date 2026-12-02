@@ -1,0 +1,91 @@
+{
+  "trackName": "Michelin Raceway Road Atlanta",
+  "circuitId": "road_atlanta",
+  "totalLength": 4090.2532331798834,
+  "totalLengthMeters": 4090.2532331798834,
+  "sampleCount": 818,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 273,
+      "collisionStartSample": 0,
+      "collisionEndSample": 298,
+      "startDistanceM": 0,
+      "endDistanceM": 1363.4177443932945,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1488.5784920426177,
+      "bounds": {
+        "min": [
+          51.04457765699674,
+          273.87983343053406,
+          -489.5406827748152
+        ],
+        "max": [
+          619.5219349311956,
+          294.52286236770925,
+          558.5916375712073
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/road_atlanta_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/road_atlanta_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 273,
+      "endSample": 545,
+      "collisionStartSample": 248,
+      "collisionEndSample": 570,
+      "startDistanceM": 1363.4177443932945,
+      "endDistanceM": 2726.835488786589,
+      "collisionStartDistanceM": 1238.2569967439713,
+      "collisionEndDistanceM": 2851.996236435912,
+      "bounds": {
+        "min": [
+          -141.89797990208191,
+          273.87983343053406,
+          388.90783238085623
+        ],
+        "max": [
+          203.02352400654522,
+          302.700197005659,
+          1096.6046890392695
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/road_atlanta_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/road_atlanta_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 545,
+      "endSample": 818,
+      "collisionStartSample": 520,
+      "collisionEndSample": 818,
+      "startDistanceM": 2726.835488786589,
+      "endDistanceM": 4090.2532331798834,
+      "collisionStartDistanceM": 2601.6747411372658,
+      "collisionEndDistanceM": 4090.2532331798834,
+      "bounds": {
+        "min": [
+          -167.31048689824078,
+          283.4992567210477,
+          -535.1100289584924
+        ],
+        "max": [
+          248.51722447988593,
+          307.62629725257096,
+          657.289287269079
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/road_atlanta_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/road_atlanta_chunk_02.col.glb"
+    }
+  ]
+}

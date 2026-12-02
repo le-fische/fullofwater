@@ -1,0 +1,13 @@
+{
+  "id": "porsche_911_rsr_sro_gt3",
+  "vehicleId": "porsche_911_rsr_19_992",
+  "series": "GT World Challenge Europe (SRO)",
+  "massKg": 1295,
+  "ballastKg": 15,
+  "restrictorPercent": 98,
+  "tireCompound": "slick_medium",
+  "tireGripScale": 1,
+  "dragScale": 1.02,
+  "downforceScale": 0.96,
+  "aeroBalanceFront": 0.44
+}

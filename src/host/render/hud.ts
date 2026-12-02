@@ -5,6 +5,7 @@ import { formatRaceTimeMs } from '../gameplay/race-timing';
 import { DriverManager } from '../auth/driver-manager';
 import QRCode from 'qrcode';
 import { TrackSectorDefinition, getTrackSectorDefinitions } from '../../common/track-sectors';
+import { TRACK_CONTENT } from '../../common/content-registry';
 
 export interface HudData {
   telemetry: VehicleTelemetry;
@@ -43,48 +44,16 @@ export interface TrackChoice {
   elevation: string;
 }
 
-export const TRACK_CATALOG: TrackChoice[] = [
-  {
-    id: 'nordschleife',
-    title: 'Nürburgring Nordschleife',
-    badge: 'TIME ATTACK',
-    badgeClass: 'badge-nord',
-    subtitle: 'The Green Hell (Grüne Hölle) 20.8 km Eifel loop',
-    length: '20.83 km',
-    corners: '73 Turns',
-    elevation: '301.5 m drop',
-  },
-  {
-    id: '24h',
-    title: 'Nürburgring 24h Gesamtkurs',
-    badge: 'ENDURANCE',
-    badgeClass: 'badge-24h',
-    subtitle: 'Combined Nordschleife + Grand Prix circuit',
-    length: '25.38 km',
-    corners: '170+ Turns',
-    elevation: '301.5 m drop',
-  },
-  {
-    id: 'gp_strecke',
-    title: 'Nürburgring GP-Strecke',
-    badge: 'SPRINT',
-    badgeClass: 'badge-gp',
-    subtitle: 'Modern F1 / GT3 circuit with Mercedes Arena & chicane',
-    length: '5.15 km',
-    corners: '16 Turns',
-    elevation: '56.0 m',
-  },
-  {
-    id: 'proving_ground',
-    title: 'High-Speed Proving Ground',
-    badge: 'TEST BENCH',
-    badgeClass: 'badge-test',
-    subtitle: '4-lane sprint runway & skidpad for 0–300 km/h calibration',
-    length: '6.00 km',
-    corners: 'Skidpad & Slalom',
-    elevation: '0.0 m flat',
-  },
-];
+export const TRACK_CATALOG: TrackChoice[] = TRACK_CONTENT.map((track) => ({
+  id: track.id,
+  title: track.fullName,
+  badge: track.discipline,
+  badgeClass: `badge-${track.id.replace(/_/g, '-')}`,
+  subtitle: track.description,
+  length: track.length,
+  corners: track.corners,
+  elevation: track.elevation,
+}));
 
 function formatLapTime(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || ms <= 0) return '--:--.--';
@@ -151,6 +120,7 @@ export class HostHud {
   public onToggleGhost?: () => void;
   public onOpenMultiplayerLobby?: () => void;
   public onOpenSettings?: () => void;
+  public onOpenChat?: () => void;
 
   // Phase 4 Race Start & Smart Recovery Notification Elements
   private startOverlayEl!: HTMLElement;
@@ -199,6 +169,7 @@ export class HostHud {
   private perfOverlayEl: HTMLElement | null = null;
   private perfStatsTextEl: HTMLElement | null = null;
   private isPerfOverlayVisible = false;
+  private chatButtonEl!: HTMLButtonElement;
 
   constructor(container: HTMLElement, onSelectTrack?: (trackId: string) => void) {
     this.container = container;
@@ -213,6 +184,11 @@ export class HostHud {
     void this.generateQRCode();
   }
 
+  public setChatAvailable(available: boolean): void {
+    this.chatButtonEl.hidden = !available;
+    this.chatButtonEl.disabled = !available;
+  }
+
   private buildDOM(): void {
     this.container.innerHTML = `
       <div class="hud-overlay">
@@ -223,6 +199,7 @@ export class HostHud {
             <span class="hud-tag" id="hud-cam-mode">CAM: COCKPIT</span>
             <span class="hud-tag" id="hud-drive-mode">AUTO</span>
             <button class="hud-tag hud-tag-action" id="hud-settings-btn" type="button" title="Universal Settings [ESC]">SETTINGS [ESC]</button>
+            <button class="hud-tag hud-tag-action" id="hud-chat-btn" type="button" title="Session Chat [Enter]" hidden>CHAT</button>
           </div>
           <div class="hud-meta-row">
             <span class="meta-label">FPS:</span>
@@ -449,6 +426,7 @@ export class HostHud {
     this.timingTowerFastestDriverEl = this.container.querySelector('#hud-timing-fastest-driver')!;
     this.perfOverlayEl = this.container.querySelector('#hud-perf-overlay');
     this.perfStatsTextEl = this.container.querySelector('#hud-perf-stats');
+    this.chatButtonEl = this.container.querySelector<HTMLButtonElement>('#hud-chat-btn')!;
 
     // Modal
     this.trackModalBackdrop = this.container.querySelector('#track-menu-backdrop')!;
@@ -465,6 +443,10 @@ export class HostHud {
 
     this.container.querySelector('#hud-settings-btn')?.addEventListener('click', () => {
       this.onOpenSettings?.();
+    });
+
+    this.container.querySelector('#hud-chat-btn')?.addEventListener('click', () => {
+      this.onOpenChat?.();
     });
 
     this.container.querySelector('#hud-btn-weather')?.addEventListener('click', () => {

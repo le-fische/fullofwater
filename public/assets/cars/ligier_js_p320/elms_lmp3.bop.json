@@ -1,0 +1,9 @@
+{
+  "id": "ligier_js_p320_elms_lmp3",
+  "vehicleId": "ligier_js_p320",
+  "series": "ELMS / Le Mans Cup (LMP3)",
+  "massKg": 950,
+  "restrictorPercent": 100,
+  "powerPS": 460,
+  "tireCompound": "slick_medium"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "f1_aston_martin",
+  "vehicleId": "formula_apex_2026",
+  "series": "Aston Martin Aramco",
+  "massKg": 800,
+  "torqueScale": 0.992,
+  "dragScale": 1.02,
+  "downforceScale": 1.01,
+  "aeroBalanceFront": 0.44,
+  "powerPS": 992
+}

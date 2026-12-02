@@ -1,0 +1,11 @@
+{
+  "id": "f1_red_bull",
+  "vehicleId": "formula_apex_2026",
+  "series": "Red Bull Racing RBPT",
+  "massKg": 798,
+  "torqueScale": 1.015,
+  "dragScale": 0.95,
+  "downforceScale": 1.04,
+  "aeroBalanceFront": 0.445,
+  "powerPS": 1015
+}

@@ -1,0 +1,91 @@
+{
+  "trackName": "Yas Marina Circuit",
+  "circuitId": "yas_marina",
+  "totalLength": 5293.749871180198,
+  "totalLengthMeters": 5293.749871180198,
+  "sampleCount": 1059,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 353,
+      "collisionStartSample": 0,
+      "collisionEndSample": 378,
+      "startDistanceM": 0,
+      "endDistanceM": 1764.5832903933995,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1889.6718979354646,
+      "bounds": {
+        "min": [
+          -113.31490928613466,
+          -1.9878480780363708,
+          -1296.0507091616516
+        ],
+        "max": [
+          448.40115651149495,
+          1.489573103314015,
+          -276.71935815775106
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/yas_marina_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/yas_marina_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 353,
+      "endSample": 706,
+      "collisionStartSample": 328,
+      "collisionEndSample": 731,
+      "startDistanceM": 1764.5832903933995,
+      "endDistanceM": 3529.166580786799,
+      "collisionStartDistanceM": 1639.4946828513343,
+      "collisionEndDistanceM": 3654.2551883288643,
+      "bounds": {
+        "min": [
+          -147.2783657071627,
+          -2.8385638163992004,
+          -510.6344645998129
+        ],
+        "max": [
+          663.3119696075695,
+          3.8938063550322846,
+          427.45584600740295
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/yas_marina_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/yas_marina_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 706,
+      "endSample": 1059,
+      "collisionStartSample": 681,
+      "collisionEndSample": 1059,
+      "startDistanceM": 3529.166580786799,
+      "endDistanceM": 5293.749871180198,
+      "collisionStartDistanceM": 3404.0779732447336,
+      "collisionEndDistanceM": 5293.749871180198,
+      "bounds": {
+        "min": [
+          -40.285926763861056,
+          -2.8385638163992004,
+          -621.7300433656369
+        ],
+        "max": [
+          517.3784831111403,
+          2.417933005466404,
+          258.51553647544904
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/yas_marina_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/yas_marina_chunk_02.col.glb"
+    }
+  ]
+}

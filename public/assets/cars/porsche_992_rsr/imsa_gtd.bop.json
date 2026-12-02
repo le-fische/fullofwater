@@ -1,0 +1,13 @@
+{
+  "id": "porsche_911_rsr_imsa_gtd",
+  "vehicleId": "porsche_911_rsr_19_992",
+  "series": "IMSA WeatherTech (GTD / GTD PRO)",
+  "massKg": 1300,
+  "ballastKg": 10,
+  "restrictorPercent": 97,
+  "tireCompound": "slick_medium",
+  "tireGripScale": 0.99,
+  "dragScale": 1,
+  "downforceScale": 0.95,
+  "aeroBalanceFront": 0.44
+}

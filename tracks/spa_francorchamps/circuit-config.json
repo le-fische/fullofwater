@@ -1,0 +1,25 @@
+{
+  "id": "spa_francorchamps",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.3,
+    0.72,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 7004,
+  "sectors": [
+    "La Source–Les Combes",
+    "Les Combes–Stavelot",
+    "Stavelot–La Source"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

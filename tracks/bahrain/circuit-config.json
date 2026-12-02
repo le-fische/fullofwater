@@ -1,0 +1,25 @@
+{
+  "id": "bahrain",
+  "biome": "desert_middle_east",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.31,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 13,
+  "seed": 5412,
+  "sectors": [
+    "Turn 1–Turn 5",
+    "Turn 6–Turn 10",
+    "Turn 11–Main Straight"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

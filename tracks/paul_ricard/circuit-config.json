@@ -1,0 +1,25 @@
+{
+  "id": "paul_ricard",
+  "biome": "tarmac_runoff_modern",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.33,
+    0.66,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12,
+  "seed": 5771,
+  "sectors": [
+    "Verrerie–Mistral",
+    "Mistral–Signes",
+    "Beausset–Pont"
+  ],
+  "elevationSmoothingSigmaM": 35
+}

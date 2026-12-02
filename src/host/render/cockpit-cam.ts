@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VehicleRegistry } from '../../common/vehicle-registry';
 import { RaycastVehicle } from '../physics/raycast-vehicle';
 import { CockpitRig } from './cockpit/types';
 
@@ -51,6 +52,8 @@ export class DynamicCameraController {
     this.vehicle = vehicle;
     if (cockpit) {
       this.setCockpit(cockpit);
+    } else if (vehicle?.profile?.id) {
+      this.driverEyeOffset.fromArray(VehicleRegistry.getVehicle(vehicle.profile.id).cockpitEyeOffset);
     }
   }
 

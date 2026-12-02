@@ -1,0 +1,10 @@
+{
+  "id": "mclaren_720s_gt3_evo_sro_gt3",
+  "vehicleId": "mclaren_720s_gt3_evo",
+  "series": "GT World Challenge (SRO)",
+  "ballastKg": 15,
+  "restrictorPercent": 97,
+  "tireCompound": "slick_medium",
+  "dragScale": 1.01,
+  "downforceScale": 0.97
+}

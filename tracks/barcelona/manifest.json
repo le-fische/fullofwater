@@ -1,0 +1,91 @@
+{
+  "trackName": "Circuit de Barcelona-Catalunya",
+  "circuitId": "barcelona",
+  "totalLength": 4673.6747156126075,
+  "totalLengthMeters": 4673.6747156126075,
+  "sampleCount": 935,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 312,
+      "collisionStartSample": 0,
+      "collisionEndSample": 337,
+      "startDistanceM": 0,
+      "endDistanceM": 1557.8915718708693,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1682.9899314964744,
+      "bounds": {
+        "min": [
+          -488.0855297349859,
+          113.6837226805362,
+          -2.156243691807243
+        ],
+        "max": [
+          267.38725566298046,
+          137.79332690119355,
+          646.8916763346931
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/barcelona_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/barcelona_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 312,
+      "endSample": 623,
+      "collisionStartSample": 287,
+      "collisionEndSample": 648,
+      "startDistanceM": 1557.8915718708693,
+      "endDistanceM": 3115.7831437417385,
+      "collisionStartDistanceM": 1432.7932122452642,
+      "collisionEndDistanceM": 3240.8815033673436,
+      "bounds": {
+        "min": [
+          -392.3686734431662,
+          116.76370345819166,
+          -248.95725590523037
+        ],
+        "max": [
+          220.3952771344098,
+          137.50623165097034,
+          522.4830685926622
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/barcelona_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/barcelona_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 623,
+      "endSample": 935,
+      "collisionStartSample": 598,
+      "collisionEndSample": 935,
+      "startDistanceM": 3115.7831437417385,
+      "endDistanceM": 4673.6747156126075,
+      "collisionStartDistanceM": 2990.6847841161334,
+      "collisionEndDistanceM": 4673.6747156126075,
+      "bounds": {
+        "min": [
+          2.2379189316436108,
+          121.43150911039109,
+          -517.5319302587097
+        ],
+        "max": [
+          472.2972678132074,
+          145.11011642924873,
+          -6.387799445397339
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/barcelona_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/barcelona_chunk_02.col.glb"
+    }
+  ]
+}

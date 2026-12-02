@@ -1,0 +1,11 @@
+{
+  "id": "f1_audi_sauber",
+  "vehicleId": "formula_apex_2026",
+  "series": "Audi / Kick Sauber F1",
+  "massKg": 802,
+  "torqueScale": 0.985,
+  "dragScale": 1.01,
+  "downforceScale": 0.98,
+  "aeroBalanceFront": 0.44,
+  "powerPS": 985
+}

@@ -1,0 +1,11 @@
+{
+  "id": "f1_ferrari",
+  "vehicleId": "formula_apex_2026",
+  "series": "Scuderia Ferrari HP",
+  "massKg": 798,
+  "torqueScale": 1.01,
+  "dragScale": 0.94,
+  "downforceScale": 1.01,
+  "aeroBalanceFront": 0.44,
+  "powerPS": 1010
+}

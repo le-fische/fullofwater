@@ -983,9 +983,10 @@ export class DriverManager {
     // Flush pending session stats with lap completed flag
     await this.flushTelemetryStats(true, isLapValid, vehicleId, 'Rexy Green #80');
 
+    const activeSessionToken = !this.isGuest() && this.sessionToken ? this.sessionToken : undefined;
     const payload: LapSubmissionPayload = {
       driverTag: this.getDriverTag(),
-      sessionToken: this.sessionToken || undefined,
+      sessionToken: activeSessionToken,
       circuitId,
       vehicleId,
       vehicleClass,
@@ -1001,7 +1002,11 @@ export class DriverManager {
     try {
       const res = await fetch('/api/laps/submit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(activeSessionToken ? { Authorization: `Bearer ${activeSessionToken}` } : {}),
+        },
+        credentials: 'same-origin',
         body: JSON.stringify(payload),
       });
       const data: LapSubmissionResult = await res.json();

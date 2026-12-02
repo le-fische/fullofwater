@@ -35,6 +35,12 @@ import {
   pollSharedSignalMessages,
   listSharedPublicSignalRooms,
 } from './signal-room-store';
+import {
+  loadSharedLeaderboardEntries,
+  saveSharedLeaderboardEntry,
+  loadSharedWorldRecordGhost,
+  removeSharedLeaderboardEntry,
+} from './leaderboard-store';
 
 async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
   // Vercel Node.js serverless runtime pre-parses req.body and drains the stream
@@ -527,6 +533,9 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.deleteLeaderboardTime(authenticatedSession.auth.account!.id, body.circuitId, body.entryId, body.reason);
+    if (result.success) {
+      await removeSharedLeaderboardEntry(body.circuitId, body.entryId);
+    }
     sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
     return true;
   }
@@ -699,14 +708,20 @@ export async function handleApiRequest(
 
   // 6. GET /api/leaderboard
   if (pathname === '/api/leaderboard' && req.method === 'GET') {
+    const circuitId = url.searchParams.get('circuit') || 'nordschleife';
     const filter: LeaderboardFilter = {
-      circuitId: url.searchParams.get('circuit') || 'nordschleife',
+      circuitId,
       vehicleClass: url.searchParams.get('class') || undefined,
       weather: url.searchParams.get('weather') || undefined,
       inputCategory: (url.searchParams.get('input') as any) || undefined,
       limit: parseInt(url.searchParams.get('limit') || '50', 10),
       offset: parseInt(url.searchParams.get('offset') || '0', 10),
     };
+
+    const sharedEntries = await loadSharedLeaderboardEntries(circuitId);
+    if (sharedEntries && sharedEntries.length > 0) {
+      db.mergeSharedLeaderboardEntries(circuitId, sharedEntries);
+    }
 
     const results = db.queryLeaderboard(filter);
     sendJson(res, 200, { success: true, ...results });
@@ -721,10 +736,15 @@ export async function handleApiRequest(
       return true;
     }
 
+    let resolvedToken: string | undefined = body.sessionToken || authenticatedSession?.token;
     const bodySession = body.sessionToken ? db.getAccountBySession(body.sessionToken) : null;
     if (body.sessionToken && (!bodySession?.success || !bodySession.account)) {
-      sendJson(res, 401, { success: false, message: 'Invalid lap submission session.' } satisfies ApiResult);
-      return true;
+      if (db.isRegisteredNonGuestAccount(body.driverTag)) {
+        sendJson(res, 401, { success: false, message: 'Invalid lap submission session.' } satisfies ApiResult);
+        return true;
+      }
+      // Guest / cold-lambda ephemeral token: strip token (no credits minted) so clean lap still ranks.
+      resolvedToken = undefined;
     }
     if (bodySession?.account && bodySession.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
       sendJson(res, 403, { success: false, message: 'Lap driverTag does not match the signed-in account.' } satisfies ApiResult);
@@ -737,10 +757,27 @@ export async function handleApiRequest(
 
     const submission: LapSubmissionPayload = {
       ...body,
-      sessionToken: body.sessionToken || authenticatedSession?.token,
+      sessionToken: resolvedToken,
     };
     const result = db.submitLap(submission);
-    const socialAccount = bodySession?.account || authenticatedSession?.auth.account;
+    if (result.accepted && result.entry) {
+      const mergedShared = await saveSharedLeaderboardEntry(
+        result.entry.circuitId,
+        result.entry,
+        submission.ghostTrajectory,
+        result.newWorldRecord
+      );
+      if (mergedShared && mergedShared.length > 0) {
+        db.mergeSharedLeaderboardEntries(result.entry.circuitId, mergedShared);
+        const updated = mergedShared.find((item) => item.id === result.entry!.id);
+        if (updated) {
+          result.leaderboardRank = updated.rank;
+          result.deltaToLeaderMs = updated.deltaToLeaderMs;
+          result.newWorldRecord = updated.rank === 1;
+        }
+      }
+    }
+    const socialAccount = (resolvedToken ? bodySession?.account : undefined) || authenticatedSession?.auth.account;
     const social = socialAccount ? db.getSocialAccountState(socialAccount.id) : null;
     sendJson(res, result.accepted ? 200 : 422, { ...result, social: social || undefined });
     return true;
@@ -752,7 +789,26 @@ export async function handleApiRequest(
     const vehicleClass = url.searchParams.get('class') || 'GTE';
     const weather = url.searchParams.get('weather') || 'clear';
 
-    const ghost = db.getWorldRecordGhost(circuitId, vehicleClass, weather);
+    let ghost = db.getWorldRecordGhost(circuitId, vehicleClass, weather);
+    if (!ghost) {
+      const sharedFrames = await loadSharedWorldRecordGhost(circuitId, vehicleClass, weather);
+      if (sharedFrames && sharedFrames.length > 0) {
+        const sharedEntries = await loadSharedLeaderboardEntries(circuitId);
+        if (sharedEntries && sharedEntries.length > 0) {
+          db.mergeSharedLeaderboardEntries(circuitId, sharedEntries);
+        }
+        const leader = db.queryLeaderboard({ circuitId, vehicleClass, weather, limit: 1 }).entries[0];
+        ghost = {
+          hasGhost: true,
+          circuitId: circuitId.toLowerCase(),
+          vehicleClass,
+          weather,
+          lapTimeMs: leader ? leader.lapTimeMs : sharedFrames[sharedFrames.length - 1]?.timeMs || 0,
+          driverTag: leader ? leader.driverTag : '',
+          keyframes: sharedFrames,
+        };
+      }
+    }
     if (!ghost) {
       sendJson(res, 404, { success: false, message: 'No world record ghost available.' });
       return true;

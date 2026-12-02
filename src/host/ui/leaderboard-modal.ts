@@ -1,4 +1,5 @@
 import { LeaderboardEntry, LeaderboardFilter, InputCategory, isDeveloperTag } from '../../common/auth/driver-types';
+import { TRACK_CONTENT } from '../../common/content-registry';
 import { DriverManager } from '../auth/driver-manager';
 import { formatCountryBadge } from '../../common/auth/countries';
 
@@ -44,6 +45,11 @@ export class LeaderboardModal {
 
   public open(circuitId = 'nordschleife'): void {
     this.currentCircuit = circuitId;
+    const circuitPills = this.modalEl.querySelectorAll('#lb-circuit-pills .filter-pill');
+    circuitPills.forEach((btn) => {
+      const isMatch = btn.getAttribute('data-circuit') === this.currentCircuit;
+      btn.classList.toggle('active', isMatch);
+    });
     this.isOpen = true;
     this.modalEl.style.display = 'flex';
     this.refresh();
@@ -88,10 +94,10 @@ export class LeaderboardModal {
           <div class="filter-group">
             <span class="filter-label">CIRCUIT:</span>
             <div class="filter-pills" id="lb-circuit-pills">
-              <button class="filter-pill active" data-circuit="nordschleife">NORDSCHLEIFE (20.8 KM)</button>
-              <button class="filter-pill" data-circuit="24h">24H GESAMTKURS (25.4 KM)</button>
-              <button class="filter-pill" data-circuit="gp_strecke">GP-STRECKE (5.1 KM)</button>
-              <button class="filter-pill" data-circuit="proving_ground">PROVING GROUND</button>
+              ${TRACK_CONTENT.map(
+                (t) =>
+                  `<button class="filter-pill ${t.id === this.currentCircuit ? 'active' : ''}" data-circuit="${escapeHtml(t.id)}">${escapeHtml(t.name.toUpperCase())} (${escapeHtml(t.length.toUpperCase())})</button>`
+              ).join('')}
             </div>
           </div>
 
@@ -103,6 +109,10 @@ export class LeaderboardModal {
                 <button class="filter-pill active" data-class="all">ALL CLASSES</button>
                 <button class="filter-pill" data-class="GTE">GT3 / GTE</button>
                 <button class="filter-pill" data-class="LMDh">HYPERCAR</button>
+                <button class="filter-pill" data-class="Formula 1">FORMULA 1</button>
+                <button class="filter-pill" data-class="LMP2">LMP2</button>
+                <button class="filter-pill" data-class="Cup">CUP</button>
+                <button class="filter-pill" data-class="GT4">GT4</button>
               </div>
             </div>
 

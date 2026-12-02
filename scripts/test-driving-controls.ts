@@ -33,27 +33,43 @@ function testManualGearbox(): void {
   info = stepFor(drivetrain, 0.1, 0, 1, 0, 0);
   assert(info.gear === 1 && info.isManual, 'Manual mode does not auto-select Neutral or Reverse from the brake pedal');
 
+  drivetrain.requestShift(1);
+  info = stepFor(drivetrain, 0.2, 0, 0, 0, 0, 0);
+  assert(info.gear === 1, 'Manual upshift is blocked without depressing the clutch');
+
   drivetrain.requestReverse();
-  info = drivetrain.update(1 / 240, 0, 0, 0, 0);
-  assert(info.gear === -1, 'Manual reverse engages only through an explicit command at standstill');
+  info = drivetrain.update(1 / 240, 0, 0, 0, 0, 1, 0);
+  assert(info.gear === 1, 'Manual reverse is blocked without depressing the clutch');
+
+  drivetrain.requestReverse();
+  info = drivetrain.update(1 / 240, 0, 0, 0, 0, 1, 1);
+  assert(info.gear === -1, 'Manual reverse engages with clutch depressed via explicit command at standstill');
 
   drivetrain.requestShift(1);
-  info = stepFor(drivetrain, 0.2, 0, 0, 0, 0);
+  info = stepFor(drivetrain, 0.2, 0, 0, 0, 0, 1);
   assert(info.gear === 1 && !info.isShifting, 'Manual upshift from Reverse passes through first and completes its shift delay');
 
   drivetrain.requestShift(1);
-  info = stepFor(drivetrain, 0.2, 0, 0, 0, 0);
-  assert(info.gear === 2, 'Manual upshift selects second gear');
+  info = stepFor(drivetrain, 0.2, 0, 0, 0, 0, 1);
+  assert(info.gear === 2, 'Manual upshift with clutch selects second gear');
+
+  drivetrain.requestShift(-1);
+  info = stepFor(drivetrain, 0.2, 0, 0, 0, 0, 0);
+  assert(info.gear === 2, 'Manual downshift is blocked without depressing the clutch');
+
+  drivetrain.requestShift(-1);
+  info = stepFor(drivetrain, 0.2, 0, 0, 0, 0, 1);
+  assert(info.gear === 1, 'Manual downshift with clutch selects first gear');
 
   for (let i = 0; i < 10; i++) {
     drivetrain.requestShift(1);
-    stepFor(drivetrain, 0.2, 0, 0, 0, 0);
+    stepFor(drivetrain, 0.2, 0, 0, 0, 0, 1);
   }
-  assert(drivetrain.update(1 / 240, 0, 0, 0, 0).gear === profile.transmission.ratios.length, 'Manual upshifts stop at the profile gear-count limit');
+  assert(drivetrain.update(1 / 240, 0, 0, 0, 0, 1, 0).gear === profile.transmission.ratios.length, 'Manual upshifts stop at the profile gear-count limit');
 
   drivetrain.setReverseLock(true);
   drivetrain.requestReverse();
-  info = drivetrain.update(1 / 240, 0, 0, 0, 0);
+  info = drivetrain.update(1 / 240, 0, 0, 0, 0, 1, 1);
   assert(info.gear !== -1, 'Race-start reverse lock overrides manual reverse requests');
 
   drivetrain.setReverseLock(false);
@@ -71,7 +87,11 @@ function testManualGearbox(): void {
   drivetrain.setGearAndRpm(1, 3000);
   drivetrain.requestNeutral();
   info = stepFor(drivetrain, 0.25, 1, 0, 0, 0, 0);
-  assert(info.gear === 0 && info.wheelTorqueNm === 0 && info.rpm > 4000, 'Neutral permits free revving without transmitting torque');
+  assert(info.gear === 1 && Math.abs(info.wheelTorqueNm) > 0, 'Neutral shift is blocked without clutch');
+  drivetrain.requestNeutral();
+  info = stepFor(drivetrain, 0.25, 1, 0, 0, 0, 1);
+  info = stepFor(drivetrain, 0.25, 1, 0, 0, 0, 0);
+  assert(info.gear === 0 && info.wheelTorqueNm === 0 && info.rpm > 4000, 'Neutral with clutch permits free revving without transmitting torque');
 
   const sevenSpeedProfile = {
     ...profile,
@@ -84,7 +104,7 @@ function testManualGearbox(): void {
   sevenSpeed.setManualMode(true);
   sevenSpeed.setGearAndRpm(6, 4000);
   sevenSpeed.requestShift(1);
-  info = stepFor(sevenSpeed, 0.2, 0, 0, 0, 0);
+  info = stepFor(sevenSpeed, 0.2, 0, 0, 0, 0, 1);
   assert(info.gear === 7, 'Gear limits are derived from the active profile rather than a hardcoded six-speed box');
 }
 

@@ -6,9 +6,13 @@
  * and 30 Hz World Record Ghost Retrieval into GhostCarManager.
  */
 
+import { readFileSync } from 'node:fs';
+import type { RuntimeCache } from '@vercel/functions';
 import { DriverDatabase, formatLapTime } from '../src/server/db/driver-database';
+import { SharedLeaderboardStore } from '../src/server/leaderboard-store';
+import { handleApiRequest } from '../src/server/api-dispatcher';
 import { GhostCarManager, GhostKeyframe } from '../src/host/gameplay/ghost-car';
-import { LapSubmissionPayload } from '../src/common/auth/driver-types';
+import { CIRCUIT_HOMOLOGATION, LapSubmissionPayload } from '../src/common/auth/driver-types';
 import { COUNTRIES, formatCountryBadge } from '../src/common/auth/countries';
 
 async function runPhaseITests() {
@@ -16,9 +20,9 @@ async function runPhaseITests() {
   console.log('🏎️  PHASE I: DRIVER ACCOUNTS, CLOUD PERSISTENCE & LEADERBOARDS');
   console.log('==========================================================\n');
 
-  const db = new DriverDatabase();
+  const db = new DriverDatabase({ enablePersistence: false });
   let testsPassed = 0;
-  const totalTests = 7;
+  const totalTests = 8;
 
   // -------------------------------------------------------------------------
   // TEST 1: Driver Authentication, Guest Mode & Frictionless "Claim License"
@@ -532,6 +536,133 @@ async function runPhaseITests() {
     throw new Error(`formatCountryBadge('DE') returned '${deBadge}', expected flag 🇩🇪`);
   }
   console.log(`  ✅ Country catalog verified (${COUNTRIES.length} entries including 🌐 Global Racer).`);
+
+  testsPassed++;
+
+  // -------------------------------------------------------------------------
+  // TEST 8: Multi-Circuit Homologation, Shared Cross-Instance Leaderboard & Guest Resilience
+  // -------------------------------------------------------------------------
+  console.log('\n--- Step I.8: Cross-Instance Shared Leaderboard & Non-Eifel Validation ---');
+  const monzaSectors = CIRCUIT_HOMOLOGATION.monza.sectorCount;
+  const monzaLapMs = 110_000;
+  const monzaSplit = Math.floor(monzaLapMs / monzaSectors);
+  const monzaSplits = Array.from({ length: monzaSectors }, (_, idx) =>
+    idx === monzaSectors - 1 ? monzaLapMs - monzaSplit * (monzaSectors - 1) : monzaSplit
+  );
+  const monzaRes = db.submitLap({
+    driverTag: 'FRIEND_MONZA',
+    circuitId: 'monza',
+    vehicleId: 'porsche_911_rsr_19_992',
+    vehicleClass: 'GTE',
+    weather: 'clear',
+    inputCategory: 'gyro',
+    totalLapTimeMs: monzaLapMs,
+    sectorSplitsMs: monzaSplits,
+    topSpeedKmh: 285,
+    isLapValid: true,
+  });
+  if (!monzaRes.accepted || !monzaRes.entry) {
+    throw new Error(`Monza lap submission should have been accepted using real 5.79km length: ${monzaRes.reason}`);
+  }
+  console.log('  ✅ Non-Eifel circuit lap (Monza) passes anti-cheat using authentic circuit length.');
+
+  const sharedCacheMap = new Map<string, unknown>();
+  const mockCache: RuntimeCache = {
+    get: async (key: string) => (sharedCacheMap.has(key) ? sharedCacheMap.get(key) : null),
+    set: async (key: string, val: unknown) => {
+      sharedCacheMap.set(key, val);
+    },
+    delete: async (key: string) => {
+      sharedCacheMap.delete(key);
+    },
+    expireTag: async () => {},
+  } as unknown as RuntimeCache;
+  const sharedStore = new SharedLeaderboardStore(mockCache);
+  await sharedStore.saveEntry('monza', monzaRes.entry, undefined, monzaRes.newWorldRecord);
+
+  // Separate cold lambda DB reads shared entries and merges cleanly
+  const coldInstanceDb = new DriverDatabase({ enablePersistence: false });
+  const loadedFromShared = await sharedStore.loadEntries('monza');
+  coldInstanceDb.mergeSharedLeaderboardEntries('monza', loadedFromShared);
+  const coldQuery = coldInstanceDb.queryLeaderboard({ circuitId: 'monza' });
+  if (coldQuery.total !== 1 || coldQuery.entries[0].driverTag !== 'FRIEND_MONZA') {
+    throw new Error('Cold instance failed to retrieve friend lap from SharedLeaderboardStore.');
+  }
+  console.log('  ✅ SharedLeaderboardStore synchronizes friend lap times across serverless instances.');
+
+  // Cold-lambda guest lap with unknown ephemeral sessionToken still records time (without credits)
+  const registeredDriver = coldInstanceDb.register({
+    driverTag: 'LOCKED_RACER',
+    email: 'locked@test.local',
+    password: 'StrongPassword!123',
+  });
+  if (!registeredDriver.success) throw new Error('Failed to register test account.');
+
+  const invokeSubmit = async (body: Record<string, unknown>) => {
+    let raw = '';
+    const req = {
+      method: 'POST',
+      url: '/api/laps/submit',
+      headers: { host: 'localhost:5173' },
+      body,
+      readableEnded: true,
+      on: () => req,
+    } as any;
+    const res = {
+      statusCode: 200,
+      setHeader: () => {},
+      end: (chunk?: string) => {
+        if (chunk) raw += chunk;
+      },
+    } as any;
+    await handleApiRequest(req, res, coldInstanceDb);
+    return { status: res.statusCode, data: raw ? JSON.parse(raw) : null };
+  };
+
+  const guestColdSubmit = await invokeSubmit({
+    driverTag: 'GUEST_7721',
+    sessionToken: 'tok_ephemeral_from_other_lambda',
+    circuitId: 'monza',
+    vehicleId: 'porsche_911_rsr_19_992',
+    vehicleClass: 'GTE',
+    weather: 'clear',
+    inputCategory: 'gyro',
+    totalLapTimeMs: 112_000,
+    sectorSplitsMs: Array.from({ length: monzaSectors }, (_, idx) =>
+      idx === monzaSectors - 1 ? 112_000 - Math.floor(112_000 / monzaSectors) * (monzaSectors - 1) : Math.floor(112_000 / monzaSectors)
+    ),
+    topSpeedKmh: 281,
+    isLapValid: true,
+  });
+  if (guestColdSubmit.status !== 200 || !guestColdSubmit.data?.accepted || guestColdSubmit.data?.social) {
+    throw new Error('Guest cold-lambda submission should accept the lap onto the leaderboard without minting rewards.');
+  }
+
+  const badRegisteredSubmit = await invokeSubmit({
+    driverTag: 'LOCKED_RACER',
+    sessionToken: 'tok_forged_token',
+    circuitId: 'monza',
+    vehicleId: 'porsche_911_rsr_19_992',
+    vehicleClass: 'GTE',
+    weather: 'clear',
+    inputCategory: 'keyboard',
+    totalLapTimeMs: 115_000,
+    sectorSplitsMs: Array.from({ length: monzaSectors }, (_, idx) =>
+      idx === monzaSectors - 1 ? 115_000 - Math.floor(115_000 / monzaSectors) * (monzaSectors - 1) : Math.floor(115_000 / monzaSectors)
+    ),
+    topSpeedKmh: 270,
+    isLapValid: true,
+  });
+  if (badRegisteredSubmit.status !== 401) {
+    throw new Error(`Invalid sessionToken for password-protected account must return 401, got ${badRegisteredSubmit.status}`);
+  }
+  console.log('  ✅ Guest cold-lambda submission accepted cleanly while protected account tokens stay enforced.');
+
+  const modalSrc = readFileSync(new URL('../src/host/ui/leaderboard-modal.ts', import.meta.url), 'utf8');
+  if (!modalSrc.includes('TRACK_CONTENT.map')) {
+    throw new Error('LeaderboardModal must dynamically render all circuits from TRACK_CONTENT.');
+  }
+  console.log('  ✅ LeaderboardModal populates circuit filter pills dynamically.');
 
   testsPassed++;
 

@@ -120,9 +120,20 @@ export class DrivingAssists {
 
   private frontSlipLimitDeg: number | null = null;
 
-  public processWheelSteering(normalizedInputSteer: number): number {
+  public processWheelSteering(normalizedInputSteer: number, speedKmh = 0): number {
     const maxWheelAngleDeg = this.profile.steering.maxWheelAngleDeg;
-    this.currentSteerAngleDeg = -clamp(normalizedInputSteer, -1.0, 1.0) * maxWheelAngleDeg;
+    const speedSensitivityStartKmh = this.profile.steering.speedSensitivityStartKmh;
+    const highSpeedLockFraction = this.highSpeedLockOverride ?? this.profile.steering.highSpeedLockFraction;
+
+    let speedFactor = 1.0;
+    const absSpeed = Math.abs(speedKmh);
+    if (absSpeed > speedSensitivityStartKmh) {
+      const denom = Math.max(20.0, 250.0 - speedSensitivityStartKmh);
+      const t = clamp((absSpeed - speedSensitivityStartKmh) / denom, 0, 1);
+      speedFactor = lerp(1.0, highSpeedLockFraction * 0.48, t);
+    }
+
+    this.currentSteerAngleDeg = -clamp(normalizedInputSteer, -1.0, 1.0) * maxWheelAngleDeg * speedFactor;
     return degToRad(this.currentSteerAngleDeg);
   }
 
@@ -179,7 +190,10 @@ export class DrivingAssists {
       const w = clamp((absSpeed - 35.0) / 40.0, 0, 1) * assistStrength;
       if (w > 0) {
         const thetaDeg = clamp(radToDeg(frontAxleVelAngleRad), -maxWheelAngleDeg, maxWheelAngleDeg);
-        const slipLimitDeg = lerp(maxWheelAngleDeg * 2.0, this.frontSlipLimitDeg, w);
+        // At high speeds (>= 140 km/h) taper peak slip request to avoid excessive front-tire scrub drag
+        const highSpeedScrubTaper = lerp(1.0, 0.68, clamp((absSpeed - 140.0) / 100.0, 0, 1));
+        const effectiveFrontSlipLimitDeg = this.frontSlipLimitDeg * highSpeedScrubTaper;
+        const slipLimitDeg = lerp(maxWheelAngleDeg * 2.0, effectiveFrontSlipLimitDeg, w);
         const desiredDeg = w * thetaDeg + baseTargetAngleDeg;
         const slipReqDeg = clamp(desiredDeg - thetaDeg, -slipLimitDeg, slipLimitDeg);
         targetAngleDeg = thetaDeg + slipReqDeg;

@@ -25,6 +25,8 @@ import {
   DEVELOPER_EMAIL,
 } from '../../common/auth/moderation';
 import { SECTOR_LAYOUT_VERSION } from '../../common/track-sectors';
+import { getCircuitDefinition } from '../../common/circuit-registry';
+import { VehicleRegistry } from '../../common/vehicle-registry';
 import {
   AdminAction,
   AdminDriverRow,
@@ -1499,11 +1501,17 @@ export class DriverDatabase {
         };
       }
 
-      // Check average speed
+      // Check average speed using authentic circuit length
       let circuitLengthKm = 20.832;
       if (circuitId === '24h') circuitLengthKm = 25.378;
       else if (circuitId === 'gp_strecke') circuitLengthKm = 5.148;
       else if (circuitId === 'proving_ground') circuitLengthKm = 6.000;
+      else if (circuitId !== 'nordschleife') {
+        const def = getCircuitDefinition(circuitId);
+        if (def && def.expectedLengthM > 0) {
+          circuitLengthKm = def.expectedLengthM / 1000;
+        }
+      }
 
       const lapHours = submission.totalLapTimeMs / (1000 * 3600);
       const avgSpeedKmh = circuitLengthKm / lapHours;
@@ -1517,8 +1525,8 @@ export class DriverDatabase {
       }
     }
 
-    // 4. Physical Vehicle Top Speed Check
-    if (submission.topSpeedKmh > 350.0) {
+    // 4. Physical Vehicle Top Speed Check (allows F1 DRS / Le Mans Mulsanne top speeds)
+    if (submission.topSpeedKmh > 390.0) {
       return {
         accepted: false,
         reason: `Anti-Cheat: Recorded top speed (${submission.topSpeedKmh.toFixed(1)} km/h) exceeds homologated speed envelope.`,
@@ -1588,9 +1596,14 @@ export class DriverDatabase {
       (e) => e.driverTag.toLowerCase() === account.driverTag.toLowerCase() || e.id === entryId || e.id.startsWith(`${userId}_${circuitId}`)
     );
 
-    const vehicleName = submission.vehicleId.includes('rsr')
-      ? 'Porsche 911 RSR-19 (992)'
-      : submission.vehicleId;
+    const vehicleName = (() => {
+      if (submission.vehicleId.includes('rsr')) return 'Porsche 911 RSR-19 (992)';
+      try {
+        return VehicleRegistry.getVehicle(submission.vehicleId).name;
+      } catch {
+        return submission.vehicleId;
+      }
+    })();
 
     const newEntry: LeaderboardEntry = {
       rank: 1,
@@ -1708,6 +1721,45 @@ export class DriverDatabase {
     const paged = board.slice(offset, offset + limit).map((entry) => this.enrichLeaderboardEntry(entry));
 
     return { total, entries: paged };
+  }
+
+  public isRegisteredNonGuestAccount(driverTag: string): boolean {
+    const tagKey = (driverTag || '').trim().toLowerCase();
+    const userId = this.tagToUserId.get(tagKey);
+    if (!userId) return false;
+    const acc = this.users.get(userId);
+    return Boolean(acc && !acc.isGuest);
+  }
+
+  public mergeSharedLeaderboardEntries(circuitId: string, remoteEntries: LeaderboardEntry[]): void {
+    if (!Array.isArray(remoteEntries) || remoteEntries.length === 0) return;
+    const cid = (circuitId || 'nordschleife').toLowerCase();
+    const board = [...(this.leaderboards.get(cid) || [])];
+
+    for (const remote of remoteEntries) {
+      if (!remote || !remote.driverTag) continue;
+      const tagKey = remote.driverTag.trim().toLowerCase();
+      const idx = board.findIndex(
+        (existing) => existing.driverTag.trim().toLowerCase() === tagKey || existing.id === remote.id
+      );
+      if (idx >= 0) {
+        if (remote.lapTimeMs < board[idx].lapTimeMs) {
+          board[idx] = { ...remote };
+        }
+      } else {
+        board.push({ ...remote });
+      }
+    }
+
+    board.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    if (board.length > 0) {
+      const leaderTime = board[0].lapTimeMs;
+      board.forEach((entry, index) => {
+        entry.rank = index + 1;
+        entry.deltaToLeaderMs = Math.round(entry.lapTimeMs - leaderTime);
+      });
+    }
+    this.leaderboards.set(cid, board);
   }
 
   // ==========================================

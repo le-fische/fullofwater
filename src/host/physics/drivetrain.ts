@@ -2,6 +2,7 @@ import { CarProfile } from '../../common/types';
 import { clamp, lerp } from '../../common/math';
 
 export class Drivetrain {
+  private static readonly CLUTCH_SHIFT_THRESHOLD = 0.5;
   private profile: CarProfile;
   private currentGear = 1; // 1 to 6, 0 = N, -1 = R
   private currentRpm = 2000;
@@ -147,33 +148,37 @@ export class Drivetrain {
       if (!this.isShifting && this.pendingGearCommand) {
         const command = this.pendingGearCommand;
         this.pendingGearCommand = null;
-        const gearCount = ratios.length;
-        if (command === 'up') {
-          const nextGear = this.currentGear < 0 ? 1 : this.currentGear + 1;
-          if (nextGear >= 1 && nextGear <= gearCount) {
-            this.currentGear = nextGear;
-            this.isShifting = true;
-            this.shiftTimer = shiftTimeS;
-          }
-        } else if (command === 'down') {
-          if (this.currentGear > 1) {
-            this.currentGear--;
-            this.isShifting = true;
-            this.shiftTimer = shiftTimeS;
-            this.isDownshiftBlip = true;
-            this.targetBlipRpm = clamp(this.currentRpm + 1200, idleRpm, redlineRpm * 0.98);
-          } else if (this.currentGear === 1 && Math.abs(carSpeedKmh) < 2.0) {
+        if (this.clutchInput < Drivetrain.CLUTCH_SHIFT_THRESHOLD) {
+          // Manual sequential/H-pattern shifts require depressing the clutch pedal.
+        } else {
+          const gearCount = ratios.length;
+          if (command === 'up') {
+            const nextGear = this.currentGear < 0 ? 1 : this.currentGear + 1;
+            if (nextGear >= 1 && nextGear <= gearCount) {
+              this.currentGear = nextGear;
+              this.isShifting = true;
+              this.shiftTimer = shiftTimeS;
+            }
+          } else if (command === 'down') {
+            if (this.currentGear > 1) {
+              this.currentGear--;
+              this.isShifting = true;
+              this.shiftTimer = shiftTimeS;
+              this.isDownshiftBlip = true;
+              this.targetBlipRpm = clamp(this.currentRpm + 1200, idleRpm, redlineRpm * 0.98);
+            } else if (this.currentGear === 1 && Math.abs(carSpeedKmh) < 2.0) {
+              this.currentGear = 0;
+            } else if (this.currentGear === 0 && Math.abs(carSpeedKmh) < 0.6 && !this.reverseLock) {
+              this.currentGear = -1;
+            }
+          } else if (command === 'neutral' && Math.abs(carSpeedKmh) < 3.0) {
             this.currentGear = 0;
-          } else if (this.currentGear === 0 && Math.abs(carSpeedKmh) < 0.6 && !this.reverseLock) {
+          } else if (command === 'reverse' && Math.abs(carSpeedKmh) < 0.6 && !this.reverseLock) {
             this.currentGear = -1;
           }
-        } else if (command === 'neutral' && Math.abs(carSpeedKmh) < 3.0) {
-          this.currentGear = 0;
-        } else if (command === 'reverse' && Math.abs(carSpeedKmh) < 0.6 && !this.reverseLock) {
-          this.currentGear = -1;
-        }
-        if (this.reverseLock && this.currentGear <= 0) {
-          this.currentGear = 1;
+          if (this.reverseLock && this.currentGear <= 0) {
+            this.currentGear = 1;
+          }
         }
       }
     }

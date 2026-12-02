@@ -510,7 +510,7 @@ export class RaycastVehicle {
 
     const steerAngleRad =
       steeringInputMode === 'wheel'
-        ? this.assists.processWheelSteering(rawSteerInput)
+        ? this.assists.processWheelSteering(rawSteerInput, this.currentSpeedKmh)
         : this.assists.processSteering(
             dt,
             rawSteerInput,
@@ -600,6 +600,18 @@ export class RaycastVehicle {
       this.wheels[3].angularVelocity,
     ];
     const maxWheelForce = Math.max(14000, this.profile.chassis.massKg * 9.81 * 2.8);
+
+    // Motorsport clutch/Torsen LSD torque split: bias positive drive torque toward the loaded outside rear tire
+    const fzRL = this.wheels[2].isInContact ? Math.max(0, this.wheels[2].normalForce) : 0;
+    const fzRR = this.wheels[3].isInContact ? Math.max(0, this.wheels[3].normalForce) : 0;
+    const rearFzSum = fzRL + fzRR;
+    let rlDriveShare = 0.5;
+    let rrDriveShare = 0.5;
+    if (dtInfo.wheelTorqueNm > 0 && rearFzSum > 1.0 && this.wheels[2].isDriven && this.wheels[3].isDriven) {
+      const lsdLock = 0.80;
+      rlDriveShare = clamp(lerp(0.5, fzRL / rearFzSum, lsdLock), 0.15, 0.85);
+      rrDriveShare = 1.0 - rlDriveShare;
+    }
 
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
@@ -730,7 +742,8 @@ export class RaycastVehicle {
         // Drive & Brake Torques
         let driveTorqueOnWheel = 0;
         if (w.isDriven) {
-          driveTorqueOnWheel = dtInfo.wheelTorqueNm * 0.5; // open differential split
+          const share = i === 2 ? rlDriveShare : i === 3 ? rrDriveShare : 0.5;
+          driveTorqueOnWheel = dtInfo.wheelTorqueNm * share;
         }
 
         // When in reverse, brake pedal is reverse gas, and throttle pedal is reverse brake
@@ -890,9 +903,11 @@ export class RaycastVehicle {
         const netTorque = driveTorqueOnWheel + brakeTorqueDir + (w.isDriven ? tireReactionTorque : 0);
         w.angularVelocity += (netTorque / totalInertia) * dt;
 
-        // Ground rolling relaxation: wheel spin relaxes toward road speed vx / r under tire contact
-        const targetRoadSpin = vx / w.radius;
-        w.angularVelocity = lerp(w.angularVelocity, targetRoadSpin, 1 - Math.exp(-32 * dt));
+        // Ground rolling relaxation when coasting, braking, or free-rolling
+        if (!(w.isDriven && !isHandbraking && effectiveBrakePedal <= 0.01 && isDrivingThrottle)) {
+          const targetRoadSpin = vx / w.radius;
+          w.angularVelocity = lerp(w.angularVelocity, targetRoadSpin, 1 - Math.exp(-32 * dt));
+        }
 
         // 1. Suspension force pushes UP on chassis at the suspension hardpoint
         this.chassisBody.addForceAtPoint(

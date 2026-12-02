@@ -1226,6 +1226,1632 @@ function validateDisplayName(name) {
   return { valid: true };
 }
 
+// src/common/vehicle-spec-builder.ts
+function buildTorqueCurve(idleRpm, redlineRpm, peakTorqueNm, powerPS) {
+  const peakPowerKw = powerPS * 0.7355;
+  const redlineOmega = redlineRpm * 2 * Math.PI / 60;
+  const redlineTorque = Math.min(peakTorqueNm * 0.94, Math.max(peakTorqueNm * 0.72, peakPowerKw * 1e3 / redlineOmega));
+  const midRpm = Math.round(idleRpm + (redlineRpm - idleRpm) * 0.42);
+  const peakRpm = Math.round(idleRpm + (redlineRpm - idleRpm) * 0.68);
+  const highRpm = Math.round(idleRpm + (redlineRpm - idleRpm) * 0.88);
+  const limiterRpm = redlineRpm + 250;
+  return [
+    [idleRpm, Math.round(peakTorqueNm * 0.56)],
+    [midRpm, Math.round(peakTorqueNm * 0.86)],
+    [peakRpm, Math.round(peakTorqueNm)],
+    [highRpm, Math.round(peakTorqueNm * 0.95)],
+    [redlineRpm, Math.round(redlineTorque)],
+    [limiterRpm, Math.round(redlineTorque * 0.82)]
+  ];
+}
+function stabilizeSpringAndDampers(requestedSpringNPerM, cornerMassKg) {
+  const maxSafeSpring = Math.round(462 * cornerMassKg);
+  const springNPerM = Math.max(12e3, Math.min(requestedSpringNPerM, maxSafeSpring));
+  const critDamping = 2 * Math.sqrt(springNPerM * cornerMassKg);
+  return {
+    springNPerM,
+    bumpNsPerM: Math.round(critDamping * 1.15),
+    reboundNsPerM: Math.round(critDamping * 1.35),
+    antiRollNmPerRad: Math.round(springNPerM * 0.72)
+  };
+}
+function buildSpecVehicle(opts) {
+  const rF = opts.tireRadiusFront ?? 0.342;
+  const rR = opts.tireRadiusRear ?? 0.354;
+  const wF = opts.tireWidthFront ?? 0.305;
+  const wR = opts.tireWidthRear ?? 0.315;
+  const grip = opts.tireGrip ?? (opts.category === "prototype" ? 1.85 : opts.class.includes("GT4") ? 1.48 : 1.76);
+  const reqSpringF = opts.springFront ?? (opts.category === "prototype" ? 145e3 : 122e3);
+  const reqSpringR = opts.springRear ?? (opts.category === "prototype" ? 165e3 : 14e4);
+  const frontCornerMass = opts.weightKg * opts.frontWeightFraction * 0.5;
+  const rearCornerMass = opts.weightKg * (1 - opts.frontWeightFraction) * 0.5;
+  const frontSusp = stabilizeSpringAndDampers(reqSpringF, frontCornerMass);
+  const rearSusp = stabilizeSpringAndDampers(reqSpringR, rearCornerMass);
+  const travelM = Math.max(0.088, opts.travelM ?? 0.092);
+  const idleRpm = opts.idleRpm ?? (opts.category === "prototype" ? 2400 : 1800);
+  const avgR = (rF + rR) * 0.5;
+  const modelOffset = [0, Number(-(avgR + 0.04).toFixed(3)), 0];
+  const inertiaScale = opts.weightKg / 1242;
+  return {
+    id: opts.id,
+    name: opts.name,
+    class: opts.class,
+    category: opts.category,
+    trim: "race",
+    year: opts.year,
+    description: opts.description,
+    modelPath: `/assets/cars/${opts.id}/model.glb`,
+    modelOffset,
+    wrapBounds: opts.wrapBounds ?? {
+      zMin: -2.4,
+      zMax: 2.4,
+      yMin: 0.12,
+      yMax: 1.22,
+      xMin: -0.98,
+      xMax: 0.98,
+      frontBumperZ: 1.75,
+      frontBumperYMax: 0.7
+    },
+    cockpitType: opts.cockpitType,
+    cockpitEyeOffset: opts.cockpitEyeOffset,
+    audioProfile: opts.audio,
+    specs: {
+      engine: opts.engineLabel,
+      powerPS: opts.powerPS,
+      torqueNm: opts.torqueNm,
+      weightKg: opts.weightKg,
+      topSpeedKmh: opts.topSpeedKmh
+    },
+    chassis: {
+      massKg: opts.weightKg,
+      cgHeightM: opts.category === "prototype" ? 0.34 : 0.41,
+      frontWeightFraction: opts.frontWeightFraction,
+      wheelbaseM: opts.wheelbaseM,
+      trackFrontM: opts.trackFrontM,
+      trackRearM: opts.trackRearM,
+      inertiaTensor: [
+        Math.round(1650 * inertiaScale),
+        Math.round(420 * inertiaScale),
+        Math.round(1850 * inertiaScale)
+      ]
+    },
+    suspension: {
+      front: {
+        springNPerM: frontSusp.springNPerM,
+        bumpNsPerM: frontSusp.bumpNsPerM,
+        reboundNsPerM: frontSusp.reboundNsPerM,
+        travelM,
+        antiRollNmPerRad: frontSusp.antiRollNmPerRad
+      },
+      rear: {
+        springNPerM: rearSusp.springNPerM,
+        bumpNsPerM: rearSusp.bumpNsPerM,
+        reboundNsPerM: rearSusp.reboundNsPerM,
+        travelM,
+        antiRollNmPerRad: rearSusp.antiRollNmPerRad
+      }
+    },
+    tires: {
+      compound: "slick_medium",
+      front: {
+        radiusM: rF,
+        widthM: wF,
+        pacejkaLat: { B: 12.8, C: 1.85, D: grip, E: 0.95 },
+        pacejkaLong: { B: 14.5, C: 1.65, D: grip * 0.96, E: 0.95 }
+      },
+      rear: {
+        radiusM: rR,
+        widthM: wR,
+        pacejkaLat: { B: 12.8, C: 1.85, D: grip * 1.04, E: 0.95 },
+        pacejkaLong: { B: 14.5, C: 1.65, D: grip * 0.98, E: 0.95 }
+      }
+    },
+    steering: {
+      maxWheelAngleDeg: opts.category === "prototype" ? 22 : 32,
+      maxRateDegPerS: 440,
+      highSpeedLockFraction: opts.category === "prototype" ? 0.34 : 0.42,
+      speedSensitivityStartKmh: 80
+    },
+    engine: {
+      type: opts.category === "prototype" && opts.class === "Hypercar" ? "hybrid" : "ice",
+      idleRpm,
+      redlineRpm: opts.redlineRpm,
+      limiterRpm: opts.redlineRpm + 250,
+      inertiaKgM2: opts.category === "prototype" ? 0.085 : 0.115,
+      engineBrakeNm: 80,
+      regenBrakeNm: opts.category === "prototype" && opts.class === "Hypercar" ? 240 : void 0,
+      torqueCurve: buildTorqueCurve(idleRpm, opts.redlineRpm, opts.torqueNm, opts.powerPS)
+    },
+    transmission: {
+      type: "sequential",
+      auto: true,
+      ratios: opts.gearRatios,
+      reverse: -3.2,
+      finalDrive: opts.finalDrive,
+      shiftTimeS: 0.042,
+      upshiftRpm: Math.round(opts.redlineRpm * 0.97),
+      downshiftRpm: Math.round(opts.redlineRpm * 0.68)
+    },
+    brakes: {
+      maxTorqueNm: opts.category === "prototype" ? 7600 : 6800,
+      frontBias: 0.54,
+      padFrictionCoeff: 0.49,
+      initialTempC: 190
+    },
+    aero: {
+      dragCdA: opts.dragCdA,
+      downforceClA: opts.downforceClA,
+      aeroBalanceFront: opts.aeroBalanceFront
+    },
+    assists: {
+      tractionControl: opts.tractionControl,
+      abs: opts.abs,
+      stability: 0.38,
+      counterSteer: 0.28,
+      throttleRampS: 0.06,
+      brakeRampS: 0.05
+    }
+  };
+}
+
+// src/common/vehicle-registry.ts
+var PORSCHE_WRAP_BOUNDS = {
+  zMin: -2.36,
+  zMax: 2.2,
+  yMin: 0.15,
+  yMax: 1.26,
+  xMin: -0.95,
+  xMax: 0.95,
+  frontBumperZ: 1.68,
+  frontBumperYMax: 0.75
+};
+var GT_VISUALS = {
+  modelPath: "/assets/cars/porsche_992_rsr/model.glb",
+  modelOffset: [0, -0.305, 0.23],
+  wrapBounds: PORSCHE_WRAP_BOUNDS,
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.7, -0.26]
+};
+var PORSCHE_992_RSR = {
+  id: "porsche_911_rsr_19_992",
+  name: "Porsche 911 RSR-19 (992)",
+  class: "GTE",
+  category: "gt",
+  trim: "race",
+  year: 2022,
+  description: "Mid-rear 4.2L NA flat-six endurance racing thoroughbred with high aerodynamic downforce.",
+  ...GT_VISUALS,
+  audioProfile: { architecture: "flat6", baseFreqHz: 96, cylinders: 6, turboBoost: 1, redlineRpm: 9e3 },
+  specs: {
+    engine: "4.2L Naturally Aspirated Flat-6",
+    powerPS: 515,
+    torqueNm: 470,
+    weightKg: 1242,
+    topSpeedKmh: 298,
+    topSpeedDrsKmh: 318
+  },
+  chassis: {
+    massKg: 1242,
+    cgHeightM: 0.4,
+    frontWeightFraction: 0.43,
+    wheelbaseM: 2.455,
+    trackFrontM: 1.54,
+    trackRearM: 1.54,
+    inertiaTensor: [1650, 420, 1850]
+  },
+  suspension: {
+    front: {
+      springNPerM: 125e3,
+      bumpNsPerM: 14e3,
+      reboundNsPerM: 16e3,
+      travelM: 0.095,
+      antiRollNmPerRad: 95e3
+    },
+    rear: {
+      springNPerM: 145e3,
+      bumpNsPerM: 16e3,
+      reboundNsPerM: 18e3,
+      travelM: 0.095,
+      antiRollNmPerRad: 105e3
+    }
+  },
+  tires: {
+    compound: "slick_medium",
+    front: {
+      radiusM: 0.342,
+      widthM: 0.305,
+      pacejkaLat: { B: 12.5, C: 1.85, D: 1.78, E: 0.95 },
+      pacejkaLong: { B: 14.5, C: 1.65, D: 1.55, E: 0.95 }
+    },
+    rear: {
+      radiusM: 0.354,
+      widthM: 0.315,
+      pacejkaLat: { B: 12.5, C: 1.85, D: 1.8, E: 0.95 },
+      pacejkaLong: { B: 14.5, C: 1.65, D: 1.55, E: 0.95 }
+    }
+  },
+  steering: {
+    maxWheelAngleDeg: 34,
+    maxRateDegPerS: 480,
+    highSpeedLockFraction: 0.42,
+    speedSensitivityStartKmh: 85
+  },
+  engine: {
+    type: "ice",
+    idleRpm: 2e3,
+    redlineRpm: 9e3,
+    limiterRpm: 9250,
+    inertiaKgM2: 0.11,
+    engineBrakeNm: 85,
+    torqueCurve: [
+      [2e3, 280],
+      [3500, 360],
+      [5500, 440],
+      [7200, 470],
+      [8200, 460],
+      [9e3, 420],
+      [9250, 370]
+    ]
+  },
+  transmission: {
+    type: "sequential",
+    auto: true,
+    ratios: [3.18, 2.25, 1.78, 1.48, 1.26, 1.1],
+    reverse: -3.2,
+    finalDrive: 3.44,
+    shiftTimeS: 0.045,
+    upshiftRpm: 8800,
+    downshiftRpm: 6200
+  },
+  brakes: {
+    maxTorqueNm: 6800,
+    frontBias: 0.52,
+    padFrictionCoeff: 0.48,
+    initialTempC: 180
+  },
+  aero: {
+    dragCdA: 0.88,
+    downforceClA: 3.42,
+    aeroBalanceFront: 0.45,
+    drs: {
+      dragReduction: 0.28,
+      downforceReduction: 0.35
+    }
+  },
+  assists: {
+    tractionControl: 0.65,
+    abs: true,
+    stability: 0.45,
+    counterSteer: 0.3,
+    throttleRampS: 0.05,
+    brakeRampS: 0.05
+  }
+};
+var FORMULA_APEX_2026 = {
+  id: "formula_apex_2026",
+  name: "Formula Apex 2026",
+  class: "Formula 1",
+  category: "f1",
+  trim: "race",
+  year: 2026,
+  description: "1.6L V6 Turbo-hybrid 1000 PS open-wheel single seater with extreme ground effect downforce.",
+  modelPath: "/assets/cars/formula_apex_2026/model.glb",
+  modelOffset: [0, -0.4, 0],
+  wrapBounds: { zMin: -2.8, zMax: 3.2, yMin: 0.05, yMax: 1.15, xMin: -1, xMax: 1, frontBumperZ: 2.3, frontBumperYMax: 0.55 },
+  cockpitType: "f1",
+  cockpitEyeOffset: [0, 0.65, -0.24],
+  audioProfile: { architecture: "v6turbo", baseFreqHz: 250, cylinders: 6, turboBoost: 1.8, redlineRpm: 15e3 },
+  specs: {
+    engine: "1.6L V6 Turbo-Hybrid (ICE + MGU-K)",
+    powerPS: 1e3,
+    torqueNm: 650,
+    weightKg: 798,
+    topSpeedKmh: 355,
+    topSpeedDrsKmh: 368
+  },
+  chassis: {
+    massKg: 798,
+    cgHeightM: 0.28,
+    frontWeightFraction: 0.46,
+    wheelbaseM: 3.6,
+    trackFrontM: 1.6,
+    trackRearM: 1.55,
+    inertiaTensor: [850, 240, 950]
+  },
+  suspension: {
+    front: {
+      springNPerM: 84e3,
+      bumpNsPerM: 9200,
+      reboundNsPerM: 10800,
+      travelM: 0.088,
+      antiRollNmPerRad: 65e3
+    },
+    rear: {
+      springNPerM: 98e3,
+      bumpNsPerM: 10700,
+      reboundNsPerM: 12500,
+      travelM: 0.088,
+      antiRollNmPerRad: 72e3
+    }
+  },
+  tires: {
+    compound: "slick_soft",
+    front: {
+      radiusM: 0.36,
+      widthM: 0.305,
+      pacejkaLat: { B: 15, C: 1.9, D: 1.85, E: 0.95 },
+      pacejkaLong: { B: 16, C: 1.7, D: 1.9, E: 0.95 }
+    },
+    rear: {
+      radiusM: 0.36,
+      widthM: 0.405,
+      pacejkaLat: { B: 15, C: 1.9, D: 2.15, E: 0.95 },
+      pacejkaLong: { B: 16, C: 1.7, D: 2.2, E: 0.95 }
+    }
+  },
+  steering: {
+    maxWheelAngleDeg: 16,
+    maxRateDegPerS: 380,
+    highSpeedLockFraction: 0.28,
+    speedSensitivityStartKmh: 25
+  },
+  engine: {
+    type: "hybrid",
+    idleRpm: 4e3,
+    redlineRpm: 15e3,
+    limiterRpm: 15250,
+    inertiaKgM2: 0.055,
+    engineBrakeNm: 60,
+    regenBrakeNm: 350,
+    torqueCurve: [
+      [4e3, 320],
+      [7e3, 480],
+      [10500, 650],
+      [12500, 620],
+      [14500, 560],
+      [15250, 490]
+    ]
+  },
+  transmission: {
+    type: "sequential",
+    auto: true,
+    ratios: [3.2, 2.52, 2.04, 1.7, 1.46, 1.28, 1.15, 1.06],
+    reverse: -3.5,
+    finalDrive: 4.95,
+    shiftTimeS: 0.02,
+    upshiftRpm: 14500,
+    downshiftRpm: 10500
+  },
+  brakes: {
+    maxTorqueNm: 8500,
+    frontBias: 0.55,
+    padFrictionCoeff: 0.55,
+    initialTempC: 350
+  },
+  aero: {
+    dragCdA: 1,
+    downforceClA: 5.2,
+    aeroBalanceFront: 0.44,
+    drs: {
+      dragReduction: 0.38,
+      downforceReduction: 0.42
+    }
+  },
+  assists: {
+    tractionControl: 0,
+    // F1 regulations: 0 TC
+    abs: false,
+    // F1 regulations: 0 ABS
+    stability: 0.2,
+    counterSteer: 0.25,
+    throttleRampS: 0.08,
+    brakeRampS: 0.06
+  }
+};
+var PORSCHE_963_LMDH = {
+  id: "porsche_963_lmdh",
+  name: "Porsche 963 LMDh",
+  class: "Hypercar",
+  category: "prototype",
+  trim: "race",
+  year: 2023,
+  description: "4.6L twin-turbo V8 + Bosch MGU hybrid prototype competing for overall 24 Hours of Le Mans victory.",
+  modelPath: "/assets/cars/porsche_963_lmdh/model.glb",
+  modelOffset: [0, -0.395, 0],
+  wrapBounds: { zMin: -2.65, zMax: 2.65, yMin: 0.1, yMax: 1.12, xMin: -1.05, xMax: 1.05, frontBumperZ: 1.95, frontBumperYMax: 0.65 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  audioProfile: { architecture: "v8turbo", baseFreqHz: 120, cylinders: 8, turboBoost: 1.65, redlineRpm: 1e4 },
+  specs: {
+    engine: "4.6L Twin-Turbo V8 + Bosch Hybrid MGU",
+    powerPS: 680,
+    torqueNm: 600,
+    weightKg: 1030,
+    topSpeedKmh: 340,
+    topSpeedDrsKmh: 340
+  },
+  chassis: {
+    massKg: 1030,
+    cgHeightM: 0.34,
+    frontWeightFraction: 0.45,
+    wheelbaseM: 3.148,
+    trackFrontM: 1.62,
+    trackRearM: 1.6,
+    inertiaTensor: [1250, 310, 1400]
+  },
+  suspension: {
+    front: {
+      springNPerM: 106e3,
+      bumpNsPerM: 11400,
+      reboundNsPerM: 13400,
+      travelM: 0.088,
+      antiRollNmPerRad: 76e3
+    },
+    rear: {
+      springNPerM: 128e3,
+      bumpNsPerM: 13800,
+      reboundNsPerM: 16200,
+      travelM: 0.088,
+      antiRollNmPerRad: 92e3
+    }
+  },
+  tires: {
+    compound: "slick_medium",
+    front: {
+      radiusM: 0.355,
+      widthM: 0.31,
+      pacejkaLat: { B: 13.5, C: 1.88, D: 1.65, E: 0.95 },
+      pacejkaLong: { B: 15, C: 1.68, D: 1.7, E: 0.95 }
+    },
+    rear: {
+      radiusM: 0.355,
+      widthM: 0.31,
+      pacejkaLat: { B: 13.5, C: 1.88, D: 1.85, E: 0.95 },
+      pacejkaLong: { B: 15, C: 1.68, D: 1.85, E: 0.95 }
+    }
+  },
+  steering: {
+    maxWheelAngleDeg: 19,
+    maxRateDegPerS: 340,
+    highSpeedLockFraction: 0.32,
+    speedSensitivityStartKmh: 20
+  },
+  engine: {
+    type: "hybrid",
+    idleRpm: 2500,
+    redlineRpm: 1e4,
+    limiterRpm: 10250,
+    inertiaKgM2: 0.085,
+    engineBrakeNm: 75,
+    regenBrakeNm: 280,
+    torqueCurve: [
+      [2500, 380],
+      [4500, 520],
+      [7500, 600],
+      [9e3, 580],
+      [10250, 510]
+    ]
+  },
+  transmission: {
+    type: "sequential",
+    auto: true,
+    ratios: [3.2, 2.35, 1.85, 1.52, 1.28, 1.1, 0.96],
+    reverse: -3.3,
+    finalDrive: 3.25,
+    shiftTimeS: 0.035,
+    upshiftRpm: 9700,
+    downshiftRpm: 7200
+  },
+  brakes: {
+    maxTorqueNm: 7600,
+    frontBias: 0.56,
+    padFrictionCoeff: 0.52,
+    initialTempC: 220
+  },
+  aero: {
+    dragCdA: 0.95,
+    downforceClA: 4.1,
+    aeroBalanceFront: 0.45
+  },
+  assists: {
+    tractionControl: 0.55,
+    abs: true,
+    stability: 0.35,
+    counterSteer: 0.28,
+    throttleRampS: 0.14,
+    brakeRampS: 0.1
+  }
+};
+var PORSCHE_992_GT3_STREET = {
+  id: "porsche_992_gt3_street",
+  name: "Porsche 911 GT3 RS (992 Street)",
+  class: "Street Supercar",
+  category: "street",
+  trim: "stock",
+  year: 2023,
+  description: "Production road-legal track weapon with active aero, street Michelin Cup 2 R tires, and road compliance.",
+  modelPath: "/assets/cars/porsche_992_rsr/model.glb",
+  modelOffset: [0, -0.305, 0.23],
+  wrapBounds: PORSCHE_WRAP_BOUNDS,
+  cockpitType: "street",
+  cockpitEyeOffset: [0.35, 0.72, -0.26],
+  audioProfile: { architecture: "flat6", baseFreqHz: 90, cylinders: 6, turboBoost: 1, redlineRpm: 9e3 },
+  specs: {
+    engine: "4.0L Naturally Aspirated Flat-6",
+    powerPS: 525,
+    torqueNm: 465,
+    weightKg: 1450,
+    topSpeedKmh: 296,
+    topSpeedDrsKmh: 305
+  },
+  chassis: {
+    massKg: 1450,
+    cgHeightM: 0.44,
+    frontWeightFraction: 0.41,
+    wheelbaseM: 2.457,
+    trackFrontM: 1.63,
+    trackRearM: 1.6,
+    inertiaTensor: [1850, 480, 2050]
+  },
+  suspension: {
+    front: {
+      springNPerM: 1e5,
+      bumpNsPerM: 12600,
+      reboundNsPerM: 14800,
+      travelM: 0.11,
+      antiRollNmPerRad: 65e3
+    },
+    rear: {
+      springNPerM: 14e4,
+      bumpNsPerM: 17800,
+      reboundNsPerM: 20900,
+      travelM: 0.11,
+      antiRollNmPerRad: 75e3
+    }
+  },
+  tires: {
+    compound: "street_sport",
+    front: {
+      radiusM: 0.34,
+      widthM: 0.275,
+      pacejkaLat: { B: 11, C: 1.7, D: 1.38, E: 0.9 },
+      pacejkaLong: { B: 12, C: 1.6, D: 1.42, E: 0.9 }
+    },
+    rear: {
+      radiusM: 0.365,
+      widthM: 0.335,
+      pacejkaLat: { B: 11, C: 1.7, D: 1.44, E: 0.9 },
+      pacejkaLong: { B: 12, C: 1.6, D: 1.48, E: 0.9 }
+    }
+  },
+  steering: {
+    maxWheelAngleDeg: 32,
+    maxRateDegPerS: 420,
+    highSpeedLockFraction: 0.4,
+    speedSensitivityStartKmh: 75
+  },
+  engine: {
+    type: "ice",
+    idleRpm: 1200,
+    redlineRpm: 9e3,
+    limiterRpm: 9200,
+    inertiaKgM2: 0.14,
+    engineBrakeNm: 75,
+    torqueCurve: [
+      [1200, 240],
+      [3e3, 340],
+      [5e3, 420],
+      [6300, 465],
+      [8500, 450],
+      [9e3, 425],
+      [9200, 390]
+    ]
+  },
+  transmission: {
+    type: "dual_clutch",
+    auto: true,
+    ratios: [3.75, 2.38, 1.72, 1.34, 1.11, 0.96, 0.84],
+    reverse: -3.4,
+    finalDrive: 4.1,
+    shiftTimeS: 0.08,
+    upshiftRpm: 8800,
+    downshiftRpm: 5500
+  },
+  brakes: {
+    maxTorqueNm: 5800,
+    frontBias: 0.56,
+    padFrictionCoeff: 0.44,
+    initialTempC: 80
+  },
+  aero: {
+    dragCdA: 0.86,
+    downforceClA: 1.45,
+    aeroBalanceFront: 0.4,
+    drs: {
+      dragReduction: 0.22,
+      downforceReduction: 0.3
+    }
+  },
+  assists: {
+    tractionControl: 0.8,
+    abs: true,
+    stability: 0.7,
+    counterSteer: 0.4,
+    throttleRampS: 0.12,
+    brakeRampS: 0.1
+  }
+};
+var PORSCHE_911_GT3_CUP_992 = {
+  id: "porsche_911_gt3_cup_992",
+  name: "Porsche 911 GT3 Cup (992)",
+  class: "Carrera Cup",
+  category: "gt",
+  trim: "race",
+  year: 2024,
+  description: "Single-make Porsche Carrera Cup racer. 510 PS 4.0L flat-six with ABS and traction control electronically disabled.",
+  ...GT_VISUALS,
+  audioProfile: { architecture: "flat6", baseFreqHz: 94, cylinders: 6, turboBoost: 1, redlineRpm: 8600 },
+  specs: {
+    engine: "4.0L Naturally Aspirated Flat-6",
+    powerPS: 510,
+    torqueNm: 470,
+    weightKg: 1260,
+    topSpeedKmh: 288
+  },
+  chassis: {
+    massKg: 1260,
+    cgHeightM: 0.41,
+    frontWeightFraction: 0.4,
+    wheelbaseM: 2.459,
+    trackFrontM: 1.56,
+    trackRearM: 1.55,
+    inertiaTensor: [1680, 430, 1890]
+  },
+  suspension: {
+    front: {
+      springNPerM: 115e3,
+      bumpNsPerM: 12400,
+      reboundNsPerM: 14600,
+      travelM: 0.088,
+      antiRollNmPerRad: 9e4
+    },
+    rear: {
+      springNPerM: 142e3,
+      bumpNsPerM: 16800,
+      reboundNsPerM: 19800,
+      travelM: 0.088,
+      antiRollNmPerRad: 98e3
+    }
+  },
+  tires: {
+    compound: "slick_medium",
+    front: {
+      radiusM: 0.34,
+      widthM: 0.3,
+      pacejkaLat: { B: 12.2, C: 1.82, D: 1.7, E: 0.94 },
+      pacejkaLong: { B: 14, C: 1.62, D: 1.52, E: 0.94 }
+    },
+    rear: {
+      radiusM: 0.354,
+      widthM: 0.31,
+      pacejkaLat: { B: 12.2, C: 1.82, D: 1.74, E: 0.94 },
+      pacejkaLong: { B: 14, C: 1.62, D: 1.54, E: 0.94 }
+    }
+  },
+  steering: {
+    maxWheelAngleDeg: 34,
+    maxRateDegPerS: 480,
+    highSpeedLockFraction: 0.42,
+    speedSensitivityStartKmh: 85
+  },
+  engine: {
+    type: "ice",
+    idleRpm: 1900,
+    redlineRpm: 8600,
+    limiterRpm: 8750,
+    inertiaKgM2: 0.115,
+    engineBrakeNm: 82,
+    torqueCurve: [
+      [1900, 275],
+      [3500, 360],
+      [5500, 440],
+      [6150, 470],
+      [7800, 455],
+      [8400, 430],
+      [8750, 375]
+    ]
+  },
+  transmission: {
+    type: "sequential",
+    auto: true,
+    ratios: [3.08, 2.22, 1.74, 1.44, 1.22, 1.06],
+    reverse: -3.2,
+    finalDrive: 3.44,
+    shiftTimeS: 0.05,
+    upshiftRpm: 8450,
+    downshiftRpm: 5800
+  },
+  brakes: {
+    maxTorqueNm: 6400,
+    frontBias: 0.54,
+    padFrictionCoeff: 0.47,
+    initialTempC: 170
+  },
+  aero: {
+    dragCdA: 0.89,
+    downforceClA: 2.35,
+    aeroBalanceFront: 0.44
+  },
+  assists: {
+    tractionControl: 0,
+    abs: false,
+    stability: 0.15,
+    counterSteer: 0.2,
+    throttleRampS: 0.05,
+    brakeRampS: 0.05
+  }
+};
+var TUK_TUK_STOCK = {
+  id: "autorickshaw_tuk_tuk",
+  name: "Bajaj RE Auto Tuk-Tuk (Stock)",
+  class: "Novelty / Micro",
+  category: "sandbox",
+  trim: "stock",
+  year: 2020,
+  description: "198cc single-cylinder 9.5 PS three-wheeled urban legend. High center of gravity, narrow track, and pure comedy.",
+  modelPath: "/assets/cars/autorickshaw_tuk_tuk/model.glb",
+  modelOffset: [0, -0.26, 0],
+  wrapBounds: { zMin: -1.25, zMax: 1.35, yMin: 0.1, yMax: 1.75, xMin: -0.75, xMax: 0.75, frontBumperZ: 0.95, frontBumperYMax: 1.1 },
+  cockpitType: "sandbox",
+  cockpitEyeOffset: [-0.35, 1.45, -0.15],
+  audioProfile: { architecture: "single", baseFreqHz: 62, cylinders: 1, turboBoost: 1, redlineRpm: 5500 },
+  specs: {
+    engine: "198cc Single-Cylinder 4-Stroke Air-Cooled",
+    powerPS: 9.5,
+    torqueNm: 16.5,
+    weightKg: 340,
+    topSpeedKmh: 65
+  },
+  chassis: {
+    massKg: 340,
+    cgHeightM: 0.62,
+    // High CG makes aggressive cornering hilariously prone to 2-wheel tipping!
+    frontWeightFraction: 0.35,
+    wheelbaseM: 2,
+    trackFrontM: 0.3,
+    // Three-wheeler approximation (single front tire)
+    trackRearM: 1.15,
+    // Narrow rear axle
+    inertiaTensor: [280, 180, 320]
+  },
+  suspension: {
+    front: {
+      springNPerM: 22e3,
+      bumpNsPerM: 2640,
+      reboundNsPerM: 3100,
+      travelM: 0.11,
+      antiRollNmPerRad: 5e3
+    },
+    rear: {
+      springNPerM: 35e3,
+      bumpNsPerM: 4520,
+      reboundNsPerM: 5300,
+      travelM: 0.11,
+      antiRollNmPerRad: 8e3
+    }
+  },
+  tires: {
+    compound: "street_sport",
+    front: {
+      radiusM: 0.22,
+      // Small 8" scooter wheels
+      widthM: 0.1,
+      pacejkaLat: { B: 8, C: 1.4, D: 0.85, E: 0.85 },
+      pacejkaLong: { B: 9, C: 1.4, D: 0.9, E: 0.85 }
+    },
+    rear: {
+      radiusM: 0.22,
+      widthM: 0.1,
+      pacejkaLat: { B: 8, C: 1.4, D: 0.95, E: 0.85 },
+      pacejkaLong: { B: 9, C: 1.4, D: 0.95, E: 0.85 }
+    }
+  },
+  steering: {
+    maxWheelAngleDeg: 38,
+    // High steering lock for tight alley u-turns
+    maxRateDegPerS: 450,
+    highSpeedLockFraction: 0.45,
+    speedSensitivityStartKmh: 12
+  },
+  engine: {
+    type: "ice",
+    idleRpm: 1400,
+    redlineRpm: 5500,
+    limiterRpm: 5800,
+    inertiaKgM2: 0.04,
+    engineBrakeNm: 18,
+    torqueCurve: [
+      [1400, 12],
+      [2800, 16.5],
+      [4200, 15],
+      [5500, 11],
+      [5800, 6]
+    ]
+  },
+  transmission: {
+    type: "sequential",
+    auto: true,
+    ratios: [3.8, 2.4, 1.6, 1.1],
+    reverse: -4,
+    finalDrive: 4.8,
+    shiftTimeS: 0.12,
+    upshiftRpm: 5200,
+    downshiftRpm: 2800
+  },
+  brakes: {
+    maxTorqueNm: 950,
+    frontBias: 0.35,
+    padFrictionCoeff: 0.38,
+    initialTempC: 40
+  },
+  aero: {
+    dragCdA: 1.25,
+    // Boxy brick aerodynamics
+    downforceClA: 0,
+    // Zero downforce
+    aeroBalanceFront: 0.5
+  },
+  assists: {
+    tractionControl: 0,
+    abs: false,
+    stability: 0.1,
+    counterSteer: 0.15,
+    throttleRampS: 0.25,
+    brakeRampS: 0.2
+  }
+};
+var TUK_TUK_HAYABUSA_TURBO = {
+  id: "tuk_tuk_turbo_hayabusa",
+  name: "Tuk-Tuk Turbo Hayabusa (Sandbox Extreme)",
+  class: "Sandbox Special",
+  category: "sandbox",
+  trim: "race",
+  year: 2024,
+  description: "1,340cc Suzuki Hayabusa Turbo swapped 250 PS Tuk-Tuk. Terrifying power-to-weight ratio, wheelie-prone sandbox beast.",
+  modelPath: "/assets/cars/autorickshaw_tuk_tuk/model.glb",
+  modelOffset: [0, -0.31, 0],
+  wrapBounds: { zMin: -1.35, zMax: 1.45, yMin: 0.1, yMax: 1.55, xMin: -0.85, xMax: 0.85, frontBumperZ: 1, frontBumperYMax: 1 },
+  cockpitType: "sandbox",
+  cockpitEyeOffset: [-0.35, 1.3, -0.15],
+  audioProfile: { architecture: "inline4turbo", baseFreqHz: 105, cylinders: 4, turboBoost: 1.8, redlineRpm: 11e3 },
+  specs: {
+    engine: "1,340cc Turbocharged Inline-4 Motorcycle Engine",
+    powerPS: 250,
+    torqueNm: 220,
+    weightKg: 380,
+    topSpeedKmh: 215
+  },
+  chassis: {
+    massKg: 380,
+    cgHeightM: 0.54,
+    frontWeightFraction: 0.38,
+    wheelbaseM: 2.1,
+    trackFrontM: 0.4,
+    trackRearM: 1.35,
+    // Widened rear axle to survive 250 PS
+    inertiaTensor: [340, 210, 420]
+  },
+  suspension: {
+    front: {
+      springNPerM: 32e3,
+      bumpNsPerM: 3500,
+      reboundNsPerM: 4100,
+      travelM: 0.09,
+      antiRollNmPerRad: 22e3
+    },
+    rear: {
+      springNPerM: 52e3,
+      bumpNsPerM: 5600,
+      reboundNsPerM: 6600,
+      travelM: 0.09,
+      antiRollNmPerRad: 34e3
+    }
+  },
+  tires: {
+    compound: "slick_soft",
+    front: {
+      radiusM: 0.26,
+      widthM: 0.14,
+      pacejkaLat: { B: 11.5, C: 1.7, D: 1.45, E: 0.9 },
+      pacejkaLong: { B: 12.5, C: 1.6, D: 1.5, E: 0.9 }
+    },
+    rear: {
+      radiusM: 0.28,
+      widthM: 0.22,
+      // Wide motorcycle slick on rear
+      pacejkaLat: { B: 12.5, C: 1.75, D: 1.65, E: 0.9 },
+      pacejkaLong: { B: 13.5, C: 1.65, D: 1.75, E: 0.9 }
+    }
+  },
+  steering: {
+    maxWheelAngleDeg: 32,
+    maxRateDegPerS: 400,
+    highSpeedLockFraction: 0.3,
+    speedSensitivityStartKmh: 16
+  },
+  engine: {
+    type: "ice",
+    idleRpm: 1800,
+    redlineRpm: 11e3,
+    limiterRpm: 11300,
+    inertiaKgM2: 0.065,
+    engineBrakeNm: 45,
+    torqueCurve: [
+      [1800, 60],
+      [4500, 140],
+      [7500, 220],
+      [9500, 215],
+      [11e3, 180],
+      [11300, 120]
+    ]
+  },
+  transmission: {
+    type: "sequential",
+    auto: true,
+    ratios: [2.61, 1.93, 1.52, 1.28, 1.13, 1.04],
+    reverse: -3.2,
+    finalDrive: 3.2,
+    shiftTimeS: 0.045,
+    upshiftRpm: 10500,
+    downshiftRpm: 6800
+  },
+  brakes: {
+    maxTorqueNm: 2800,
+    frontBias: 0.5,
+    padFrictionCoeff: 0.48,
+    initialTempC: 90
+  },
+  aero: {
+    dragCdA: 1.15,
+    downforceClA: 0.3,
+    aeroBalanceFront: 0.4
+  },
+  assists: {
+    tractionControl: 0.4,
+    abs: true,
+    stability: 0.3,
+    counterSteer: 0.35,
+    throttleRampS: 0.12,
+    brakeRampS: 0.1
+  }
+};
+var ORECA_07_GIBSON = buildSpecVehicle({
+  id: "oreca_07_gibson",
+  name: "Oreca 07 Gibson",
+  class: "LMP2",
+  category: "prototype",
+  year: 2024,
+  description: "Gibson GK428 4.2L naturally aspirated V8 LMP2 benchmark across ELMS, WEC Le Mans, and IMSA.",
+  engineLabel: "4.2L Gibson GK428 NA V8",
+  powerPS: 600,
+  torqueNm: 520,
+  weightKg: 950,
+  topSpeedKmh: 325,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 2.95,
+  trackFrontM: 1.6,
+  trackRearM: 1.59,
+  redlineRpm: 8800,
+  gearRatios: [2.95, 2.22, 1.76, 1.44, 1.21, 1.04],
+  finalDrive: 3.35,
+  dragCdA: 0.85,
+  downforceClA: 3.7,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.45,
+  audio: { architecture: "v8na", baseFreqHz: 110, cylinders: 8, turboBoost: 1, redlineRpm: 8800 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.7, -0.26],
+  tireRadiusFront: 0.348,
+  tireRadiusRear: 0.355
+});
+var FERRARI_296_GT3 = buildSpecVehicle({
+  id: "ferrari_296_gt3",
+  name: "Ferrari 296 GT3",
+  class: "GT3",
+  category: "gt",
+  year: 2024,
+  description: "3.0L 120-degree twin-turbo V6 GT3 challenger with agile mid-engine balance.",
+  engineLabel: "3.0L 120\xB0 Twin-Turbo V6",
+  powerPS: 600,
+  torqueNm: 710,
+  weightKg: 1265,
+  topSpeedKmh: 295,
+  frontWeightFraction: 0.44,
+  wheelbaseM: 2.66,
+  trackFrontM: 1.66,
+  trackRearM: 1.64,
+  redlineRpm: 8e3,
+  gearRatios: [3.1, 2.24, 1.74, 1.4, 1.18, 1.02],
+  finalDrive: 3.38,
+  dragCdA: 0.9,
+  downforceClA: 3.35,
+  aeroBalanceFront: 0.45,
+  abs: true,
+  tractionControl: 0.65,
+  audio: { architecture: "v6turbo", baseFreqHz: 102, cylinders: 6, turboBoost: 1.55, redlineRpm: 8e3 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.7, -0.26]
+});
+var BMW_M4_GT3 = buildSpecVehicle({
+  id: "bmw_m4_gt3",
+  name: "BMW M4 GT3",
+  class: "GT3",
+  category: "gt",
+  year: 2024,
+  description: "Front-mid P58 3.0L twin-turbo inline-six endurance GT3 with planted front stability.",
+  engineLabel: "3.0L Twin-Turbo Inline-6",
+  powerPS: 590,
+  torqueNm: 700,
+  weightKg: 1265,
+  topSpeedKmh: 293,
+  frontWeightFraction: 0.52,
+  wheelbaseM: 2.917,
+  trackFrontM: 1.67,
+  trackRearM: 1.66,
+  redlineRpm: 7400,
+  gearRatios: [3.12, 2.24, 1.72, 1.38, 1.15, 0.98],
+  finalDrive: 3.25,
+  dragCdA: 0.92,
+  downforceClA: 3.28,
+  aeroBalanceFront: 0.46,
+  abs: true,
+  tractionControl: 0.65,
+  audio: { architecture: "inline6turbo", baseFreqHz: 92, cylinders: 6, turboBoost: 1.5, redlineRpm: 7400 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.72, -0.28]
+});
+var CORVETTE_Z06_GT3_R = buildSpecVehicle({
+  id: "corvette_z06_gt3_r",
+  name: "Chevrolet Corvette Z06 GT3.R",
+  class: "GT3",
+  category: "gt",
+  year: 2024,
+  description: "5.5L LT6 flat-plane-crank naturally aspirated V8 GT3 machine for WEC LMGT3 and IMSA GTD PRO.",
+  engineLabel: "5.5L Flat-Plane NA V8",
+  powerPS: 600,
+  torqueNm: 620,
+  weightKg: 1250,
+  topSpeedKmh: 294,
+  frontWeightFraction: 0.44,
+  wheelbaseM: 2.722,
+  trackFrontM: 1.665,
+  trackRearM: 1.655,
+  redlineRpm: 8600,
+  gearRatios: [3.12, 2.26, 1.76, 1.44, 1.22, 1.06],
+  finalDrive: 3.4,
+  dragCdA: 0.91,
+  downforceClA: 3.3,
+  aeroBalanceFront: 0.45,
+  abs: true,
+  tractionControl: 0.65,
+  audio: { architecture: "v8flat", baseFreqHz: 112, cylinders: 8, turboBoost: 1, redlineRpm: 8600 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.7, -0.26]
+});
+var FERRARI_499P = buildSpecVehicle({
+  id: "ferrari_499p",
+  name: "Ferrari 499P LMH",
+  class: "Hypercar",
+  category: "prototype",
+  year: 2024,
+  description: "Le Mans winning 3.0L twin-turbo V6 LMH prototype with front-axle ERS recovery.",
+  engineLabel: "3.0L Twin-Turbo V6 Hybrid",
+  powerPS: 680,
+  torqueNm: 610,
+  weightKg: 1030,
+  topSpeedKmh: 342,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 3.15,
+  trackFrontM: 1.625,
+  trackRearM: 1.605,
+  redlineRpm: 9500,
+  gearRatios: [3.2, 2.35, 1.85, 1.52, 1.28, 1.1, 0.96],
+  finalDrive: 3.22,
+  dragCdA: 0.93,
+  downforceClA: 4.15,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.55,
+  audio: { architecture: "v6turbo", baseFreqHz: 118, cylinders: 6, turboBoost: 1.65, redlineRpm: 9500 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  tireRadiusFront: 0.355,
+  tireRadiusRear: 0.355
+});
+var TOYOTA_GR010 = buildSpecVehicle({
+  id: "toyota_gr010",
+  name: "Toyota GR010 Hybrid",
+  class: "Hypercar",
+  category: "prototype",
+  year: 2024,
+  description: "3.5L twin-turbo V6 LMH championship prototype engineered for stint consistency.",
+  engineLabel: "3.5L Twin-Turbo V6 Hybrid",
+  powerPS: 680,
+  torqueNm: 620,
+  weightKg: 1040,
+  topSpeedKmh: 339,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 3.13,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 9200,
+  gearRatios: [3.2, 2.35, 1.85, 1.52, 1.28, 1.1, 0.96],
+  finalDrive: 3.24,
+  dragCdA: 0.95,
+  downforceClA: 4.12,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.55,
+  audio: { architecture: "v6turbo", baseFreqHz: 114, cylinders: 6, turboBoost: 1.6, redlineRpm: 9200 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  tireRadiusFront: 0.355,
+  tireRadiusRear: 0.355
+});
+var CADILLAC_V_SERIES_R = buildSpecVehicle({
+  id: "cadillac_v_series_r",
+  name: "Cadillac V-Series.R",
+  class: "Hypercar",
+  category: "prototype",
+  year: 2024,
+  description: "5.5L naturally aspirated DOHC V8 LMDh prototype with unmistakable cross-plane bark.",
+  engineLabel: "5.5L NA V8 Hybrid",
+  powerPS: 670,
+  torqueNm: 600,
+  weightKg: 1030,
+  topSpeedKmh: 338,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 3.148,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 8800,
+  gearRatios: [3.18, 2.32, 1.82, 1.5, 1.26, 1.08, 0.95],
+  finalDrive: 3.25,
+  dragCdA: 0.94,
+  downforceClA: 4.08,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.55,
+  audio: { architecture: "v8na", baseFreqHz: 116, cylinders: 8, turboBoost: 1, redlineRpm: 8800 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  tireRadiusFront: 0.355,
+  tireRadiusRear: 0.355
+});
+var BMW_M_HYBRID_V8 = buildSpecVehicle({
+  id: "bmw_m_hybrid_v8",
+  name: "BMW M Hybrid V8",
+  class: "Hypercar",
+  category: "prototype",
+  year: 2024,
+  description: "4.0L twin-turbo V8 LMDh prototype built on the Dallara spine for WEC and IMSA.",
+  engineLabel: "4.0L Twin-Turbo V8 Hybrid",
+  powerPS: 680,
+  torqueNm: 615,
+  weightKg: 1030,
+  topSpeedKmh: 339,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 3.148,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 8600,
+  gearRatios: [3.18, 2.32, 1.82, 1.5, 1.26, 1.08, 0.95],
+  finalDrive: 3.24,
+  dragCdA: 0.95,
+  downforceClA: 4.05,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.55,
+  audio: { architecture: "v8turbo", baseFreqHz: 112, cylinders: 8, turboBoost: 1.55, redlineRpm: 8600 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  tireRadiusFront: 0.355,
+  tireRadiusRear: 0.355
+});
+var ACURA_ARX_06 = buildSpecVehicle({
+  id: "acura_arx_06",
+  name: "Acura ARX-06",
+  class: "GTP",
+  category: "prototype",
+  year: 2024,
+  description: "High-revving 2.4L twin-turbo V6 IMSA GTP prototype built on the Oreca LMDh chassis.",
+  engineLabel: "2.4L Twin-Turbo V6 Hybrid",
+  powerPS: 670,
+  torqueNm: 590,
+  weightKg: 1030,
+  topSpeedKmh: 337,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 3.148,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 1e4,
+  gearRatios: [3.2, 2.35, 1.85, 1.52, 1.28, 1.1, 0.96],
+  finalDrive: 3.26,
+  dragCdA: 0.94,
+  downforceClA: 4.14,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.55,
+  audio: { architecture: "v6turbo", baseFreqHz: 124, cylinders: 6, turboBoost: 1.65, redlineRpm: 1e4 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  tireRadiusFront: 0.355,
+  tireRadiusRear: 0.355
+});
+var ALPINE_A424 = buildSpecVehicle({
+  id: "alpine_a424",
+  name: "Alpine A424",
+  class: "Hypercar",
+  category: "prototype",
+  year: 2024,
+  description: "3.4L single-turbo Mecachrome V6 hybrid Hypercar targeting long-straight Le Mans efficiency.",
+  engineLabel: "3.4L Single-Turbo V6 Hybrid",
+  powerPS: 675,
+  torqueNm: 605,
+  weightKg: 1030,
+  topSpeedKmh: 340,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 3.148,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 9e3,
+  gearRatios: [3.2, 2.35, 1.85, 1.52, 1.28, 1.1, 0.96],
+  finalDrive: 3.24,
+  dragCdA: 0.93,
+  downforceClA: 4.06,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.55,
+  audio: { architecture: "v6turbo", baseFreqHz: 112, cylinders: 6, turboBoost: 1.5, redlineRpm: 9e3 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  tireRadiusFront: 0.355,
+  tireRadiusRear: 0.355
+});
+var PEUGEOT_9X8_2024 = buildSpecVehicle({
+  id: "peugeot_9x8_2024",
+  name: "Peugeot 9X8 (2024 Spec)",
+  class: "Hypercar",
+  category: "prototype",
+  year: 2024,
+  description: "2.6L twin-turbo V6 hybrid AWD LMH updated with rear wing aero and staggered tire widths.",
+  engineLabel: "2.6L Twin-Turbo V6 Hybrid",
+  powerPS: 680,
+  torqueNm: 615,
+  weightKg: 1030,
+  topSpeedKmh: 341,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 3.045,
+  trackFrontM: 1.61,
+  trackRearM: 1.6,
+  redlineRpm: 9200,
+  gearRatios: [3.2, 2.35, 1.85, 1.52, 1.28, 1.1, 0.96],
+  finalDrive: 3.24,
+  dragCdA: 0.93,
+  downforceClA: 4.1,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.55,
+  audio: { architecture: "v6turbo", baseFreqHz: 116, cylinders: 6, turboBoost: 1.6, redlineRpm: 9200 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  tireRadiusFront: 0.355,
+  tireRadiusRear: 0.355
+});
+var LAMBORGHINI_SC63 = buildSpecVehicle({
+  id: "lamborghini_sc63",
+  name: "Lamborghini SC63",
+  class: "Hypercar",
+  category: "prototype",
+  year: 2024,
+  description: "3.8L twin-turbo V8 Ligier-spined LMDh built for WEC and IMSA endurance competition.",
+  engineLabel: "3.8L Twin-Turbo V8 Hybrid",
+  powerPS: 680,
+  torqueNm: 620,
+  weightKg: 1030,
+  topSpeedKmh: 339,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 3.148,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 8800,
+  gearRatios: [3.18, 2.32, 1.82, 1.5, 1.26, 1.08, 0.95],
+  finalDrive: 3.24,
+  dragCdA: 0.94,
+  downforceClA: 4.07,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.55,
+  audio: { architecture: "v8turbo", baseFreqHz: 116, cylinders: 8, turboBoost: 1.6, redlineRpm: 8800 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.72, -0.28],
+  tireRadiusFront: 0.355,
+  tireRadiusRear: 0.355
+});
+var LIGIER_JS_P320 = buildSpecVehicle({
+  id: "ligier_js_p320",
+  name: "Ligier JS P320",
+  class: "LMP3",
+  category: "prototype",
+  year: 2024,
+  description: "Nissan VK56 5.6L V8 LMP3 prototype for ELMS, Le Mans Cup, and Asian Le Mans Series.",
+  engineLabel: "5.6L Nissan VK56 NA V8",
+  powerPS: 460,
+  torqueNm: 540,
+  weightKg: 950,
+  topSpeedKmh: 292,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 2.86,
+  trackFrontM: 1.58,
+  trackRearM: 1.56,
+  redlineRpm: 7200,
+  gearRatios: [2.95, 2.2, 1.72, 1.38, 1.15, 0.98],
+  finalDrive: 3.3,
+  dragCdA: 0.86,
+  downforceClA: 3.1,
+  aeroBalanceFront: 0.45,
+  abs: false,
+  tractionControl: 0.4,
+  audio: { architecture: "v8na", baseFreqHz: 94, cylinders: 8, turboBoost: 1, redlineRpm: 7200 },
+  cockpitType: "prototype",
+  cockpitEyeOffset: [0, 0.7, -0.26],
+  tireRadiusFront: 0.34,
+  tireRadiusRear: 0.348
+});
+var ASTON_MARTIN_VANTAGE_GT3_EVO = buildSpecVehicle({
+  id: "aston_martin_vantage_gt3_evo",
+  name: "Aston Martin Vantage AMR GT3 Evo",
+  class: "GT3",
+  category: "gt",
+  year: 2024,
+  description: "4.0L twin-turbo V8 front-mid GT3 contender with high-stability aero balance.",
+  engineLabel: "4.0L Twin-Turbo V8",
+  powerPS: 540,
+  torqueNm: 680,
+  weightKg: 1260,
+  topSpeedKmh: 292,
+  frontWeightFraction: 0.51,
+  wheelbaseM: 2.704,
+  trackFrontM: 1.66,
+  trackRearM: 1.65,
+  redlineRpm: 7200,
+  gearRatios: [3.1, 2.22, 1.7, 1.36, 1.14, 0.98],
+  finalDrive: 3.28,
+  dragCdA: 0.88,
+  downforceClA: 3.25,
+  aeroBalanceFront: 0.45,
+  abs: true,
+  tractionControl: 0.65,
+  audio: { architecture: "v8turbo", baseFreqHz: 92, cylinders: 8, turboBoost: 1.5, redlineRpm: 7200 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.72, -0.28]
+});
+var FORD_MUSTANG_GT3 = buildSpecVehicle({
+  id: "ford_mustang_gt3",
+  name: "Ford Mustang GT3",
+  class: "GT3",
+  category: "gt",
+  year: 2024,
+  description: "5.4L Coyote-based naturally aspirated V8 GT3 racer developed by Ford Performance and Multimatic.",
+  engineLabel: "5.4L NA Coyote V8",
+  powerPS: 550,
+  torqueNm: 610,
+  weightKg: 1280,
+  topSpeedKmh: 290,
+  frontWeightFraction: 0.52,
+  wheelbaseM: 2.72,
+  trackFrontM: 1.67,
+  trackRearM: 1.66,
+  redlineRpm: 7800,
+  gearRatios: [3.12, 2.24, 1.74, 1.4, 1.18, 1.02],
+  finalDrive: 3.35,
+  dragCdA: 0.91,
+  downforceClA: 3.22,
+  aeroBalanceFront: 0.45,
+  abs: true,
+  tractionControl: 0.65,
+  audio: { architecture: "v8na", baseFreqHz: 96, cylinders: 8, turboBoost: 1, redlineRpm: 7800 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.72, -0.28]
+});
+var MERCEDES_AMG_GT3_EVO = buildSpecVehicle({
+  id: "mercedes_amg_gt3_evo",
+  name: "Mercedes-AMG GT3 Evo",
+  class: "GT3",
+  category: "gt",
+  year: 2024,
+  description: "6.2L M159 naturally aspirated V8 endurance icon built for long-stint predictability.",
+  engineLabel: "6.2L NA V8",
+  powerPS: 550,
+  torqueNm: 650,
+  weightKg: 1285,
+  topSpeedKmh: 291,
+  frontWeightFraction: 0.52,
+  wheelbaseM: 2.63,
+  trackFrontM: 1.665,
+  trackRearM: 1.655,
+  redlineRpm: 7400,
+  gearRatios: [3.1, 2.22, 1.72, 1.38, 1.16, 1],
+  finalDrive: 3.32,
+  dragCdA: 0.9,
+  downforceClA: 3.32,
+  aeroBalanceFront: 0.45,
+  abs: true,
+  tractionControl: 0.68,
+  audio: { architecture: "v8na", baseFreqHz: 94, cylinders: 8, turboBoost: 1, redlineRpm: 7400 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.72, -0.32]
+});
+var AUDI_R8_LMS_GT3_EVO2 = buildSpecVehicle({
+  id: "audi_r8_lms_gt3_evo2",
+  name: "Audi R8 LMS GT3 Evo II",
+  class: "GT3",
+  category: "gt",
+  year: 2024,
+  description: "5.2L naturally aspirated V10 mid-engine GT3 specialist with screaming top-end.",
+  engineLabel: "5.2L NA V10",
+  powerPS: 585,
+  torqueNm: 550,
+  weightKg: 1260,
+  topSpeedKmh: 296,
+  frontWeightFraction: 0.43,
+  wheelbaseM: 2.65,
+  trackFrontM: 1.66,
+  trackRearM: 1.65,
+  redlineRpm: 8700,
+  gearRatios: [3.15, 2.28, 1.78, 1.44, 1.22, 1.06],
+  finalDrive: 3.42,
+  dragCdA: 0.89,
+  downforceClA: 3.34,
+  aeroBalanceFront: 0.45,
+  abs: true,
+  tractionControl: 0.65,
+  audio: { architecture: "v10na", baseFreqHz: 128, cylinders: 10, turboBoost: 1, redlineRpm: 8700 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.7, -0.26]
+});
+var MCLAREN_720S_GT3_EVO = buildSpecVehicle({
+  id: "mclaren_720s_gt3_evo",
+  name: "McLaren 720S GT3 Evo",
+  class: "GT3",
+  category: "gt",
+  year: 2024,
+  description: "Carbon-tub 4.0L twin-turbo V8 GT3 weapon tuned for razor-sharp high-speed turn-in.",
+  engineLabel: "4.0L Twin-Turbo V8",
+  powerPS: 580,
+  torqueNm: 680,
+  weightKg: 1250,
+  topSpeedKmh: 296,
+  frontWeightFraction: 0.43,
+  wheelbaseM: 2.67,
+  trackFrontM: 1.66,
+  trackRearM: 1.65,
+  redlineRpm: 8200,
+  gearRatios: [3.12, 2.25, 1.75, 1.42, 1.2, 1.04],
+  finalDrive: 3.36,
+  dragCdA: 0.88,
+  downforceClA: 3.38,
+  aeroBalanceFront: 0.46,
+  abs: true,
+  tractionControl: 0.65,
+  audio: { architecture: "v8turbo", baseFreqHz: 108, cylinders: 8, turboBoost: 1.6, redlineRpm: 8200 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.68, -0.25]
+});
+var PORSCHE_718_CAYMAN_GT4_RS = buildSpecVehicle({
+  id: "porsche_718_cayman_gt4_rs",
+  name: "Porsche 718 Cayman GT4 RS Clubsport",
+  class: "GT4",
+  category: "gt",
+  year: 2024,
+  description: "4.0L NA flat-six 9,000 RPM GT4 Clubsport racer with balanced mid-engine chassis.",
+  engineLabel: "4.0L NA Flat-6",
+  powerPS: 500,
+  torqueNm: 465,
+  weightKg: 1330,
+  topSpeedKmh: 274,
+  frontWeightFraction: 0.45,
+  wheelbaseM: 2.482,
+  trackFrontM: 1.56,
+  trackRearM: 1.545,
+  redlineRpm: 9e3,
+  gearRatios: [3.4, 2.42, 1.85, 1.48, 1.24, 1.08],
+  finalDrive: 3.6,
+  dragCdA: 0.94,
+  downforceClA: 1.85,
+  aeroBalanceFront: 0.43,
+  abs: true,
+  tractionControl: 0.65,
+  audio: { architecture: "flat6", baseFreqHz: 94, cylinders: 6, turboBoost: 1, redlineRpm: 9e3 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.7, -0.26]
+});
+var TOYOTA_GR_SUPRA_GT4_EVO = buildSpecVehicle({
+  id: "toyota_gr_supra_gt4_evo",
+  name: "Toyota GR Supra GT4 EVO",
+  class: "GT4",
+  category: "gt",
+  year: 2024,
+  description: "3.0L single-scroll turbo inline-six GT4 touring/endurance club racer.",
+  engineLabel: "3.0L Turbo Inline-6",
+  powerPS: 430,
+  torqueNm: 650,
+  weightKg: 1350,
+  topSpeedKmh: 264,
+  frontWeightFraction: 0.52,
+  wheelbaseM: 2.47,
+  trackFrontM: 1.59,
+  trackRearM: 1.58,
+  redlineRpm: 7200,
+  gearRatios: [3.42, 2.4, 1.82, 1.44, 1.2, 1.02],
+  finalDrive: 3.45,
+  dragCdA: 0.92,
+  downforceClA: 1.72,
+  aeroBalanceFront: 0.44,
+  abs: true,
+  tractionControl: 0.7,
+  audio: { architecture: "inline6turbo", baseFreqHz: 86, cylinders: 6, turboBoost: 1.45, redlineRpm: 7200 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.35, 0.72, -0.28]
+});
+var VEHICLE_DATABASE = {
+  porsche_911_rsr_19_992: PORSCHE_992_RSR,
+  porsche_992_gt3_street: PORSCHE_992_GT3_STREET,
+  porsche_911_gt3_cup_992: PORSCHE_911_GT3_CUP_992,
+  formula_apex_2026: FORMULA_APEX_2026,
+  porsche_963_lmdh: PORSCHE_963_LMDH,
+  oreca_07_gibson: ORECA_07_GIBSON,
+  ferrari_296_gt3: FERRARI_296_GT3,
+  bmw_m4_gt3: BMW_M4_GT3,
+  corvette_z06_gt3_r: CORVETTE_Z06_GT3_R,
+  ferrari_499p: FERRARI_499P,
+  toyota_gr010: TOYOTA_GR010,
+  cadillac_v_series_r: CADILLAC_V_SERIES_R,
+  bmw_m_hybrid_v8: BMW_M_HYBRID_V8,
+  acura_arx_06: ACURA_ARX_06,
+  alpine_a424: ALPINE_A424,
+  peugeot_9x8_2024: PEUGEOT_9X8_2024,
+  lamborghini_sc63: LAMBORGHINI_SC63,
+  ligier_js_p320: LIGIER_JS_P320,
+  aston_martin_vantage_gt3_evo: ASTON_MARTIN_VANTAGE_GT3_EVO,
+  ford_mustang_gt3: FORD_MUSTANG_GT3,
+  mercedes_amg_gt3_evo: MERCEDES_AMG_GT3_EVO,
+  audi_r8_lms_gt3_evo2: AUDI_R8_LMS_GT3_EVO2,
+  mclaren_720s_gt3_evo: MCLAREN_720S_GT3_EVO,
+  porsche_718_cayman_gt4_rs: PORSCHE_718_CAYMAN_GT4_RS,
+  toyota_gr_supra_gt4_evo: TOYOTA_GR_SUPRA_GT4_EVO,
+  autorickshaw_tuk_tuk: TUK_TUK_STOCK,
+  tuk_tuk_turbo_hayabusa: TUK_TUK_HAYABUSA_TURBO
+};
+var VehicleRegistry = class {
+  static getVehicle(id) {
+    return VEHICLE_DATABASE[id] ?? PORSCHE_992_RSR;
+  }
+  static getAllVehicles() {
+    return Object.values(VEHICLE_DATABASE);
+  }
+  static getVehiclesByCategory(category) {
+    return Object.values(VEHICLE_DATABASE).filter((v) => v.category === category);
+  }
+  static getVehiclesByTrim(trim) {
+    return Object.values(VEHICLE_DATABASE).filter((v) => v.trim === trim);
+  }
+  static registerVehicle(entry) {
+    VEHICLE_DATABASE[entry.id] = entry;
+  }
+};
+
 // src/common/auth/social-types.ts
 var COSMETIC_CATALOG = [
   { id: "banner_obsidian", kind: "banner", name: "Obsidian Works", description: "The original Full of Water garage banner.", rarity: "starter", glyph: "FOW", accent: "#f8fafc", background: "linear-gradient(135deg, #18181b 0%, #09090b 58%, #27272a 100%)", source: "starter" },
@@ -2481,6 +4107,12 @@ var DriverDatabase = class {
       if (circuitId === "24h") circuitLengthKm = 25.378;
       else if (circuitId === "gp_strecke") circuitLengthKm = 5.148;
       else if (circuitId === "proving_ground") circuitLengthKm = 6;
+      else if (circuitId !== "nordschleife") {
+        const def = getCircuitDefinition(circuitId);
+        if (def && def.expectedLengthM > 0) {
+          circuitLengthKm = def.expectedLengthM / 1e3;
+        }
+      }
       const lapHours = submission.totalLapTimeMs / (1e3 * 3600);
       const avgSpeedKmh = circuitLengthKm / lapHours;
       if (avgSpeedKmh > bounds.maxPlausibleAverageSpeedKmh) {
@@ -2492,7 +4124,7 @@ var DriverDatabase = class {
         };
       }
     }
-    if (submission.topSpeedKmh > 350) {
+    if (submission.topSpeedKmh > 390) {
       return {
         accepted: false,
         reason: `Anti-Cheat: Recorded top speed (${submission.topSpeedKmh.toFixed(1)} km/h) exceeds homologated speed envelope.`,
@@ -2554,7 +4186,14 @@ var DriverDatabase = class {
     const existingEntryIdx = board.findIndex(
       (e) => e.driverTag.toLowerCase() === account.driverTag.toLowerCase() || e.id === entryId || e.id.startsWith(`${userId}_${circuitId}`)
     );
-    const vehicleName = submission.vehicleId.includes("rsr") ? "Porsche 911 RSR-19 (992)" : submission.vehicleId;
+    const vehicleName = (() => {
+      if (submission.vehicleId.includes("rsr")) return "Porsche 911 RSR-19 (992)";
+      try {
+        return VehicleRegistry.getVehicle(submission.vehicleId).name;
+      } catch {
+        return submission.vehicleId;
+      }
+    })();
     const newEntry = {
       rank: 1,
       id: entryId,
@@ -2645,6 +4284,41 @@ var DriverDatabase = class {
     const limit = Math.min(filter.limit || 25, 25);
     const paged = board.slice(offset, offset + limit).map((entry) => this.enrichLeaderboardEntry(entry));
     return { total, entries: paged };
+  }
+  isRegisteredNonGuestAccount(driverTag) {
+    const tagKey = (driverTag || "").trim().toLowerCase();
+    const userId = this.tagToUserId.get(tagKey);
+    if (!userId) return false;
+    const acc = this.users.get(userId);
+    return Boolean(acc && !acc.isGuest);
+  }
+  mergeSharedLeaderboardEntries(circuitId, remoteEntries) {
+    if (!Array.isArray(remoteEntries) || remoteEntries.length === 0) return;
+    const cid = (circuitId || "nordschleife").toLowerCase();
+    const board = [...this.leaderboards.get(cid) || []];
+    for (const remote of remoteEntries) {
+      if (!remote || !remote.driverTag) continue;
+      const tagKey = remote.driverTag.trim().toLowerCase();
+      const idx = board.findIndex(
+        (existing) => existing.driverTag.trim().toLowerCase() === tagKey || existing.id === remote.id
+      );
+      if (idx >= 0) {
+        if (remote.lapTimeMs < board[idx].lapTimeMs) {
+          board[idx] = { ...remote };
+        }
+      } else {
+        board.push({ ...remote });
+      }
+    }
+    board.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    if (board.length > 0) {
+      const leaderTime = board[0].lapTimeMs;
+      board.forEach((entry, index) => {
+        entry.rank = index + 1;
+        entry.deltaToLeaderMs = Math.round(entry.lapTimeMs - leaderTime);
+      });
+    }
+    this.leaderboards.set(cid, board);
   }
   // ==========================================
   // WORLD RECORD GHOST RETRIEVAL
@@ -3868,6 +5542,137 @@ async function listSharedPublicSignalRooms() {
   }
 }
 
+// src/server/leaderboard-store.ts
+import { getCache as getCache3 } from "@vercel/functions";
+var BOARD_TTL_SEC = 60 * 60 * 24 * 7;
+var MAX_SHARED_BOARD_ENTRIES = 50;
+var cachedLeaderboardNamespace = null;
+function isSharedLeaderboardEnabled() {
+  return typeof process !== "undefined" && process.env?.VERCEL === "1";
+}
+function getLeaderboardCache() {
+  if (!isSharedLeaderboardEnabled()) return null;
+  if (cachedLeaderboardNamespace) return cachedLeaderboardNamespace;
+  try {
+    cachedLeaderboardNamespace = getCache3({ namespace: "fow-leaderboard" });
+    return cachedLeaderboardNamespace;
+  } catch {
+    return null;
+  }
+}
+var SharedLeaderboardStore = class {
+  constructor(cache) {
+    this.cache = cache;
+  }
+  cache;
+  boardKey(circuitId) {
+    return `board:${encodeURIComponent(circuitId.toLowerCase())}`;
+  }
+  ghostKey(circuitId, vehicleClass, weather) {
+    return `ghost:${encodeURIComponent(circuitId.toLowerCase())}:${encodeURIComponent(vehicleClass)}:${encodeURIComponent(weather)}`;
+  }
+  async loadEntries(circuitId) {
+    const raw = await this.cache.get(this.boardKey(circuitId));
+    return Array.isArray(raw) ? raw : [];
+  }
+  async saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord) {
+    const cid = circuitId.toLowerCase();
+    const existing = await this.loadEntries(cid);
+    const next = [...existing];
+    const tagKey = entry.driverTag.trim().toLowerCase();
+    const idx = next.findIndex((item) => item.driverTag.trim().toLowerCase() === tagKey || item.id === entry.id);
+    if (idx >= 0) {
+      if (entry.lapTimeMs < next[idx].lapTimeMs) {
+        next[idx] = { ...entry };
+      }
+    } else {
+      next.push({ ...entry });
+    }
+    next.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    const trimmed = next.slice(0, MAX_SHARED_BOARD_ENTRIES);
+    if (trimmed.length > 0) {
+      const leaderTime = trimmed[0].lapTimeMs;
+      trimmed.forEach((item, index) => {
+        item.rank = index + 1;
+        item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
+      });
+    }
+    await this.cache.set(this.boardKey(cid), trimmed, { ttl: BOARD_TTL_SEC });
+    const isSharedLeader = trimmed[0]?.id === entry.id || Boolean(isWorldRecord);
+    if (isSharedLeader && ghostTrajectory && ghostTrajectory.length >= 5) {
+      await this.cache.set(
+        this.ghostKey(cid, entry.vehicleClass || "GTE", entry.weather || "clear"),
+        ghostTrajectory,
+        { ttl: BOARD_TTL_SEC }
+      );
+    }
+    return trimmed;
+  }
+  async loadWorldRecordGhost(circuitId, vehicleClass, weather) {
+    const frames = await this.cache.get(
+      this.ghostKey(circuitId, vehicleClass || "GTE", weather || "clear")
+    );
+    return Array.isArray(frames) && frames.length > 0 ? frames : null;
+  }
+  async removeEntry(circuitId, entryId) {
+    const cid = circuitId.toLowerCase();
+    const existing = await this.loadEntries(cid);
+    const filtered = existing.filter((entry) => entry.id !== entryId);
+    if (filtered.length === existing.length) return;
+    filtered.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    if (filtered.length > 0) {
+      const leaderTime = filtered[0].lapTimeMs;
+      filtered.forEach((item, index) => {
+        item.rank = index + 1;
+        item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
+      });
+    }
+    await this.cache.set(this.boardKey(cid), filtered, { ttl: BOARD_TTL_SEC });
+  }
+};
+var cachedStore2 = null;
+function getSharedLeaderboardStore() {
+  const cache = getLeaderboardCache();
+  if (!cache) return null;
+  if (!cachedStore2) cachedStore2 = new SharedLeaderboardStore(cache);
+  return cachedStore2;
+}
+async function loadSharedLeaderboardEntries(circuitId) {
+  const store = getSharedLeaderboardStore();
+  if (!store) return null;
+  try {
+    return await store.loadEntries(circuitId);
+  } catch {
+    return null;
+  }
+}
+async function saveSharedLeaderboardEntry(circuitId, entry, ghostTrajectory, isWorldRecord) {
+  const store = getSharedLeaderboardStore();
+  if (!store) return null;
+  try {
+    return await store.saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord);
+  } catch {
+    return null;
+  }
+}
+async function loadSharedWorldRecordGhost(circuitId, vehicleClass = "GTE", weather = "clear") {
+  const store = getSharedLeaderboardStore();
+  if (!store) return null;
+  try {
+    return await store.loadWorldRecordGhost(circuitId, vehicleClass, weather);
+  } catch {
+    return null;
+  }
+}
+async function removeSharedLeaderboardEntry(circuitId, entryId) {
+  const store = getSharedLeaderboardStore();
+  if (!store) return;
+  try {
+    await store.removeEntry(circuitId, entryId);
+  } catch {
+  }
+}
+
 // src/server/api-dispatcher.ts
 async function readJsonBody(req) {
   const preParsed = req.body;
@@ -4262,6 +6067,9 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       return true;
     }
     const result = db.deleteLeaderboardTime(authenticatedSession.auth.account.id, body.circuitId, body.entryId, body.reason);
+    if (result.success) {
+      await removeSharedLeaderboardEntry(body.circuitId, body.entryId);
+    }
     sendJson(res, result.success ? 200 : result.message === "Admin authorization required." ? 403 : 400, result);
     return true;
   }
@@ -4399,14 +6207,19 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
     return true;
   }
   if (pathname === "/api/leaderboard" && req.method === "GET") {
+    const circuitId = url.searchParams.get("circuit") || "nordschleife";
     const filter = {
-      circuitId: url.searchParams.get("circuit") || "nordschleife",
+      circuitId,
       vehicleClass: url.searchParams.get("class") || void 0,
       weather: url.searchParams.get("weather") || void 0,
       inputCategory: url.searchParams.get("input") || void 0,
       limit: parseInt(url.searchParams.get("limit") || "50", 10),
       offset: parseInt(url.searchParams.get("offset") || "0", 10)
     };
+    const sharedEntries = await loadSharedLeaderboardEntries(circuitId);
+    if (sharedEntries && sharedEntries.length > 0) {
+      db.mergeSharedLeaderboardEntries(circuitId, sharedEntries);
+    }
     const results = db.queryLeaderboard(filter);
     sendJson(res, 200, { success: true, ...results });
     return true;
@@ -4417,10 +6230,14 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Invalid lap submission payload." });
       return true;
     }
+    let resolvedToken = body.sessionToken || authenticatedSession?.token;
     const bodySession = body.sessionToken ? db.getAccountBySession(body.sessionToken) : null;
     if (body.sessionToken && (!bodySession?.success || !bodySession.account)) {
-      sendJson(res, 401, { success: false, message: "Invalid lap submission session." });
-      return true;
+      if (db.isRegisteredNonGuestAccount(body.driverTag)) {
+        sendJson(res, 401, { success: false, message: "Invalid lap submission session." });
+        return true;
+      }
+      resolvedToken = void 0;
     }
     if (bodySession?.account && bodySession.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
       sendJson(res, 403, { success: false, message: "Lap driverTag does not match the signed-in account." });
@@ -4432,10 +6249,27 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
     }
     const submission = {
       ...body,
-      sessionToken: body.sessionToken || authenticatedSession?.token
+      sessionToken: resolvedToken
     };
     const result = db.submitLap(submission);
-    const socialAccount = bodySession?.account || authenticatedSession?.auth.account;
+    if (result.accepted && result.entry) {
+      const mergedShared = await saveSharedLeaderboardEntry(
+        result.entry.circuitId,
+        result.entry,
+        submission.ghostTrajectory,
+        result.newWorldRecord
+      );
+      if (mergedShared && mergedShared.length > 0) {
+        db.mergeSharedLeaderboardEntries(result.entry.circuitId, mergedShared);
+        const updated = mergedShared.find((item) => item.id === result.entry.id);
+        if (updated) {
+          result.leaderboardRank = updated.rank;
+          result.deltaToLeaderMs = updated.deltaToLeaderMs;
+          result.newWorldRecord = updated.rank === 1;
+        }
+      }
+    }
+    const socialAccount = (resolvedToken ? bodySession?.account : void 0) || authenticatedSession?.auth.account;
     const social = socialAccount ? db.getSocialAccountState(socialAccount.id) : null;
     sendJson(res, result.accepted ? 200 : 422, { ...result, social: social || void 0 });
     return true;
@@ -4444,7 +6278,26 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
     const circuitId = url.searchParams.get("circuit") || "nordschleife";
     const vehicleClass = url.searchParams.get("class") || "GTE";
     const weather = url.searchParams.get("weather") || "clear";
-    const ghost = db.getWorldRecordGhost(circuitId, vehicleClass, weather);
+    let ghost = db.getWorldRecordGhost(circuitId, vehicleClass, weather);
+    if (!ghost) {
+      const sharedFrames = await loadSharedWorldRecordGhost(circuitId, vehicleClass, weather);
+      if (sharedFrames && sharedFrames.length > 0) {
+        const sharedEntries = await loadSharedLeaderboardEntries(circuitId);
+        if (sharedEntries && sharedEntries.length > 0) {
+          db.mergeSharedLeaderboardEntries(circuitId, sharedEntries);
+        }
+        const leader = db.queryLeaderboard({ circuitId, vehicleClass, weather, limit: 1 }).entries[0];
+        ghost = {
+          hasGhost: true,
+          circuitId: circuitId.toLowerCase(),
+          vehicleClass,
+          weather,
+          lapTimeMs: leader ? leader.lapTimeMs : sharedFrames[sharedFrames.length - 1]?.timeMs || 0,
+          driverTag: leader ? leader.driverTag : "",
+          keyframes: sharedFrames
+        };
+      }
+    }
     if (!ghost) {
       sendJson(res, 404, { success: false, message: "No world record ghost available." });
       return true;

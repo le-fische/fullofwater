@@ -169,6 +169,7 @@ class HostApplication {
   private keyboardSteeringFilter = new KeyboardSteeringFilter();
   private steeringInputMode: SteeringInputMode = 'keyboard';
   private manualTransmission = false;
+  private lastClutchHintTimeMs = 0;
   private freeLookPointerId: number | null = null;
   private freeLookLastX = 0;
   private freeLookLastY = 0;
@@ -1398,13 +1399,43 @@ class HostApplication {
           if (this.manualTransmission) this.keyState.clutch = true;
           break;
         case 'KeyQ':
-          if (!e.repeat && this.manualTransmission) this.vehicle?.requestShift(-1);
+          if (!e.repeat && this.manualTransmission) {
+            if (!this.keyState.clutch) {
+              const nowMs = performance.now();
+              if (nowMs - this.lastClutchHintTimeMs > 1500) {
+                this.hud.showNotification('HOLD CLUTCH TO SHIFT');
+                this.lastClutchHintTimeMs = nowMs;
+              }
+            } else {
+              this.vehicle?.requestShift(-1);
+            }
+          }
           break;
         case 'KeyE':
-          if (!e.repeat && this.manualTransmission) this.vehicle?.requestShift(1);
+          if (!e.repeat && this.manualTransmission) {
+            if (!this.keyState.clutch) {
+              const nowMs = performance.now();
+              if (nowMs - this.lastClutchHintTimeMs > 1500) {
+                this.hud.showNotification('HOLD CLUTCH TO SHIFT');
+                this.lastClutchHintTimeMs = nowMs;
+              }
+            } else {
+              this.vehicle?.requestShift(1);
+            }
+          }
           break;
         case 'KeyZ':
-          if (!e.repeat && this.manualTransmission) this.vehicle?.requestNeutral();
+          if (!e.repeat && this.manualTransmission) {
+            if (!this.keyState.clutch) {
+              const nowMs = performance.now();
+              if (nowMs - this.lastClutchHintTimeMs > 1500) {
+                this.hud.showNotification('HOLD CLUTCH TO SHIFT');
+                this.lastClutchHintTimeMs = nowMs;
+              }
+            } else {
+              this.vehicle?.requestNeutral();
+            }
+          }
           break;
         case 'KeyP': {
           if (this.carMesh) {
@@ -1873,6 +1904,7 @@ class HostApplication {
             }
           } else if (res.reason) {
             console.warn('[Anti-Cheat Reject]', res.reason);
+            this.hud.showNotification(`LAP NOT RANKED: ${res.reason}`);
           }
         });
 

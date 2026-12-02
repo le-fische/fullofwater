@@ -13,6 +13,364 @@ export interface SponsorBridgeDef {
   heightClearanceM?: number;
 }
 
+export type BrakingMarkerStyle =
+  | 'none'
+  | 'fia_metric'
+  | 'us_feet'
+  | 'sparse_metric'
+  | 'street_metric';
+
+export interface CircuitBrakingMarkerProfile {
+  style: BrakingMarkerStyle;
+  unit: 'm' | 'ft';
+  minDeltaVMs: number;
+  lateralExtraM: number;
+  boardWidthM: number;
+  boardHeightM: number;
+  allowedDistanceRanges?: Array<[number, number]>;
+}
+
+export interface BrakingMarkerPlacement {
+  zoneIndex: number;
+  cornerApexDistM: number;
+  turnInDistM: number;
+  boardDistM: number;
+  distanceLabelM: number;
+  unit: 'm' | 'ft';
+  side: -1 | 1; // -1 = left outside, +1 = right outside
+  cornerSpeedMs: number;
+  approachSpeedMs: number;
+}
+
+const US_FEET_CIRCUITS = new Set([
+  'laguna_seca',
+  'watkins_glen',
+  'road_america',
+  'road_atlanta',
+  'sebring',
+  'daytona',
+]);
+
+const NO_MARKER_CIRCUITS = new Set(['nordschleife', 'proving_ground']);
+
+export function getCircuitBrakingMarkerProfile(circuitId: string): CircuitBrakingMarkerProfile {
+  const id = (circuitId || '').toLowerCase();
+  if (NO_MARKER_CIRCUITS.has(id)) {
+    return {
+      style: 'none',
+      unit: 'm',
+      minDeltaVMs: Infinity,
+      lateralExtraM: 2.35,
+      boardWidthM: 1.15,
+      boardHeightM: 0.85,
+    };
+  }
+  if (id === '24h') {
+    return {
+      style: 'fia_metric',
+      unit: 'm',
+      minDeltaVMs: 11,
+      lateralExtraM: 2.35,
+      boardWidthM: 1.15,
+      boardHeightM: 0.85,
+      // 24h combines GP-Strecke (boards present) with Nordschleife forest (no boards)
+      allowedDistanceRanges: [
+        [0, 4210],
+        [24800, 26000],
+      ],
+    };
+  }
+  if (US_FEET_CIRCUITS.has(id)) {
+    return {
+      style: 'us_feet',
+      unit: 'ft',
+      minDeltaVMs: 11,
+      lateralExtraM: 2.35,
+      boardWidthM: 1.15,
+      boardHeightM: 0.85,
+    };
+  }
+  if (id === 'bathurst') {
+    return {
+      style: 'sparse_metric',
+      unit: 'm',
+      minDeltaVMs: 22,
+      lateralExtraM: 2.25,
+      boardWidthM: 1.15,
+      boardHeightM: 0.85,
+    };
+  }
+  if (id === 'monaco') {
+    return {
+      style: 'street_metric',
+      unit: 'm',
+      minDeltaVMs: 12,
+      lateralExtraM: 1.45,
+      boardWidthM: 0.90,
+      boardHeightM: 0.65,
+    };
+  }
+  return {
+    style: 'fia_metric',
+    unit: 'm',
+    minDeltaVMs: 11,
+    lateralExtraM: 2.35,
+    boardWidthM: 1.15,
+    boardHeightM: 0.85,
+  };
+}
+
+function isDistanceInAllowedRanges(
+  distanceM: number,
+  ranges?: Array<[number, number]>
+): boolean {
+  if (!ranges || ranges.length === 0) return true;
+  return ranges.some(([startM, endM]) => distanceM >= startM && distanceM <= endM);
+}
+
+/**
+ * Curvature + deceleration solver that locates authentic braking zones on any closed circuit spline
+ * and places distance boards strictly on the outside edge of the upcoming turn.
+ */
+export function detectBrakingZones(
+  samples: SplinePoint[],
+  circuitId = 'gp_strecke'
+): BrakingMarkerPlacement[] {
+  const profile = getCircuitBrakingMarkerProfile(circuitId);
+  if (profile.style === 'none' || !samples || samples.length < 24) {
+    return [];
+  }
+
+  const n = samples.length;
+  const totalLengthM = Math.max(
+    1,
+    samples[n - 1].distance +
+      samples[n - 1].position.distanceTo(samples[0].position)
+  );
+  const avgStepM = totalLengthM / n;
+  const winSteps = Math.max(2, Math.round(15.0 / Math.max(1.0, avgStepM)));
+
+  const wrapIdx = (idx: number) => ((idx % n) + n) % n;
+  const wrapDist = (d: number) => ((d % totalLengthM) + totalLengthM) % totalLengthM;
+  const loopDistBetween = (a: number, b: number) => {
+    const diff = Math.abs(a - b);
+    return Math.min(diff, totalLengthM - diff);
+  };
+
+  // 1. Smoothed signed horizontal curvature kappa[i] over +-15m
+  // In Three.js right-handed (+Y up): +kappa turns LEFT (outside = right, side +1),
+  // -kappa turns RIGHT (outside = left, side -1).
+  const kappa = new Float64Array(n);
+  const vLimit = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const pPrev = samples[wrapIdx(i - winSteps)];
+    const pNext = samples[wrapIdx(i + winSteps)];
+    const chord = pPrev.position.distanceTo(pNext.position);
+    const crossY =
+      pPrev.tangent.z * pNext.tangent.x - pPrev.tangent.x * pNext.tangent.z;
+    const k = chord > 0.5 ? crossY / chord : 0;
+    kappa[i] = k;
+    vLimit[i] = Math.min(82.0, Math.sqrt(16.5 / Math.max(Math.abs(k), 1e-5)));
+  }
+
+  // 2. Circular forward-acceleration (4.5 m/s^2) and backward-braking (14.5 m/s^2) passes
+  const speed = Float64Array.from(vLimit);
+  const stepDs = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const next = samples[wrapIdx(i + 1)];
+    const ds = Math.max(0.5, samples[i].position.distanceTo(next.position));
+    stepDs[i] = ds;
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < n; i++) {
+      const next = wrapIdx(i + 1);
+      const accelV = Math.sqrt(speed[i] * speed[i] + 2.0 * 4.5 * stepDs[i]);
+      if (accelV < speed[next]) speed[next] = accelV;
+    }
+    for (let i = n - 1; i >= 0; i--) {
+      const next = wrapIdx(i + 1);
+      const brakeV = Math.sqrt(speed[next] * speed[next] + 2.0 * 14.5 * stepDs[i]);
+      if (brakeV < speed[i]) speed[i] = brakeV;
+    }
+  }
+
+  // 3. Identify distinct deceleration apex minima
+  interface CandidateZone {
+    apexIdx: number;
+    apexDistM: number;
+    turnInIdx: number;
+    turnInDistM: number;
+    cornerSpeedMs: number;
+    approachSpeedMs: number;
+    deltaV: number;
+    side: -1 | 1;
+  }
+
+  const candidates: CandidateZone[] = [];
+  const lookbackSteps = Math.max(10, Math.round(280.0 / Math.max(1.0, avgStepM)));
+  const findSampleAtDist = (targetDistM: number): number => {
+    const wrapped = wrapDist(targetDistM);
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < n; i++) {
+      const d = Math.abs(samples[i].distance - wrapped);
+      if (d < bestDiff) {
+        bestDiff = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+
+  for (let i = 0; i < n; i++) {
+    const vApex = vLimit[i];
+    if (vApex >= 54.0) continue;
+    if (vApex > vLimit[wrapIdx(i - 1)] || vApex > vLimit[wrapIdx(i + 1)]) continue;
+    if (Math.abs(kappa[i]) < 0.0052) continue;
+
+    // Look back up to 280 m along approach for peak speed
+    let maxApproachV = vApex;
+    for (let back = 1; back <= lookbackSteps; back++) {
+      const prevIdx = wrapIdx(i - back);
+      if (speed[prevIdx] > maxApproachV) maxApproachV = speed[prevIdx];
+      if (vLimit[prevIdx] > maxApproachV && back <= Math.round(60.0 / avgStepM)) {
+        maxApproachV = Math.max(maxApproachV, speed[prevIdx]);
+      }
+    }
+
+    const deltaV = maxApproachV - vApex;
+    if (deltaV < profile.minDeltaVMs) continue;
+
+    // Walk backward from apex to where straight transitions into corner turn-in
+    let turnInIdx = i;
+    const maxTurnInBack = Math.max(6, Math.round(95.0 / Math.max(1.0, avgStepM)));
+    for (let back = 1; back <= maxTurnInBack; back++) {
+      const probe = wrapIdx(i - back);
+      if (Math.abs(kappa[probe]) < 0.0045) {
+        turnInIdx = probe;
+        break;
+      }
+      turnInIdx = probe;
+    }
+
+    // Ignore apexes inside non-allowed sections (e.g., 24h Nordschleife forest)
+    const apexDistM = samples[i].distance;
+    const turnInDistM = samples[turnInIdx].distance;
+    if (
+      !isDistanceInAllowedRanges(turnInDistM, profile.allowedDistanceRanges) &&
+      !isDistanceInAllowedRanges(apexDistM, profile.allowedDistanceRanges)
+    ) {
+      continue;
+    }
+
+    const side: -1 | 1 = kappa[i] >= 0 ? 1 : -1;
+    candidates.push({
+      apexIdx: i,
+      apexDistM,
+      turnInIdx,
+      turnInDistM,
+      cornerSpeedMs: vApex,
+      approachSpeedMs: maxApproachV,
+      deltaV,
+      side,
+    });
+  }
+
+  // Deduplicate zones within 170 m along the loop (keep earlier/sharper entry)
+  candidates.sort((a, b) => a.turnInDistM - b.turnInDistM);
+  const filteredZones: CandidateZone[] = [];
+  for (const cand of candidates) {
+    const nearbyIdx = filteredZones.findIndex(
+      (z) => loopDistBetween(z.turnInDistM, cand.turnInDistM) < 170.0
+    );
+    if (nearbyIdx === -1) {
+      filteredZones.push(cand);
+    } else if (cand.deltaV > filteredZones[nearbyIdx].deltaV + 4.0) {
+      filteredZones[nearbyIdx] = cand;
+    }
+  }
+
+  // 4. Emit distance boards per deduplicated braking zone
+  const placements: BrakingMarkerPlacement[] = [];
+  const tempBoardPos = new THREE.Vector3();
+  const tempRight = new THREE.Vector3();
+  const upVec = new THREE.Vector3(0, 1, 0);
+
+  for (let zoneIndex = 0; zoneIndex < filteredZones.length; zoneIndex++) {
+    const zone = filteredZones[zoneIndex];
+    let labels: number[] = [];
+    let unitScaleM = 1.0;
+
+    if (profile.style === 'us_feet') {
+      unitScaleM = 0.3048;
+      if (zone.deltaV >= 22.0) labels = [400, 300, 200, 100];
+      else if (zone.deltaV >= 14.0) labels = [300, 200, 100];
+      else labels = [200, 100];
+    } else if (profile.style === 'street_metric') {
+      unitScaleM = 1.0;
+      labels = [100, 50];
+    } else if (profile.style === 'sparse_metric') {
+      unitScaleM = 1.0;
+      labels = zone.deltaV >= 30.0 ? [200, 150, 100, 50] : [150, 100, 50];
+    } else {
+      unitScaleM = 1.0;
+      if (zone.deltaV >= 32.0) labels = [300, 200, 150, 100, 50];
+      else if (zone.deltaV >= 22.0) labels = [200, 150, 100, 50];
+      else if (zone.deltaV >= 14.0) labels = [150, 100, 50];
+      else labels = [100, 50];
+    }
+
+    for (const label of labels) {
+      const offsetM = label * unitScaleM;
+      const boardDistM = wrapDist(zone.turnInDistM - offsetM);
+      if (!isDistanceInAllowedRanges(boardDistM, profile.allowedDistanceRanges)) {
+        continue;
+      }
+
+      const bIdx = findSampleAtDist(boardDistM);
+      // Do not place a board inside a preceding sharp corner
+      if (Math.abs(kappa[bIdx]) > 0.0055) {
+        continue;
+      }
+
+      const sp = samples[bIdx];
+      const halfWidth = (sp.trackWidth || 12.0) * 0.5;
+      tempRight.crossVectors(sp.tangent, upVec).normalize();
+      tempBoardPos
+        .copy(sp.position)
+        .addScaledVector(tempRight, zone.side * (halfWidth + profile.lateralExtraM));
+
+      // Guard against tight infield hairpins / stadium loops where another road leg runs close by
+      let touchesOtherLeg = false;
+      for (let j = 0; j < n; j += 2) {
+        if (loopDistBetween(samples[j].distance, boardDistM) < 120.0) continue;
+        const dx = samples[j].position.x - tempBoardPos.x;
+        const dz = samples[j].position.z - tempBoardPos.z;
+        if (dx * dx + dz * dz < 13.5 * 13.5) {
+          touchesOtherLeg = true;
+          break;
+        }
+      }
+      if (touchesOtherLeg) continue;
+
+      placements.push({
+        zoneIndex,
+        cornerApexDistM: zone.apexDistM,
+        turnInDistM: zone.turnInDistM,
+        boardDistM,
+        distanceLabelM: label,
+        unit: profile.unit,
+        side: zone.side,
+        cornerSpeedMs: zone.cornerSpeedMs,
+        approachSpeedMs: zone.approachSpeedMs,
+      });
+    }
+  }
+
+  return placements;
+}
+
 export interface PitBox {
   id: number;
   name: string;
@@ -35,6 +393,9 @@ export class TracksideAssetsManager {
   private scene: THREE.Scene;
   private rapierWorld: RAPIER.World;
   private materials: THREE.Material[] = [];
+  private textures: THREE.Texture[] = [];
+  private brakingBoardMaterials: THREE.MeshStandardMaterial[] = [];
+  private brakingMarkerCount = 0;
   private colliders: RAPIER.Collider[] = [];
 
   // Phase 5B Step 5B.5: Night Gantry Floodlight Pool & Emissive Lamp Bars
@@ -126,6 +487,7 @@ export class TracksideAssetsManager {
       if (!options?.skipGenericBridges) {
         this.buildSponsorBridges(samples);
       }
+      this.buildBrakingMarkers(samples);
       // Catch fences and tire barriers removed per user directive (clean basic Armco guardrails only)
       this.buildDedicatedPitLane(samples);
     }
@@ -700,6 +1062,10 @@ export class TracksideAssetsManager {
     headlightsOn: boolean,
     maxActiveLights = this.maxPooledFloodlights
   ): number {
+    for (const boardMat of this.brakingBoardMaterials) {
+      boardMat.emissiveIntensity = headlightsOn ? 0.42 : 0.08;
+    }
+
     if (!headlightsOn) {
       this.floodlightBarMaterial.emissiveIntensity = 0.0;
       for (const spot of this.floodlightPool) {
@@ -770,6 +1136,186 @@ export class TracksideAssetsManager {
     return activeCount;
   }
 
+  /**
+   * Builds high-contrast styrofoam distance marker boards ahead of braking zones according
+   * to real-world circuit conventions (zero on Nordschleife, Imperial feet on classic IMSA,
+   * FIA meters on Grade 1 circuits, etc.) with zero Rapier colliders.
+   */
+  private buildBrakingMarkers(samples: SplinePoint[]): void {
+    const profile = getCircuitBrakingMarkerProfile(this.circuitId);
+    const placements = detectBrakingZones(samples, this.circuitId);
+    this.brakingMarkerCount = placements.length;
+    if (placements.length === 0) return;
+
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.7,
+      metalness: 0.5,
+      name: 'Braking_Marker_Post',
+    });
+    const backMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.85,
+      metalness: 0.1,
+      name: 'Braking_Marker_Back',
+    });
+    this.materials.push(postMat, backMat);
+
+    const boardW = profile.boardWidthM;
+    const boardH = profile.boardHeightM;
+    const postHeight = 1.35 + boardH; // -0.8m underground + 0.55m clearance + board height
+    const boardGeo = new THREE.BoxGeometry(boardW, boardH, 0.045);
+    const faceGeo = new THREE.PlaneGeometry(boardW * 0.98, boardH * 0.96);
+    const postGeo = new THREE.BoxGeometry(0.05, postHeight, 0.05);
+
+    const frontMatCache = new Map<string, THREE.MeshStandardMaterial>();
+    const getFrontMaterial = (label: number, unit: 'm' | 'ft'): THREE.MeshStandardMaterial => {
+      const key = `${label}_${unit}`;
+      const cached = frontMatCache.get(key);
+      if (cached) return cached;
+
+      let mat: THREE.MeshStandardMaterial;
+      if (typeof document !== 'undefined') {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 192;
+        const ctx = canvas.getContext('2d')!;
+
+        // Crisp matte white sign background + dark frame
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, 256, 192);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(4, 4, 248, 184);
+
+        if (unit === 'm') {
+          // Top & bottom FIA motorsport crimson accent bars
+          ctx.fillStyle = '#dc2626';
+          ctx.fillRect(10, 10, 236, 18);
+          ctx.fillRect(10, 164, 236, 18);
+
+          // Countdown slash bars (3 at >=150, 2 at 100, 1 at 50)
+          const bars = label >= 150 ? 3 : label >= 100 ? 2 : 1;
+          ctx.fillStyle = '#dc2626';
+          for (let b = 0; b < bars; b++) {
+            const x0 = 20 + b * 14;
+            ctx.beginPath();
+            ctx.moveTo(x0, 56);
+            ctx.lineTo(x0 + 8, 56);
+            ctx.lineTo(x0 + 16, 36);
+            ctx.lineTo(x0 + 8, 36);
+            ctx.closePath();
+            ctx.fill();
+          }
+        } else {
+          // IMSA Imperial footer badge so 300/200/100 FT is distinct from FIA meters
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(88, 152, 80, 24);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '800 16px system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('FEET', 128, 164);
+        }
+
+        // Bold high-contrast condensed numerals
+        ctx.fillStyle = '#09090b';
+        ctx.font = '900 94px "Arial Narrow", "Impact", system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(label), 128, unit === 'm' ? 100 : 92);
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        this.textures.push(tex);
+        mat = new THREE.MeshStandardMaterial({
+          map: tex,
+          roughness: 0.42,
+          metalness: 0.04,
+          emissive: 0x334155,
+          emissiveMap: tex,
+          emissiveIntensity: 0.08,
+          name: `Braking_Board_${key}`,
+        });
+      } else {
+        mat = new THREE.MeshStandardMaterial({
+          color: 0xf8fafc,
+          roughness: 0.42,
+          metalness: 0.04,
+          emissive: 0x334155,
+          emissiveIntensity: 0.08,
+          name: `Braking_Board_${key}`,
+        });
+      }
+
+      this.materials.push(mat);
+      this.brakingBoardMaterials.push(mat);
+      frontMatCache.set(key, mat);
+      return mat;
+    };
+
+    const up = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3();
+    const boardFwd = new THREE.Vector3();
+    const boardRight = new THREE.Vector3();
+    const rotMatrix = new THREE.Matrix4();
+    const toeInTan = Math.tan((7.0 * Math.PI) / 180.0);
+
+    for (const p of placements) {
+      const sp = this.sampleSplineAtDistance(samples, p.boardDistM);
+      if (!sp) continue;
+
+      const fwd = sp.tangent.clone().normalize();
+      right.crossVectors(fwd, up).normalize();
+      const halfWidth = (sp.trackWidth || 12.0) * 0.5;
+      const latOffset = p.side * (halfWidth + profile.lateralExtraM);
+
+      const boardGroup = new THREE.Group();
+      boardGroup.name = `Brake_Marker_${p.distanceLabelM}${p.unit}`;
+      boardGroup.position.set(
+        sp.position.x + right.x * latOffset,
+        sp.position.y,
+        sp.position.z + right.z * latOffset
+      );
+
+      // Face oncoming drivers (-fwd) rotated ~7 degrees inward toward the racing line
+      boardFwd
+        .copy(fwd)
+        .negate()
+        .addScaledVector(right, -p.side * toeInTan)
+        .normalize();
+      boardRight.crossVectors(up, boardFwd).normalize();
+      rotMatrix.makeBasis(boardRight, up, boardFwd);
+      boardGroup.quaternion.setFromRotationMatrix(rotMatrix);
+
+      const backing = new THREE.Mesh(boardGeo, backMat);
+      backing.position.set(0, 0.55 + boardH * 0.5, 0);
+      boardGroup.add(backing);
+
+      const frontFace = new THREE.Mesh(
+        faceGeo,
+        getFrontMaterial(p.distanceLabelM, p.unit)
+      );
+      frontFace.position.set(0, 0.55 + boardH * 0.5, 0.025);
+      boardGroup.add(frontFace);
+
+      const postX = boardW * 0.34;
+      const postCenterY = -0.8 + postHeight * 0.5;
+      for (const px of [-postX, postX]) {
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(px, postCenterY, -0.02);
+        boardGroup.add(post);
+      }
+
+      this.group.add(boardGroup);
+    }
+  }
+
+  public getBrakingMarkerCount(): number {
+    return this.brakingMarkerCount;
+  }
+
   public getActiveFloodlightCount(): number {
     return this.activeFloodlightCount;
   }
@@ -795,6 +1341,9 @@ export class TracksideAssetsManager {
   public dispose(): void {
     for (const mat of this.materials) {
       mat.dispose();
+    }
+    for (const tex of this.textures) {
+      tex.dispose();
     }
     for (const col of this.colliders) {
       try {

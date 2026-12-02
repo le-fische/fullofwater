@@ -22,8 +22,8 @@ async function makeSim() {
   const ground = pw.rapier.ColliderDesc.cuboid(4000, 0.5, 4000).setTranslation(0, -0.5, 0).setFriction(0.9);
   pw.world.createCollider(ground);
   const vehicle = new RaycastVehicle(pw.world, pw.rapier, profile, { x: 0, y: 0.5, z: -3500 });
-  const tick = (steer: number, throttle: number, brake: number) => {
-    vehicle.step(DT, steer, throttle, brake);
+  const tick = (steer: number, throttle: number, brake: number, mode: 'keyboard' | 'wheel' = 'keyboard') => {
+    vehicle.step(DT, steer, throttle, brake, false, mode);
     pw.step();
   };
   return { vehicle, tick };
@@ -62,7 +62,7 @@ async function heldTurn(label: string, keyRight: boolean, seconds: number) {
   let n = 0;
   for (let t = 0; t < seconds; t += DT) {
     const steer = kb.step(DT, !keyRight, keyRight, sim.vehicle.getTelemetry().speedKmh);
-    sim.tick(steer, 1, 0);
+    sim.tick(steer, 1, 0, 'keyboard');
     const s = measure(sim.vehicle);
     maxBeta = Math.max(maxBeta, Math.abs(s.betaDeg));
     minSpeed = Math.min(minSpeed, s.speedKmh);
@@ -97,8 +97,46 @@ async function flickRecovery() {
   return { maxBeta, end };
 }
 
+async function heldTurnThrottleGain(
+  label: string,
+  mode: 'keyboard' | 'wheel',
+  startKmh: number,
+  steerOrRight: number,
+  minEndKmh: number,
+  minAvgLatG: number
+) {
+  const sim = await accelerateTo(startKmh);
+  const kb = new KeyboardSteeringFilter();
+  let latSum = 0;
+  let n = 0;
+  for (let t = 0; t < 3.0; t += DT) {
+    const steer =
+      mode === 'keyboard'
+        ? kb.step(DT, steerOrRight < 0, steerOrRight > 0, sim.vehicle.getTelemetry().speedKmh)
+        : steerOrRight;
+    sim.tick(steer, 1, 0, mode);
+    if (t > 1.0) {
+      const s = measure(sim.vehicle);
+      latSum += Math.abs(s.yawRate * (s.speedKmh / 3.6)) / 9.81;
+      n++;
+    }
+  }
+  const end = measure(sim.vehicle);
+  const avgLatG = n ? latSum / n : 0;
+  console.log(
+    `  ${label}: ${startKmh} -> ${end.speedKmh.toFixed(1)} km/h (+${(end.speedKmh - startKmh).toFixed(1)}), avg lateral ${avgLatG.toFixed(2)} g`
+  );
+  if (end.speedKmh <= minEndKmh) {
+    return `${label} speed ${end.speedKmh.toFixed(1)} km/h <= ${minEndKmh} km/h`;
+  }
+  if (avgLatG < minAvgLatG) {
+    return `${label} lateral grip ${avgLatG.toFixed(2)} g < ${minAvgLatG} g`;
+  }
+  return null;
+}
+
 async function run() {
-  console.log('🧪 High-Speed Handling Validation (200 km/h, full throttle, keyboard input)\n');
+  console.log('🧪 High-Speed Handling Validation (200 & 240 km/h, full throttle, keyboard & wheel)\n');
   const right = await heldTurn('Held right turn 3s', true, 3);
   const left = await heldTurn('Held left turn 3s', false, 3);
   const flick = await flickRecovery();
@@ -111,11 +149,21 @@ async function run() {
   if (flick.maxBeta > 9.0) failures.push(`flick sideslip ${flick.maxBeta.toFixed(1)}° > 9°`);
   if (Math.abs(flick.end.betaDeg) > 2.0 || Math.abs(flick.end.yawRate) > 0.15) failures.push('car did not settle after flick');
 
+  const accelChecks = await Promise.all([
+    heldTurnThrottleGain('Keyboard full-throttle turn @ 200 km/h', 'keyboard', 200, 1, 210, 1.2),
+    heldTurnThrottleGain('Keyboard full-throttle turn @ 240 km/h', 'keyboard', 240, 1, 241.5, 1.2),
+    heldTurnThrottleGain('Wheel/phone 0.25 turn @ 200 km/h', 'wheel', 200, 0.25, 210, 1.2),
+    heldTurnThrottleGain('Wheel/phone 0.25 turn @ 240 km/h', 'wheel', 240, 0.25, 241.5, 1.2),
+  ]);
+  for (const err of accelChecks) {
+    if (err) failures.push(err);
+  }
+
   if (failures.length) {
     console.error('\n❌ High-speed handling failures:\n  - ' + failures.join('\n  - '));
     process.exit(1);
   }
-  console.log('\n🎉 High-speed handling planted: low sideslip, strong lateral grip, clean recovery.');
+  console.log('\n🎉 High-speed handling planted: low sideslip, strong lateral grip, clean acceleration & recovery.');
 }
 
 run().catch((e) => {

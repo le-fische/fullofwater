@@ -17,6 +17,7 @@ import {
   ClaimGuestPayload,
   AuthResponse,
   CIRCUIT_HOMOLOGATION,
+  computeLapAverageSpeedKmh,
   isDeveloperTag,
 } from '../../common/auth/driver-types';
 import {
@@ -25,7 +26,6 @@ import {
   DEVELOPER_EMAIL,
 } from '../../common/auth/moderation';
 import { SECTOR_LAYOUT_VERSION } from '../../common/track-sectors';
-import { getCircuitDefinition } from '../../common/circuit-registry';
 import { VehicleRegistry } from '../../common/vehicle-registry';
 import {
   AdminAction,
@@ -801,14 +801,20 @@ export class DriverDatabase {
   }
 
   private enrichLeaderboardEntry(entry: LeaderboardEntry): LeaderboardEntry {
+    const averageSpeedKmh = entry.averageSpeedKmh ?? computeLapAverageSpeedKmh(entry.circuitId, entry.lapTimeMs) ?? undefined;
     const userId = entry.userId || this.tagToUserId.get(entry.driverTag.trim().toLowerCase());
-    if (!userId) return entry;
+    if (!userId) {
+      return averageSpeedKmh !== undefined && entry.averageSpeedKmh === undefined
+        ? { ...entry, averageSpeedKmh }
+        : entry;
+    }
     this.ensureSocialState(userId);
     const loadout = this.loadouts.get(userId);
     const banner = getCosmetic(loadout?.bannerId);
     const icon = getCosmetic(loadout?.iconId);
     return {
       ...entry,
+      averageSpeedKmh,
       userId,
       bannerBackground: banner?.background,
       iconGlyph: icon?.glyph,
@@ -1491,6 +1497,8 @@ export class DriverDatabase {
     }
 
     // 3. Homologation Physical Boundary Envelope Check
+    const avgSpeedKmh = computeLapAverageSpeedKmh(circuitId, submission.totalLapTimeMs);
+
     if (bounds) {
       if (submission.totalLapTimeMs < bounds.minPlausibleLapTimeMs) {
         return {
@@ -1501,21 +1509,7 @@ export class DriverDatabase {
         };
       }
 
-      // Check average speed using authentic circuit length
-      let circuitLengthKm = 20.832;
-      if (circuitId === '24h') circuitLengthKm = 25.378;
-      else if (circuitId === 'gp_strecke') circuitLengthKm = 5.148;
-      else if (circuitId === 'proving_ground') circuitLengthKm = 6.000;
-      else if (circuitId !== 'nordschleife') {
-        const def = getCircuitDefinition(circuitId);
-        if (def && def.expectedLengthM > 0) {
-          circuitLengthKm = def.expectedLengthM / 1000;
-        }
-      }
-
-      const lapHours = submission.totalLapTimeMs / (1000 * 3600);
-      const avgSpeedKmh = circuitLengthKm / lapHours;
-      if (avgSpeedKmh > bounds.maxPlausibleAverageSpeedKmh) {
+      if (avgSpeedKmh !== null && avgSpeedKmh > bounds.maxPlausibleAverageSpeedKmh) {
         return {
           accepted: false,
           reason: `Anti-Cheat: Average speed (${avgSpeedKmh.toFixed(1)} km/h) exceeds physical limit (${bounds.maxPlausibleAverageSpeedKmh} km/h).`,
@@ -1625,6 +1619,7 @@ export class DriverDatabase {
       sectorSplitsMs: submission.sectorSplitsMs,
       sectorLayoutVersion: SECTOR_LAYOUT_VERSION,
       topSpeedKmh: submission.topSpeedKmh,
+      averageSpeedKmh: avgSpeedKmh ?? undefined,
       timestamp: Date.now(),
       hasGhostTrajectory: !!(submission.ghostTrajectory && submission.ghostTrajectory.length > 0),
     };

@@ -659,10 +659,19 @@ async function runPhaseITests() {
   console.log('  ✅ Guest cold-lambda submission accepted cleanly while protected account tokens stay enforced.');
 
   const modalSrc = readFileSync(new URL('../src/host/ui/leaderboard-modal.ts', import.meta.url), 'utf8');
-  if (!modalSrc.includes('TRACK_CONTENT.map')) {
-    throw new Error('LeaderboardModal must dynamically render all circuits from TRACK_CONTENT.');
+  if (!modalSrc.includes('getVisibleTrackContent') || !modalSrc.includes('isDevOnlyTrack')) {
+    throw new Error('LeaderboardModal must dynamically render visible circuits via getVisibleTrackContent and gate dev-only tracks.');
   }
-  console.log('  ✅ LeaderboardModal populates circuit filter pills dynamically.');
+  if (!modalSrc.includes('AVG SPEED') || modalSrc.includes('RACE WR GHOST') || modalSrc.includes('lb-race-ghost-btn')) {
+    throw new Error('LeaderboardModal must display AVG SPEED and omit tabled RACE WR GHOST controls.');
+  }
+  const monzaBoard = coldInstanceDb.queryLeaderboard({ circuitId: 'monza' });
+  const topMonza = monzaBoard.entries[0];
+  const expectedAvg = (5.793 * 3_600_000) / topMonza.lapTimeMs;
+  if (!topMonza?.averageSpeedKmh || Math.abs(topMonza.averageSpeedKmh - expectedAvg) > 0.2) {
+    throw new Error(`Expected Monza averageSpeedKmh near ${expectedAvg.toFixed(1)}, got ${topMonza?.averageSpeedKmh}`);
+  }
+  console.log('  ✅ LeaderboardModal displays AVG SPEED (omitting WR ghost race button) and populates circuit filter pills.');
 
   testsPassed++;
 

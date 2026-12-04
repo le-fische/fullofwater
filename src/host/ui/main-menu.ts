@@ -3,9 +3,11 @@ import { TrackMode, WeatherCondition } from '../../common/types';
 import {
   CAR_CONTENT,
   DEFAULT_CAR_ID,
-  TRACK_CONTENT,
+  TrackContent,
   getCarContent,
   getTrackContent,
+  getVisibleTrackContent,
+  isDevOnlyTrack,
 } from '../../common/content-registry';
 import {
   PRESET_LIVERIES,
@@ -167,7 +169,26 @@ export class MainMenu {
     return this.viewMode;
   }
 
+  private isDeveloperUser(): boolean {
+    const dm = this.options.driverManager;
+    const acc = dm?.getAccount();
+    const tag = dm?.getDriverTag() || '';
+    return Boolean(acc?.isDeveloper || isDeveloperTag(tag));
+  }
+
+  private getVisibleTracks(): TrackContent[] {
+    return getVisibleTrackContent(this.isDeveloperUser());
+  }
+
+  private ensureValidSelectedTrack(): void {
+    if (!this.isDeveloperUser() && isDevOnlyTrack(this.selectedTrack)) {
+      this.selectedTrack = TrackMode.NORDSCHLEIFE;
+      this.options.onTrackPreviewChanged?.(this.selectedTrack);
+    }
+  }
+
   public getSelectedTrack(): TrackMode {
+    this.ensureValidSelectedTrack();
     return this.selectedTrack;
   }
 
@@ -465,6 +486,7 @@ export class MainMenu {
   }
 
   private render(): void {
+    this.ensureValidSelectedTrack();
     this.resetTrackPinCache();
     if (this.viewMode === 'landing') {
       this.renderLanding();
@@ -808,20 +830,22 @@ export class MainMenu {
   }
 
   private renderTrackCarousel(): string {
-    const activeIndex = Math.max(0, TRACK_CONTENT.findIndex((track) => track.id === this.selectedTrack));
-    const track = TRACK_CONTENT[activeIndex];
+    this.ensureValidSelectedTrack();
+    const tracks = this.getVisibleTracks();
+    const activeIndex = Math.max(0, tracks.findIndex((track) => track.id === this.selectedTrack));
+    const track = tracks[activeIndex];
 
     return `
       <div id="studio-track-carousel" class="track-stage-dock" role="region" aria-label="Circuit selection" tabindex="0">
         <div class="track-dock-header">
           <div class="track-dock-nav">
             <button class="track-dock-arrow" type="button" data-track-step="-1" aria-label="Previous circuit">&#8249;</button>
-            <span class="track-dock-counter">${String(activeIndex + 1).padStart(2, '0')} / ${String(TRACK_CONTENT.length).padStart(2, '0')}</span>
+            <span class="track-dock-counter">${String(activeIndex + 1).padStart(2, '0')} / ${String(tracks.length).padStart(2, '0')}</span>
             <button class="track-dock-arrow" type="button" data-track-step="1" aria-label="Next circuit">&#8250;</button>
           </div>
 
           <div class="content-carousel-dots track-dock-dots" role="tablist" aria-label="Circuits">
-            ${TRACK_CONTENT.map((item, index) => `
+            ${tracks.map((item, index) => `
               <button class="content-carousel-dot ${item.id === track.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === track.id}" data-track-dot="${index}" aria-label="${escapeHtml(item.name)}"></button>
             `).join('')}
           </div>
@@ -833,9 +857,9 @@ export class MainMenu {
         </div>
 
         <div class="content-carousel-rail track-dock-rail">
-          ${TRACK_CONTENT.map((item) => `
+          ${tracks.map((item) => `
             <button class="content-rail-card ${item.id === track.id ? 'is-active' : ''}" type="button" data-track-id="${item.id}" style="--content-accent: ${item.accent};">
-              <span>${escapeHtml(item.discipline)}</span>
+              <span>${escapeHtml(item.devOnly ? `[DEV] ${item.discipline}` : item.discipline)}</span>
               <strong>${escapeHtml(item.name)}</strong>
               <small>${escapeHtml(item.length)}</small>
             </button>
@@ -926,9 +950,10 @@ export class MainMenu {
   }
 
   private stepTrack(delta: number): void {
-    const currentIndex = Math.max(0, TRACK_CONTENT.findIndex((track) => track.id === this.selectedTrack));
-    const nextIndex = (currentIndex + delta + TRACK_CONTENT.length) % TRACK_CONTENT.length;
-    this.selectedTrack = TRACK_CONTENT[nextIndex].id;
+    const tracks = this.getVisibleTracks();
+    const currentIndex = Math.max(0, tracks.findIndex((track) => track.id === this.selectedTrack));
+    const nextIndex = (currentIndex + delta + tracks.length) % tracks.length;
+    this.selectedTrack = tracks[nextIndex].id;
     this.updateTrackHologramPins([]);
     this.refreshTrackCarousel();
     this.options.onTrackPreviewChanged?.(this.selectedTrack);
@@ -957,7 +982,8 @@ export class MainMenu {
     root.querySelectorAll<HTMLButtonElement>('[data-track-dot]').forEach((button) => {
       button.addEventListener('click', () => {
         const index = Number(button.dataset.trackDot);
-        const track = TRACK_CONTENT[index];
+        const tracks = this.getVisibleTracks();
+        const track = tracks[index];
         if (!track) return;
         this.selectedTrack = track.id;
         this.updateTrackHologramPins([]);
@@ -968,7 +994,8 @@ export class MainMenu {
     root.querySelectorAll<HTMLButtonElement>('[data-track-id]').forEach((button) => {
       button.addEventListener('click', () => {
         const trackId = button.dataset.trackId as TrackMode | undefined;
-        if (!trackId || !TRACK_CONTENT.some((track) => track.id === trackId)) return;
+        const tracks = this.getVisibleTracks();
+        if (!trackId || !tracks.some((track) => track.id === trackId)) return;
         this.selectedTrack = trackId;
         this.updateTrackHologramPins([]);
         this.refreshTrackCarousel();
@@ -1477,8 +1504,8 @@ export class MainMenu {
                   </div>
                 </div>
                 <select id="paddock-circuit-select" class="paddock-select">
-                  ${TRACK_CONTENT.map(
-                    (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.name} (${t.length})</option>`
+                  ${this.getVisibleTracks().map(
+                    (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.devOnly ? '[DEV] ' : ''}${t.name} (${t.length})</option>`
                   ).join('')}
                 </select>
                 <div class="studio-pill-row" style="margin-top: 8px;">
@@ -2022,6 +2049,7 @@ export class MainMenu {
   }
 
   public updateDriverUI(): void {
+    this.ensureValidSelectedTrack();
     this.render();
     this.bindEvents();
   }

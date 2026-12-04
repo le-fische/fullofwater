@@ -1,5 +1,5 @@
-import { LeaderboardEntry, LeaderboardFilter, InputCategory, isDeveloperTag } from '../../common/auth/driver-types';
-import { TRACK_CONTENT } from '../../common/content-registry';
+import { LeaderboardEntry, LeaderboardFilter, InputCategory, isDeveloperTag, computeLapAverageSpeedKmh } from '../../common/auth/driver-types';
+import { getVisibleTrackContent, isDevOnlyTrack } from '../../common/content-registry';
 import { DriverManager } from '../auth/driver-manager';
 import { formatCountryBadge } from '../../common/auth/countries';
 
@@ -21,7 +21,6 @@ export class LeaderboardModal {
   private container: HTMLElement;
   private modalEl: HTMLElement;
   private driverManager: DriverManager;
-  private onRaceGhost?: (circuitId: string, vehicleClass: string, weather: string) => void;
 
   private currentCircuit = 'nordschleife';
   private currentClass = 'all';
@@ -33,7 +32,6 @@ export class LeaderboardModal {
   constructor(container: HTMLElement, options: LeaderboardModalOptions) {
     this.container = container;
     this.driverManager = options.driverManager;
-    this.onRaceGhost = options.onRaceGhost;
 
     this.modalEl = document.createElement('div');
     this.modalEl.className = 'leaderboard-modal-backdrop';
@@ -43,13 +41,29 @@ export class LeaderboardModal {
     this.render();
   }
 
+  private isDeveloperUser(): boolean {
+    const acc = this.driverManager.getAccount();
+    return Boolean(acc?.isDeveloper || isDeveloperTag(this.driverManager.getDriverTag()));
+  }
+
+  private renderCircuitPills(): void {
+    const container = this.modalEl.querySelector('#lb-circuit-pills');
+    if (!container) return;
+    if (!this.isDeveloperUser() && isDevOnlyTrack(this.currentCircuit)) {
+      this.currentCircuit = 'nordschleife';
+    }
+    const tracks = getVisibleTrackContent(this.isDeveloperUser());
+    container.innerHTML = tracks
+      .map(
+        (t) =>
+          `<button class="filter-pill ${t.id === this.currentCircuit ? 'active' : ''}" data-circuit="${escapeHtml(t.id)}">${t.devOnly ? '[DEV] ' : ''}${escapeHtml(t.name.toUpperCase())} (${escapeHtml(t.length.toUpperCase())})</button>`
+      )
+      .join('');
+  }
+
   public open(circuitId = 'nordschleife'): void {
-    this.currentCircuit = circuitId;
-    const circuitPills = this.modalEl.querySelectorAll('#lb-circuit-pills .filter-pill');
-    circuitPills.forEach((btn) => {
-      const isMatch = btn.getAttribute('data-circuit') === this.currentCircuit;
-      btn.classList.toggle('active', isMatch);
-    });
+    this.currentCircuit = !this.isDeveloperUser() && isDevOnlyTrack(circuitId) ? 'nordschleife' : circuitId;
+    this.renderCircuitPills();
     this.isOpen = true;
     this.modalEl.style.display = 'flex';
     this.refresh();
@@ -93,12 +107,7 @@ export class LeaderboardModal {
           <!-- Circuit Filters -->
           <div class="filter-group">
             <span class="filter-label">CIRCUIT:</span>
-            <div class="filter-pills" id="lb-circuit-pills">
-              ${TRACK_CONTENT.map(
-                (t) =>
-                  `<button class="filter-pill ${t.id === this.currentCircuit ? 'active' : ''}" data-circuit="${escapeHtml(t.id)}">${escapeHtml(t.name.toUpperCase())} (${escapeHtml(t.length.toUpperCase())})</button>`
-              ).join('')}
-            </div>
+            <div class="filter-pills" id="lb-circuit-pills"></div>
           </div>
 
           <!-- Class & Input Sub-filters -->
@@ -139,8 +148,8 @@ export class LeaderboardModal {
                 <th style="width: 90px;">INPUT</th>
                 <th style="width: 120px;">LAP TIME</th>
                 <th style="width: 90px;">DELTA</th>
-                <th style="width: 90px;">TOP SPEED</th>
-                <th style="width: 130px; text-align: right;">ACTION</th>
+                <th style="width: 112px; text-align: right;">TOP SPEED</th>
+                <th style="width: 112px; text-align: right;">AVG SPEED</th>
               </tr>
             </thead>
             <tbody id="lb-table-body">
@@ -153,6 +162,7 @@ export class LeaderboardModal {
       </div>
     `;
 
+    this.renderCircuitPills();
     this.bindEvents();
   }
 
@@ -177,15 +187,15 @@ export class LeaderboardModal {
       e.stopPropagation();
     });
 
-    // Circuit pills
-    const circuitPills = this.modalEl.querySelectorAll('#lb-circuit-pills .filter-pill');
-    circuitPills.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        circuitPills.forEach((p) => p.classList.remove('active'));
-        btn.classList.add('active');
-        this.currentCircuit = btn.getAttribute('data-circuit') || 'nordschleife';
-        this.refresh();
-      });
+    // Circuit pills (delegated so auth state changes can refresh pills cleanly)
+    const circuitPillsContainer = this.modalEl.querySelector('#lb-circuit-pills');
+    circuitPillsContainer?.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement | null)?.closest('.filter-pill') as HTMLElement | null;
+      if (!target) return;
+      circuitPillsContainer.querySelectorAll('.filter-pill').forEach((p) => p.classList.remove('active'));
+      target.classList.add('active');
+      this.currentCircuit = target.getAttribute('data-circuit') || 'nordschleife';
+      this.refresh();
     });
 
     // Class pills
@@ -259,14 +269,10 @@ export class LeaderboardModal {
           ? '<span class="input-badge input-wheel" title="Force Feedback Wheel">🏎️ WHEEL</span>'
           : '<span class="input-badge input-kb" title="Keyboard">⌨️ KEYS</span>';
 
-      const ghostActionBtn =
-        entry.hasGhostTrajectory || entry.rank === 1
-          ? `<button class="lb-race-ghost-btn" data-circuit="${escapeHtml(entry.circuitId)}" data-class="${escapeHtml(entry.vehicleClass)}" data-weather="${escapeHtml(entry.weather)}" type="button">⚡ RACE WR GHOST</button>`
-          : `<span class="no-ghost-label">—</span>`;
-
       const isDev = (entry as any).isDeveloper || isDeveloperTag(entry.driverTag);
       const iconGlyph = entry.iconGlyph || entry.driverTag.slice(0, 2).toUpperCase();
       const badgeGlyphs = (entry.badgeGlyphs || []).slice(0, 3);
+      const avgSpeedKmh = entry.averageSpeedKmh ?? computeLapAverageSpeedKmh(entry.circuitId, entry.lapTimeMs);
 
       tr.innerHTML = `
         <td class="lb-rank-col">${rankBadge}</td>
@@ -289,24 +295,10 @@ export class LeaderboardModal {
         <td class="lb-time-col"><strong>${escapeHtml(entry.lapTimeFormatted)}</strong></td>
         <td class="lb-delta-col">${deltaFormatted}</td>
         <td class="lb-speed-col">${entry.topSpeedKmh ? entry.topSpeedKmh.toFixed(1) + ' km/h' : '—'}</td>
-        <td class="lb-action-col">${ghostActionBtn}</td>
+        <td class="lb-speed-col lb-avg-speed-col">${avgSpeedKmh !== null ? avgSpeedKmh.toFixed(1) + ' km/h' : '—'}</td>
       `;
 
       tbody.appendChild(tr);
-    });
-
-    // Bind Race Ghost buttons
-    const raceBtns = tbody.querySelectorAll('.lb-race-ghost-btn');
-    raceBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const cId = btn.getAttribute('data-circuit') || 'nordschleife';
-        const vClass = btn.getAttribute('data-class') || 'GTE';
-        const wTh = btn.getAttribute('data-weather') || 'clear';
-        if (this.onRaceGhost) {
-          this.onRaceGhost(cId, vClass, wTh);
-          this.close();
-        }
-      });
     });
   }
 }

@@ -17,6 +17,7 @@ export interface TrackContent {
   gradient: string;
   mapAsset?: string;
   bannerAsset?: string;
+  devOnly?: boolean;
 }
 
 export const TRACK_CONTENT: readonly TrackContent[] = [
@@ -79,10 +80,11 @@ export const TRACK_CONTENT: readonly TrackContent[] = [
     lengthKm: 6.0,
     corners: 'Skidpad & slalom',
     elevation: 'Flat',
-    discipline: 'TEST',
+    discipline: 'DEV TEST',
     description: 'A controlled sprint runway and skidpad for setup calibration and flat-out runs.',
     accent: '#22c55e',
     gradient: 'linear-gradient(135deg, rgba(21, 128, 61, 0.44), rgba(4, 15, 9, 0.95) 64%)',
+    devOnly: true,
   },
   {
     id: TrackMode.SPA_FRANCORCHAMPS,
@@ -456,6 +458,16 @@ export const TRACK_CONTENT: readonly TrackContent[] = [
 
 export function getTrackContent(id: TrackMode | string): TrackContent {
   return TRACK_CONTENT.find((track) => track.id === id) ?? TRACK_CONTENT[0];
+}
+
+export function getVisibleTrackContent(includeDevOnly = false): TrackContent[] {
+  return includeDevOnly
+    ? [...TRACK_CONTENT]
+    : TRACK_CONTENT.filter((track) => !track.devOnly);
+}
+
+export function isDevOnlyTrack(id: TrackMode | string): boolean {
+  return Boolean(TRACK_CONTENT.find((track) => track.id === id)?.devOnly);
 }
 
 export type CarContentStatus = 'available' | 'in-development';

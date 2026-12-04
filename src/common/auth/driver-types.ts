@@ -1,6 +1,6 @@
 import { TrackMode, WeatherCondition } from '../types';
 import { getTrackSectorCount } from '../track-sectors';
-import { CIRCUITS } from '../circuit-registry';
+import { CIRCUITS, getCircuitDefinition } from '../circuit-registry';
 import type { SocialAccountState } from './social-types';
 
 export interface UserAccount {
@@ -81,8 +81,32 @@ export interface LeaderboardEntry {
   sectorSplitsMs: number[];
   sectorLayoutVersion?: number;
   topSpeedKmh: number;
+  averageSpeedKmh?: number;
   timestamp: number;
   hasGhostTrajectory: boolean;
+}
+
+const CANONICAL_CIRCUIT_LENGTH_KM: Record<string, number> = {
+  nordschleife: 20.832,
+  '24h': 25.378,
+  gp_strecke: 5.148,
+  proving_ground: 6.0,
+};
+
+export function getCircuitLengthKm(circuitId: string): number {
+  const key = (circuitId || '').trim().toLowerCase();
+  if (key in CANONICAL_CIRCUIT_LENGTH_KM) {
+    return CANONICAL_CIRCUIT_LENGTH_KM[key];
+  }
+  const def = getCircuitDefinition(key);
+  return def && def.expectedLengthM > 0 ? def.expectedLengthM / 1000 : 0;
+}
+
+export function computeLapAverageSpeedKmh(circuitId: string, lapTimeMs: number): number | null {
+  if (!Number.isFinite(lapTimeMs) || lapTimeMs <= 0) return null;
+  const lengthKm = getCircuitLengthKm(circuitId);
+  if (lengthKm <= 0) return null;
+  return (lengthKm * 3_600_000) / lapTimeMs;
 }
 
 export interface LeaderboardFilter {

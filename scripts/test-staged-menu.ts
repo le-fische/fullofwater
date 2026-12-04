@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { loadCircuitCenterlineData } from '../src/host/streaming/circuit-loader';
 import { buildTrackHologramAsset } from '../src/host/render/track-hologram';
 import { getCircuitDefinition } from '../src/common/circuit-registry';
-import { TRACK_CONTENT } from '../src/common/content-registry';
+import { TRACK_CONTENT, getVisibleTrackContent, isDevOnlyTrack } from '../src/common/content-registry';
 import trackHologramPreviews from '../src/common/track-hologram-previews.json';
 import { SINGLEPLAYER_STAGE_ORDER } from '../src/host/ui/main-menu';
 
@@ -125,6 +125,27 @@ async function runStagedMenuTests(): Promise<void> {
       mainSrc.includes('this.mainMenu.handleEscapeBack()'),
     'HostApp wires stage callbacks, pin projection loop, and staged Enter/Escape navigation'
   );
+
+  // 3. Developer-only gating for Proving Ground across UI selectors
+  console.log('\n--- Step 3: Developer-Only Gating for Proving Ground ---');
+  const publicTracks = getVisibleTrackContent(false);
+  const devTracks = getVisibleTrackContent(true);
+  assert.equal(publicTracks.length, TRACK_CONTENT.length - 1, 'Public track list omits Proving Ground');
+  assert(!publicTracks.some((t) => t.id === 'proving_ground'), 'Proving Ground excluded for non-dev players');
+  assert.equal(devTracks.length, TRACK_CONTENT.length, 'Developer track list includes all tracks');
+  assert(devTracks.some((t) => t.id === 'proving_ground'), 'Proving Ground visible for dev accounts');
+  assert.equal(isDevOnlyTrack('proving_ground'), true, 'isDevOnlyTrack flags proving_ground');
+  assert.equal(isDevOnlyTrack('nordschleife'), false, 'isDevOnlyTrack leaves Nordschleife public');
+
+  const hudSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/render/hud.ts'), 'utf-8');
+  const lobbySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/net/webrtc-lobby.ts'), 'utf-8');
+  assert(
+    menuSrc.includes('getVisibleTrackContent') &&
+      hudSrc.includes('track.devOnly') &&
+      lobbySrc.includes('getVisibleTrackContent(this.isDeveloper)'),
+    'MainMenu, HostHud, and WebRTCMultiplayerLobby all filter dev-only tracks'
+  );
+  console.log(`  ✅ Proving Ground restricted to developer accounts (${publicTracks.length} public / ${devTracks.length} dev tracks)`);
 
   console.log('\n==========================================================');
   console.log('✅ ALL STAGED MENU VALIDATION TESTS PASSED (100%)');

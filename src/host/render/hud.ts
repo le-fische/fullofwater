@@ -6,6 +6,7 @@ import { DriverManager } from '../auth/driver-manager';
 import QRCode from 'qrcode';
 import { TrackSectorDefinition, getTrackSectorDefinitions } from '../../common/track-sectors';
 import { TRACK_CONTENT } from '../../common/content-registry';
+import { isDeveloperTag } from '../../common/auth/driver-types';
 
 export interface HudData {
   telemetry: VehicleTelemetry;
@@ -42,6 +43,7 @@ export interface TrackChoice {
   length: string;
   corners: string;
   elevation: string;
+  devOnly?: boolean;
 }
 
 export const TRACK_CATALOG: TrackChoice[] = TRACK_CONTENT.map((track) => ({
@@ -53,6 +55,7 @@ export const TRACK_CATALOG: TrackChoice[] = TRACK_CONTENT.map((track) => ({
   length: track.length,
   corners: track.corners,
   elevation: track.elevation,
+  devOnly: track.devOnly,
 }));
 
 function formatLapTime(ms: number | null | undefined): string {
@@ -625,11 +628,21 @@ export class HostHud {
     }
   }
 
+  private isDeveloperUser(): boolean {
+    const acc = this.driverManager?.getAccount();
+    const tag = this.driverManager?.getDriverTag() || '';
+    return Boolean(acc?.isDeveloper || isDeveloperTag(tag));
+  }
+
   private renderTrackCards(): void {
     const grid = this.container.querySelector('#track-grid-cards');
     if (!grid) return;
 
-    grid.innerHTML = TRACK_CATALOG.map((track) => {
+    const visibleCatalog = this.isDeveloperUser()
+      ? TRACK_CATALOG
+      : TRACK_CATALOG.filter((track) => !track.devOnly);
+
+    grid.innerHTML = visibleCatalog.map((track) => {
       const isCurrent = track.id === this.currentTrackId;
       return `
         <div class="track-card ${isCurrent ? 'current' : ''}" data-track-id="${track.id}">

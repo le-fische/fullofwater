@@ -11,7 +11,8 @@ import { EngineAudioSynth } from './audio/engine-synth';
 import { HostNetworkBridge } from './net/host-server';
 import { CarProfile, SteeringInputMode, TrackMode, WeatherCondition } from '../common/types';
 import { VehicleRegistry } from '../common/vehicle-registry';
-import { getCarContent, getTrackContent } from '../common/content-registry';
+import { getCarContent, getTrackContent, isDevOnlyTrack } from '../common/content-registry';
+import { isDeveloperTag } from '../common/auth/driver-types';
 import { ControllerButtons, DriverRaceTimingUpdate, RaceTimingSnapshot } from '../common/protocol';
 import { NordschleifeCenterline } from './streaming/centerline';
 import { NordschleifeChunkStreamer } from './streaming/chunk-streamer';
@@ -366,6 +367,10 @@ class HostApplication {
       this.mainMenu.updateDriverUI();
       if (this.webrtcLobby) {
         this.webrtcLobby.setDriverTag(this.driverManager.getDriverTag());
+        this.webrtcLobby.setDeveloperAccess(this.isDeveloperAccount());
+      }
+      if (this.appState === AppState.SHOWROOM) {
+        this.showroomStage.setTrackPreview(this.mainMenu.getSelectedTrack());
       }
     };
 
@@ -536,6 +541,7 @@ class HostApplication {
     this.webrtcLobby.setVehicleId(this.selectedVehicleId);
     this.webrtcLobby.setPhysicsWorld(this.physicsWorld.world, this.physicsWorld.rapier);
     this.webrtcLobby.setDriverTag(this.driverManager.getDriverTag());
+    this.webrtcLobby.setDeveloperAccess(this.isDeveloperAccount());
     this.webrtcLobby.onStartQualifying = (cfg) => {
       this.startRace(cfg.circuit, this.selectedLiveryIndex, this.selectedCarNumber, undefined, undefined, 1, 'qualifying');
     };
@@ -612,6 +618,11 @@ class HostApplication {
     // 10. Start RAF main loop
     requestAnimationFrame(this.mainLoop.bind(this));
     this.setLoading(false);
+  }
+
+  private isDeveloperAccount(): boolean {
+    const account = this.driverManager.getAccount();
+    return Boolean(account?.isDeveloper || isDeveloperTag(this.driverManager.getDriverTag()));
   }
 
   public getSessionLapCount(): number {
@@ -712,6 +723,9 @@ class HostApplication {
     vehicleId?: string
   ): Promise<void> {
     const generation = ++this.raceStartGeneration;
+    if (!this.isDeveloperAccount() && isDevOnlyTrack(targetTrack)) {
+      targetTrack = TrackMode.NORDSCHLEIFE;
+    }
     if (vehicleId) this.selectedVehicleId = VehicleRegistry.getVehicle(vehicleId).id;
     if (this.appState === AppState.RACING) {
       this.disposeRaceSession();

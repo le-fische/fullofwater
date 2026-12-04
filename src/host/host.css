@@ -7047,6 +7047,19 @@ dialog.settings-modal-dialog input:focus-visible {
   background: rgba(245, 158, 11, 0.055);
 }
 
+.lb-speed-col,
+.lb-avg-speed-col {
+  white-space: nowrap;
+  text-align: right;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.lb-avg-speed-col {
+  color: #38bdf8;
+  font-weight: 700;
+}
+
 .lb-race-ghost-btn {
   background: rgba(220, 38, 38, 0.14);
   border-color: rgba(239, 68, 68, 0.6);

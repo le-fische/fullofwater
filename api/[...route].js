@@ -1035,6 +1035,26 @@ function getTrackSectorCount(trackMode) {
 }
 
 // src/common/auth/driver-types.ts
+var CANONICAL_CIRCUIT_LENGTH_KM = {
+  nordschleife: 20.832,
+  "24h": 25.378,
+  gp_strecke: 5.148,
+  proving_ground: 6
+};
+function getCircuitLengthKm(circuitId) {
+  const key = (circuitId || "").trim().toLowerCase();
+  if (key in CANONICAL_CIRCUIT_LENGTH_KM) {
+    return CANONICAL_CIRCUIT_LENGTH_KM[key];
+  }
+  const def = getCircuitDefinition(key);
+  return def && def.expectedLengthM > 0 ? def.expectedLengthM / 1e3 : 0;
+}
+function computeLapAverageSpeedKmh(circuitId, lapTimeMs) {
+  if (!Number.isFinite(lapTimeMs) || lapTimeMs <= 0) return null;
+  const lengthKm = getCircuitLengthKm(circuitId);
+  if (lengthKm <= 0) return null;
+  return lengthKm * 36e5 / lapTimeMs;
+}
 function isDeveloperTag(tag, email) {
   const cleanTag = (tag || "").trim().toLowerCase();
   const cleanEmail = (email || "").trim().toLowerCase();
@@ -3519,14 +3539,18 @@ var DriverDatabase = class {
     })).sort((a, b) => (b.stats?.lastActive || b.createdAt) - (a.stats?.lastActive || a.createdAt));
   }
   enrichLeaderboardEntry(entry) {
+    const averageSpeedKmh = entry.averageSpeedKmh ?? computeLapAverageSpeedKmh(entry.circuitId, entry.lapTimeMs) ?? void 0;
     const userId = entry.userId || this.tagToUserId.get(entry.driverTag.trim().toLowerCase());
-    if (!userId) return entry;
+    if (!userId) {
+      return averageSpeedKmh !== void 0 && entry.averageSpeedKmh === void 0 ? { ...entry, averageSpeedKmh } : entry;
+    }
     this.ensureSocialState(userId);
     const loadout = this.loadouts.get(userId);
     const banner = getCosmetic(loadout?.bannerId);
     const icon = getCosmetic(loadout?.iconId);
     return {
       ...entry,
+      averageSpeedKmh,
       userId,
       bannerBackground: banner?.background,
       iconGlyph: icon?.glyph,
@@ -4094,6 +4118,7 @@ var DriverDatabase = class {
         newWorldRecord: false
       };
     }
+    const avgSpeedKmh = computeLapAverageSpeedKmh(circuitId, submission.totalLapTimeMs);
     if (bounds) {
       if (submission.totalLapTimeMs < bounds.minPlausibleLapTimeMs) {
         return {
@@ -4103,19 +4128,7 @@ var DriverDatabase = class {
           newWorldRecord: false
         };
       }
-      let circuitLengthKm = 20.832;
-      if (circuitId === "24h") circuitLengthKm = 25.378;
-      else if (circuitId === "gp_strecke") circuitLengthKm = 5.148;
-      else if (circuitId === "proving_ground") circuitLengthKm = 6;
-      else if (circuitId !== "nordschleife") {
-        const def = getCircuitDefinition(circuitId);
-        if (def && def.expectedLengthM > 0) {
-          circuitLengthKm = def.expectedLengthM / 1e3;
-        }
-      }
-      const lapHours = submission.totalLapTimeMs / (1e3 * 3600);
-      const avgSpeedKmh = circuitLengthKm / lapHours;
-      if (avgSpeedKmh > bounds.maxPlausibleAverageSpeedKmh) {
+      if (avgSpeedKmh !== null && avgSpeedKmh > bounds.maxPlausibleAverageSpeedKmh) {
         return {
           accepted: false,
           reason: `Anti-Cheat: Average speed (${avgSpeedKmh.toFixed(1)} km/h) exceeds physical limit (${bounds.maxPlausibleAverageSpeedKmh} km/h).`,
@@ -4214,6 +4227,7 @@ var DriverDatabase = class {
       sectorSplitsMs: submission.sectorSplitsMs,
       sectorLayoutVersion: SECTOR_LAYOUT_VERSION,
       topSpeedKmh: submission.topSpeedKmh,
+      averageSpeedKmh: avgSpeedKmh ?? void 0,
       timestamp: Date.now(),
       hasGhostTrajectory: !!(submission.ghostTrajectory && submission.ghostTrajectory.length > 0)
     };

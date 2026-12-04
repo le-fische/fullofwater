@@ -19,6 +19,8 @@ import {
   VehicleModelAdapter,
 } from '../render/livery-system';
 import { VehicleRegistry } from '../../common/vehicle-registry';
+import { getVisibleTrackContent, isDevOnlyTrack } from '../../common/content-registry';
+import { isDeveloperTag } from '../../common/auth/driver-types';
 import {
   cloneVehicleModel,
   loadVehicleTemplate,
@@ -753,6 +755,7 @@ export class WebRTCMultiplayerLobby {
   private lapInputEl: HTMLInputElement | null = null;
   private maxDriversInputEl: HTMLInputElement | null = null;
   private driverTag: string | null = null;
+  private isDeveloper = false;
   private isLobbyOpen = false;
   private isGridOpen = false;
 
@@ -856,12 +859,7 @@ export class WebRTCMultiplayerLobby {
             <div class="webrtc-settings-grid">
               <div class="webrtc-setting-item">
                 <label for="webrtc-circuit-select">CIRCUIT</label>
-                <select id="webrtc-circuit-select" class="webrtc-select">
-                  <option value="${TrackMode.NORDSCHLEIFE}" selected>Nordschleife (20.8 km) - Standing F1 5-Light</option>
-                  <option value="${TrackMode.NURBURGRING_24H}">24h Gesamtkurs (24.3 km) - Standing F1 5-Light</option>
-                  <option value="${TrackMode.GP_STRECKE}">GP-Strecke (5.1 km) - Standing F1 5-Light</option>
-                  <option value="${TrackMode.PROVING_GROUND}">Proving Ground Runway - Standing Start</option>
-                </select>
+                <select id="webrtc-circuit-select" class="webrtc-select"></select>
               </div>
 
               <div class="webrtc-setting-item">
@@ -952,6 +950,7 @@ export class WebRTCMultiplayerLobby {
     this.collisionBtnEl = this.dialogEl.querySelector('#webrtc-collision-toggle-btn') as HTMLButtonElement;
     this.publicToggleBtnEl = this.dialogEl.querySelector('#webrtc-public-toggle-btn') as HTMLButtonElement;
     this.circuitSelectEl = this.dialogEl.querySelector('#webrtc-circuit-select') as HTMLSelectElement;
+    this.renderCircuitSelectOptions();
     this.lapInputEl = this.dialogEl.querySelector('#webrtc-laps-input') as HTMLInputElement;
     this.maxDriversInputEl = this.dialogEl.querySelector('#webrtc-max-drivers-input') as HTMLInputElement;
 
@@ -1118,8 +1117,31 @@ export class WebRTCMultiplayerLobby {
     });
   }
 
+  private renderCircuitSelectOptions(): void {
+    if (!this.isDeveloper && isDevOnlyTrack(this.lobbyConfig.circuit)) {
+      this.lobbyConfig.circuit = TrackMode.NORDSCHLEIFE;
+    }
+    if (!this.circuitSelectEl) return;
+    const tracks = getVisibleTrackContent(this.isDeveloper);
+    this.circuitSelectEl.innerHTML = tracks
+      .map(
+        (t) =>
+          `<option value="${escapeHtml(t.id)}">${t.devOnly ? '[DEV] ' : ''}${escapeHtml(t.name)} (${escapeHtml(t.length)})${
+            t.id === TrackMode.PROVING_GROUND ? ' - Standing Start' : ' - Standing F1 5-Light'
+          }</option>`
+      )
+      .join('');
+    this.circuitSelectEl.value = this.lobbyConfig.circuit;
+  }
+
+  public setDeveloperAccess(isDev: boolean): void {
+    this.isDeveloper = isDev;
+    this.renderCircuitSelectOptions();
+  }
+
   public openModal(): void {
     if (!this.dialogEl) return;
+    this.renderCircuitSelectOptions();
     this.isLobbyOpen = true;
     if (!this.dialogEl.open) {
       this.dialogEl.showModal();
@@ -1148,6 +1170,10 @@ export class WebRTCMultiplayerLobby {
 
   public setDriverTag(tag: string): void {
     this.driverTag = tag;
+    if (isDeveloperTag(tag) && !this.isDeveloper) {
+      this.isDeveloper = true;
+      this.renderCircuitSelectOptions();
+    }
     if (this.statusBadgeEl) {
       this.statusBadgeEl.textContent = `ROOM ${this.roomId} • ${this.driverTag || this.localPeerId}`;
     }
@@ -2128,6 +2154,7 @@ export class WebRTCMultiplayerLobby {
 
   private applyIncomingLobbyConfig(config: Partial<LobbyConfig>): void {
     this.lobbyConfig = { ...this.lobbyConfig, ...config };
+    this.renderCircuitSelectOptions();
     if (this.circuitSelectEl) this.circuitSelectEl.value = this.lobbyConfig.circuit;
     if (this.lapInputEl) this.lapInputEl.value = String(this.lobbyConfig.lapCount);
     if (this.maxDriversInputEl) this.maxDriversInputEl.value = String(this.lobbyConfig.maxDrivers);

@@ -5,8 +5,6 @@ All runtime vehicle 3D models in `public/assets/cars/` are either verified open-
 | Vehicle ID | Asset Path | Tier | License | Author / Source |
 |---|---|---|---|---|
 | `porsche_911_rsr_19_992` | `public/assets/cars/porsche_992_rsr/model.glb` | `cc_glb` | CC-BY-SA 4.0 | Karol Miklas (Porsche 911 Carrera 4S 992 adapted with RSR aero) |
-| `porsche_992_gt3_street` | `public/assets/cars/porsche_992_rsr/model.glb` | `shared_992` | CC-BY-SA 4.0 | Shared 992 chassis by Karol Miklas |
-| `porsche_911_gt3_cup_992` | `public/assets/cars/porsche_992_rsr/model.glb` | `shared_992` | CC-BY-SA 4.0 | Shared 992 chassis by Karol Miklas |
 | `formula_apex_2026` | `public/assets/cars/formula_apex_2026/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
 | `porsche_963_lmdh` | `public/assets/cars/porsche_963_lmdh/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
 | `oreca_07_gibson` | `public/assets/cars/oreca_07_gibson/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
@@ -29,5 +27,3 @@ All runtime vehicle 3D models in `public/assets/cars/` are either verified open-
 | `mclaren_720s_gt3_evo` | `public/assets/cars/mclaren_720s_gt3_evo/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
 | `porsche_718_cayman_gt4_rs` | `public/assets/cars/porsche_718_cayman_gt4_rs/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
 | `toyota_gr_supra_gt4_evo` | `public/assets/cars/toyota_gr_supra_gt4_evo/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
-| `autorickshaw_tuk_tuk` | `public/assets/cars/autorickshaw_tuk_tuk/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
-| `tuk_tuk_turbo_hayabusa` | `public/assets/cars/autorickshaw_tuk_tuk/model.glb` | `procedural_spec` | MIT (in-repo) | Shared parametric Tuk-Tuk GLB (`scripts/car-pipeline/build-spec-glb.ts`) |

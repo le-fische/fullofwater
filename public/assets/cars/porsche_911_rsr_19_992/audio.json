@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "vehicleId": "porsche_911_rsr_19_992",
+  "displayName": "Porsche 911 RSR-19 (992)",
+  "engine": {
+    "idleRpm": 2000,
+    "redlineRpm": 9000,
+    "firingOrdersPerRev": 3.0,
+    "onThrottleSamples": [],
+    "offThrottleSamples": [],
+    "revUpSamples": [],
+    "revDownSamples": [],
+    "fallback": {
+      "harmonicMultipliers": [1.0, 2.0, 4.0],
+      "harmonicWeights": [1.0, 0.72, 0.44],
+      "subWeight": 0.42,
+      "waveshaperDrive": 22,
+      "formantHz": 1180,
+      "formantQ": 2.1,
+      "intakeResonanceHz": 680,
+      "overrunCrackleGain": 0.34,
+      "revUpGain": 0.28,
+      "revDownGain": 0.24
+    }
+  },
+  "drivetrain": {
+    "gearMeshTeeth": 32,
+    "gearMeshRatios": [1.0, 1.08, 1.15, 1.22, 1.30, 1.38],
+    "diffWhineRatio": 11.4,
+    "straightCutGain": 0.85,
+    "overrunChatterGain": 0.72,
+    "lowPassCutoffHz": 3200
+  },
+  "shifts": {
+    "upshiftSamples": [],
+    "downshiftSamples": [],
+    "ignitionCutMs": 45,
+    "upshiftPopGain": 0.32,
+    "downshiftBlipGain": 0.40,
+    "dogRingClashHz": 2450,
+    "pneumaticHissGain": 0.22
+  },
+  "hybrid": {
+    "enabled": false,
+    "baseFreqHz": 420,
+    "maxFreqHz": 2450,
+    "deployGain": 0.0,
+    "regenGain": 0.0
+  },
+  "ignition": {
+    "crankHz": 112,
+    "flareRpm": 3400
+  }
+}

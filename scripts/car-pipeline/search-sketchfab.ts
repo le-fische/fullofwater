@@ -43,14 +43,10 @@ const CUSTOM_QUERIES: Record<string, string> = {
   mclaren_720s_gt3_evo: 'McLaren 720S GT3',
   porsche_718_cayman_gt4_rs: 'Porsche 718 Cayman GT4 RS',
   toyota_gr_supra_gt4_evo: 'Toyota GR Supra GT4',
-  autorickshaw_tuk_tuk: 'Auto Rickshaw Tuk Tuk',
-  tuk_tuk_turbo_hayabusa: 'Auto Rickshaw Tuk Tuk',
 };
 
 const REAL_992_IDS = new Set([
   'porsche_911_rsr_19_992',
-  'porsche_992_gt3_street',
-  'porsche_911_gt3_cup_992',
 ]);
 
 async function searchModel(query: string): Promise<SketchfabCandidate[]> {

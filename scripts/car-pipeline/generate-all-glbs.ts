@@ -26,7 +26,6 @@ const STYLES: Record<string, SpecGlbStyle> = {
   mclaren_720s_gt3_evo: { silhouette: 'gt_mid_engine', primaryHex: 0xf97316, accentHex: 0x18181b },
   porsche_718_cayman_gt4_rs: { silhouette: 'gt_mid_engine', primaryHex: 0xfacc15, accentHex: 0x18181b },
   toyota_gr_supra_gt4_evo: { silhouette: 'gt_front_engine', primaryHex: 0xdc2626, accentHex: 0xf8fafc },
-  autorickshaw_tuk_tuk: { silhouette: 'sandbox_tuk_tuk', primaryHex: 0x16a34a, accentHex: 0xfacc15 },
 };
 
 async function main(): Promise<void> {
@@ -38,8 +37,6 @@ async function main(): Promise<void> {
     '| Vehicle ID | Asset Path | Tier | License | Author / Source |',
     '|---|---|---|---|---|',
     '| `porsche_911_rsr_19_992` | `public/assets/cars/porsche_992_rsr/model.glb` | `cc_glb` | CC-BY-SA 4.0 | Karol Miklas (Porsche 911 Carrera 4S 992 adapted with RSR aero) |',
-    '| `porsche_992_gt3_street` | `public/assets/cars/porsche_992_rsr/model.glb` | `shared_992` | CC-BY-SA 4.0 | Shared 992 chassis by Karol Miklas |',
-    '| `porsche_911_gt3_cup_992` | `public/assets/cars/porsche_992_rsr/model.glb` | `shared_992` | CC-BY-SA 4.0 | Shared 992 chassis by Karol Miklas |',
   ];
 
   const wrapOverrides: Record<string, { wrapBounds: unknown; modelOffset: [number, number, number] }> = {};
@@ -47,11 +44,6 @@ async function main(): Promise<void> {
   for (const entry of VehicleRegistry.getAllVehicles()) {
     const style = STYLES[entry.id];
     if (!style) {
-      if (entry.id === 'tuk_tuk_turbo_hayabusa') {
-        attributionLines.push(
-          `| \`${entry.id}\` | \`public/assets/cars/autorickshaw_tuk_tuk/model.glb\` | \`procedural_spec\` | MIT (in-repo) | Shared parametric Tuk-Tuk GLB (\`scripts/car-pipeline/build-spec-glb.ts\`) |`
-        );
-      }
       continue;
     }
 

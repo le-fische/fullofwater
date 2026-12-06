@@ -11,6 +11,8 @@ export class Drivetrain {
   private isDownshiftBlip = false;
   private targetBlipRpm = 2000;
   private reverseHoldTimer = 0;
+  private postUpshiftInhibitTimer = 0;
+  private postDownshiftInhibitTimer = 0;
   private reverseLock = false;
   private finalDriveOverride: number | null = null;
   private upshiftRpmOverride: number | null = null;
@@ -43,6 +45,8 @@ export class Drivetrain {
       this.isShifting = false;
       this.isDownshiftBlip = false;
       this.shiftTimer = 0;
+      this.postUpshiftInhibitTimer = 0;
+      this.postDownshiftInhibitTimer = 0;
       if (this.currentGear <= 0 || this.currentGear > this.profile.transmission.ratios.length) {
         this.currentGear = 1;
       }
@@ -71,11 +75,13 @@ export class Drivetrain {
   }
 
   public setFinalDriveRatio(ratio: number): void {
-    this.finalDriveOverride = clamp(ratio, 2.80, 4.20);
+    const base = this.profile.transmission.finalDrive;
+    this.finalDriveOverride = clamp(ratio, Math.min(2.50, base * 0.75), Math.max(5.50, base * 1.25));
   }
 
   public setUpshiftRpm(rpm: number): void {
-    this.upshiftRpmOverride = clamp(rpm, 8200, 9100);
+    const minUpshift = Math.max(this.profile.engine.idleRpm + 500, Math.round(this.profile.engine.redlineRpm * 0.80));
+    this.upshiftRpmOverride = clamp(rpm, minUpshift, this.profile.engine.limiterRpm);
   }
 
   /**
@@ -131,13 +137,19 @@ export class Drivetrain {
     const finalDrive = this.finalDriveOverride ?? this.profile.transmission.finalDrive;
     const upshiftRpm = this.upshiftRpmOverride ?? this.profile.transmission.upshiftRpm;
 
-    // Handle shift timeout
+    // Handle shift timeout and anti-hunt inhibit timers
     if (this.isShifting) {
       this.shiftTimer -= dt;
       if (this.shiftTimer <= 0) {
         this.isShifting = false;
         this.isDownshiftBlip = false;
       }
+    }
+    if (this.postUpshiftInhibitTimer > 0) {
+      this.postUpshiftInhibitTimer = Math.max(0, this.postUpshiftInhibitTimer - dt);
+    }
+    if (this.postDownshiftInhibitTimer > 0) {
+      this.postDownshiftInhibitTimer = Math.max(0, this.postDownshiftInhibitTimer - dt);
     }
 
     this.setClutchInput(clutchInput);
@@ -294,37 +306,68 @@ export class Drivetrain {
       const currentRatio = ratios[this.currentGear - 1];
       const speedAtUpshift = speedAtRpm(upshiftRpm, currentRatio);
 
-      // Upshift: triggered when engine reaches upshift RPM (8800) and ground speed is mechanically matched
-      if (
+      // Upshift: triggered when engine reaches upshift RPM and ground speed is mechanically matched
+      const canUpshift =
         this.currentGear < ratios.length &&
+        this.postDownshiftInhibitTimer <= 0 &&
         throttle > 0.35 &&
-        this.currentRpm >= upshiftRpm &&
-        carSpeedKmh >= speedAtUpshift * 0.88
-      ) {
+        brake < 0.15 &&
+        (
+          (this.currentRpm >= upshiftRpm && carSpeedKmh >= speedAtUpshift * 0.90) ||
+          (this.currentRpm >= redlineRpm * 0.995 && carSpeedKmh >= speedAtUpshift * 0.84)
+        );
+      if (canUpshift) {
         this.currentGear++;
         this.isShifting = true;
         this.shiftTimer = shiftTimeS;
+        this.postUpshiftInhibitTimer = 0.55;
+        this.postDownshiftInhibitTimer = 0;
       }
-      // Downshift: triggered when engine RPM drops below downshift threshold or car slows into lower gear speed range
+      // Downshift: triggered when engine RPM drops below ratio-aware threshold or car slows into lower gear speed range
       else if (this.currentGear > 1) {
         const lowerRatio = ratios[this.currentGear - 2];
         const lowerGearUpshiftSpeed = speedAtRpm(upshiftRpm, lowerRatio);
         const lowerGearRpmAtSpeed = (Math.abs(carSpeedKmh) / lowerGearUpshiftSpeed) * upshiftRpm;
 
+        // Expected engine RPM in current gear immediately after upshifting from (currentGear - 1)
+        const postUpshiftRpm = upshiftRpm * (currentRatio / lowerRatio);
+        const isAccelerating = throttle > 0.25 && brake <= 0.15;
+
+        // Per-gear ratio-aware downshift ceiling guarantees a real deadband below postUpshiftRpm
+        // across every gear step (especially 1 <-> 2) for all 23 vehicles.
+        const effectiveDownshiftRpm = isAccelerating
+          ? Math.min(downshiftRpm * 0.85, postUpshiftRpm * 0.72)
+          : Math.min(downshiftRpm, postUpshiftRpm * 0.82);
+
+        const currentGearDownshiftSpeed = speedAtRpm(effectiveDownshiftRpm, currentRatio);
+        const nearStallSpeed = speedAtRpm(idleRpm * 1.35, currentRatio);
+        const lowSpeedKickdownThreshold = Math.min(32, lowerGearUpshiftSpeed * 0.58);
+
+        // Suppress kickdowns during the post-upshift hold window unless the driver brakes
+        // or speed drops near engine stall.
+        const inhibitDownshift =
+          this.postUpshiftInhibitTimer > 0 &&
+          brake <= 0.20 &&
+          carSpeedKmh >= nearStallSpeed;
+
         // Ensure downshifting will not over-rev past redline
-        if (lowerGearRpmAtSpeed <= redlineRpm * 0.96) {
-          const currentGearDownshiftSpeed = speedAtRpm(downshiftRpm, currentRatio);
-          if (
-            this.currentRpm <= downshiftRpm ||
-            carSpeedKmh < currentGearDownshiftSpeed ||
-            (carSpeedKmh < 32 && this.currentGear > 1)
-          ) {
+        if (!inhibitDownshift && lowerGearRpmAtSpeed <= redlineRpm * 0.94) {
+          const rpmTriggered = !isAccelerating && this.currentRpm <= effectiveDownshiftRpm;
+          const speedTriggered = carSpeedKmh < currentGearDownshiftSpeed;
+          const crawlTriggered = carSpeedKmh < lowSpeedKickdownThreshold;
+          if (rpmTriggered || speedTriggered || crawlTriggered) {
             this.currentGear--;
             this.isShifting = true;
             this.shiftTimer = shiftTimeS;
-            // Electronic throttle rev-matching blip (auto-blip) for seamless dog-ring engagement
+            this.postUpshiftInhibitTimer = 0;
+            this.postDownshiftInhibitTimer = 0.25;
+            // Electronic throttle rev-matching blip (auto-blip) bounded safely below upshiftRpm
             this.isDownshiftBlip = true;
-            this.targetBlipRpm = clamp(lowerGearRpmAtSpeed * 1.05, idleRpm, redlineRpm * 0.98);
+            this.targetBlipRpm = clamp(
+              lowerGearRpmAtSpeed * 1.05,
+              idleRpm,
+              Math.min(redlineRpm * 0.96, upshiftRpm * 0.96)
+            );
           }
         }
       }
@@ -420,6 +463,8 @@ export class Drivetrain {
     this.isDownshiftBlip = false;
     this.targetBlipRpm = this.profile.engine.idleRpm;
     this.reverseHoldTimer = 0;
+    this.postUpshiftInhibitTimer = 0;
+    this.postDownshiftInhibitTimer = 0;
     this.clutchInput = 0;
     this.pendingGearCommand = null;
   }
@@ -427,5 +472,7 @@ export class Drivetrain {
   setGearAndRpm(gear: number, rpm: number): void {
     this.currentGear = clamp(Math.trunc(gear), -1, this.profile.transmission.ratios.length);
     this.currentRpm = Math.min(this.profile.engine.limiterRpm, Math.max(this.profile.engine.idleRpm, rpm));
+    this.postUpshiftInhibitTimer = 0;
+    this.postDownshiftInhibitTimer = 0;
   }
 }

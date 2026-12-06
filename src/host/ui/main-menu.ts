@@ -80,7 +80,7 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#039;');
 }
 
-const CAR_CLASS_FILTERS = ['ALL', 'GT3', 'HYPERCAR', 'F1', 'LMP2', 'CUP', 'GT4'] as const;
+const CAR_CLASS_FILTERS = ['ALL', 'GT3', 'HYPERCAR', 'F1', 'LMP2', 'GT4'] as const;
 
 function matchesCarFilter(carClass: string, category: string, filter: string): boolean {
   if (filter === 'ALL') return true;
@@ -90,8 +90,7 @@ function matchesCarFilter(carClass: string, category: string, filter: string): b
   if (filter === 'HYPERCAR') return cls.includes('LMH') || cls.includes('LMDH') || cls === 'GTP' || cat.includes('HYPERCAR');
   if (filter === 'F1') return cls.includes('F1') || cat.includes('FORMULA');
   if (filter === 'LMP2') return cls.includes('LMP');
-  if (filter === 'CUP') return cls.includes('CUP') || cls === 'STREET' || cat.includes('STREET');
-  if (filter === 'GT4') return cls.includes('GT4') || cls.includes('SANDBOX');
+  if (filter === 'GT4') return cls.includes('GT4');
   return true;
 }
 

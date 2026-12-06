@@ -25,6 +25,7 @@
     "test:paddock": "tsx scripts/test-paddock-lobby-flow.ts",
     "test:multiplayer-physics": "tsx scripts/test-multiplayer-physics.ts",
     "test:cookie-auth": "tsx scripts/test-cookie-auth.ts",
+    "test:audio": "tsx scripts/test-vehicle-audio.ts",
     "test:vehicles": "tsx scripts/test-vehicle-roster.ts",
     "test:tracks": "tsx scripts/test-track-roster.ts",
     "generate:track": "tsx scripts/track-pipeline/generate-track.ts",

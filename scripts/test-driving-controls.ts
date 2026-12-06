@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { VehicleRegistry } from '../src/common/vehicle-registry';
 import { Drivetrain } from '../src/host/physics/drivetrain';
-import type { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
+import { PhysicsWorld } from '../src/host/physics/world';
+import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
 import {
   CameraViewMode,
   DynamicCameraController,
@@ -164,6 +165,207 @@ function testFreeLookCamera(): void {
   assert(camera.quaternion.angleTo(chaseBaseQuaternion) < 1e-6, 'Camera reset clears free-look yaw and pitch');
 }
 
-testManualGearbox();
-testFreeLookCamera();
-console.log('\nAll free-look and manual gearbox regression tests passed.');
+async function testAutomaticGearboxAntiHunt(): Promise<void> {
+  console.log('\n--- Automatic Sequential Gearbox Anti-Hunt ---');
+  const vehicles = VehicleRegistry.getAllVehicles();
+  const dt = 1 / 240;
+
+  // 1. All-23-vehicle Drivetrain hysteresis & wheelspin sweep + setup clamp check
+  for (const profile of vehicles) {
+    const dtInstance = new Drivetrain(profile);
+    dtInstance.setFinalDriveRatio(profile.transmission.finalDrive);
+    dtInstance.setUpshiftRpm(profile.transmission.upshiftRpm);
+
+    // Confirm profile-relative setup overrides did not clamp valid values out of range
+    if (profile.id === 'formula_apex_2026') {
+      dtInstance.setGearAndRpm(1, profile.transmission.upshiftRpm - 200);
+      const wheelOmega = (120 / 3.6) / profile.tires.rear.radiusM;
+      const checkHighRev = dtInstance.update(dt, 1, 0, wheelOmega, 120, 1, 0);
+      assert(checkHighRev.gear === 1, 'formula_apex_2026 preserves high-RPM upshift threshold instead of premature clamp');
+    } else if (profile.id === 'bmw_m4_gt3') {
+      dtInstance.setGearAndRpm(1, profile.transmission.upshiftRpm - 50);
+      const wheelOmega = (75 / 3.6) / profile.tires.rear.radiusM;
+      const checkLowRev = dtInstance.update(dt, 1, 0, wheelOmega, 75, 1, 0);
+      assert(checkLowRev.gear === 1, 'bmw_m4_gt3 preserves lower upshift RPM without upward RSR clamping');
+    }
+
+    dtInstance.reset();
+    let speedKmh = 0;
+    let maxGearSeen = 1;
+    let featherTimer = 0;
+
+    // Simulate accelerating 0 -> 220 km/h with realistic 9% rear wheel slip in 1st gear
+    // plus a 100 ms partial throttle feather immediately after shifting into 2nd gear.
+    const totalAccelTicks = Math.round(9.0 / dt);
+    for (let tick = 0; tick < totalAccelTicks; tick++) {
+      speedKmh = Math.min(220, speedKmh + (220 / totalAccelTicks));
+      const slipFactor = maxGearSeen === 1 ? 1.09 : 1.02;
+      const wheelSpeedRadS = ((speedKmh / 3.6) * slipFactor) / profile.tires.rear.radiusM;
+
+      let throttle = 1.0;
+      if (featherTimer > 0) {
+        throttle = 0.2;
+        featherTimer = Math.max(0, featherTimer - dt);
+      }
+
+      const info = dtInstance.update(dt, throttle, 0, wheelSpeedRadS, speedKmh, 1, 0);
+      if (info.gear > maxGearSeen) {
+        if (maxGearSeen === 1 && info.gear === 2) {
+          featherTimer = 0.1;
+        }
+        maxGearSeen = info.gear;
+      } else if (info.gear > 0 && info.gear < maxGearSeen) {
+        throw new Error(
+          `${profile.id}: Gear hunted downward (${maxGearSeen} -> ${info.gear}) during acceleration at ${speedKmh.toFixed(1)} km/h (RPM ${Math.round(info.rpm)})`
+        );
+      }
+    }
+
+    if (maxGearSeen < 2) {
+      throw new Error(`${profile.id}: Failed to upshift out of 1st gear by 220 km/h (maxGear=${maxGearSeen})`);
+    }
+
+    // Simulate heavy braking 220 -> 15 km/h: verify sequential downshift back to 1st gear
+    let minGearOnBrake = maxGearSeen;
+    const totalBrakeTicks = Math.round(4.0 / dt);
+    for (let tick = 0; tick < totalBrakeTicks; tick++) {
+      speedKmh = Math.max(15, speedKmh - ((220 - 15) / totalBrakeTicks));
+      const wheelSpeedRadS = (speedKmh / 3.6) / profile.tires.rear.radiusM;
+      const info = dtInstance.update(dt, 0, 1.0, wheelSpeedRadS, speedKmh, 1, 0);
+      if (info.gear > 0 && info.gear > minGearOnBrake) {
+        throw new Error(
+          `${profile.id}: Gear bounced upward (${minGearOnBrake} -> ${info.gear}) during braking at ${speedKmh.toFixed(1)} km/h`
+        );
+      }
+      if (info.gear > 0) {
+        minGearOnBrake = info.gear;
+      }
+    }
+
+    if (minGearOnBrake !== 1) {
+      throw new Error(`${profile.id}: Expected sequential downshift back to 1st gear under braking, ended in gear ${minGearOnBrake}`);
+    }
+  }
+  assert(true, `All ${vehicles.length} vehicles upshifted 1 -> 2+ with zero downward hunting and downshifted cleanly to 1 under braking`);
+
+  // 2. Full 240 Hz Rapier 3D RaycastVehicle launch, corner-exit & braking tests
+  const physicsWorld = new PhysicsWorld();
+  await physicsWorld.init();
+  const groundCol = physicsWorld.rapier.ColliderDesc.cuboid(1500, 0.5, 1500)
+    .setTranslation(0, -0.5, 0)
+    .setFriction(1.0);
+  physicsWorld.world.createCollider(groundCol);
+
+  const rapierCars = [
+    'porsche_911_rsr_19_992',
+    'porsche_963_lmdh',
+    'toyota_gr_supra_gt4_evo',
+    'formula_apex_2026',
+  ];
+
+  for (const carId of rapierCars) {
+    const profile = VehicleRegistry.getVehicle(carId);
+    const vehicle = new RaycastVehicle(physicsWorld.world, physicsWorld.rapier, profile, { x: 0, y: 0.5, z: 0 });
+
+    // Settle suspension 0.5 s
+    for (let i = 0; i < 120; i++) {
+      vehicle.step(dt, 0, 0, 0);
+      physicsWorld.step();
+    }
+
+    // 2a. Straight-line full-throttle pull (6 s)
+    let peakGearStraight = 0;
+    const transitionsStraight: number[] = [];
+    for (let i = 0; i < Math.round(6.0 / dt); i++) {
+      vehicle.step(dt, 0, 1.0, 0);
+      physicsWorld.step();
+      const tel = vehicle.getTelemetry();
+      if (tel.gear > 0) {
+        if (transitionsStraight.length === 0 || transitionsStraight[transitionsStraight.length - 1] !== tel.gear) {
+          transitionsStraight.push(tel.gear);
+        }
+        if (tel.gear < peakGearStraight) {
+          throw new Error(
+            `${carId} straight-line pull hunted downward (${peakGearStraight} -> ${tel.gear}) at ${tel.speedKmh.toFixed(1)} km/h [history: ${transitionsStraight.join('->')}]`
+          );
+        }
+        peakGearStraight = tel.gear;
+      }
+    }
+    const endStraightTel = vehicle.getTelemetry();
+    assert(
+      peakGearStraight >= 3,
+      `${carId} straight-line launch reached Gear ${peakGearStraight} (${Math.round(endStraightTel.speedKmh)} km/h) monotonically [${transitionsStraight.join(' -> ')}]`
+    );
+
+    // 2b. Full braking from high speed (4.0 s — covers GT4 through LMDh stopping distances)
+    let minBrakeGear = peakGearStraight;
+    const brakeTransitions: number[] = [peakGearStraight];
+    for (let i = 0; i < Math.round(4.0 / dt); i++) {
+      vehicle.step(dt, 0, 0, 1.0);
+      physicsWorld.step();
+      const tel = vehicle.getTelemetry();
+      if (tel.gear > 0) {
+        if (brakeTransitions[brakeTransitions.length - 1] !== tel.gear) {
+          brakeTransitions.push(tel.gear);
+        }
+        if (tel.gear > minBrakeGear) {
+          throw new Error(
+            `${carId} braking downshift bounced upward (${minBrakeGear} -> ${tel.gear}) at ${tel.speedKmh.toFixed(1)} km/h`
+          );
+        }
+        minBrakeGear = tel.gear;
+      }
+    }
+    assert(
+      minBrakeGear === 1,
+      `${carId} heavy braking downshifted cleanly to Gear 1 [${brakeTransitions.join(' -> ')}]`
+    );
+
+    // 2c. Corner-exit partial/modulated throttle acceleration (7 s while unwinding steering)
+    vehicle.respawn(0, 0.5, 0, 0);
+    for (let i = 0; i < 120; i++) {
+      vehicle.step(dt, 0, 0, 0);
+      physicsWorld.step();
+    }
+    let reachedSecond = false;
+    const cornerTransitions: number[] = [];
+    for (let i = 0; i < Math.round(7.0 / dt); i++) {
+      const tSec = i * dt;
+      const steer = Math.max(0.08, 0.32 - tSec * 0.035);
+      const throttle = 0.8 + 0.2 * Math.sin(tSec * 7.5); // Modulated corner-exit throttle in [0.6, 1.0]
+      vehicle.step(dt, steer, throttle, 0);
+      physicsWorld.step();
+      const tel = vehicle.getTelemetry();
+      if (tel.gear > 0) {
+        if (cornerTransitions.length === 0 || cornerTransitions[cornerTransitions.length - 1] !== tel.gear) {
+          cornerTransitions.push(tel.gear);
+        }
+        if (tel.gear >= 2) reachedSecond = true;
+        if (reachedSecond && tel.gear === 1) {
+          throw new Error(
+            `${carId} corner-exit acceleration hunted back 2 -> 1 at ${tel.speedKmh.toFixed(1)} km/h [${cornerTransitions.join('->')}]`
+          );
+        }
+      }
+    }
+    assert(
+      reachedSecond,
+      `${carId} corner-exit pull held 2nd+ gear with zero 2 -> 1 hunting [${cornerTransitions.join(' -> ')}]`
+    );
+
+    physicsWorld.world.removeRigidBody(vehicle.chassisBody);
+  }
+}
+
+async function main(): Promise<void> {
+  testManualGearbox();
+  testFreeLookCamera();
+  await testAutomaticGearboxAntiHunt();
+  console.log('\nAll free-look, manual gearbox, and automatic anti-hunt regression tests passed.');
+}
+
+main().catch((err) => {
+  console.error('❌ Test failure:', err);
+  process.exit(1);
+});

@@ -495,8 +495,6 @@ interface CarPresentation {
 
 export const CAR_PRESENTATION: Record<string, CarPresentation> = {
   porsche_911_rsr_19_992: { shortName: '911 RSR-19', category: 'GT ENDURANCE', accent: '#ef4444', status: 'available' },
-  porsche_992_gt3_street: { shortName: '992 GT3 RS', category: 'STREET', accent: '#a78bfa', status: 'available' },
-  porsche_911_gt3_cup_992: { shortName: '992 GT3 Cup', category: 'CARRERA CUP', accent: '#e11d48', status: 'available' },
   formula_apex_2026: { shortName: 'Apex 2026', category: 'FORMULA', accent: '#38bdf8', status: 'in-development' },
   porsche_963_lmdh: { shortName: '963 LMDh', category: 'HYPERCAR', accent: '#f59e0b', status: 'in-development' },
   oreca_07_gibson: { shortName: 'Oreca 07', category: 'LMP2', accent: '#06b6d4', status: 'in-development' },
@@ -519,8 +517,6 @@ export const CAR_PRESENTATION: Record<string, CarPresentation> = {
   mclaren_720s_gt3_evo: { shortName: '720S GT3 Evo', category: 'GT3', accent: '#f97316', status: 'in-development' },
   porsche_718_cayman_gt4_rs: { shortName: 'Cayman GT4 RS', category: 'GT4', accent: '#facc15', status: 'in-development' },
   toyota_gr_supra_gt4_evo: { shortName: 'GR Supra GT4', category: 'GT4', accent: '#ef4444', status: 'in-development' },
-  autorickshaw_tuk_tuk: { shortName: 'Tuk-Tuk', category: 'SANDBOX', accent: '#22c55e', status: 'in-development' },
-  tuk_tuk_turbo_hayabusa: { shortName: 'Tuk-Tuk Turbo', category: 'SANDBOX', accent: '#f472b6', status: 'in-development' },
 };
 
 export const CAR_CONTENT: readonly CarContent[] = VehicleRegistry.getAllVehicles().map((vehicle) => {

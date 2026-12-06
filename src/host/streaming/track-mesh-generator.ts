@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { SplinePoint } from './centerline';
-import demData from '../../../tracks/nordschleife/dem.json';
 import {
   CircuitRuntimeConfig,
   DemGrid,
@@ -8,6 +7,65 @@ import {
   sampleDem,
 } from '../../common/circuit-registry';
 import type { CircuitFeatures, RunoffSurfaceCode } from '../../common/circuit-features';
+
+interface VoronoiSpatialGrid {
+  cellSize: number;
+  cells: Map<number, number[]>;
+}
+
+const voronoiSpatialGridCache = new WeakMap<SplinePoint[], VoronoiSpatialGrid>();
+
+function packVoronoiCellKey(cx: number, cz: number): number {
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
+
+function getVoronoiSpatialGrid(samples: SplinePoint[]): VoronoiSpatialGrid {
+  const cached = voronoiSpatialGridCache.get(samples);
+  if (cached) return cached;
+
+  const cellSize = 110.0;
+  const cells = new Map<number, number[]>();
+  for (let i = 0; i < samples.length; i++) {
+    const pos = samples[i].position;
+    const cx = Math.floor(pos.x / cellSize);
+    const cz = Math.floor(pos.z / cellSize);
+    const key = packVoronoiCellKey(cx, cz);
+    let bucket = cells.get(key);
+    if (!bucket) {
+      bucket = [];
+      cells.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+  const grid = { cellSize, cells };
+  voronoiSpatialGridCache.set(samples, grid);
+  return grid;
+}
+
+function getAdaptiveSubSteps(
+  samples: SplinePoint[],
+  idxPrev: number,
+  idx0: number,
+  idx1: number,
+  totalCircuitLen: number,
+  hasKerb: boolean
+): number {
+  const spPrev = samples[idxPrev];
+  const sp0 = samples[idx0];
+  const sp1 = samples[idx1];
+  const maxTurn = Math.max(Math.abs(sp0.turnRate), Math.abs(sp1.turnRate));
+  const vertCurv = Math.abs(spPrev.position.y - 2 * sp0.position.y + sp1.position.y);
+  const nearStartFinish = sp0.distance <= 150.0 || sp0.distance >= totalCircuitLen - 150.0;
+  const isBanked = Math.abs(sp0.bankingRad) > 0.03 || Math.abs(sp1.bankingRad) > 0.03;
+
+  if (nearStartFinish || isBanked || maxTurn >= 0.015 || vertCurv >= 0.06) {
+    return 6;
+  }
+  if (maxTurn >= 0.004 || vertCurv >= 0.02 || hasKerb) {
+    return 3;
+  }
+  return 2;
+}
 
 export interface TrackMeshOptions {
   circuitId?: string;
@@ -114,8 +172,11 @@ export class TrackMeshGenerator {
     options: TrackMeshOptions = {}
   ): ChunkGeometryData {
     const config = options.config ?? getCircuitRuntimeConfig(options.circuitId ?? 'nordschleife');
-    const dem = options.dem ?? demData;
-    const sampleGround = options.sampleGroundY ?? ((x: number, z: number, fb: number) => sampleDem(dem, x, z, fb));
+    const sampleGround =
+      options.sampleGroundY ??
+      (options.dem
+        ? (x: number, z: number, fb: number) => sampleDem(options.dem!, x, z, fb)
+        : (_x: number, _z: number, fb: number) => fb);
     const features = options.features;
     const urban = config.biome === 'urban_street' || config.biome === 'harbor_street';
     const vergeWidth = urban ? Math.max(0.05, config.urbanBarrierOffsetM - 1.25) : 3.80;
@@ -186,9 +247,9 @@ export class TrackMeshGenerator {
     const colIndices: number[] = [];
 
     const chunkSampleCount = endIndex - startIndex + 1;
+    const totalCircuitLen = samples[totalSamples - 1]?.distance || 0;
 
-    // --- 1. Visual Geometry Generation (Centripetal Catmull-Rom Spline Sub-Sampling at ~0.8m spacing) ---
-    const SUB_STEPS = 6; // 6 sub-slices per 5m sample (~0.83m spacing for razor-smooth outlines)
+    // --- 1. Visual Geometry Generation (Adaptive Catmull-Rom Spline Sub-Sampling) ---
     let visualSliceCount = 0;
 
     // Precompute Voronoi-clamped maximum embankment widths (Left/Right) and nearby track floor Y
@@ -201,12 +262,16 @@ export class TrackMeshGenerator {
     const minNearbyYL = new Float32Array(totalSamples).fill(Infinity);
     const minNearbyYR = new Float32Array(totalSamples).fill(Infinity);
 
+    const voronoiGrid = getVoronoiSpatialGrid(samples);
+
     const calcSampleBounds = (idx: number) => {
       const sp = samples[idx];
       const hLen = Math.hypot(sp.tangent.x, sp.tangent.z) || 1e-5;
       const hrX = sp.tangent.z / hLen;
       const hrZ = -sp.tangent.x / hLen;
       const barrierOffset = sp.trackWidth / 2 + 1.25 + vergeWidth;
+      const cellX = Math.floor(sp.position.x / voronoiGrid.cellSize);
+      const cellZ = Math.floor(sp.position.z / voronoiGrid.cellSize);
 
       for (const side of [-1, 1] as const) {
         const dirX = hrX * side;
@@ -215,36 +280,43 @@ export class TrackMeshGenerator {
         let sMaxAny = barrierOffset + 35.0;
         let minOtherY = Infinity;
 
-        for (let j = 0; j < totalSamples; j++) {
-          const idxDiff = Math.min(Math.abs(idx - j), totalSamples - Math.abs(idx - j));
-          // Check down to 25m (5 samples) so tight hairpin legs (COTA/Monaco/Suzuka/Laguna) never overlap
-          if (idxDiff < 5) continue;
-          const other = samples[j];
-          const dx = other.position.x - sp.position.x;
-          const dz = other.position.z - sp.position.z;
-          const dSq = dx * dx + dz * dz;
-          if (dSq > 105 * 105) continue;
+        for (let dxCell = -1; dxCell <= 1; dxCell++) {
+          for (let dzCell = -1; dzCell <= 1; dzCell++) {
+            const bucket = voronoiGrid.cells.get(packVoronoiCellKey(cellX + dxCell, cellZ + dzCell));
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const j = bucket[k];
+              const idxDiff = Math.min(Math.abs(idx - j), totalSamples - Math.abs(idx - j));
+              // Check down to 25m (5 samples) so tight hairpin legs (COTA/Monaco/Suzuka/Laguna) never overlap
+              if (idxDiff < 5) continue;
+              const other = samples[j];
+              const dx = other.position.x - sp.position.x;
+              const dz = other.position.z - sp.position.z;
+              const dSq = dx * dx + dz * dz;
+              if (dSq > 105 * 105) continue;
 
-          const u = dx * dirX + dz * dirZ;
-          if (u <= 0.5) continue;
+              const u = dx * dirX + dz * dirZ;
+              if (u <= 0.5) continue;
 
-          const sameLevel = Math.abs(other.position.y - sp.position.y) <= config.verticalSeparationM;
-          if (other.position.y < minOtherY) {
-            minOtherY = other.position.y;
-          }
+              const sameLevel = Math.abs(other.position.y - sp.position.y) <= config.verticalSeparationM;
+              if (other.position.y < minOtherY) {
+                minOtherY = other.position.y;
+              }
 
-          // Exact 2D Voronoi perpendicular bisector along ray dir: s = D^2 / (2 * u)
-          const bisector = dSq / (2 * u) - 1.2;
-          if (bisector < sMaxAny) sMaxAny = bisector;
-          if (sameLevel && bisector < sMaxSame) sMaxSame = bisector;
+              // Exact 2D Voronoi perpendicular bisector along ray dir: s = D^2 / (2 * u)
+              const bisector = dSq / (2 * u) - 1.2;
+              if (bisector < sMaxAny) sMaxAny = bisector;
+              if (sameLevel && bisector < sMaxSame) sMaxSame = bisector;
 
-          // Additional hard clearance around other track's road corridor (12.0m from its centerline)
-          const vSq = Math.max(0, dSq - u * u);
-          const rClear = 12.0;
-          if (vSq < rClear * rClear) {
-            const clearDist = u - Math.sqrt(rClear * rClear - vSq);
-            if (clearDist < sMaxAny) sMaxAny = clearDist;
-            if (sameLevel && clearDist < sMaxSame) sMaxSame = clearDist;
+              // Additional hard clearance around other track's road corridor (12.0m from its centerline)
+              const vSq = Math.max(0, dSq - u * u);
+              const rClear = 12.0;
+              if (vSq < rClear * rClear) {
+                const clearDist = u - Math.sqrt(rClear * rClear - vSq);
+                if (clearDist < sMaxAny) sMaxAny = clearDist;
+                if (sameLevel && clearDist < sMaxSame) sMaxSame = clearDist;
+              }
+            }
           }
         }
 
@@ -292,6 +364,15 @@ export class TrackMeshGenerator {
       smoothMaxEmbankR[idx] = sumR / 5;
     }
 
+    const m0 = new THREE.Vector3();
+    const m1 = new THREE.Vector3();
+    const pCenter = new THREE.Vector3();
+    const tangent = new THREE.Vector3();
+    const hRight = new THREE.Vector3();
+    const n = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const vUp = new THREE.Vector3(0, 1, 0);
+
     for (let i = 0; i < chunkSampleCount; i++) {
       const idxPrev = ((startIndex + i - 1) % totalSamples + totalSamples) % totalSamples;
       const idx0 = ((startIndex + i) % totalSamples + totalSamples) % totalSamples;
@@ -309,8 +390,8 @@ export class TrackMeshGenerator {
       const p3 = spNext.position;
 
       // Hermite tangents between p1 and p2 (Catmull-Rom form)
-      const m0 = new THREE.Vector3().subVectors(p2, p0).multiplyScalar(0.5);
-      const m1 = new THREE.Vector3().subVectors(p3, p1).multiplyScalar(0.5);
+      m0.subVectors(p2, p0).multiplyScalar(0.5);
+      m1.subVectors(p3, p1).multiplyScalar(0.5);
 
       const mBank0 = 0.5 * (sp1.bankingRad - spPrev.bankingRad);
       const mBank1 = 0.5 * (spNext.bankingRad - sp0.bankingRad);
@@ -330,11 +411,15 @@ export class TrackMeshGenerator {
       const floorYL = Math.min(minNearbyYL[idx0], minNearbyYL[idx1]);
       const floorYR = Math.min(minNearbyYR[idx0], minNearbyYR[idx1]);
 
+      const hasKerbL = hasSideKerbAt(idx0, 'left') || hasSideKerbAt(idx1, 'left');
+      const hasKerbR = hasSideKerbAt(idx0, 'right') || hasSideKerbAt(idx1, 'right');
+      const subSteps = getAdaptiveSubSteps(samples, idxPrev, idx0, idx1, totalCircuitLen, hasKerbL || hasKerbR);
+
       // Interpolate sub-steps (only 1 step on last sample to close the chunk)
-      const stepsForSample = (i === chunkSampleCount - 1) ? 1 : SUB_STEPS;
+      const stepsForSample = (i === chunkSampleCount - 1) ? 1 : subSteps;
 
       for (let s = 0; s < stepsForSample; s++) {
-        const t = s / SUB_STEPS;
+        const t = s / subSteps;
         const t2 = t * t;
         const t3 = t2 * t;
 
@@ -344,7 +429,8 @@ export class TrackMeshGenerator {
         const h01 = -2 * t3 + 3 * t2;
         const h11 = t3 - t2;
 
-        const pCenter = new THREE.Vector3()
+        pCenter
+          .set(0, 0, 0)
           .addScaledVector(p1, h00)
           .addScaledVector(m0, h10)
           .addScaledVector(p2, h01)
@@ -356,14 +442,14 @@ export class TrackMeshGenerator {
         const dh01 = -6 * t2 + 6 * t;
         const dh11 = 3 * t2 - 2 * t;
 
-        const tangent = new THREE.Vector3()
+        tangent
+          .set(0, 0, 0)
           .addScaledVector(p1, dh00)
           .addScaledVector(m0, dh10)
           .addScaledVector(p2, dh01)
           .addScaledVector(m1, dh11)
           .normalize();
 
-        const totalCircuitLen = samples[totalSamples - 1].distance;
         const nextDist =
           idx1 === 0 ? totalCircuitLen + sp0.position.distanceTo(sp1.position) : sp1.distance;
         const dist = THREE.MathUtils.lerp(sp0.distance, nextDist, t);
@@ -378,17 +464,14 @@ export class TrackMeshGenerator {
         const trackWidth = sp0.trackWidth * h00 + mWidth0 * h10 + sp1.trackWidth * h01 + mWidth1 * h11;
 
         // Analytical horizontal right & surface frame directly from spline derivative
-        const hRight = new THREE.Vector3(tangent.z, 0, -tangent.x).normalize();
-        const n = new THREE.Vector3().crossVectors(tangent, hRight).normalize();
+        hRight.set(tangent.z, 0, -tangent.x).normalize();
+        n.crossVectors(tangent, hRight).normalize();
         if (bankingRad > 1e-5) {
           const avgTurn = THREE.MathUtils.lerp(sp0.turnRate, sp1.turnRate, t);
           const bankSign = avgTurn > 0.001 ? 1 : -1;
           n.applyAxisAngle(tangent, bankSign * bankingRad);
         }
-        const b = new THREE.Vector3().crossVectors(n, tangent).normalize();
-
-        const hasKerbL = hasSideKerbAt(idx0, 'left') || hasSideKerbAt(idx1, 'left');
-        const hasKerbR = hasSideKerbAt(idx0, 'right') || hasSideKerbAt(idx1, 'right');
+        b.crossVectors(n, tangent).normalize();
         const isKarussell =
           Math.abs(bankingRad) > 0.35 &&
           (!config.id || config.id === 'nordschleife' || config.id === '24h'); // Concrete Karussell bowl (Eifel only)
@@ -456,7 +539,6 @@ export class TrackMeshGenerator {
         // Continuous safety barriers (taller 1.55 m concrete SAFER wall on Daytona Oval outside)
         const hasBarrierL = true;
         const hasBarrierR = true;
-        const vUp = new THREE.Vector3(0, 1, 0);
 
         const barrierHL = isDaytonaOval ? 1.55 : hasBarrierL ? barrierH : 0.0;
         const pBarrierLowerLeft = pGrassFarLeft.clone().addScaledVector(vUp, hasBarrierL ? 0.25 : 0.0);
@@ -827,9 +909,8 @@ export class TrackMeshGenerator {
     visualGeometry.computeVertexNormals();
 
     // --- 2. Collision Geometry Generation (Catmull-Rom Cubic Spline 1:1 Matching Visual Mesh) ---
-    // Sub-steps = 6 (~0.83m spacing) matches visual road sub-sampling float-for-float,
+    // Adaptive sub-steps match visual road sub-sampling float-for-float,
     // ensuring 0.000 mm vertical sagitta discrepancy between visual and physical asphalt.
-    const COL_SUB_STEPS = 6;
     const colStartIdx = startIndex - collisionOverlapSamples;
     const colEndIdx = endIndex + collisionOverlapSamples;
     const colCount = colEndIdx - colStartIdx + 1;
@@ -852,18 +933,24 @@ export class TrackMeshGenerator {
       const p3 = spNext.position;
 
       // Hermite tangents between p1 and p2 (Catmull-Rom form)
-      const m0 = new THREE.Vector3().subVectors(p2, p0).multiplyScalar(0.5);
-      const m1 = new THREE.Vector3().subVectors(p3, p1).multiplyScalar(0.5);
+      m0.subVectors(p2, p0).multiplyScalar(0.5);
+      m1.subVectors(p3, p1).multiplyScalar(0.5);
 
       const mBank0 = 0.5 * (sp1.bankingRad - spPrev.bankingRad);
       const mBank1 = 0.5 * (spNext.bankingRad - sp0.bankingRad);
       const mWidth0 = 0.5 * (sp1.trackWidth - spPrev.trackWidth);
       const mWidth1 = 0.5 * (spNext.trackWidth - sp0.trackWidth);
 
-      const stepsForSample = (i === colCount - 1) ? 1 : COL_SUB_STEPS;
+      const hasKerbCol =
+        hasSideKerbAt(idx0, 'left') ||
+        hasSideKerbAt(idx1, 'left') ||
+        hasSideKerbAt(idx0, 'right') ||
+        hasSideKerbAt(idx1, 'right');
+      const colSubSteps = getAdaptiveSubSteps(samples, idxPrev, idx0, idx1, totalCircuitLen, hasKerbCol);
+      const stepsForSample = (i === colCount - 1) ? 1 : colSubSteps;
 
       for (let s = 0; s < stepsForSample; s++) {
-        const t = s / COL_SUB_STEPS;
+        const t = s / colSubSteps;
         const t2 = t * t;
         const t3 = t2 * t;
 
@@ -873,7 +960,8 @@ export class TrackMeshGenerator {
         const h01 = -2 * t3 + 3 * t2;
         const h11 = t3 - t2;
 
-        const pCenter = new THREE.Vector3()
+        pCenter
+          .set(0, 0, 0)
           .addScaledVector(p1, h00)
           .addScaledVector(m0, h10)
           .addScaledVector(p2, h01)
@@ -885,7 +973,8 @@ export class TrackMeshGenerator {
         const dh01 = -6 * t2 + 6 * t;
         const dh11 = 3 * t2 - 2 * t;
 
-        const tangent = new THREE.Vector3()
+        tangent
+          .set(0, 0, 0)
           .addScaledVector(p1, dh00)
           .addScaledVector(m0, dh10)
           .addScaledVector(p2, dh01)
@@ -902,14 +991,14 @@ export class TrackMeshGenerator {
             : rawColBank;
         const trackWidth = sp0.trackWidth * h00 + mWidth0 * h10 + sp1.trackWidth * h01 + mWidth1 * h11;
 
-        const hRight = new THREE.Vector3(tangent.z, 0, -tangent.x).normalize();
-        const n = new THREE.Vector3().crossVectors(tangent, hRight).normalize();
+        hRight.set(tangent.z, 0, -tangent.x).normalize();
+        n.crossVectors(tangent, hRight).normalize();
         if (bankingRad > 1e-5) {
           const avgTurn = THREE.MathUtils.lerp(sp0.turnRate, sp1.turnRate, t);
           const bankSign = avgTurn > 0.001 ? 1 : -1;
           n.applyAxisAngle(tangent, bankSign * bankingRad);
         }
-        const b = new THREE.Vector3().crossVectors(n, tangent).normalize();
+        b.crossVectors(n, tangent).normalize();
 
         const halfW = trackWidth / 2;
         const kerbW = 1.25; // 1:1 match with visual 1.25m FIA kerb
@@ -942,7 +1031,6 @@ export class TrackMeshGenerator {
         // Continuous safety guardrails lining both flanks
         const hasBarrierL = true;
         const hasBarrierR = true;
-        const vUp = new THREE.Vector3(0, 1, 0);
 
         const colBarrierHL = hasBarrierL ? 4.00 : 0.0;
         const colBarrierHR = hasBarrierR ? 4.00 : 0.0;

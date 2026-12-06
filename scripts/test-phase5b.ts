@@ -15,6 +15,7 @@ import { CarMeshRig } from '../src/host/render/car-mesh';
 import { GtCockpit } from '../src/host/render/cockpit/gt-cockpit';
 import { EnvironmentManager } from '../src/host/render/environment-manager';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
+import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
 import { NordschleifeChunkStreamer } from '../src/host/streaming/chunk-streamer';
 import { TracksideAssetsManager } from '../src/host/render/trackside-assets';
 import {
@@ -394,8 +395,12 @@ async function runPhase5bValidationSuite(): Promise<void> {
   // =========================================================================
   console.log('\n--- 5B.5: Specular Asphalt & Night Floodlights ---');
   {
-    const centerline = new NordschleifeCenterline('nordschleife');
-    const streamer = new NordschleifeChunkStreamer(scene, rapierWorld, RAPIER, centerline);
+    const nordAssets = await loadCircuitRuntimeAssets('nordschleife');
+    const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
+    const streamer = new NordschleifeChunkStreamer(scene, rapierWorld, RAPIER, centerline, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
     const trackMat = streamer.getTrackMaterial();
 
     assert(

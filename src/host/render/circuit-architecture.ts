@@ -6,6 +6,7 @@ import {
   CircuitBridge,
 } from '../../common/circuit-features';
 import type { TracksideAssetsManager } from './trackside-assets';
+import { mergeStaticGroupByMaterial } from './geometry-batching';
 
 export interface CircuitArchitectureOptions {
   dem: DemGrid;
@@ -49,6 +50,22 @@ export class CircuitArchitecture {
     this.buildBridges(samples, features, trackside);
     this.buildLandmarks(samples, sampleGround, features);
     this.buildStadiumFloodlightTowers(samples, sampleGround, features, trackside);
+
+    const skip = new Set<THREE.Object3D>();
+    if (this.suzukaWheelSpinner) {
+      this.geometries.push(
+        ...mergeStaticGroupByMaterial(this.suzukaWheelSpinner, {
+          namePrefix: 'Suzuka_Wheel_Merged',
+        })
+      );
+      skip.add(this.suzukaWheelSpinner);
+    }
+    this.geometries.push(
+      ...mergeStaticGroupByMaterial(this.group, {
+        skip,
+        namePrefix: `${options.features.circuitId}_Arch_Merged`,
+      })
+    );
   }
 
   private sampleAtDist(samples: SplinePoint[], targetDist: number): SplinePoint | null {
@@ -982,7 +999,19 @@ export class CircuitArchitecture {
 
   public dispose(): void {
     for (const mat of this.materials) mat.dispose();
-    for (const geo of this.geometries) geo.dispose();
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    for (const geo of this.geometries) {
+      if (!disposedGeos.has(geo)) {
+        geo.dispose();
+        disposedGeos.add(geo);
+      }
+    }
+    this.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.geometry && !disposedGeos.has(obj.geometry)) {
+        obj.geometry.dispose();
+        disposedGeos.add(obj.geometry);
+      }
+    });
     for (const tex of this.textures) tex.dispose();
     this.materials = [];
     this.geometries = [];

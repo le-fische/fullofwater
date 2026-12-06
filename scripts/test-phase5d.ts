@@ -11,6 +11,10 @@ import {
 } from '../src/host/render/graphics-settings';
 import { RearViewMirrorRenderer } from '../src/host/render/cockpit/rear-view-mirror';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
+import {
+  loadCircuitRuntimeAssets,
+  loadEifelTerrainAssets,
+} from '../src/host/streaming/circuit-loader';
 import { NordschleifeChunkStreamer } from '../src/host/streaming/chunk-streamer';
 import { TrackMeshGenerator } from '../src/host/streaming/track-mesh-generator';
 import {
@@ -141,8 +145,12 @@ async function runPhase5dValidationSuite(): Promise<void> {
     );
     mirror.dispose();
 
-    const cl = new NordschleifeCenterline('nordschleife');
-    const streamer = new NordschleifeChunkStreamer(scene, rapierWorld, RAPIER, cl);
+    const nordAssets = await loadCircuitRuntimeAssets('nordschleife');
+    const cl = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
+    const streamer = new NordschleifeChunkStreamer(scene, rapierWorld, RAPIER, cl, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
     const detailTex = streamer.getTrackMaterial().map as THREE.DataTexture;
     assert(
       detailTex.image.width === 512 &&
@@ -153,14 +161,20 @@ async function runPhase5dValidationSuite(): Promise<void> {
     );
 
     // Check corner (T13 sample 0 -> kerb UV 0.26) vs straight (Döttinger Höhe -> grass UV 0.22)
-    const cornerChunk = TrackMeshGenerator.generateChunkMesh(cl.samples, 0, 8, 2);
+    const cornerChunk = TrackMeshGenerator.generateChunkMesh(cl.samples, 0, 8, 2, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
     const cornerUvs = cornerChunk.visualGeometry.getAttribute('uv') as THREE.BufferAttribute;
     const cornerKerbU = cornerUvs.getX(9); // node 9 = pKerbOuterLeft
 
     const straightIdx = cl.samples.findIndex(
       (s) => s.landmark?.name.toLowerCase().includes('döttinger') && Math.abs(s.turnRate) < 0.003
     );
-    const straightChunk = TrackMeshGenerator.generateChunkMesh(cl.samples, straightIdx, straightIdx + 8, 2);
+    const straightChunk = TrackMeshGenerator.generateChunkMesh(cl.samples, straightIdx, straightIdx + 8, 2, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
     const straightUvs = straightChunk.visualGeometry.getAttribute('uv') as THREE.BufferAttribute;
     const straightKerbU = straightUvs.getX(9);
     assert(
@@ -180,7 +194,11 @@ async function runPhase5dValidationSuite(): Promise<void> {
       `Light crossed conifer card uses ${triCount} tris/tree (alphaTest=${material.alphaTest}, anisotropy=${texture.anisotropy})`
     );
 
-    const clNord = new NordschleifeCenterline('nordschleife');
+    const nordAssets = await loadCircuitRuntimeAssets('nordschleife');
+    const gpAssets = await loadCircuitRuntimeAssets('gp_strecke');
+    const eifelAssets = await loadEifelTerrainAssets();
+
+    const clNord = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
     const totalN = clNord.samples.length;
     const spcN = Math.floor(totalN / 11);
     const mat = new THREE.Matrix4();
@@ -192,7 +210,10 @@ async function runPhase5dValidationSuite(): Promise<void> {
     for (let c = 0; c < 11; c++) {
       const s = c * spcN;
       const e = c === 10 ? totalN : (c + 1) * spcN;
-      const mesh = ForestFoliage.createChunkFoliage(clNord.samples, s, e, c);
+      const mesh = ForestFoliage.createChunkFoliage(clNord.samples, s, e, c, {
+        dem: nordAssets.dem,
+        config: nordAssets.config,
+      });
       for (let i = 0; i < mesh.count; i++) {
         mesh.getMatrixAt(i, mat);
         mat.decompose(pos, quat, scl);
@@ -214,14 +235,20 @@ async function runPhase5dValidationSuite(): Promise<void> {
       `Zero canopy-encroaching or on-track trees across all 11 Nordschleife chunks (encroaching=${encroachingCount})`
     );
 
-    const clGp = new NordschleifeCenterline('gp');
-    const gpChunk0 = ForestFoliage.createChunkFoliage(clGp.samples, 0, Math.floor(clGp.samples.length / 11), 0);
+    const clGp = new NordschleifeCenterline('gp_strecke', gpAssets.rawData, gpAssets.config);
+    const gpChunk0 = ForestFoliage.createChunkFoliage(clGp.samples, 0, Math.floor(clGp.samples.length / 11), 0, {
+      dem: gpAssets.dem,
+      config: gpAssets.config,
+    });
     assert(
       gpChunk0.count >= 150,
       `GP-Strecke Chunk 0 perimeter forested cleanly (${gpChunk0.count} trees, zero bare stretches)`
     );
 
-    const terrain = new EifelTerrain();
+    const terrain = new EifelTerrain(undefined, {
+      dem: eifelAssets.dem,
+      trackPointSets: eifelAssets.trackPointSets,
+    });
     assert(
       terrain.getTotalMountainTreeCount() <= 3600 && terrain.getMountainForestSectors().length >= 2,
       `EifelTerrain mountain sectors populated (${terrain.getTotalMountainTreeCount()} trees across ${terrain.getMountainForestSectors().length} sectors)`

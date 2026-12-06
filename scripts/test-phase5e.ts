@@ -18,6 +18,10 @@ import {
   ForestFoliage,
 } from '../src/host/streaming/forest-foliage';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
+import {
+  loadCircuitRuntimeAssets,
+  loadEifelTerrainAssets,
+} from '../src/host/streaming/circuit-loader';
 import { EifelTerrain } from '../src/host/render/terrain';
 import {
   EIFEL_FOG_UNIFORMS,
@@ -78,8 +82,12 @@ async function runPhase5eValidation(): Promise<void> {
       `All 4 conifer atlas columns contain distinct silhouettes (${opaquePerCol.join(', ')} opaque samples)`
     );
 
-    const cl = new NordschleifeCenterline('nordschleife');
-    const chunk0Trees = ForestFoliage.createChunkFoliage(cl.samples, 0, 376, 0);
+    const nordAssets = await loadCircuitRuntimeAssets('nordschleife');
+    const cl = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
+    const chunk0Trees = ForestFoliage.createChunkFoliage(cl.samples, 0, 376, 0, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
     const varAttr = chunk0Trees.geometry.getAttribute('aTreeVariant') as THREE.InstancedBufferAttribute | undefined;
     assert(Boolean(varAttr), 'ForestFoliage attaches per-instance aTreeVariant attribute');
     const seenVariants = new Set<number>();
@@ -97,7 +105,11 @@ async function runPhase5eValidation(): Promise<void> {
   // 2. Terrain Detail, Baked Canopy AO & Atmospheric Fog Uniforms
   console.log('\n--- 5E.2: Terrain Canopy AO & Atmospheric Fog Scattering ---');
   {
-    const terrain = new EifelTerrain();
+    const eifelAssets = await loadEifelTerrainAssets();
+    const terrain = new EifelTerrain(undefined, {
+      dem: eifelAssets.dem,
+      trackPointSets: eifelAssets.trackPointSets,
+    });
     const sectors = terrain.getMountainForestSectors();
     const firstSectorVar = sectors[0]?.geometry.getAttribute('aTreeVariant');
     assert(

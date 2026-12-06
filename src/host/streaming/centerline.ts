@@ -1,7 +1,4 @@
 import * as THREE from 'three';
-import osmNordschleife from '../../../tracks/nordschleife/osm_nordschleife.json';
-import osm24h from '../../../tracks/24h/osm_24h.json';
-import osmGp from '../../../tracks/gp/osm_gp.json';
 import {
   CircuitRuntimeConfig,
   RawCenterlineData,
@@ -44,12 +41,6 @@ export interface TrackProjection {
 
 export type RawTrackData = RawCenterlineData;
 
-const BUILTIN_CENTERLINES: Record<string, RawCenterlineData> = {
-  nordschleife: osmNordschleife as RawCenterlineData,
-  '24h': osm24h as RawCenterlineData,
-  gp_strecke: osmGp as RawCenterlineData,
-};
-
 export class CircuitCenterline {
   public totalLengthM: number;
   public sampleSpacingM: number;
@@ -65,8 +56,12 @@ export class CircuitCenterline {
   ) {
     this.circuitId = normalizeCircuitId(trackMode);
     const definition = getCircuitDefinition(this.circuitId);
-    const data = rawData ?? BUILTIN_CENTERLINES[this.circuitId];
-    if (!data) throw new Error(`Circuit ${this.circuitId} has no loaded centerline dataset.`);
+    const data = rawData;
+    if (!data) {
+      throw new Error(
+        `Circuit ${this.circuitId} requires loaded centerline data (use loadCircuitCenterlineData / loadCircuitRuntimeAssets).`
+      );
+    }
     this.config = config ?? getCircuitRuntimeConfig(this.circuitId);
     this.trackName = data.name || definition.name;
     this.totalLengthM = data.total;

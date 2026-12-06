@@ -4,6 +4,7 @@ import { VehicleRegistry } from '../src/common/vehicle-registry';
 import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
 import { BrakeSystem } from '../src/host/physics/brakes';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
+import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
 import { ForestFoliage } from '../src/host/streaming/forest-foliage';
 import { TrackMeshGenerator } from '../src/host/streaming/track-mesh-generator';
 import { TracksideAssetsManager } from '../src/host/render/trackside-assets';
@@ -63,13 +64,14 @@ async function runPhase5ValidationSuite(): Promise<void> {
 
   const profile = VehicleRegistry.getVehicle('porsche_911_rsr_19_992');
   const vehicle = new RaycastVehicle(rapierWorld, RAPIER, profile, { x: 0, y: 0.55, z: 0 }, 0);
+  const nordAssets = await loadCircuitRuntimeAssets('nordschleife');
 
   // =========================================================================
   // 5.1: TOPOGRAPHICAL ELEVATION RECALIBRATION & VERTICAL DYNAMICS
   // =========================================================================
   console.log('--- 5.1: Topographical Elevation Recalibration & Vertical Dynamics ---');
   {
-    const centerline = new NordschleifeCenterline('nordschleife');
+    const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
     let minElevation = Infinity;
     let maxElevation = -Infinity;
 
@@ -114,9 +116,12 @@ async function runPhase5ValidationSuite(): Promise<void> {
   // =========================================================================
   console.log('\n--- 5.2: Multi-Layer Dense Eifel Forest Immersion ---');
   {
-    const centerline = new NordschleifeCenterline('nordschleife');
+    const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
     // Test mountain forest chunk (Chunk 1: Hatzenbach / Hocheichen)
-    const foliageMesh = ForestFoliage.createChunkFoliage(centerline.samples, 376, 752, 1);
+    const foliageMesh = ForestFoliage.createChunkFoliage(centerline.samples, 376, 752, 1, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
 
     assert(
       foliageMesh.count >= 600,
@@ -150,12 +155,16 @@ async function runPhase5ValidationSuite(): Promise<void> {
   // =========================================================================
   console.log('\n--- 5.3: Trackside Assets Expansion ---');
   {
-    const centerline = new NordschleifeCenterline('nordschleife');
+    const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
     const trackside = new TracksideAssetsManager(scene, rapierWorld, centerline.samples);
 
+    let meshCount = 0;
+    trackside.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) meshCount++;
+    });
     assert(
-      trackside.group.children.length > 20,
-      `Trackside assets generated: ${trackside.group.children.length} 3D structures (sponsor bridges, catch fences, tire barriers, pit lane)`
+      meshCount > 5 && meshCount <= 25 && trackside.pitBoxes.length >= 10,
+      `Trackside assets generated & batched into ${meshCount} draw calls (${trackside.pitBoxes.length} pit stalls + bridges + pit wall)`
     );
 
     // Verify overhead sponsor bridges (Bilstein, Audi Sport, Yokohama, Dunlop)
@@ -179,8 +188,11 @@ async function runPhase5ValidationSuite(): Promise<void> {
     );
 
     // 2. Verify collision geometry has 3D thickened volumetric barrier backing (17 vertices per section including outer embankments)
-    const centerline = new NordschleifeCenterline('nordschleife');
-    const chunkData = TrackMeshGenerator.generateChunkMesh(centerline.samples, 0, 10, 5);
+    const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
+    const chunkData = TrackMeshGenerator.generateChunkMesh(centerline.samples, 0, 10, 5, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
     const numVerts = chunkData.collisionVertices.length / 3;
     const vertsPerSlice = 17;
     assert(
@@ -194,7 +206,7 @@ async function runPhase5ValidationSuite(): Promise<void> {
   // =========================================================================
   console.log('\n--- 5.5: Dedicated Drivable Pit Lane & Service ---');
   {
-    const centerline = new NordschleifeCenterline('nordschleife');
+    const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
     const trackside = new TracksideAssetsManager(scene, rapierWorld, centerline.samples);
 
     assert(

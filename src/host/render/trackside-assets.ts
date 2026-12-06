@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { SplinePoint } from '../streaming/centerline';
 import type { NightLightingMode } from '../../common/circuit-features';
+import { mergeStaticGroupByMaterial } from './geometry-batching';
 
 export interface SponsorBridgeDef {
   name: string;
@@ -490,6 +491,7 @@ export class TracksideAssetsManager {
       this.buildBrakingMarkers(samples);
       // Catch fences and tire barriers removed per user directive (clean basic Armco guardrails only)
       this.buildDedicatedPitLane(samples);
+      mergeStaticGroupByMaterial(this.group, { namePrefix: 'Trackside_Merged' });
     }
   }
 
@@ -535,7 +537,13 @@ export class TracksideAssetsManager {
       roughness: 0.35,
       name: 'Bridge_Truss_Steel',
     });
-    this.materials.push(steelMat);
+    const housingMat = new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      roughness: 0.5,
+      metalness: 0.7,
+      name: 'Bridge_Floodlight_Housing',
+    });
+    this.materials.push(steelMat, housingMat);
 
     const totalLengthM = samples[samples.length - 1]?.distance || 20832;
     const isNordschleife = this.circuitId === 'nordschleife' || this.circuitId === '24h';
@@ -620,6 +628,7 @@ export class TracksideAssetsManager {
 
         const bannerTex = new THREE.CanvasTexture(canvas);
         bannerTex.anisotropy = 4;
+        this.textures.push(bannerTex);
         bannerMat = new THREE.MeshStandardMaterial({
           map: bannerTex,
           roughness: 0.3,
@@ -647,13 +656,6 @@ export class TracksideAssetsManager {
       bridgeGroup.add(rearFascia);
 
       // 4. Overhead Floodlight Housings & HDR Emissive LED Lamp Bars
-      const housingMat = new THREE.MeshStandardMaterial({
-        color: 0x18181b,
-        roughness: 0.5,
-        metalness: 0.7,
-      });
-      this.materials.push(housingMat);
-
       const barGeo = new THREE.BoxGeometry(4.2, 0.14, 0.28);
       const housingGeo = new THREE.BoxGeometry(4.35, 0.12, 0.36);
       for (const side of [-1, 1] as const) {
@@ -842,7 +844,27 @@ export class TracksideAssetsManager {
       metalness: 0.8,
       name: 'Pit_Lollipop_Steel',
     });
-    this.materials.push(pitApronMat, pitWallMat, lollipopMat);
+    const activeMarkMat = new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.75,
+      name: 'Pit_Box_Active_Mark',
+    });
+    const otherMarkMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.75,
+      name: 'Pit_Box_Mark',
+    });
+    const activeSignMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      name: 'Pit_Lollipop_Active_Sign',
+    });
+    const otherSignMat = new THREE.MeshBasicMaterial({
+      color: 0x71717a,
+      name: 'Pit_Lollipop_Sign',
+    });
+    this.materials.push(pitApronMat, pitWallMat, lollipopMat, activeMarkMat, otherMarkMat, activeSignMat, otherSignMat);
 
     const pitWidthM = 7.5;
     const pitOffsetM = 11.5; // Offset to driver's right of track centerline
@@ -875,11 +897,7 @@ export class TracksideAssetsManager {
 
       // Visual Pit Box Ground Markings
       const markGeo = new THREE.PlaneGeometry(pitBoxWidthM, pitBoxLengthM);
-      const markMat = new THREE.MeshBasicMaterial({
-        color: b === this.activePitBoxIndex ? 0x22c55e : 0xfacc15, // Green for player stall, yellow for others
-        transparent: true,
-        opacity: 0.75,
-      });
+      const markMat = b === this.activePitBoxIndex ? activeMarkMat : otherMarkMat;
       const markMesh = new THREE.Mesh(markGeo, markMat);
       markMesh.position.copy(boxCenter);
       markMesh.position.y += 0.02; // Sits flush on apron
@@ -903,9 +921,7 @@ export class TracksideAssetsManager {
 
       // Hanging digital stop sign / lollipop
       const lollipopSignGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.04, 16);
-      const lollipopSignMat = new THREE.MeshBasicMaterial({
-        color: b === this.activePitBoxIndex ? 0xef4444 : 0x71717a, // Red STOP indicator
-      });
+      const lollipopSignMat = b === this.activePitBoxIndex ? activeSignMat : otherSignMat;
       const lollipopSign = new THREE.Mesh(lollipopSignGeo, lollipopSignMat);
       lollipopSign.position.set(-2.0, 2.5, 0);
       lollipopSign.rotation.x = Math.PI * 0.5;
@@ -1352,9 +1368,11 @@ export class TracksideAssetsManager {
         // ignore
       }
     }
+    const disposedGeos = new Set<THREE.BufferGeometry>();
     this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
+      if (obj instanceof THREE.Mesh && obj.geometry && !disposedGeos.has(obj.geometry)) {
         obj.geometry.dispose();
+        disposedGeos.add(obj.geometry);
       }
     });
     this.scene.remove(this.group);

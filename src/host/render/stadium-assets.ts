@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SplinePoint } from '../streaming/centerline';
+import { mergeStaticGroupByMaterial } from './geometry-batching';
 
 /**
  * Modern Grand Prix Stadium Architecture & Grandstand Generator.
@@ -15,6 +16,8 @@ import { SplinePoint } from '../streaming/centerline';
 export class StadiumAssets {
   public group: THREE.Group;
   private materials: THREE.Material[] = [];
+  private textures: THREE.Texture[] = [];
+  private geometries: THREE.BufferGeometry[] = [];
 
   constructor(samples: SplinePoint[]) {
     this.group = new THREE.Group();
@@ -145,6 +148,10 @@ export class StadiumAssets {
         steelMat
       );
     }
+
+    this.geometries.push(
+      ...mergeStaticGroupByMaterial(this.group, { namePrefix: 'GP_Stadium_Merged' })
+    );
   }
 
   /**
@@ -179,6 +186,28 @@ export class StadiumAssets {
     const sign = Math.sign(offsetM); // -1 for left side, +1 for right side
     const tierH = heightM / tiers;
     const tierD = depthM / tiers;
+
+    let bannerMat: THREE.Material;
+    if (typeof document !== 'undefined') {
+      const bannerCanvas = document.createElement('canvas');
+      bannerCanvas.width = 512;
+      bannerCanvas.height = 128;
+      const bCtx = bannerCanvas.getContext('2d')!;
+      bCtx.fillStyle = '#dc2626';
+      bCtx.fillRect(0, 0, 512, 128);
+      bCtx.fillStyle = '#ffffff';
+      bCtx.font = '900 42px sans-serif';
+      bCtx.textAlign = 'center';
+      bCtx.textBaseline = 'middle';
+      bCtx.fillText(bannerText, 256, 64);
+
+      const bannerTex = new THREE.CanvasTexture(bannerCanvas);
+      this.textures.push(bannerTex);
+      bannerMat = new THREE.MeshBasicMaterial({ map: bannerTex, side: THREE.DoubleSide });
+    } else {
+      bannerMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, side: THREE.DoubleSide });
+    }
+    this.materials.push(bannerMat);
 
     // Build grandstand modules along the curve
     for (let p = 0; p < points.length - 1; p++) {
@@ -252,22 +281,6 @@ export class StadiumAssets {
 
       // 3. Sponsorship Banner along back wall facing track
       if (p % 2 === 0) {
-        const bannerCanvas = document.createElement('canvas');
-        bannerCanvas.width = 512;
-        bannerCanvas.height = 128;
-        const bCtx = bannerCanvas.getContext('2d')!;
-        bCtx.fillStyle = '#dc2626';
-        bCtx.fillRect(0, 0, 512, 128);
-        bCtx.fillStyle = '#ffffff';
-        bCtx.font = '900 42px sans-serif';
-        bCtx.textAlign = 'center';
-        bCtx.textBaseline = 'middle';
-        bCtx.fillText(bannerText, 256, 64);
-
-        const bannerTex = new THREE.CanvasTexture(bannerCanvas);
-        const bannerMat = new THREE.MeshBasicMaterial({ map: bannerTex, side: THREE.DoubleSide });
-        this.materials.push(bannerMat);
-
         const bannerMesh = new THREE.Mesh(new THREE.PlaneGeometry(segLen * 0.95, 2.8), bannerMat);
         bannerMesh.position.set(sign * (depthM * 0.48), heightM + 0.8, 0);
         bannerMesh.rotation.y = sign > 0 ? -Math.PI / 2 : Math.PI / 2;
@@ -375,15 +388,18 @@ export class StadiumAssets {
     // F1 5-Light Starting Gantry Cluster
     const lightsGroup = new THREE.Group();
     lightsGroup.position.set(0, gantryH - 0.7, -0.65);
+    const lightFrameMat = new THREE.MeshBasicMaterial({ color: 0x09090b });
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0x22c55e }); // Green start lights
+    this.materials.push(lightFrameMat, bulbMat);
     const lightFrameGeo = new THREE.BoxGeometry(3.6, 1.1, 0.25);
-    const lightFrame = new THREE.Mesh(lightFrameGeo, new THREE.MeshBasicMaterial({ color: 0x09090b }));
+    const lightFrame = new THREE.Mesh(lightFrameGeo, lightFrameMat);
     lightsGroup.add(lightFrame);
 
     // 5 Red FIA Starting Bulbs
     for (let i = 0; i < 5; i++) {
       const bulbGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.1, 16);
       bulbGeo.rotateX(Math.PI / 2);
-      const bulb = new THREE.Mesh(bulbGeo, new THREE.MeshBasicMaterial({ color: 0x22c55e })); // Green start lights
+      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
       bulb.position.set(-1.4 + i * 0.7, 0, -0.14);
       lightsGroup.add(bulb);
     }
@@ -400,10 +416,24 @@ export class StadiumAssets {
     for (const mat of this.materials) {
       mat.dispose();
     }
+    for (const tex of this.textures) {
+      tex.dispose();
+    }
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    for (const geo of this.geometries) {
+      if (!disposedGeos.has(geo)) {
+        geo.dispose();
+        disposedGeos.add(geo);
+      }
+    }
     this.group.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
+      if (child instanceof THREE.Mesh && child.geometry && !disposedGeos.has(child.geometry)) {
         child.geometry.dispose();
+        disposedGeos.add(child.geometry);
       }
     });
+    this.materials = [];
+    this.textures = [];
+    this.geometries = [];
   }
 }

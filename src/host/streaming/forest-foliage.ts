@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { SplinePoint } from './centerline';
-import demData from '../../../tracks/nordschleife/dem.json';
 import { applyEifelAtmosphericFog } from '../render/atmospheric-fog';
 import {
   CircuitRuntimeConfig,
@@ -364,7 +363,7 @@ export class ForestFoliage {
   ): THREE.InstancedMesh {
     const { geometry, material } = getSharedSpruceResources();
     const config = options.config ?? getCircuitRuntimeConfig(options.circuitId ?? 'nordschleife');
-    const dem = options.dem ?? demData;
+    const dem = options.dem;
     const features = options.features;
     const forestPolyBounds = features?.hasRealForestMap
       ? buildPolygonBounds(features.forestPolygons)
@@ -427,7 +426,9 @@ export class ForestFoliage {
       const getGroundY = (tx: number, tz: number, _latDist: number) => {
         const groundY = options.sampleGroundY
           ? options.sampleGroundY(tx, tz, pos.y)
-          : getTerrainElevation(dem, tx, tz, pos.y);
+          : dem
+            ? getTerrainElevation(dem, tx, tz, pos.y)
+            : pos.y;
         return groundY - 1.5;
       };
 

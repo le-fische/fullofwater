@@ -373,6 +373,13 @@ export default defineConfig({
         main: './index.html',
         controller: './controller.html',
       },
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three/')) return 'vendor-three';
+          if (id.includes('node_modules/@dimforge/rapier3d-compat/')) return 'vendor-rapier';
+          return undefined;
+        },
+      },
     },
   },
 });

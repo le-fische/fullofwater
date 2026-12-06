@@ -1,7 +1,3 @@
-import osmNordschleife from '../../../tracks/nordschleife/osm_nordschleife.json';
-import osm24h from '../../../tracks/24h/osm_24h.json';
-import osmGp from '../../../tracks/gp/osm_gp.json';
-import eifelDem from '../../../tracks/nordschleife/dem.json';
 import {
   CircuitRuntimeConfig,
   DemGrid,
@@ -20,13 +16,16 @@ export interface LoadedCircuitAssets {
   features?: CircuitFeatures;
 }
 
-const BUILTIN_OSM: Record<string, RawCenterlineData> = {
-  nordschleife: osmNordschleife as RawCenterlineData,
-  '24h': osm24h as RawCenterlineData,
-  gp_strecke: osmGp as RawCenterlineData,
-};
-
 const centerlineDataCache = new Map<string, RawCenterlineData>();
+const demDataCache = new Map<string, DemGrid>();
+let eifelTerrainAssetsCache: { dem: DemGrid; trackPointSets: number[][][] } | null = null;
+
+function getDemDirectoryForCircuit(circuitId: string, artifactDirectory: string): string {
+  if (circuitId === 'nordschleife' || circuitId === '24h' || circuitId === 'gp_strecke') {
+    return 'nordschleife';
+  }
+  return artifactDirectory;
+}
 
 function buildProvingGroundCenterlineData(): RawCenterlineData {
   const straightHalf = 680;
@@ -104,11 +103,6 @@ export async function loadCircuitCenterlineData(trackMode: string): Promise<RawC
     return procedural;
   }
 
-  if (BUILTIN_OSM[circuitId]) {
-    centerlineDataCache.set(circuitId, BUILTIN_OSM[circuitId]);
-    return BUILTIN_OSM[circuitId];
-  }
-
   const osmKey = `../../../tracks/${def.artifactDirectory}/osm_${def.osmFileId}.json`;
   if (lazyTrackModules[osmKey]) {
     const rawMod = await lazyTrackModules[osmKey]();
@@ -133,32 +127,30 @@ export async function loadCircuitRuntimeAssets(trackMode: string): Promise<Loade
   const circuitId = normalizeCircuitId(trackMode);
   const def = getCircuitDefinition(circuitId);
   const fallbackConfig = getCircuitRuntimeConfig(circuitId);
-
-  if (BUILTIN_OSM[circuitId]) {
-    return {
-      circuitId,
-      rawData: BUILTIN_OSM[circuitId],
-      dem: eifelDem as DemGrid,
-      config: fallbackConfig,
-    };
-  }
+  const demDir = getDemDirectoryForCircuit(circuitId, def.artifactDirectory);
 
   const osmKey = `../../../tracks/${def.artifactDirectory}/osm_${def.osmFileId}.json`;
-  const demKey = `../../../tracks/${def.artifactDirectory}/dem.json`;
+  const demKey = `../../../tracks/${demDir}/dem.json`;
   const cfgKey = `../../../tracks/${def.artifactDirectory}/circuit-config.json`;
   const featKey = `../../../tracks/${def.artifactDirectory}/features.json`;
 
   if (lazyTrackModules[osmKey] && lazyTrackModules[demKey]) {
+    const cachedRaw = centerlineDataCache.get(circuitId);
+    const cachedDem = demDataCache.get(demDir);
     const [rawMod, demMod, cfgMod, featMod] = await Promise.all([
-      lazyTrackModules[osmKey](),
-      lazyTrackModules[demKey](),
+      cachedRaw ? Promise.resolve(cachedRaw) : lazyTrackModules[osmKey](),
+      cachedDem ? Promise.resolve(cachedDem) : lazyTrackModules[demKey](),
       lazyTrackModules[cfgKey] ? lazyTrackModules[cfgKey]() : Promise.resolve(null),
       lazyTrackModules[featKey] ? lazyTrackModules[featKey]() : Promise.resolve(null),
     ]);
+    const rawData = cachedRaw ?? unwrapJsonModule<RawCenterlineData>(rawMod);
+    const dem = cachedDem ?? unwrapJsonModule<DemGrid>(demMod);
+    centerlineDataCache.set(circuitId, rawData);
+    demDataCache.set(demDir, dem);
     return {
       circuitId,
-      rawData: unwrapJsonModule<RawCenterlineData>(rawMod),
-      dem: unwrapJsonModule<DemGrid>(demMod),
+      rawData,
+      dem,
       config: cfgMod ? { ...fallbackConfig, ...unwrapJsonModule<Partial<CircuitRuntimeConfig>>(cfgMod) } : fallbackConfig,
       features: featMod ? unwrapJsonModule<CircuitFeatures>(featMod) : undefined,
     };
@@ -168,12 +160,18 @@ export async function loadCircuitRuntimeAssets(trackMode: string): Promise<Loade
     const fs = await import('fs');
     const path = await import('path');
     const dir = path.resolve(process.cwd(), 'tracks', def.artifactDirectory);
+    const demPath = path.resolve(process.cwd(), 'tracks', demDir, 'dem.json');
     const osmPath = path.join(dir, `osm_${def.osmFileId}.json`);
-    const demPath = path.join(dir, 'dem.json');
     const cfgPath = path.join(dir, 'circuit-config.json');
     const featPath = path.join(dir, 'features.json');
-    const rawData = JSON.parse(fs.readFileSync(osmPath, 'utf8')) as RawCenterlineData;
-    const dem = JSON.parse(fs.readFileSync(demPath, 'utf8')) as DemGrid;
+    const rawData =
+      centerlineDataCache.get(circuitId) ??
+      (JSON.parse(fs.readFileSync(osmPath, 'utf8')) as RawCenterlineData);
+    const dem =
+      demDataCache.get(demDir) ??
+      (JSON.parse(fs.readFileSync(demPath, 'utf8')) as DemGrid);
+    centerlineDataCache.set(circuitId, rawData);
+    demDataCache.set(demDir, dem);
     const config = fs.existsSync(cfgPath)
       ? { ...fallbackConfig, ...(JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<CircuitRuntimeConfig>) }
       : fallbackConfig;
@@ -184,4 +182,25 @@ export async function loadCircuitRuntimeAssets(trackMode: string): Promise<Loade
   }
 
   throw new Error(`Circuit assets missing for ${circuitId} (${osmKey}).`);
+}
+
+export async function loadEifelTerrainAssets(): Promise<{
+  dem: DemGrid;
+  trackPointSets: number[][][];
+}> {
+  if (eifelTerrainAssetsCache) {
+    return eifelTerrainAssetsCache;
+  }
+
+  const [nordAssets, gpData, h24Data] = await Promise.all([
+    loadCircuitRuntimeAssets('nordschleife'),
+    loadCircuitCenterlineData('gp_strecke'),
+    loadCircuitCenterlineData('24h'),
+  ]);
+
+  eifelTerrainAssetsCache = {
+    dem: nordAssets.dem,
+    trackPointSets: [nordAssets.rawData.points, gpData.points, h24Data.points],
+  };
+  return eifelTerrainAssetsCache;
 }

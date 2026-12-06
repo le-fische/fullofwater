@@ -62,11 +62,28 @@ async function runTests(): Promise<void> {
   const gpWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   const gpTrackside = new TracksideAssetsManager(gpScene, gpWorld, gpSpline.samples, 'gp_strecke');
   assert(gpTrackside.getBrakingMarkerCount() === gpPlacements.length, `TracksideAssetsManager built all ${gpPlacements.length} GP-Strecke boards`);
-  let markerMeshCount = 0;
+  let totalBoardFaces = 0;
+  let meshDrawCalls = 0;
   gpTrackside.group.traverse((obj) => {
-    if (obj.name.startsWith('Brake_Marker_')) markerMeshCount++;
+    if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh)) {
+      meshDrawCalls++;
+      const mat = obj.material as THREE.Material | undefined;
+      if (mat?.name?.startsWith('Braking_Board_') && obj.geometry) {
+        const triCount = obj.geometry.index
+          ? obj.geometry.index.count / 3
+          : (obj.geometry.getAttribute('position')?.count ?? 0) / 3;
+        totalBoardFaces += Math.round(triCount / 2);
+      }
+    }
   });
-  assert(markerMeshCount === gpPlacements.length, 'Every GP-Strecke marker placement rendered as an oriented board group');
+  assert(
+    totalBoardFaces === gpPlacements.length,
+    `Every GP-Strecke marker placement rendered in batched board meshes (${totalBoardFaces} faces)`
+  );
+  assert(
+    meshDrawCalls <= 25,
+    `GP-Strecke trackside batched to <= 25 draw calls (got ${meshDrawCalls})`
+  );
   gpTrackside.dispose();
   gpWorld.free();
 

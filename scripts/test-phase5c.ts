@@ -23,6 +23,10 @@ import {
 import { PostProcessingPipeline } from '../src/host/render/post-processing';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
 import {
+  loadCircuitRuntimeAssets,
+  loadEifelTerrainAssets,
+} from '../src/host/streaming/circuit-loader';
+import {
   ForestFoliage,
   getSharedSpruceResources,
 } from '../src/host/streaming/forest-foliage';
@@ -152,15 +156,23 @@ async function runPhase5cValidationSuite(): Promise<void> {
       `Shared spruce sprite uses alphaTest=${material.alphaTest} procedural ${texture.image.width}x${texture.image.height} needle DataTexture (${triCount} tris/tree)`
     );
 
-    const centerline = new NordschleifeCenterline('nordschleife');
-    const chunk1Trees = ForestFoliage.createChunkFoliage(centerline.samples, 376, 752, 1);
+    const nordAssets = await loadCircuitRuntimeAssets('nordschleife');
+    const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
+    const chunk1Trees = ForestFoliage.createChunkFoliage(centerline.samples, 376, 752, 1, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
     assert(
       chunk1Trees.count >= 600 && chunk1Trees.count <= 950,
       `ForestFoliage chunk 1 density calibrated to ${chunk1Trees.count} trees (target [600, 950])`
     );
 
+    const eifelAssets = await loadEifelTerrainAssets();
     const terrainScene = new THREE.Scene();
-    const terrain = new EifelTerrain(terrainScene);
+    const terrain = new EifelTerrain(terrainScene, {
+      dem: eifelAssets.dem,
+      trackPointSets: eifelAssets.trackPointSets,
+    });
     const sectors = terrain.getMountainForestSectors();
     const totalMountainTrees = terrain.getTotalMountainTreeCount();
     const allFrustumCulled = sectors.length >= 2 && sectors.every((s) => s.frustumCulled === true);
@@ -174,9 +186,13 @@ async function runPhase5cValidationSuite(): Promise<void> {
   // 4. Grounded Track Surfaces, Galvanized Armco & Golden Sunset Default
   console.log('\n--- 5C.4: Grounded Track Vertex Albedos & Sunset Menu Default ---');
   {
-    const centerline = new NordschleifeCenterline('nordschleife');
+    const nordAssets = await loadCircuitRuntimeAssets('nordschleife');
+    const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
     // Sample chunk covering Start/Finish + first 200m (includes starting grid boxes at s=14..195m)
-    const chunk = TrackMeshGenerator.generateChunkMesh(centerline.samples, 0, 60, 0);
+    const chunk = TrackMeshGenerator.generateChunkMesh(centerline.samples, 0, 60, 0, {
+      dem: nordAssets.dem,
+      config: nordAssets.config,
+    });
     const colorAttr = chunk.visualGeometry.getAttribute('color') as THREE.BufferAttribute;
     const colors = colorAttr.array as Float32Array;
     const vertsPerSection = 32;

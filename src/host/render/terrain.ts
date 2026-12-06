@@ -1,8 +1,4 @@
 import * as THREE from 'three';
-import demData from '../../../tracks/nordschleife/dem.json';
-import nordData from '../../../tracks/nordschleife/osm_nordschleife.json';
-import gpData from '../../../tracks/gp/osm_gp.json';
-import h24Data from '../../../tracks/24h/osm_24h.json';
 import { getSharedSpruceResources } from '../streaming/forest-foliage';
 import { applyEifelAtmosphericFog } from './atmospheric-fog';
 import {
@@ -54,13 +50,14 @@ export class CircuitTerrain {
 
   constructor(scene?: THREE.Scene, options: CircuitTerrainOptions = {}) {
     const circuitId = options.circuitId ?? 'nordschleife';
-    const isEifelDefault =
-      !options.dem &&
-      !options.trackPointSets &&
-      (circuitId === 'nordschleife' || circuitId === '24h' || circuitId === 'gp_strecke');
-    const dem = options.dem ?? demData;
+    const dem = options.dem;
+    if (!dem) {
+      throw new Error(
+        `CircuitTerrain(${circuitId}) requires options.dem (use loadCircuitRuntimeAssets / loadEifelTerrainAssets).`
+      );
+    }
     const config = options.config ?? getCircuitRuntimeConfig(circuitId);
-    const trackPointSets = options.trackPointSets ?? (isEifelDefault ? [nordData.points, gpData.points, h24Data.points] : [nordData.points]);
+    const trackPointSets = options.trackPointSets ?? [];
 
     const result = this.buildTerrainMesh(circuitId, dem, trackPointSets, config, options.features);
     this.mesh = result.mesh;

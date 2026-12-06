@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { globalDriverDatabase } from '../src/server/db/driver-database';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
+import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
 import { TrackMode } from '../src/common/types';
 import {
   RaceProcedureDirector,
@@ -117,7 +118,9 @@ async function runTests() {
   assert(!usesFlyingLapStart('race') && !usesFlyingLapStart(undefined), 'Races retain the standing-grid start');
 
   // Test Nordschleife qualifying/time-trial geometry
-  const nordSpline = new NordschleifeCenterline(TrackMode.NORDSCHLEIFE);
+  const nordAssets = await loadCircuitRuntimeAssets(TrackMode.NORDSCHLEIFE);
+  const gpAssets = await loadCircuitRuntimeAssets(TrackMode.GP_STRECKE);
+  const nordSpline = new NordschleifeCenterline(TrackMode.NORDSCHLEIFE, nordAssets.rawData, nordAssets.config);
   assert(nordSpline.totalLengthM > 20000, `Nordschleife total track length: ${Math.round(nordSpline.totalLengthM)}m`);
 
   const distanceBehindNord = 800.0;
@@ -151,7 +154,7 @@ async function runTests() {
   );
 
   // Test GP-Strecke qualifying geometry (~450m behind line)
-  const gpSpline = new NordschleifeCenterline(TrackMode.GP_STRECKE);
+  const gpSpline = new NordschleifeCenterline(TrackMode.GP_STRECKE, gpAssets.rawData, gpAssets.config);
   const distanceBehindGp = 450.0;
   const targetDistanceGp = gpSpline.totalLengthM - distanceBehindGp;
 
@@ -329,7 +332,7 @@ async function runTests() {
     const fallbackB = resolveGridSlotIndex('PEER_B', undefined, ['PEER_A']);
     assert(fallbackA !== fallbackB, 'resolveGridSlotIndex falls back deterministically to separate slots without gridOrder');
 
-    const centerline = new NordschleifeCenterline(TrackMode.NORDSCHLEIFE);
+    const centerline = new NordschleifeCenterline(TrackMode.NORDSCHLEIFE, nordAssets.rawData, nordAssets.config);
     const spawns = [0, 1, 2, 3, 4, 5].map((slot) =>
       computeStaggeredGridSpawn(centerline.samples, centerline.totalLengthM, slot, 0.55)
     );

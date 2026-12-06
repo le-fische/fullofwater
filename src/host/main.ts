@@ -18,8 +18,8 @@ import { NordschleifeCenterline } from './streaming/centerline';
 import { NordschleifeChunkStreamer } from './streaming/chunk-streamer';
 import { TrackLapTimer, LapTelemetry } from './streaming/lap-timer';
 import { FloatingOriginManager } from './streaming/floating-origin';
-import { loadCircuitRuntimeAssets } from './streaming/circuit-loader';
-import { CircuitTerrain, EifelTerrain } from './render/terrain';
+import { loadCircuitRuntimeAssets, loadEifelTerrainAssets } from './streaming/circuit-loader';
+import { CircuitTerrain } from './render/terrain';
 import { DemGrid, sampleDem } from '../common/circuit-registry';
 import { ShowroomStage } from './render/showroom-stage';
 import { resolveVehicleProfile } from '../common/vehicle-bop';
@@ -57,7 +57,6 @@ import { RaceResultsModal } from './ui/race-results-modal';
 import { KeyboardSteeringFilter } from './physics/keyboard-steering';
 import { InputCategory } from '../common/auth/driver-types';
 import { GraphicsSettings, GraphicsSettingsManager } from './render/graphics-settings';
-import demData from '../../tracks/nordschleife/dem.json';
 
 export enum AppState {
   SHOWROOM = 'SHOWROOM',
@@ -99,9 +98,9 @@ class HostApplication {
   public centerline?: NordschleifeCenterline;
   public streamer?: NordschleifeChunkStreamer;
   public terrain?: CircuitTerrain;
-  private activeDem: DemGrid = demData;
+  private activeDem?: DemGrid;
   private activeMinTrackY = 315.0;
-  private activeTerrainKey = 'eifel';
+  private activeTerrainKey = '';
   public lapTimer?: TrackLapTimer;
   public originManager?: FloatingOriginManager;
   private lastSampleIndex = 0;
@@ -223,13 +222,9 @@ class HostApplication {
     if (!canvasContainer) throw new Error('Missing #canvas-container');
     this.stage = new RenderStage(canvasContainer);
 
-    // 4. Create Skidpad Arena (mesh & physics colliders) and Eifel Mountain Landscape Terrain
+    // 4. Create Skidpad Arena (mesh & physics colliders); defer heavy track terrain until startRace()
     this.arena = new SkidpadArena(this.stage.scene, this.physicsWorld.world, this.physicsWorld.rapier);
     this.arena.setEnabled(false);
-
-    this.terrain = new EifelTerrain();
-    this.stage.scene.add(this.terrain.mesh);
-    this.terrain.setEnabled(false);
 
     // 5. Initialize Interactive 3D Swivel Showroom Turntable Stage
     this.showroomStage = new ShowroomStage(canvasContainer);
@@ -853,19 +848,25 @@ class HostApplication {
         this.currentTrack === TrackMode.GP_STRECKE;
       const desiredTerrainKey = isEifelTrack ? 'eifel' : this.currentTrack;
       if (this.activeTerrainKey !== desiredTerrainKey || !this.terrain) {
+        let terrainDem = circuitAssets.dem;
+        let terrainTrackSets: number[][][] = [circuitAssets.rawData.points];
+        if (isEifelTrack) {
+          const eifelAssets = await loadEifelTerrainAssets();
+          if (generation !== this.raceStartGeneration) return;
+          terrainDem = eifelAssets.dem;
+          terrainTrackSets = eifelAssets.trackPointSets;
+        }
         if (this.terrain) {
           this.stage.scene.remove(this.terrain.mesh);
           this.terrain.dispose();
         }
-        this.terrain = isEifelTrack
-          ? new EifelTerrain(this.stage.scene)
-          : new CircuitTerrain(this.stage.scene, {
-              circuitId: this.currentTrack,
-              dem: circuitAssets.dem,
-              trackPointSets: [circuitAssets.rawData.points],
-              config: circuitAssets.config,
-              features: circuitAssets.features,
-            });
+        this.terrain = new CircuitTerrain(this.stage.scene, {
+          circuitId: this.currentTrack,
+          dem: terrainDem,
+          trackPointSets: terrainTrackSets,
+          config: circuitAssets.config,
+          features: isEifelTrack ? undefined : circuitAssets.features,
+        });
         this.activeTerrainKey = desiredTerrainKey;
       }
 
@@ -1959,12 +1960,14 @@ class HostApplication {
       this.vehicle.currentLateralOffsetM = proj.distanceFromCenterlineMeters * latSign;
 
       // Instant Safety Catch: If vehicle breached barrier/terrain or fell below road/terrain level
-      const terrainY = sampleDem(
-        this.activeDem,
-        this.carPosScratch.x,
-        this.carPosScratch.z,
-        proj.projectedPosition.y
-      );
+      const terrainY = this.activeDem
+        ? sampleDem(
+            this.activeDem,
+            this.carPosScratch.x,
+            this.carPosScratch.z,
+            proj.projectedPosition.y
+          )
+        : proj.projectedPosition.y;
       const isFarOutsideRoadCut = Math.abs(this.vehicle.currentLateralOffsetM) > 16.0;
       const isBreached =
         (isFarOutsideRoadCut && this.carPosScratch.y < terrainY - 1.5) ||

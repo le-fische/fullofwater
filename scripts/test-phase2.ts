@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
+import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
 import { TrackLapTimer } from '../src/host/streaming/lap-timer';
 import { FloatingOriginManager } from '../src/host/streaming/floating-origin';
 import { TrackSweeper } from './track-pipeline/sweep-track';
@@ -18,7 +19,8 @@ async function runPhase2Tests(): Promise<void> {
 
   // Test 1: Spline Geometry & Topography
   console.log('Test 1: Nordschleife Centerline & Topography Profile...');
-  const centerline = new NordschleifeCenterline();
+  const nordAssets = await loadCircuitRuntimeAssets('nordschleife');
+  const centerline = new NordschleifeCenterline('nordschleife', nordAssets.rawData, nordAssets.config);
   console.log(`  Total Circuit Length: ${centerline.totalLengthM} m`);
   console.log(`  Equidistant Sample Count: ${centerline.samples.length} (Spacing: ${centerline.sampleSpacingM} m)`);
 
@@ -118,7 +120,10 @@ async function runPhase2Tests(): Promise<void> {
   const rapierWorld = new RAPIER.World(new RAPIER.Vector3(0, -9.81, 0));
   const scene = new THREE.Scene();
 
-  const streamer = new NordschleifeChunkStreamer(scene, rapierWorld, RAPIER, centerline);
+  const streamer = new NordschleifeChunkStreamer(scene, rapierWorld, RAPIER, centerline, {
+    dem: nordAssets.dem,
+    config: nordAssets.config,
+  });
 
   // Initial load at start line (chunk 0) -> should load chunks [10, 0, 1]
   streamer.update(0);

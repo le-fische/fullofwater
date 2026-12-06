@@ -206,6 +206,90 @@ export function shouldFinalizeTiming(
   return firstFinishAtMs !== null && nowMs - firstFinishAtMs >= 90 * 1000;
 }
 
+export type RelativeLapRelation = 'self' | 'same' | 'ahead_lap' | 'behind_lap';
+
+export interface RelativeTimingRow {
+  peerId: string;
+  driverTag: string;
+  carNumber: string;
+  position: number;
+  signedGapSec: number;
+  relation: RelativeLapRelation;
+  isConnected: boolean;
+}
+
+export function buildRelativeStandings(
+  snapshot: RaceTimingSnapshot | null | undefined,
+  localPeerId: string | undefined,
+  trackLengthM = 5000,
+  maxAhead = 2,
+  maxBehind = 2
+): RelativeTimingRow[] {
+  if (!snapshot || !localPeerId || snapshot.standings.length <= 1) return [];
+  const local = snapshot.standings.find((entry) => entry.peerId === localPeerId);
+  if (!local) return [];
+
+  const safeTrackLengthM = Math.max(500, trackLengthM);
+  const referenceLapSec =
+    snapshot.overallFastestLapMs !== null && snapshot.overallFastestLapMs > 10_000
+      ? snapshot.overallFastestLapMs / 1000
+      : Math.max(25, safeTrackLengthM / 48);
+
+  const localTotalProgress = local.completedLaps + local.lapProgressRatio;
+  const ahead: RelativeTimingRow[] = [];
+  const behind: RelativeTimingRow[] = [];
+
+  for (let i = 0; i < snapshot.standings.length; i++) {
+    const entry = snapshot.standings[i];
+    if (entry.peerId === localPeerId || entry.status === 'dnf') continue;
+
+    // Wrapped signed track fraction in (-0.5, +0.5]: > 0 means ahead on track, < 0 behind
+    let deltaRatio = ((entry.lapProgressRatio - local.lapProgressRatio + 1.5) % 1) - 0.5;
+    if (deltaRatio <= -0.5) deltaRatio += 1;
+
+    const entryTotalProgress = entry.completedLaps + entry.lapProgressRatio;
+    const progressDiff = entryTotalProgress - localTotalProgress;
+    const relation: RelativeLapRelation =
+      progressDiff >= 0.5 ? 'ahead_lap' : progressDiff <= -0.5 ? 'behind_lap' : 'same';
+
+    const row: RelativeTimingRow = {
+      peerId: entry.peerId,
+      driverTag: entry.driverTag,
+      carNumber: entry.carNumber,
+      position: entry.finishPosition ?? i + 1,
+      signedGapSec: deltaRatio * referenceLapSec,
+      relation,
+      isConnected: entry.isConnected,
+    };
+
+    if (deltaRatio >= 0) {
+      ahead.push(row);
+    } else {
+      behind.push(row);
+    }
+  }
+
+  // Ahead: take closest N, order furthest-to-closest from top down toward player
+  ahead.sort((a, b) => a.signedGapSec - b.signedGapSec);
+  const pickedAhead = ahead.slice(0, maxAhead).reverse();
+
+  // Behind: closest-to-furthest (e.g. -0.4s then -2.1s)
+  behind.sort((a, b) => b.signedGapSec - a.signedGapSec);
+  const pickedBehind = behind.slice(0, maxBehind);
+
+  const localRow: RelativeTimingRow = {
+    peerId: local.peerId,
+    driverTag: local.driverTag,
+    carNumber: local.carNumber,
+    position: local.finishPosition ?? snapshot.standings.indexOf(local) + 1,
+    signedGapSec: 0,
+    relation: 'self',
+    isConnected: local.isConnected,
+  };
+
+  return [...pickedAhead, localRow, ...pickedBehind];
+}
+
 export function createTimingSessionId(): string {
   const randomId = globalThis.crypto?.randomUUID?.().replace(/-/g, '').slice(0, 12);
   if (randomId) return `RACE-${randomId.toUpperCase()}`;

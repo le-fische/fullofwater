@@ -8,6 +8,9 @@ export interface RemoteWheelVisualState {
   contactMask: number;
 }
 
+export const REMOTE_FLAG_BRAKE_LIGHTS = 1 << 4;
+export const REMOTE_FLAG_HEADLIGHTS = 1 << 5;
+
 export const createEmptyRemoteWheelState = (): RemoteWheelVisualState => ({
   steerRad: [0, 0, 0, 0],
   spinRad: [0, 0, 0, 0],
@@ -35,8 +38,37 @@ export class RemoteCarRig {
   private mountedModel: THREE.Object3D | null = null;
   private disposed = false;
 
-  constructor(peerId: string, vehicleId = 'porsche_911_rsr_19_992') {
+  private readonly headlightLensMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xfef08a,
+    emissiveIntensity: 0.15,
+    roughness: 0.08,
+    metalness: 0.1,
+  });
+  private readonly taillightMaterial = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0xff1e1e,
+    emissiveIntensity: 1.4,
+    roughness: 0.15,
+    metalness: 0.1,
+  });
+  private readonly brakeLightMaterial = new THREE.MeshStandardMaterial({
+    color: 0x991b1b,
+    emissive: 0xff0000,
+    emissiveIntensity: 0.25,
+    roughness: 0.12,
+    metalness: 0.1,
+  });
+
+  private nameplateMaterial: THREE.SpriteMaterial | null = null;
+  private nameplateTexture: THREE.CanvasTexture | null = null;
+  private identityNumber = '92';
+  private identityTag = '';
+
+  constructor(peerId: string, vehicleId = 'porsche_911_rsr_19_992', carNumber?: string, driverTag?: string) {
     this.catalogEntry = VehicleRegistry.getVehicle(vehicleId);
+    this.identityNumber = carNumber || peerId.replace(/\D/g, '').slice(0, 2) || '92';
+    this.identityTag = driverTag || peerId;
     this.root.name = `WebRTC_Peer_Car_${peerId}`;
     this.root.visible = false;
     this.fallbackGroup.name = 'Peer_Proxy_Fallback';
@@ -44,6 +76,7 @@ export class RemoteCarRig {
     this.root.add(this.fallbackGroup);
     this.buildFallbackBody();
     this.buildFallbackWheels();
+    this.buildDriverNameplate();
   }
 
   public mountPorscheModel(model: THREE.Object3D): void {
@@ -59,11 +92,50 @@ export class RemoteCarRig {
     model.traverse((child) => {
       child.userData.sharedVehicleGeometry = true;
       if (vehicleId === 'porsche_911_rsr_19_992') child.userData.sharedPorscheGeometry = true;
+      if (child instanceof THREE.Mesh) {
+        const name = child.name.toLowerCase();
+        const matName = (!Array.isArray(child.material) ? child.material?.name || '' : '').toLowerCase();
+        if (
+          name.includes('headlight_emissive') ||
+          name.includes('signal_front_emissive') ||
+          matName.includes('headlight_emissive')
+        ) {
+          child.material = this.headlightLensMaterial;
+        } else if (
+          name.includes('taillight_strip_emissive') ||
+          matName.includes('taillight_emissive')
+        ) {
+          child.material = this.taillightMaterial;
+        } else if (
+          name.includes('taillight_brake_emissive') ||
+          name.includes('tailgate_brake_emissive') ||
+          matName.includes('taillight_brake_emissive')
+        ) {
+          child.material = this.brakeLightMaterial;
+        }
+      }
     });
     this.mountedModel = model;
     this.root.add(model);
     this.extractVehicleWheels(model);
     this.fallbackGroup.visible = false;
+  }
+
+  public setDriverIdentity(carNumber: string, driverTag: string): void {
+    const cleanNum = (carNumber || '80').trim().slice(0, 4);
+    const cleanTag = (driverTag || 'RACER').trim().slice(0, 14);
+    if (cleanNum === this.identityNumber && cleanTag === this.identityTag) return;
+    this.identityNumber = cleanNum;
+    this.identityTag = cleanTag;
+    this.refreshNameplateTexture();
+  }
+
+  public getLightIntensities(): { brake: number; tail: number; headlight: number } {
+    return {
+      brake: this.brakeLightMaterial.emissiveIntensity,
+      tail: this.taillightMaterial.emissiveIntensity,
+      headlight: this.headlightLensMaterial.emissiveIntensity,
+    };
   }
 
   public setState(state: RemoteWheelVisualState): void {
@@ -84,11 +156,32 @@ export class RemoteCarRig {
       steerGroup.rotation.y = i < 2 ? this.state.steerRad[i] : 0;
       spinGroup.rotation.x = this.state.spinRad[i];
     }
+
+    const isBraking = (this.state.contactMask & REMOTE_FLAG_BRAKE_LIGHTS) !== 0;
+    const headlightsOn = (this.state.contactMask & REMOTE_FLAG_HEADLIGHTS) !== 0;
+    this.taillightMaterial.emissiveIntensity = isBraking ? 1.95 : headlightsOn ? 1.6 : 1.1;
+    this.brakeLightMaterial.emissiveIntensity = isBraking
+      ? 3.8
+      : headlightsOn
+      ? 0.65
+      : 0.22;
+    this.headlightLensMaterial.emissiveIntensity = headlightsOn ? 3.2 : 0.12;
   }
 
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.headlightLensMaterial.dispose();
+    this.taillightMaterial.dispose();
+    this.brakeLightMaterial.dispose();
+    if (this.nameplateTexture) {
+      this.nameplateTexture.dispose();
+      this.nameplateTexture = null;
+    }
+    if (this.nameplateMaterial) {
+      this.nameplateMaterial.dispose();
+      this.nameplateMaterial = null;
+    }
     this.root.traverse((child) => {
       if (!(child instanceof THREE.Mesh) && !(child instanceof THREE.Sprite)) return;
       if (child instanceof THREE.Mesh && (child.userData.sharedPorscheGeometry || child.userData.sharedVehicleGeometry)) return;
@@ -102,6 +195,64 @@ export class RemoteCarRig {
       }
     });
     this.root.removeFromParent();
+  }
+
+  private buildDriverNameplate(): void {
+    if (typeof document === 'undefined') return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 56;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      opacity: 0.92,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.name = 'Peer_Driver_Nameplate';
+    sprite.position.set(0, 1.62, 0);
+    sprite.scale.set(2.15, 0.47, 1);
+    this.nameplateTexture = texture;
+    this.nameplateMaterial = material;
+    this.root.add(sprite);
+    this.refreshNameplateTexture();
+  }
+
+  private refreshNameplateTexture(): void {
+    if (!this.nameplateTexture || typeof document === 'undefined') return;
+    const canvas = this.nameplateTexture.image as HTMLCanvasElement | undefined;
+    const ctx = canvas?.getContext?.('2d');
+    if (!canvas || !ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Clean ACC-style dark obsidian bar with crisp border and red number stripe
+    ctx.fillStyle = 'rgba(9, 10, 14, 0.84)';
+    ctx.fillRect(4, 6, w - 8, h - 12);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 6, w - 8, h - 12);
+
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(4, 6, 56, h - 12);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 24px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`#${this.identityNumber}`, 32, h / 2 + 1);
+
+    ctx.fillStyle = '#f4f4f5';
+    ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(this.identityTag.toUpperCase(), 72, h / 2 + 1, w - 86);
+
+    this.nameplateTexture.needsUpdate = true;
   }
 
   private buildFallbackBody(): void {
@@ -128,6 +279,24 @@ export class RemoteCarRig {
     const wing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 0.42), darkMat);
     wing.position.set(0, 1.12, -2.05);
     this.fallbackGroup.add(wing);
+
+    const tailStrip = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.05, 0.04), this.taillightMaterial);
+    tailStrip.position.set(0, 0.32, -2.21);
+    this.fallbackGroup.add(tailStrip);
+
+    const brakePodGeo = new THREE.BoxGeometry(0.32, 0.07, 0.04);
+    const brakeLeft = new THREE.Mesh(brakePodGeo, this.brakeLightMaterial);
+    brakeLeft.position.set(-0.62, 0.26, -2.21);
+    const brakeRight = new THREE.Mesh(brakePodGeo, this.brakeLightMaterial);
+    brakeRight.position.set(0.62, 0.26, -2.21);
+    this.fallbackGroup.add(brakeLeft, brakeRight);
+
+    const headGeo = new THREE.BoxGeometry(0.28, 0.08, 0.04);
+    const headLeft = new THREE.Mesh(headGeo, this.headlightLensMaterial);
+    headLeft.position.set(-0.66, 0.28, 2.21);
+    const headRight = new THREE.Mesh(headGeo, this.headlightLensMaterial);
+    headRight.position.set(0.66, 0.28, 2.21);
+    this.fallbackGroup.add(headLeft, headRight);
   }
 
   private getWheelLayout(): [number, number, number][] {

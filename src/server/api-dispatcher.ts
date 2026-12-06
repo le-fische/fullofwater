@@ -41,6 +41,7 @@ import {
   loadSharedWorldRecordGhost,
   removeSharedLeaderboardEntry,
 } from './leaderboard-store';
+import { resolveServerIceServers } from './ice-servers';
 
 async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
   // Vercel Node.js serverless runtime pre-parses req.body and drains the stream
@@ -983,6 +984,17 @@ export async function handleApiRequest(
 
     const result = await readPairSignals(token, role, db);
     sendJson(res, 200, result);
+    return true;
+  }
+
+  // 17. GET /api/ice-servers (Phase II-B: STUN + Optional TURN Relay Credentials)
+  if (pathname === '/api/ice-servers' && req.method === 'GET') {
+    const resolved = await resolveServerIceServers();
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    sendJson(res, 200, {
+      success: true,
+      ...resolved,
+    });
     return true;
   }
 

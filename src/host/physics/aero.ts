@@ -66,7 +66,7 @@ export class Aerodynamics {
     let downforceRearN = totalDownforce * rearFrac;
 
     if (slipstream && slipstream.strength > 0.001) {
-      downforceFrontN *= Math.max(0.65, 1.0 - slipstream.frontDownforceLoss);
+      downforceFrontN *= Math.max(0.60, 1.0 - slipstream.frontDownforceLoss);
       downforceRearN *= Math.max(0.75, 1.0 - slipstream.rearDownforceLoss);
     }
 

@@ -223,11 +223,23 @@ async function runMultiplayerPhysicsTests(): Promise<void> {
       localPos,
       localQuat,
       250 / 3.6,
-      [makePeer('LEAD', 0, 0.45, 12, 0, 250 / 3.6, 250)]
+      [makePeer('LEAD', 0, 0.45, 12, 0, 250 / 3.6, 250)],
+      0.1
+    );
+    const tow12b = computeMultiplayerSlipstream(
+      localPos,
+      localQuat,
+      250 / 3.6,
+      [makePeer('LEAD', 0, 0.45, 12, 0, 250 / 3.6, 250)],
+      0.25
     );
     assert(
-      tow12.strength >= 0.85 && tow12.dragReduction >= 0.2 && tow12.frontDownforceLoss > tow12.rearDownforceLoss,
-      `12 m tow delivers strong drag relief and close front dirty air (strength=${tow12.strength.toFixed(2)}, dragRed=${(tow12.dragReduction * 100).toFixed(1)}%, frontDF=-${(tow12.frontDownforceLoss * 100).toFixed(1)}%)`
+      tow12.strength >= 0.85 &&
+        tow12.dragReduction >= 0.2 &&
+        tow12.frontDownforceLoss >= 0.18 &&
+        tow12.frontDownforceLoss > tow12.rearDownforceLoss &&
+        Math.abs(tow12.frontDownforceLoss - tow12b.frontDownforceLoss) > 0.001,
+      `12 m tow delivers drag relief, stronger physical dirty-air washout, and turbulent load flutter (strength=${tow12.strength.toFixed(2)}, frontDF=-${(tow12.frontDownforceLoss * 100).toFixed(1)}%, rearDF=-${(tow12.rearDownforceLoss * 100).toFixed(1)}%)`
     );
 
     // Out-of-wake checks: lateral offset 4.5 m, peer behind -12 m, opposite heading, overpass +8 m Y
@@ -309,6 +321,7 @@ async function runMultiplayerPhysicsTests(): Promise<void> {
   console.log('\n--- Step 4: Hardened Multiplayer Ghost Suppression ---');
   {
     const mainSrc = readFileSync(new URL('../src/host/main.ts', import.meta.url), 'utf8');
+    const hudSrc = readFileSync(new URL('../src/host/render/hud.ts', import.meta.url), 'utf8');
     assert(
       mainSrc.includes("this.sessionMode === 'race'") &&
         mainSrc.includes('this.webrtcLobby.getRemotePeers().length > 0') &&
@@ -316,6 +329,10 @@ async function runMultiplayerPhysicsTests(): Promise<void> {
         mainSrc.includes('resolvePeerVehicleContacts(') &&
         mainSrc.includes('computeMultiplayerSlipstream('),
       'HostApp blocks ghost playback across all P2P race states and runs planar contact + slipstream in 240 Hz substeps'
+    );
+    assert(
+      !hudSrc.includes('hud-slipstream-tag') && !hudSrc.includes('DRAFT +'),
+      'Realism HUD keeps slipstream/dirty-air physical with zero arcade DRAFT badge cues'
     );
   }
 

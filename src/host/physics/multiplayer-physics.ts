@@ -85,14 +85,15 @@ function extractHorizontalAxes(quat: { x: number; y: number; z: number; w: numbe
 }
 
 /**
- * Evaluates aerodynamic tow (drag reduction) and close-range dirty air (front-biased downforce loss)
- * when trailing a visible multiplayer peer within a 3.5m–50m wake cone.
+ * Evaluates aerodynamic tow (drag reduction) and close-range dirty air (front-biased downforce loss
+ * and subtle turbulent wake load fluctuation) when trailing a visible multiplayer peer within 3.5m–50m.
  */
 export function computeMultiplayerSlipstream(
   localPos: { x: number; y: number; z: number },
   localQuat: { x: number; y: number; z: number; w: number },
   localSpeedMs: number,
-  peers: readonly PeerPhysicsSnapshot[]
+  peers: readonly PeerPhysicsSnapshot[],
+  timeSec = 0
 ): SlipstreamState {
   if (peers.length === 0) return ZERO_SLIPSTREAM;
 
@@ -103,6 +104,7 @@ export function computeMultiplayerSlipstream(
   let bestStrength = 0;
   let bestLongitudinal = 50.0;
   let bestPeerId: string | null = null;
+  let stackedDirtyAir = 0;
 
   for (let i = 0; i < peers.length; i++) {
     const peer = peers[i];
@@ -132,6 +134,8 @@ export function computeMultiplayerSlipstream(
     const latCos = Math.cos((lateral / wakeHalfWidth) * (Math.PI * 0.5));
     const latFactor = latCos * latCos;
     const strength = speedFactor * longFactor * latFactor;
+    const carDirtyAir = strength * (1.0 - smoothstep(10.0, 30.0, longitudinal));
+    stackedDirtyAir = Math.min(1.35, stackedDirtyAir + carDirtyAir * 0.45);
 
     if (strength > bestStrength) {
       bestStrength = strength;
@@ -144,12 +148,16 @@ export function computeMultiplayerSlipstream(
     return ZERO_SLIPSTREAM;
   }
 
-  const closeFactor = 1.0 - smoothstep(10.0, 26.0, bestLongitudinal);
+  const closeFactor = 1.0 - smoothstep(10.0, 28.0, bestLongitudinal);
+  const effectiveWake = Math.min(1.35, Math.max(bestStrength * closeFactor, stackedDirtyAir));
+  const wakeFlutter =
+    timeSec > 0 ? 0.022 * effectiveWake * Math.sin(timeSec * 19.0 + bestLongitudinal * 0.7) : 0;
+
   return {
     strength: bestStrength,
     dragReduction: 0.26 * bestStrength,
-    frontDownforceLoss: 0.12 * bestStrength * closeFactor,
-    rearDownforceLoss: 0.05 * bestStrength * closeFactor,
+    frontDownforceLoss: clamp(0.24 * effectiveWake + wakeFlutter, 0, 0.34),
+    rearDownforceLoss: clamp(0.08 * effectiveWake, 0, 0.12),
     leadPeerId: bestPeerId,
   };
 }

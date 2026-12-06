@@ -46,6 +46,10 @@ import {
   computeMultiplayerSlipstream,
   resolvePeerVehicleContacts,
 } from './physics/multiplayer-physics';
+import {
+  REMOTE_FLAG_BRAKE_LIGHTS,
+  REMOTE_FLAG_HEADLIGHTS,
+} from './render/remote-car-rig';
 import { DriverManager } from './auth/driver-manager';
 import { LeaderboardModal } from './ui/leaderboard-modal';
 import { DriverProfileModal } from './ui/driver-profile-modal';
@@ -892,6 +896,9 @@ class HostApplication {
           dem: circuitAssets.dem,
           config: circuitAssets.config,
           features: circuitAssets.features,
+          sculptedHeightField: !isEifelTrack && this.terrain
+            ? this.terrain.getSculptedHeightField()
+            : undefined,
           sampleGroundY: !isEifelTrack && this.terrain
             ? (x, z, fb) => this.terrain!.sampleSculptedHeight(x, z, fb)
             : undefined,
@@ -1844,7 +1851,8 @@ class HostApplication {
         currBodyPos,
         currBodyRot,
         horizontalSpeedMs,
-        activePeers
+        activePeers,
+        performance.now() * 0.001
       );
       this.vehicle.setSlipstreamState(slipstream);
     } else {
@@ -2166,6 +2174,13 @@ class HostApplication {
     );
 
     // Step Phase 3.4C & Phase II-A WebRTC DataChannel P2P Multiplayer
+    const remoteWheelState = this.carMesh.getWheelVisualState(interpAlpha);
+    if ((telemetry.brake ?? 0) > 0.04) {
+      remoteWheelState.contactMask |= REMOTE_FLAG_BRAKE_LIGHTS;
+    }
+    if (envState.headlightsOn) {
+      remoteWheelState.contactMask |= REMOTE_FLAG_HEADLIGHTS;
+    }
     this.webrtcLobby.update(
       frameDelta,
       [this.renderChassisPos.x, this.renderChassisPos.y, this.renderChassisPos.z],
@@ -2179,7 +2194,7 @@ class HostApplication {
       this.vehicle.wheels[0].steerAngleRad,
       this.carMesh.getWheelSpinRad(0),
       [linVel.x, linVel.y, linVel.z],
-      this.carMesh.getWheelVisualState(interpAlpha)
+      remoteWheelState
     );
 
     // Step Phase 4 Race Start Sequence & 3D World Gantry
@@ -2360,7 +2375,7 @@ class HostApplication {
         !this.isMultiplayerSession() &&
         this.ghostCarManager.isPlaybackEnabled() &&
         this.ghostCarManager.hasBestGhost(),
-      slipstreamStrength: this.vehicle.getSlipstreamState().strength,
+      trackLengthM: this.centerline?.totalLengthM ?? 5000,
       p2pPeerCount: this.webrtcLobby.getConnectedPeerCount(),
       raceTiming: this.webrtcLobby.getRaceTimingSnapshot(),
       localPeerId: this.webrtcLobby.getLocalPeerId(),

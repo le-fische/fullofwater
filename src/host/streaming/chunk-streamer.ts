@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { NordschleifeCenterline } from './centerline';
-import { TrackMeshGenerator, ChunkGeometryData } from './track-mesh-generator';
+import {
+  TrackMeshGenerator,
+  ChunkGeometryData,
+  SculptedHeightField,
+} from './track-mesh-generator';
+import type {
+  SerializedSplinePoint,
+  TrackMeshWorkerRequest,
+  TrackMeshWorkerResponse,
+} from './track-mesh.worker';
 import { TrackSweeper, ChunkManifest } from '../../../scripts/track-pipeline/sweep-track';
 import { ForestFoliage } from './forest-foliage';
 import { applyEifelAtmosphericFog } from '../render/atmospheric-fog';
@@ -12,7 +21,9 @@ export interface ChunkStreamerOptions {
   dem?: DemGrid;
   config?: CircuitRuntimeConfig;
   features?: CircuitFeatures;
+  sculptedHeightField?: SculptedHeightField;
   sampleGroundY?: (x: number, z: number, fallback: number) => number;
+  disableWorker?: boolean;
 }
 
 export interface ActiveChunk {
@@ -281,7 +292,12 @@ export class NordschleifeChunkStreamer {
   private dem?: DemGrid;
   private config: CircuitRuntimeConfig;
   private features?: CircuitFeatures;
+  private sculptedHeightField?: SculptedHeightField;
   private sampleGroundY?: (x: number, z: number, fallback: number) => number;
+  private meshWorker: Worker | null = null;
+  private pendingWorkerChunks = new Set<number>();
+  private nextWorkerRequestId = 1;
+  private disposed = false;
 
   constructor(
     scene: THREE.Scene,
@@ -297,6 +313,7 @@ export class NordschleifeChunkStreamer {
     this.dem = options.dem;
     this.config = options.config ?? getCircuitRuntimeConfig(this.centerline.circuitId);
     this.features = options.features;
+    this.sculptedHeightField = options.sculptedHeightField;
     this.sampleGroundY = options.sampleGroundY;
     this.manifest = TrackSweeper.generateChunkManifest(
       this.centerline.totalLengthM,
@@ -322,6 +339,10 @@ export class NordschleifeChunkStreamer {
       side: THREE.DoubleSide,
     });
     applyEifelAtmosphericFog(this.trackMaterial, undefined, 'eifel_track_fog');
+
+    if (typeof Worker !== 'undefined' && !options.disableWorker) {
+      this.initMeshWorker();
+    }
   }
 
   public getTrackMaterial(): THREE.MeshStandardMaterial {
@@ -369,10 +390,136 @@ export class NordschleifeChunkStreamer {
       }
     }
 
-    // 2. Activate target chunks (retrieved from cache or generated once)
+    // 2. Activate target chunks (retrieved from cache or generated synchronously)
     for (const idx of targetChunks) {
       if (!this.activeChunks.has(idx)) {
         this.activateChunk(idx);
+      }
+    }
+
+    // 3. Offload upcoming lookahead chunks onto the background Web Worker
+    this.prewarmLookaheadChunks(center);
+  }
+
+  private getChunkSampleRange(index: number): { startIdx: number; endIdx: number } {
+    const totalSamples = this.centerline.samples.length;
+    const chunkDef = this.manifest.chunks[index];
+    const samplesPerChunk = Math.floor(totalSamples / this.totalChunks);
+    const startIdx = chunkDef ? chunkDef.startSample : index * samplesPerChunk;
+    const endIdx = chunkDef
+      ? chunkDef.endSample
+      : index === this.totalChunks - 1
+      ? totalSamples
+      : (index + 1) * samplesPerChunk;
+    return { startIdx, endIdx };
+  }
+
+  private initMeshWorker(): void {
+    try {
+      const worker = new Worker(new URL('./track-mesh.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      const serializedSamples: SerializedSplinePoint[] = this.centerline.samples.map((s) => ({
+        distance: s.distance,
+        position: [s.position.x, s.position.y, s.position.z],
+        tangent: [s.tangent.x, s.tangent.y, s.tangent.z],
+        normal: [s.normal.x, s.normal.y, s.normal.z],
+        binormal: [s.binormal.x, s.binormal.y, s.binormal.z],
+        bankingRad: s.bankingRad,
+        turnRate: s.turnRate,
+        trackWidth: s.trackWidth,
+        elevation: s.elevation,
+        landmark: s.landmark,
+      }));
+      const initMsg: TrackMeshWorkerRequest = {
+        type: 'init',
+        circuitId: this.centerline.circuitId,
+        samples: serializedSamples,
+        config: this.config,
+        dem: this.dem,
+        features: this.features,
+        sculptedHeightField: this.sculptedHeightField,
+      };
+      worker.onmessage = (event: MessageEvent<TrackMeshWorkerResponse>) => {
+        this.handleWorkerResponse(event.data);
+      };
+      worker.onerror = (err) => {
+        console.warn('[ChunkStreamer] Track mesh worker error; falling back to sync:', err);
+        this.terminateMeshWorker();
+      };
+      worker.postMessage(initMsg);
+      this.meshWorker = worker;
+    } catch {
+      this.meshWorker = null;
+    }
+  }
+
+  private terminateMeshWorker(): void {
+    if (this.meshWorker) {
+      try {
+        this.meshWorker.terminate();
+      } catch {
+        // Ignore worker shutdown error
+      }
+      this.meshWorker = null;
+    }
+    this.pendingWorkerChunks.clear();
+  }
+
+  private isChunkInActiveWindow(index: number): boolean {
+    if (this.currentChunkIndex < 0) return false;
+    const prev = (this.currentChunkIndex - 1 + this.totalChunks) % this.totalChunks;
+    const next = (this.currentChunkIndex + 1) % this.totalChunks;
+    return index === prev || index === this.currentChunkIndex || index === next;
+  }
+
+  private handleWorkerResponse(msg: TrackMeshWorkerResponse): void {
+    if (!msg || this.disposed) return;
+    this.pendingWorkerChunks.delete(msg.chunkIndex);
+
+    if (msg.type === 'error') {
+      console.warn(`[ChunkStreamer] Worker build failed for chunk ${msg.chunkIndex}:`, msg.message);
+      return;
+    }
+    if (this.chunkCache.has(msg.chunkIndex)) return;
+
+    const { startIdx, endIdx } = this.getChunkSampleRange(msg.chunkIndex);
+    const data = TrackMeshGenerator.buildChunkGeometryFromRawBuffers(msg.raw);
+    const chunk = this.assembleChunkFromGeometryData(msg.chunkIndex, startIdx, endIdx, data, false);
+    this.chunkCache.set(msg.chunkIndex, chunk);
+
+    if (this.isChunkInActiveWindow(msg.chunkIndex) && !this.activeChunks.has(msg.chunkIndex)) {
+      this.activateChunk(msg.chunkIndex);
+    }
+  }
+
+  private prewarmLookaheadChunks(center: number): void {
+    if (!this.meshWorker || this.disposed || this.totalChunks <= 3) return;
+    const lookaheadIndices = [
+      (center + 2) % this.totalChunks,
+      (center + 3) % this.totalChunks,
+      (center - 2 + this.totalChunks) % this.totalChunks,
+    ];
+    for (const idx of lookaheadIndices) {
+      if (this.chunkCache.has(idx) || this.activeChunks.has(idx) || this.pendingWorkerChunks.has(idx)) {
+        continue;
+      }
+      const { startIdx, endIdx } = this.getChunkSampleRange(idx);
+      this.pendingWorkerChunks.add(idx);
+      const req: TrackMeshWorkerRequest = {
+        type: 'build',
+        requestId: this.nextWorkerRequestId++,
+        chunkIndex: idx,
+        startIdx,
+        endIdx,
+        collisionOverlapSamples: 25,
+      };
+      try {
+        this.meshWorker.postMessage(req);
+      } catch {
+        this.pendingWorkerChunks.delete(idx);
+        this.terminateMeshWorker();
+        break;
       }
     }
   }
@@ -413,17 +560,7 @@ export class NordschleifeChunkStreamer {
    * Builds visual Three.js mesh, dense Eifel foliage, and Rapier trimesh collider once.
    */
   private buildChunk(index: number): ActiveChunk {
-    const totalSamples = this.centerline.samples.length;
-    const chunkDef = this.manifest.chunks[index];
-    const samplesPerChunk = Math.floor(totalSamples / this.totalChunks);
-
-    const startIdx = chunkDef ? chunkDef.startSample : index * samplesPerChunk;
-    const endIdx = chunkDef
-      ? chunkDef.endSample
-      : index === this.totalChunks - 1
-        ? totalSamples
-        : (index + 1) * samplesPerChunk;
-
+    const { startIdx, endIdx } = this.getChunkSampleRange(index);
     const data: ChunkGeometryData = TrackMeshGenerator.generateChunkMesh(
       this.centerline.samples,
       startIdx,
@@ -434,10 +571,20 @@ export class NordschleifeChunkStreamer {
         config: this.config,
         dem: this.dem,
         features: this.features,
+        sculptedHeightField: this.sculptedHeightField,
         sampleGroundY: this.sampleGroundY,
       }
     );
+    return this.assembleChunkFromGeometryData(index, startIdx, endIdx, data, true);
+  }
 
+  private assembleChunkFromGeometryData(
+    index: number,
+    startIdx: number,
+    endIdx: number,
+    data: ChunkGeometryData,
+    enabledInitially: boolean
+  ): ActiveChunk {
     // Visual mesh
     const visualMesh = new THREE.Mesh(data.visualGeometry, this.trackMaterial);
     visualMesh.name = `${this.centerline.circuitId}_chunk_${index}`;
@@ -472,6 +619,7 @@ export class NordschleifeChunkStreamer {
     colliderDesc.setFriction(1.0);
     colliderDesc.setRestitution(0.0);
     const collider = this.world.createCollider(colliderDesc);
+    collider.setEnabled(enabledInitially);
 
     return {
       index,
@@ -494,6 +642,8 @@ export class NordschleifeChunkStreamer {
    * Force unloads all chunks and completely disposes GPU geometries and Rapier colliders.
    */
   public dispose(): void {
+    this.disposed = true;
+    this.terminateMeshWorker();
     for (const [idx, chunk] of this.activeChunks.entries()) {
       this.deactivateChunk(idx, chunk);
     }

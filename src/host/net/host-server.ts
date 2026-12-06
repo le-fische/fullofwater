@@ -6,6 +6,7 @@ import {
   isLocalWebSocketHost,
   isSequenceNewer,
 } from '../../common/protocol';
+import { getCachedIceServers, prefetchIceServers } from '../../common/ice-servers';
 import { ControllerInput } from '../../common/types';
 
 export interface HostNetworkCallbacks {
@@ -13,12 +14,6 @@ export interface HostNetworkCallbacks {
   onControllerInput?: (input: ControllerInput) => void;
   onButtonPress?: (button: ControllerButtons) => void;
 }
-
-const RTC_ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-];
 
 export class HostNetworkBridge {
   private ws: WebSocket | null = null;
@@ -55,6 +50,7 @@ export class HostNetworkBridge {
 
   constructor(callbacks: HostNetworkCallbacks = {}) {
     this.callbacks = callbacks;
+    void prefetchIceServers();
     this.connect();
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
@@ -237,6 +233,7 @@ export class HostNetworkBridge {
     }
 
     if (typeof RTCPeerConnection === 'undefined') return;
+    void prefetchIceServers();
 
     // Poll serverless pair signal broker every 750ms while waiting for controller offers/ICE
     this.pairPollTimer = setInterval(() => {
@@ -257,7 +254,7 @@ export class HostNetworkBridge {
 
     const pairToken = this.pairToken;
     const generation = this.pairingGeneration;
-    const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers: getCachedIceServers() });
     const isCurrent = () =>
       this.rtcPc === pc &&
       this.pairToken === pairToken &&
@@ -415,6 +412,7 @@ export class HostNetworkBridge {
           this.lastHandledOfferSdp = offerSdp || null;
           this.pendingIceCandidates = [];
           this.seenRemoteIce.clear();
+          await prefetchIceServers();
           const pc = this.createHostPeerConnection();
           this.rtcPc = pc;
           await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));

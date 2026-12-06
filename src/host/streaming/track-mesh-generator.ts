@@ -67,12 +67,57 @@ function getAdaptiveSubSteps(
   return 2;
 }
 
+export interface SculptedHeightField {
+  x0: number;
+  z0: number;
+  step: number;
+  nx: number;
+  nz: number;
+  heights: Float32Array;
+}
+
+export function sampleSculptedHeightField(
+  field: SculptedHeightField,
+  x: number,
+  z: number,
+  fallback = 0
+): number {
+  const { x0, z0, step, nx, nz, heights } = field;
+  if (nx < 2 || nz < 2 || heights.length !== nx * nz) return fallback;
+  const gx = (x - x0) / step;
+  const gz = (z - z0) / step;
+  if (gx < 0 || gx >= nx - 1 || gz < 0 || gz >= nz - 1) return fallback;
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const fx = gx - ix;
+  const fz = gz - iz;
+  const i00 = iz * nx + ix;
+  const h00 = heights[i00];
+  const h10 = heights[i00 + 1];
+  const h01 = heights[i00 + nx];
+  const h11 = heights[i00 + nx + 1];
+  return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+}
+
 export interface TrackMeshOptions {
   circuitId?: string;
   config?: CircuitRuntimeConfig;
   dem?: DemGrid;
   features?: CircuitFeatures;
+  sculptedHeightField?: SculptedHeightField;
   sampleGroundY?: (x: number, z: number, fallback: number) => number;
+}
+
+export interface ChunkRawBuffers {
+  visualPositions: Float32Array;
+  visualNormals: Float32Array;
+  visualColors: Float32Array;
+  visualUvs: Float32Array;
+  visualIndices: Uint32Array;
+  collisionVertices: Float32Array;
+  collisionIndices: Uint32Array;
+  startDistanceM: number;
+  endDistanceM: number;
 }
 
 export interface ChunkGeometryData {
@@ -164,6 +209,23 @@ function getGraffitiColor(config: CircuitRuntimeConfig, dist: number, lateralRat
  * gravel decelerator runoffs, and outward-sloping Eifel forest embankments.
  */
 export class TrackMeshGenerator {
+  public static buildChunkGeometryFromRawBuffers(raw: ChunkRawBuffers): ChunkGeometryData {
+    const visualGeometry = new THREE.BufferGeometry();
+    visualGeometry.setAttribute('position', new THREE.BufferAttribute(raw.visualPositions, 3));
+    visualGeometry.setAttribute('normal', new THREE.BufferAttribute(raw.visualNormals, 3));
+    visualGeometry.setAttribute('color', new THREE.BufferAttribute(raw.visualColors, 3));
+    visualGeometry.setAttribute('uv', new THREE.BufferAttribute(raw.visualUvs, 2));
+    visualGeometry.setIndex(new THREE.Uint32BufferAttribute(raw.visualIndices, 1));
+    visualGeometry.computeBoundingSphere();
+    return {
+      visualGeometry,
+      collisionVertices: raw.collisionVertices,
+      collisionIndices: raw.collisionIndices,
+      startDistanceM: raw.startDistanceM,
+      endDistanceM: raw.endDistanceM,
+    };
+  }
+
   public static generateChunkMesh(
     samples: SplinePoint[],
     startIndex: number,
@@ -171,10 +233,30 @@ export class TrackMeshGenerator {
     collisionOverlapSamples = 25,
     options: TrackMeshOptions = {}
   ): ChunkGeometryData {
+    const raw = TrackMeshGenerator.generateChunkRawBuffers(
+      samples,
+      startIndex,
+      endIndex,
+      collisionOverlapSamples,
+      options
+    );
+    return TrackMeshGenerator.buildChunkGeometryFromRawBuffers(raw);
+  }
+
+  public static generateChunkRawBuffers(
+    samples: SplinePoint[],
+    startIndex: number,
+    endIndex: number,
+    collisionOverlapSamples = 25,
+    options: TrackMeshOptions = {}
+  ): ChunkRawBuffers {
     const config = options.config ?? getCircuitRuntimeConfig(options.circuitId ?? 'nordschleife');
     const sampleGround =
       options.sampleGroundY ??
-      (options.dem
+      (options.sculptedHeightField
+        ? (x: number, z: number, fb: number) =>
+            sampleSculptedHeightField(options.sculptedHeightField!, x, z, fb)
+        : options.dem
         ? (x: number, z: number, fb: number) => sampleDem(options.dem!, x, z, fb)
         : (_x: number, _z: number, fb: number) => fb);
     const features = options.features;
@@ -901,12 +983,19 @@ export class TrackMeshGenerator {
       }
     }
 
+    const visualPositions = new Float32Array(visualVerts);
+    const visualColorArr = new Float32Array(visualColors);
+    const visualUvArr = new Float32Array(visualUvs);
+    const visualIndexArr = new Uint32Array(visualIndices);
+
     const visualGeometry = new THREE.BufferGeometry();
-    visualGeometry.setAttribute('position', new THREE.Float32BufferAttribute(visualVerts, 3));
-    visualGeometry.setAttribute('color', new THREE.Float32BufferAttribute(visualColors, 3));
-    visualGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(visualUvs, 2));
-    visualGeometry.setIndex(visualIndices);
+    visualGeometry.setAttribute('position', new THREE.BufferAttribute(visualPositions, 3));
+    visualGeometry.setAttribute('color', new THREE.BufferAttribute(visualColorArr, 3));
+    visualGeometry.setAttribute('uv', new THREE.BufferAttribute(visualUvArr, 2));
+    visualGeometry.setIndex(new THREE.Uint32BufferAttribute(visualIndexArr, 1));
     visualGeometry.computeVertexNormals();
+    const visualNormals = visualGeometry.getAttribute('normal').array as Float32Array;
+    visualGeometry.dispose();
 
     // --- 2. Collision Geometry Generation (Catmull-Rom Cubic Spline 1:1 Matching Visual Mesh) ---
     // Adaptive sub-steps match visual road sub-sampling float-for-float,
@@ -1098,7 +1187,11 @@ export class TrackMeshGenerator {
     }
 
     return {
-      visualGeometry,
+      visualPositions,
+      visualNormals,
+      visualColors: visualColorArr,
+      visualUvs: visualUvArr,
+      visualIndices: visualIndexArr,
       collisionVertices: new Float32Array(colVerts),
       collisionIndices: new Uint32Array(colIndices),
       startDistanceM: samples[startIndex % totalSamples].distance,

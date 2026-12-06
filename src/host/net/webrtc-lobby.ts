@@ -30,6 +30,7 @@ import {
   RemoteWheelVisualState,
   createEmptyRemoteWheelState,
 } from '../render/remote-car-rig';
+import { getCachedIceServers, getIceServers, prefetchIceServers } from '../../common/ice-servers';
 import { PeerPhysicsSnapshot } from '../physics/multiplayer-physics';
 
 export interface PeerTelemetryPacket {
@@ -1110,6 +1111,7 @@ export class WebRTCMultiplayerLobby {
 
   public copyInviteLink(btn?: HTMLButtonElement): void {
     if (typeof window === 'undefined') return;
+    void prefetchIceServers();
     const url = `${window.location.origin}/?room=${this.roomId}`;
     navigator.clipboard?.writeText(url).then(() => {
       if (btn) {
@@ -1791,6 +1793,7 @@ export class WebRTCMultiplayerLobby {
     }
 
     if (typeof window === 'undefined') return;
+    void prefetchIceServers();
 
     if (typeof fetch !== 'undefined') {
       fetch('/api/signal/join', {
@@ -2213,6 +2216,7 @@ export class WebRTCMultiplayerLobby {
     if (!remotePeerId || remotePeerId === this.localPeerId) return;
     const existing = this.peers.get(remotePeerId);
     if (existing?.dc?.readyState === 'open') return;
+    const iceServers = await getIceServers();
     if (!existing) {
       if (this.canAcceptPeer(remotePeerId)) {
         await this.initiatePeerConnection(remotePeerId);
@@ -2222,7 +2226,7 @@ export class WebRTCMultiplayerLobby {
     try {
       existing.pc.close();
     } catch (_e) {}
-    this.attachPeerConnection(existing, true);
+    this.attachPeerConnection(existing, true, iceServers);
     const offer = await existing.pc.createOffer();
     await existing.pc.setLocalDescription(offer);
     void this.sendSignalBrokerMessage('webrtc_offer', { sdp: existing.pc.localDescription }, remotePeerId);
@@ -2280,6 +2284,7 @@ export class WebRTCMultiplayerLobby {
       if (session) {
         session.isHost = joinedHost;
         if (joinedTag) session.driverTag = joinedTag;
+        session.rig.setDriverIdentity(session.carNumber, session.driverTag || session.peerId);
         this.refreshLobbyUI();
         this.onPaddockRosterUpdate?.(this.getPaddockRoster());
       } else {
@@ -2363,6 +2368,7 @@ export class WebRTCMultiplayerLobby {
           session.vehicleId = VehicleRegistry.getVehicle(rawVehicleId).id;
         }
         if (typeof isPeerHost === 'boolean') session.isHost = isPeerHost;
+        session.rig.setDriverIdentity(session.carNumber || '80', session.driverTag || session.peerId);
         const peerModel = session.meshGroup.getObjectByName('Peer_Vehicle_Model');
         if (peerModel) {
           this.applyPeerVehicleLivery(peerModel, session.vehicleId, session.liveryIndex ?? 0, session.carNumber || '80');
@@ -2740,14 +2746,13 @@ export class WebRTCMultiplayerLobby {
     this.onStartRace?.(this.lobbyConfig, gridOrder);
   }
 
-  private attachPeerConnection(session: RemotePeerSession, isInitiator: boolean): void {
+  private attachPeerConnection(
+    session: RemotePeerSession,
+    isInitiator: boolean,
+    iceServers: RTCIceServer[] = getCachedIceServers()
+  ): void {
     const remotePeerId = session.peerId;
-    const pc = new RTCPeerConnection({
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-      ],
-    });
+    const pc = new RTCPeerConnection({ iceServers });
     session.pc = pc;
     session.dc = null;
 
@@ -2779,7 +2784,11 @@ export class WebRTCMultiplayerLobby {
     };
   }
 
-  private createPeerSession(remotePeerId: string, isInitiator: boolean): RemotePeerSession | null {
+  private createPeerSession(
+    remotePeerId: string,
+    isInitiator: boolean,
+    iceServers: RTCIceServer[] = getCachedIceServers()
+  ): RemotePeerSession | null {
     const existing = this.peers.get(remotePeerId);
     if (existing) return existing;
     if (!this.canAcceptPeer(remotePeerId)) {
@@ -2787,20 +2796,14 @@ export class WebRTCMultiplayerLobby {
       return null;
     }
 
-    const pc = new RTCPeerConnection({
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-      ],
-    });
-
-    const rig = new RemoteCarRig(remotePeerId);
-    this.scene.add(rig.root);
-
     const pendingCust = this.pendingPeerCustomization.get(remotePeerId);
     const pendingReady = this.pendingPeerReady.get(remotePeerId);
     this.pendingPeerCustomization.delete(remotePeerId);
     this.pendingPeerReady.delete(remotePeerId);
+
+    const carNumber = pendingCust?.carNumber || remotePeerId.replace(/\D/g, '').slice(0, 2) || '92';
+    const rig = new RemoteCarRig(remotePeerId, pendingCust?.vehicleId, carNumber, pendingCust?.driverTag);
+    this.scene.add(rig.root);
 
     const nowMs = Date.now();
     const session: RemotePeerSession = {
@@ -2808,10 +2811,10 @@ export class WebRTCMultiplayerLobby {
       driverTag: pendingCust?.driverTag,
       liveryIndex: pendingCust?.liveryIndex,
       vehicleId: pendingCust?.vehicleId,
-      carNumber: pendingCust?.carNumber || remotePeerId.replace(/\D/g, '').slice(0, 2) || '92',
+      carNumber,
       isReady: pendingReady ?? false,
       isHost: pendingCust?.isHost ?? false,
-      pc,
+      pc: null as unknown as RTCPeerConnection,
       dc: null,
       meshGroup: rig.root,
       rig,
@@ -2840,7 +2843,7 @@ export class WebRTCMultiplayerLobby {
 
     this.peers.set(remotePeerId, session);
     this.mountRemoteVehicle(session);
-    this.attachPeerConnection(session, isInitiator);
+    this.attachPeerConnection(session, isInitiator, iceServers);
     this.createKinematicColliderForPeer(session);
     this.refreshLobbyUI();
     this.onPaddockRosterUpdate?.(this.getPaddockRoster());
@@ -2947,7 +2950,9 @@ export class WebRTCMultiplayerLobby {
 
   private async initiatePeerConnection(remotePeerId: string): Promise<void> {
     if (this.peers.has(remotePeerId)) return;
-    const session = this.createPeerSession(remotePeerId, true);
+    const iceServers = await getIceServers();
+    if (this.peers.has(remotePeerId)) return;
+    const session = this.createPeerSession(remotePeerId, true, iceServers);
     if (!session) return;
     const offer = await session.pc.createOffer();
     await session.pc.setLocalDescription(offer);
@@ -2963,14 +2968,19 @@ export class WebRTCMultiplayerLobby {
     remotePeerId: string,
     sdp: RTCSessionDescriptionInit
   ): Promise<void> {
-    const session = this.createPeerSession(remotePeerId, false);
+    const iceServers = await getIceServers();
+    const existingSession = this.peers.get(remotePeerId);
+    const session = existingSession ?? this.createPeerSession(remotePeerId, false, iceServers);
     if (!session) return;
     const sigState = (session.pc as { signalingState?: string }).signalingState;
-    if (sigState === 'have-local-offer' && !this.shouldInitiateConnection(remotePeerId, session.isHost)) {
+    if (
+      (sigState === 'have-local-offer' && !this.shouldInitiateConnection(remotePeerId, session.isHost)) ||
+      (existingSession && !existingSession.pc.remoteDescription && sigState === 'stable')
+    ) {
       try {
         session.pc.close();
       } catch (_e) {}
-      this.attachPeerConnection(session, false);
+      this.attachPeerConnection(session, false, iceServers);
     }
     await session.pc.setRemoteDescription(new RTCSessionDescription(sdp));
     await this.flushPendingIceCandidates(remotePeerId, session);
@@ -3329,6 +3339,7 @@ export class WebRTCMultiplayerLobby {
 
   private mountRemoteVehicle(session: RemotePeerSession, force = false): void {
     if (typeof window === 'undefined') return;
+    void prefetchIceServers();
     const vehicleId = VehicleRegistry.getVehicle(session.vehicleId || 'porsche_911_rsr_19_992').id;
     if (!force && session.mountedVehicleId === vehicleId) return;
     const mount = (model?: THREE.Object3D) => {

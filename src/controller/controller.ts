@@ -4,15 +4,10 @@ import {
   ControllerButtons,
   isLocalWebSocketHost,
 } from '../common/protocol';
+import { getIceServers, prefetchIceServers } from '../common/ice-servers';
 import { DeviceOrientationManager } from './sensors/orientation';
 import { TouchZones } from './ui/touch-zones';
 import { DashDisplay } from './ui/dash-display';
-
-const RTC_ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-];
 
 class MobileControllerApp {
   private orientationMgr = new DeviceOrientationManager();
@@ -60,6 +55,7 @@ class MobileControllerApp {
     const container = document.getElementById('app-container');
     if (!container) throw new Error('Missing #app-container');
 
+    void prefetchIceServers();
     this.dashDisplay = new DashDisplay(container);
     this.touchZones = new TouchZones(container);
 
@@ -532,7 +528,8 @@ class MobileControllerApp {
     }
 
     try {
-      const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+      const iceServers = await getIceServers();
+      const pc = new RTCPeerConnection({ iceServers });
       this.rtcPc = pc;
 
       const dc = pc.createDataChannel('controller-input', {

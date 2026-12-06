@@ -77,6 +77,19 @@ export class CircuitTerrain {
     return this.totalMountainTrees;
   }
 
+  public getSculptedHeightField(): {
+    x0: number;
+    z0: number;
+    step: number;
+    nx: number;
+    nz: number;
+    heights: Float32Array;
+  } | undefined {
+    const { x0, z0, step, nx, nz } = this.demMeta;
+    if (nx < 2 || nz < 2 || this.sculptedHeights.length !== nx * nz) return undefined;
+    return { x0, z0, step, nx, nz, heights: this.sculptedHeights };
+  }
+
   public sampleSculptedHeight(x: number, z: number, fallback = 0): number {
     const { x0, z0, step, nx, nz } = this.demMeta;
     if (nx < 2 || nz < 2 || this.sculptedHeights.length !== nx * nz) return fallback;

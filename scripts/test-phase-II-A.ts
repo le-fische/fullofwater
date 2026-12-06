@@ -43,10 +43,16 @@ import {
   DriverRaceTimingUpdate,
 } from '../src/common/protocol';
 import { HostNetworkBridge } from '../src/host/net/host-server';
-import { RemoteCarRig, createEmptyRemoteWheelState } from '../src/host/render/remote-car-rig';
+import {
+  RemoteCarRig,
+  REMOTE_FLAG_BRAKE_LIGHTS,
+  REMOTE_FLAG_HEADLIGHTS,
+  createEmptyRemoteWheelState,
+} from '../src/host/render/remote-car-rig';
 import { TrackMode } from '../src/common/types';
 import { RaceProcedureDirector } from '../src/host/gameplay/race-start';
 import {
+  buildRelativeStandings,
   buildRaceTimingSnapshot,
   createDriverRaceTiming,
   formatRaceTimeMs,
@@ -54,6 +60,10 @@ import {
   sanitizeTimingUpdate,
   shouldFinalizeTiming,
 } from '../src/host/gameplay/race-timing';
+import {
+  resolveServerIceServers,
+  resetIceServerResolverCacheForTests,
+} from '../src/server/ice-servers';
 import { IncomingMessage, ServerResponse } from 'http';
 import { Socket } from 'net';
 import type { RuntimeCache } from '@vercel/functions';
@@ -859,6 +869,137 @@ async function runPhaseIIASuite(): Promise<void> {
     await instanceB.leave(roomCode, guestId);
     const emptyRooms = await instanceA.listPublic();
     assert(emptyRooms.length === 0, 'Last departure removes the room from public discovery');
+  }
+
+  // =========================================================================
+  // MII-A.9: TURN RELAY ICE API, REMOTE LIGHT FLAGS & ACC RELATIVE STANDINGS
+  // =========================================================================
+  console.log('\n--- Step II-A.9: TURN ICE Endpoint, Remote Lights & ACC Relative ---');
+  {
+    resetIceServerResolverCacheForTests();
+    const stunResp = await mockFetchApi('/api/ice-servers', 'GET', undefined, {}, db);
+    assert(
+      stunResp.status === 200 &&
+        stunResp.data?.success === true &&
+        Array.isArray(stunResp.data?.iceServers) &&
+        stunResp.data.iceServers.length >= 2 &&
+        stunResp.data.hasTurn === false,
+      'GET /api/ice-servers returns valid STUN defaults without TURN env vars'
+    );
+
+    const staticTurn = await resolveServerIceServers({
+      TURN_URLS: 'turn:relay.example.com:3478?transport=udp,turns:relay.example.com:5349',
+      TURN_USERNAME: 'racer',
+      TURN_CREDENTIAL: 'secret',
+    });
+    assert(
+      staticTurn.hasTurn === true &&
+        staticTurn.provider === 'static' &&
+        staticTurn.iceServers.some(
+          (s) => s.username === 'racer' && Array.isArray(s.urls) && s.urls.length === 2
+        ),
+      'resolveServerIceServers injects TURN relay entries when TURN_URLS env var is configured'
+    );
+
+    const lightMask = 0b1111 | REMOTE_FLAG_BRAKE_LIGHTS | REMOTE_FLAG_HEADLIGHTS;
+    const encodedLights = encodePeerPoseBinaryV4(
+      [1, 2, 3],
+      [0, 0, 0, 1],
+      [10, 0, 20],
+      80,
+      0.05,
+      1.2,
+      {
+        steerRad: [0.05, 0.05, 0, 0],
+        spinRad: [1, 1, 1, 1],
+        compression: [0.02, 0.02, 0.02, 0.02],
+        contactMask: lightMask,
+      },
+      1234.5,
+      42
+    );
+    const decodedLights = decodePeerPoseBinary(encodedLights);
+    assert(
+      decodedLights?.wheelState?.contactMask === lightMask,
+      'V4 120-byte pose preserves remote brake and headlight bitflags inside contactMask'
+    );
+
+    const peerRig = new RemoteCarRig('PEER_LIGHTS', 'porsche_911_rsr_19_992', '80', 'LE');
+    peerRig.setDriverIdentity('911', 'MANTHEY');
+    peerRig.setState(decodedLights!.wheelState!);
+    peerRig.update();
+    const lightLevels = peerRig.getLightIntensities();
+    assert(
+      lightLevels.brake >= 3.5 && lightLevels.headlight >= 3.0,
+      `RemoteCarRig drives brake (${lightLevels.brake}) and headlight (${lightLevels.headlight}) emissive intensity`
+    );
+    peerRig.setState({ ...decodedLights!.wheelState!, contactMask: 0b1111 });
+    peerRig.update();
+    assert(
+      peerRig.getLightIntensities().brake < 1.0 && peerRig.getLightIntensities().headlight < 0.5,
+      'RemoteCarRig dims brake lights and headlights when peer flags clear'
+    );
+    peerRig.dispose();
+
+    const relSnap = buildRaceTimingSnapshot(
+      [
+        mergeTimingUpdate(createDriverRaceTiming({ peerId: 'P1', driverTag: 'LEAD', carNumber: '1', liveryIndex: 0 }), {
+          completedLaps: 2,
+          currentLapTimeMs: 40_000,
+          lastLapTimeMs: 90_000,
+          bestLapTimeMs: 90_000,
+          totalRaceTimeMs: 220_000,
+          lapProgressRatio: 0.42,
+          currentSectorIndex: 1,
+          isLapValid: true,
+          status: 'racing',
+          updatedAtMs: 1000,
+        }),
+        mergeTimingUpdate(createDriverRaceTiming({ peerId: 'LOCAL', driverTag: 'SELF', carNumber: '80', liveryIndex: 1 }), {
+          completedLaps: 1,
+          currentLapTimeMs: 40_000,
+          lastLapTimeMs: 92_000,
+          bestLapTimeMs: 92_000,
+          totalRaceTimeMs: 224_000,
+          lapProgressRatio: 0.40,
+          currentSectorIndex: 1,
+          isLapValid: true,
+          status: 'racing',
+          updatedAtMs: 1000,
+        }),
+        mergeTimingUpdate(createDriverRaceTiming({ peerId: 'P3', driverTag: 'TAIL', carNumber: '22', liveryIndex: 2 }), {
+          completedLaps: 0,
+          currentLapTimeMs: 40_000,
+          lastLapTimeMs: 95_000,
+          bestLapTimeMs: 95_000,
+          totalRaceTimeMs: 228_000,
+          lapProgressRatio: 0.37,
+          currentSectorIndex: 1,
+          isLapValid: true,
+          status: 'racing',
+          updatedAtMs: 1000,
+        }),
+      ],
+      'REL-TEST',
+      'race',
+      3,
+      false,
+      1000,
+      40_000
+    );
+    const relative = buildRelativeStandings(relSnap, 'LOCAL', 5000);
+    assert(
+      relative.length === 3 &&
+        relative[0].peerId === 'P1' &&
+        relative[0].signedGapSec > 0 &&
+        relative[0].relation === 'ahead_lap' &&
+        relative[1].peerId === 'LOCAL' &&
+        relative[1].relation === 'self' &&
+        relative[2].peerId === 'P3' &&
+        relative[2].signedGapSec < 0 &&
+        relative[2].relation === 'behind_lap',
+      'buildRelativeStandings orders ahead -> self -> behind with signed gaps and ACC lap classes'
+    );
   }
 
   console.log('\n==========================================================');

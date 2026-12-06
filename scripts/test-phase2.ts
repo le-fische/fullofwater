@@ -13,6 +13,7 @@ import { TrackLapTimer } from '../src/host/streaming/lap-timer';
 import { FloatingOriginManager } from '../src/host/streaming/floating-origin';
 import { TrackSweeper } from './track-pipeline/sweep-track';
 import { NordschleifeChunkStreamer } from '../src/host/streaming/chunk-streamer';
+import { TrackMeshGenerator } from '../src/host/streaming/track-mesh-generator';
 
 async function runPhase2Tests(): Promise<void> {
   console.log('🧪 Starting Phase 2 Comprehensive Validation Tests...\n');
@@ -173,6 +174,35 @@ async function runPhase2Tests(): Promise<void> {
   if (telem.lapCount !== 2) throw new Error('Expected lapCount 2 after finish line');
   if (telem.lastLapTimeMs !== 429000) throw new Error('Lap time calculation incorrect');
   console.log('  ✅ Start/finish lap timing verified.\n');
+
+  console.log('Test 5: Transferable ChunkRawBuffers Worker Parity...');
+  const rawBufs = TrackMeshGenerator.generateChunkRawBuffers(centerline.samples, 0, 120, 25, {
+    circuitId: 'nordschleife',
+    config: nordAssets.config,
+    dem: nordAssets.dem,
+    features: nordAssets.features,
+  });
+  const rebuiltChunk = TrackMeshGenerator.buildChunkGeometryFromRawBuffers(rawBufs);
+  const directChunk = TrackMeshGenerator.generateChunkMesh(centerline.samples, 0, 120, 25, {
+    circuitId: 'nordschleife',
+    config: nordAssets.config,
+    dem: nordAssets.dem,
+    features: nordAssets.features,
+  });
+  if (
+    rebuiltChunk.visualGeometry.getAttribute('position').count !==
+      directChunk.visualGeometry.getAttribute('position').count ||
+    rebuiltChunk.collisionVertices.length !== directChunk.collisionVertices.length ||
+    rebuiltChunk.collisionIndices.length !== directChunk.collisionIndices.length
+  ) {
+    throw new Error('Transferable raw buffer chunk mismatch vs direct chunk generation');
+  }
+  rebuiltChunk.visualGeometry.dispose();
+  directChunk.visualGeometry.dispose();
+  console.log(
+    `  Verified worker transferable parity (${rawBufs.visualPositions.length / 3} visual verts, ${rawBufs.collisionIndices.length / 3} col tris).`
+  );
+  console.log('  ✅ Transferable ChunkRawBuffers parity verified.\n');
 
   console.log('🎉 All Phase 2 Validation Tests Passed Successfully!');
 }

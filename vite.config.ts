@@ -363,6 +363,9 @@ export default defineConfig({
     basicSsl(),
     webSocketBridgePlugin(),
   ],
+  worker: {
+    format: 'es',
+  },
   server: {
     host: '0.0.0.0',
     port: 5173,

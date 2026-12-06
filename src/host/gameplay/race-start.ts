@@ -52,6 +52,7 @@ export class RaceProcedureDirector {
 
   private isStarted = false;
   private isFinished = false;
+  private waitingForGridSync = false;
 
   constructor(scene: THREE.Scene, track: TrackMode, forcedFormat?: StartFormat) {
     this.track = track;
@@ -160,9 +161,14 @@ export class RaceProcedureDirector {
   /**
    * Begins the race start procedure at car's current position.
    */
-  public startProcedure(carSpawnPosition: THREE.Vector3, holdDurationSec?: number): void {
+  public startProcedure(
+    carSpawnPosition: THREE.Vector3,
+    holdDurationSec?: number,
+    waitForGridSync = false
+  ): void {
     this.isStarted = true;
     this.isFinished = false;
+    this.waitingForGridSync = this.format === 'standing_f1_5lights' && waitForGridSync;
     this.timer = 0;
     this.hasJumpStarted = false;
     this.initialSpawnPosition.copy(carSpawnPosition);
@@ -176,6 +182,20 @@ export class RaceProcedureDirector {
       this.greenFlagTimer = 0;
       this.setAllLights(0, 0x000000, 0);
     }
+  }
+
+  public releaseSynchronizedStart(holdDurationSec?: number): void {
+    if (!this.isStarted || !this.waitingForGridSync) return;
+    this.waitingForGridSync = false;
+    if (holdDurationSec !== undefined) {
+      this.randomHoldDuration = holdDurationSec;
+    }
+    this.timer = 0;
+    this.standingPhase = 'GRID_FORMED';
+  }
+
+  public isWaitingForGridSync(): boolean {
+    return this.waitingForGridSync;
   }
 
   /**
@@ -209,6 +229,13 @@ export class RaceProcedureDirector {
    */
   private updateStandingStart(dt: number, currentCarPos: THREE.Vector3): void {
     if (this.isFinished) return;
+
+    if (this.waitingForGridSync) {
+      this.standingPhase = 'GRID_FORMED';
+      this.timer = 0;
+      this.setLightsCount(0, 0xef4444, 0);
+      return;
+    }
 
     this.timer += dt;
 
@@ -379,7 +406,9 @@ export class RaceProcedureDirector {
         case 'GRID_FORMED':
           lightsCount = 0;
           controlsLocked = true;
-          bannerText = 'GRID FORMED • LAUNCH CLAMP ACTIVE';
+          bannerText = this.waitingForGridSync
+            ? 'GRID FORMED • WAITING FOR ALL DRIVERS'
+            : 'GRID FORMED • LAUNCH CLAMP ACTIVE';
           break;
         case 'LIGHT_1':
           lightsCount = 1;
@@ -496,4 +525,126 @@ export class RaceProcedureDirector {
       this.gantryGroup.parent.remove(this.gantryGroup);
     }
   }
+}
+
+export const GRID_POLE_DISTANCE_BEHIND_LINE_M = 8.0;
+export const GRID_SLOT_STAGGER_M = 8.0;
+
+export interface GridSpawnSample {
+  distance: number;
+  position: THREE.Vector3;
+  tangent: THREE.Vector3;
+  normal: THREE.Vector3;
+  binormal: THREE.Vector3;
+  trackWidth: number;
+}
+
+export interface StaggeredGridSpawnResult {
+  gridSlot: number;
+  distanceBehindLineM: number;
+  slotDistanceM: number;
+  lateralOffsetM: number;
+  sampleIndex: number;
+  position: THREE.Vector3;
+  yawRad: number;
+  normal: THREE.Vector3;
+}
+
+export function resolveGridSlotIndex(
+  localPeerId: string,
+  gridOrder?: string[],
+  fallbackPeerIds?: string[]
+): number {
+  if (gridOrder && gridOrder.length > 0) {
+    const idx = gridOrder.indexOf(localPeerId);
+    if (idx !== -1) return idx;
+  }
+  if (fallbackPeerIds && fallbackPeerIds.length > 0) {
+    const sorted = Array.from(new Set([localPeerId, ...fallbackPeerIds])).sort();
+    const idx = sorted.indexOf(localPeerId);
+    if (idx !== -1) return idx;
+  }
+  return 0;
+}
+
+export function computeStaggeredGridSpawn(
+  samples: readonly GridSpawnSample[],
+  totalLengthM: number,
+  gridSlot: number,
+  verticalClearanceM = 0.55
+): StaggeredGridSpawnResult {
+  if (samples.length === 0) {
+    throw new Error('computeStaggeredGridSpawn requires non-empty centerline samples.');
+  }
+
+  const safeSlot = Math.max(0, Math.floor(gridSlot));
+  const safeTotal = Math.max(1, totalLengthM);
+  const distanceBehindLineM = GRID_POLE_DISTANCE_BEHIND_LINE_M + safeSlot * GRID_SLOT_STAGGER_M;
+  const slotDistanceM = (((safeTotal - distanceBehindLineM) % safeTotal) + safeTotal) % safeTotal;
+
+  const n = samples.length;
+  let s0 = samples[0];
+  let s1 = samples[0];
+  let alpha = 0;
+  let sampleIndex = 0;
+
+  if (n >= 2) {
+    const lastIdx = n - 1;
+    if (slotDistanceM >= samples[lastIdx].distance) {
+      s0 = samples[lastIdx];
+      s1 = samples[0];
+      const segLen = Math.max(0.01, safeTotal - s0.distance + s1.distance);
+      alpha = THREE.MathUtils.clamp((slotDistanceM - s0.distance) / segLen, 0, 1);
+      sampleIndex = alpha >= 0.5 ? 0 : lastIdx;
+    } else if (slotDistanceM < samples[0].distance) {
+      s0 = samples[lastIdx];
+      s1 = samples[0];
+      const segLen = Math.max(0.01, safeTotal - s0.distance + s1.distance);
+      alpha = THREE.MathUtils.clamp((safeTotal - s0.distance + slotDistanceM) / segLen, 0, 1);
+      sampleIndex = alpha >= 0.5 ? 0 : lastIdx;
+    } else {
+      let lo = 0;
+      let hi = lastIdx - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (samples[mid].distance <= slotDistanceM) {
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      const idx = Math.max(0, Math.min(lastIdx - 1, lo - 1));
+      s0 = samples[idx];
+      s1 = samples[idx + 1];
+      const segLen = Math.max(0.01, s1.distance - s0.distance);
+      alpha = THREE.MathUtils.clamp((slotDistanceM - s0.distance) / segLen, 0, 1);
+      sampleIndex = alpha >= 0.5 ? idx + 1 : idx;
+    }
+  }
+
+  const interpPos = new THREE.Vector3().lerpVectors(s0.position, s1.position, alpha);
+  const interpTangent = new THREE.Vector3().lerpVectors(s0.tangent, s1.tangent, alpha).normalize();
+  const interpNormal = new THREE.Vector3().lerpVectors(s0.normal, s1.normal, alpha).normalize();
+  const interpBinormal = new THREE.Vector3().lerpVectors(s0.binormal, s1.binormal, alpha).normalize();
+  const interpTrackWidth = THREE.MathUtils.lerp(s0.trackWidth, s1.trackWidth, alpha);
+
+  const latSign = safeSlot % 2 === 0 ? -1 : 1;
+  const lateralMagnitude = Math.min(2.35, Math.max(1.85, interpTrackWidth * 0.5 - 1.9));
+  const lateralOffsetM = latSign * lateralMagnitude;
+
+  const position = interpPos
+    .addScaledVector(interpBinormal, lateralOffsetM)
+    .addScaledVector(interpNormal, verticalClearanceM);
+  const yawRad = Math.atan2(interpTangent.x, interpTangent.z);
+
+  return {
+    gridSlot: safeSlot,
+    distanceBehindLineM,
+    slotDistanceM,
+    lateralOffsetM,
+    sampleIndex,
+    position,
+    yawRad,
+    normal: interpNormal,
+  };
 }

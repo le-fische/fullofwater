@@ -363,7 +363,10 @@ export class TrackMeshGenerator {
           .addScaledVector(m1, dh11)
           .normalize();
 
-        const dist = THREE.MathUtils.lerp(sp0.distance, sp1.distance, t);
+        const totalCircuitLen = samples[totalSamples - 1].distance;
+        const nextDist =
+          idx1 === 0 ? totalCircuitLen + sp0.position.distanceTo(sp1.position) : sp1.distance;
+        const dist = THREE.MathUtils.lerp(sp0.distance, nextDist, t);
         const rawBankingRad = Math.max(
           0,
           sp0.bankingRad * h00 + mBank0 * h10 + sp1.bankingRad * h01 + mBank1 * h11
@@ -500,15 +503,16 @@ export class TrackMeshGenerator {
         // Authentic FIA Start/Finish line transverse stripe at grid origin
         const isStartFinishLine = dist < 0.80 || dist > (samples[totalSamples - 1].distance - 0.80);
 
-        // Staggered 2x2 FIA Starting Grid Boxes (P1 to P24 on Start/Finish straight: s = 14m to 195m)
+        // Staggered 2x2 FIA Starting Grid Boxes (P1 to P24 behind Start/Finish line)
         let isGridLineLeft = false;
         let isGridLineRight = false;
         let isPoleMarker = false;
 
-        if (dist >= 14.0 && dist <= 195.0) {
-          const gridSlotIdx = Math.floor((dist - 14.0) / 8.0);
-          const slotDist = (dist - 14.0) % 8.0;
-          if (gridSlotIdx < 24 && slotDist < 0.20) {
+        const distBehindSF = totalCircuitLen - dist;
+        if (distBehindSF >= 5.5 && distBehindSF <= 200.0) {
+          const gridSlotIdx = Math.floor((distBehindSF - 5.5) / 8.0);
+          const slotDist = (distBehindSF - 5.5) % 8.0;
+          if (gridSlotIdx < 24 && slotDist < 0.90) {
             if (gridSlotIdx % 2 === 0) {
               isGridLineLeft = true;
               if (gridSlotIdx === 0) isPoleMarker = true;
@@ -519,7 +523,6 @@ export class TrackMeshGenerator {
         }
 
         // Sector Split Timing Lines (honor real FIA/WEC/IMSA sectorFractions when available)
-        const totalCircuitLen = samples[totalSamples - 1].distance;
         const sectorSplits =
           config.sectorFractions && config.sectorFractions.length >= 3
             ? config.sectorFractions.slice(1, -1)

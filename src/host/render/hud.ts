@@ -29,6 +29,7 @@ export interface HudData {
   timeOfDayLabel?: string;
   pitStatusLabel?: string;
   ghostActive?: boolean;
+  slipstreamStrength?: number;
   p2pPeerCount?: number;
   raceTiming?: RaceTimingSnapshot | null;
   localPeerId?: string;
@@ -106,6 +107,7 @@ export class HostHud {
   private maxSpeedDisplay: HTMLElement | null = null;
   private camModeDisplay!: HTMLElement;
   private driveModeDisplay!: HTMLElement;
+  private slipstreamBadgeEl!: HTMLElement;
   private transmissionHint!: HTMLElement;
   private qrContainer!: HTMLElement;
   private paintButton: HTMLButtonElement | null = null;
@@ -201,6 +203,7 @@ export class HostHud {
             <span class="status-indicator" id="hud-phone-status">PHONE: WAITING</span>
             <span class="hud-tag" id="hud-cam-mode">CAM: COCKPIT</span>
             <span class="hud-tag" id="hud-drive-mode">AUTO</span>
+            <span class="hud-tag hud-tag-draft" id="hud-slipstream-tag" hidden>DRAFT +0%</span>
             <button class="hud-tag hud-tag-action" id="hud-settings-btn" type="button" title="Universal Settings [ESC]">SETTINGS [ESC]</button>
             <button class="hud-tag hud-tag-action" id="hud-chat-btn" type="button" title="Session Chat [Enter]" hidden>CHAT</button>
           </div>
@@ -397,6 +400,7 @@ export class HostHud {
     this.maxSpeedDisplay = this.container.querySelector('#hud-max-speed');
     this.camModeDisplay = this.container.querySelector('#hud-cam-mode')!;
     this.driveModeDisplay = this.container.querySelector('#hud-drive-mode')!;
+    this.slipstreamBadgeEl = this.container.querySelector('#hud-slipstream-tag')!;
     this.transmissionHint = this.container.querySelector('#hud-transmission-hint')!;
     this.qrContainer = this.container.querySelector('#hud-qr-box')!;
     this.liveDeltaBadge = this.container.querySelector('#hud-live-delta')!;
@@ -1409,6 +1413,14 @@ export class HostHud {
     }
 
     this.camModeDisplay.innerText = `CAM: ${data.cameraMode.toUpperCase()}`;
+
+    const slipStrength = data.slipstreamStrength ?? 0;
+    if (slipStrength >= 0.12) {
+      this.slipstreamBadgeEl.hidden = false;
+      this.slipstreamBadgeEl.innerText = `DRAFT +${Math.round(slipStrength * 100)}%`;
+    } else {
+      this.slipstreamBadgeEl.hidden = true;
+    }
 
     const isManual = data.telemetry.isManual ?? false;
     const clutchPressed = (data.telemetry.clutchInput ?? 0) > 0.5;

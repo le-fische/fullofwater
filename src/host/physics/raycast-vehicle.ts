@@ -8,6 +8,7 @@ import { DrivingAssists } from './assists';
 import { getSurfaceProperties } from './materials';
 import { BrakeSystem } from './brakes';
 import { TrackDryingLine } from './drying-line';
+import { SlipstreamState, ZERO_SLIPSTREAM } from './multiplayer-physics';
 
 export const FUEL_DENSITY_KG_PER_LITER = 0.75; // 0.75 kg/L motorsport E20/racing fuel
 
@@ -62,6 +63,7 @@ export class RaycastVehicle {
   public currentLateralOffsetM = 0;
   private isHydroplaningNow = false;
   private currentSurfaceWetness = 0;
+  private slipstreamState: SlipstreamState = ZERO_SLIPSTREAM;
 
   private world: RAPIER.World;
   public rapier: typeof RAPIER;
@@ -334,6 +336,14 @@ export class RaycastVehicle {
     return { ...this.setup };
   }
 
+  public setSlipstreamState(state: SlipstreamState): void {
+    this.slipstreamState = state;
+  }
+
+  public getSlipstreamState(): SlipstreamState {
+    return this.slipstreamState;
+  }
+
   /**
    * Applies tunable CarSetup parameters from the Pit Lane / Garage UI or Controller.
    */
@@ -541,8 +551,8 @@ export class RaycastVehicle {
       );
     }
 
-    // 3. Aerodynamics: Apply front and rear downforce at axle hardpoints
-    const aero = this.aero.computeForces(this.currentForwardSpeedMs);
+    // 3. Aerodynamics: Apply front and rear downforce at axle hardpoints (including peer wake slipstream/dirty air)
+    const aero = this.aero.computeForces(this.currentForwardSpeedMs, false, this.slipstreamState);
     const hpFrontWorld = {
       x: chassisPos.x + fwdX * this.frontZ,
       y: chassisPos.y + fwdY * this.frontZ,

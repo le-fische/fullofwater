@@ -1922,6 +1922,7 @@ export class DriverDatabase {
     peerId: string;
     isHost: boolean;
     activePeers: string[];
+    peerDetails?: Array<{ peerId: string; driverTag: string; isHost: boolean }>;
     circuit: string;
     sessionStage: string;
     lapCount: number;
@@ -1970,9 +1971,9 @@ export class DriverDatabase {
       };
     }
 
-    // Purge ghost peers inactive for > 3.5 seconds (except the calling peer)
+    // Purge ghost peers inactive for > 15 seconds (loading-safe, except the calling peer)
     for (const [id, peer] of room.peers.entries()) {
-      if (id !== peerId && now - peer.lastSeen > 3500) {
+      if (id !== peerId && now - peer.lastSeen > 15000) {
         room.peers.delete(id);
         room.peerInboxes.delete(id);
       }
@@ -2049,12 +2050,21 @@ export class DriverDatabase {
       }
     }
 
+    const peerDetails = Array.from(room.peers.values())
+      .filter((p) => p.peerId !== peerId)
+      .map((p) => ({
+        peerId: p.peerId,
+        driverTag: p.driverTag || p.peerId,
+        isHost: p.isHost,
+      }));
+
     return {
       success: true,
       roomCode: code,
       peerId,
       isHost: actualHost,
       activePeers: existingPeers,
+      peerDetails,
       circuit: room.circuit,
       sessionStage: room.sessionStage,
       lapCount: room.lapCount,
@@ -2097,7 +2107,8 @@ export class DriverDatabase {
     const config = payload?.config ?? payload;
 
     // Update room configuration state if config payload
-    if (type === 'lobby_config_update' && config && canControlSession) {
+    const applyRoomConfig = () => {
+      if (!config) return;
       if (config.circuit) room.circuit = config.circuit;
       if (typeof config.lapCount === 'number') room.lapCount = config.lapCount;
       if (typeof config.collisionEnabled === 'boolean') room.collisionEnabled = config.collisionEnabled;
@@ -2105,10 +2116,15 @@ export class DriverDatabase {
       if (typeof config.maxDrivers === 'number') {
         room.maxDrivers = Math.max(room.peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
       }
+    };
+    if (type === 'lobby_config_update' && config && canControlSession) {
+      applyRoomConfig();
       if (config.sessionStage) room.sessionStage = config.sessionStage;
     } else if (type === 'race_start_qualifying' && canControlSession) {
+      applyRoomConfig();
       room.sessionStage = 'qualifying';
     } else if (type === 'race_start_launch' && canControlSession) {
+      applyRoomConfig();
       room.sessionStage = 'race';
     } else if (type === 'lobby_stage_reset' && canControlSession) {
       room.sessionStage = 'lobby';
@@ -2208,6 +2224,7 @@ export class DriverDatabase {
     success: boolean;
     messages: ServerlessSignalMessage[];
     activePeers: string[];
+    peerDetails?: Array<{ peerId: string; driverTag: string; isHost: boolean }>;
     circuit?: string;
     sessionStage?: string;
     lapCount?: number;
@@ -2246,9 +2263,9 @@ export class DriverDatabase {
     }
     peer.lastSeen = now;
 
-    // Prune stale ghost peers who have not polled within 8000ms
+    // Prune stale ghost peers who have not polled within 15000ms (loading-safe)
     for (const [pid, p] of room.peers.entries()) {
-      if (pid !== peerId && now - p.lastSeen > 8000) {
+      if (pid !== peerId && now - p.lastSeen > 15000) {
         room.peers.delete(pid);
         room.peerInboxes.delete(pid);
         // Broadcast departure notice to remaining peers
@@ -2277,11 +2294,19 @@ export class DriverDatabase {
     inbox.length = 0; // Drain messages atomically
 
     const activePeers = Array.from(room.peers.keys()).filter((id) => id !== peerId);
+    const peerDetails = Array.from(room.peers.values())
+      .filter((p) => p.peerId !== peerId)
+      .map((p) => ({
+        peerId: p.peerId,
+        driverTag: p.driverTag || p.peerId,
+        isHost: p.isHost,
+      }));
 
     return {
       success: true,
       messages,
       activePeers,
+      peerDetails,
       circuit: room.circuit,
       sessionStage: room.sessionStage,
       lapCount: room.lapCount,

@@ -34,7 +34,17 @@ import { TrackDryingLine } from './physics/drying-line';
 import { EnvironmentManager } from './render/environment-manager';
 import { GhostCarManager } from './gameplay/ghost-car';
 import { WebRTCMultiplayerLobby } from './net/webrtc-lobby';
-import { RaceProcedureDirector, usesFlyingLapStart } from './gameplay/race-start';
+import {
+  RaceProcedureDirector,
+  computeStaggeredGridSpawn,
+  resolveGridSlotIndex,
+  usesFlyingLapStart,
+} from './gameplay/race-start';
+import {
+  ZERO_SLIPSTREAM,
+  computeMultiplayerSlipstream,
+  resolvePeerVehicleContacts,
+} from './physics/multiplayer-physics';
 import { DriverManager } from './auth/driver-manager';
 import { LeaderboardModal } from './ui/leaderboard-modal';
 import { DriverProfileModal } from './ui/driver-profile-modal';
@@ -108,6 +118,7 @@ class HostApplication {
   public ghostCarManager!: GhostCarManager;
   public webrtcLobby!: WebRTCMultiplayerLobby;
   private lastLapCountForGhost = 0;
+  private soloGhostPlaybackEnabled = true;
   private qualifyingTimedLapStarted = false;
 
   // Phase 4 Race Procedures, Start Sequences & Track Recovery
@@ -231,8 +242,9 @@ class HostApplication {
     this.leaderboardModal = new LeaderboardModal(menuContainer, {
       driverManager: this.driverManager,
       onRaceGhost: async (circuitId, vehicleClass, weather) => {
+        if (this.isMultiplayerSession()) return;
         const ghostData = await this.driverManager.fetchWorldRecordGhost(circuitId, vehicleClass, weather);
-        if (ghostData && ghostData.keyframes && ghostData.keyframes.length > 1) {
+        if (ghostData && ghostData.keyframes && ghostData.keyframes.length > 1 && !this.isMultiplayerSession()) {
           this.ghostCarManager.loadExternalGhost(ghostData.lapTimeMs, ghostData.keyframes as any, true);
           this.hud.showNotification(`⚡ WORLD RECORD GHOST LOADED: ${ghostData.driverTag} (${(ghostData.lapTimeMs / 1000).toFixed(3)}s)`);
         }
@@ -520,8 +532,13 @@ class HostApplication {
       }
     };
     this.hud.onToggleGhost = () => {
-      const next = !this.ghostCarManager.isPlaybackEnabled();
-      this.ghostCarManager.setPlaybackEnabled(next);
+      if (this.isMultiplayerSession()) {
+        this.ghostCarManager.setPlaybackEnabled(false);
+        this.hud.showNotification('GHOST CAR DISABLED IN MULTIPLAYER');
+        return;
+      }
+      this.soloGhostPlaybackEnabled = !this.soloGhostPlaybackEnabled;
+      this.ghostCarManager.setPlaybackEnabled(this.soloGhostPlaybackEnabled);
     };
     this.hud.onOpenMultiplayerLobby = () => {
       this.webrtcLobby.toggleModal();
@@ -547,6 +564,9 @@ class HostApplication {
     };
     this.webrtcLobby.onStartRace = (cfg, gridOrder) => {
       this.startRace(cfg.circuit, this.selectedLiveryIndex, this.selectedCarNumber, undefined, undefined, cfg.lapCount, 'race', gridOrder, cfg.startHoldDurationSec);
+    };
+    this.webrtcLobby.onRaceLightsSync = (holdDurationSec) => {
+      this.raceDirector?.releaseSynchronizedStart(holdDurationSec);
     };
     this.webrtcLobby.onEnterPaddock = (roomCode, isHost) => {
       this.syncChatAvailability();
@@ -623,6 +643,17 @@ class HostApplication {
   private isDeveloperAccount(): boolean {
     const account = this.driverManager.getAccount();
     return Boolean(account?.isDeveloper || isDeveloperTag(this.driverManager.getDriverTag()));
+  }
+
+  private isMultiplayerSession(): boolean {
+    return (
+      this.webrtcLobby.isConnectedToRoom() ||
+      this.webrtcLobby.isTimingSessionActive() ||
+      this.sessionMode === 'qualifying' ||
+      this.sessionMode === 'race' ||
+      this.webrtcLobby.getRemotePeers().length > 0 ||
+      Boolean(this.lastGridOrder && this.lastGridOrder.length > 0)
+    );
   }
 
   public getSessionLapCount(): number {
@@ -809,6 +840,10 @@ class HostApplication {
     if (generation !== this.raceStartGeneration) return;
     this.raceDirector = new RaceProcedureDirector(this.stage.scene, this.currentTrack);
 
+    const waitForGridSync =
+      !usesFlyingLapStart(mode) &&
+      this.isMultiplayerSession() &&
+      (Boolean(gridOrder && gridOrder.length > 1) || this.webrtcLobby.getRemotePeers().length > 0);
     if (this.currentTrack !== TrackMode.PROVING_GROUND) {
       const circuitAssets = await loadCircuitRuntimeAssets(this.currentTrack);
       this.activeDem = circuitAssets.dem;
@@ -975,69 +1010,75 @@ class HostApplication {
         this.raceDirector.setImmediateRacing();
         this.hud.showNotification('⚡ FLYING LAP OUT-LAP: ACCELERATE THROUGH S/F LINE TO COMMENCE TIMED HOTLAP');
       } else {
-        // Standing start: spawn in authentic 2x2 grid box along the spline behind Start/Finish line
-        let gridSlot = 0;
-        if (gridOrder && gridOrder.length > 0) {
-          const idx = gridOrder.indexOf(this.webrtcLobby.getLocalPeerId());
-          if (idx !== -1) gridSlot = idx;
-        }
-
-        const slotDistanceBehindLine = 6.0 + gridSlot * 8.0;
-        const totalLen = this.centerline.totalLengthM;
-        const slotDist = (((totalLen - slotDistanceBehindLine) % totalLen) + totalLen) % totalLen;
-        const slotIdx = Math.min(
-          this.centerline.samples.length - 1,
-          Math.max(0, Math.round(slotDist / this.centerline.sampleSpacingM))
+        // Standing start: spawn in authentic staggered 2x2 FIA grid box along the spline behind Start/Finish line
+        const fallbackPeers = this.isMultiplayerSession()
+          ? this.webrtcLobby.getRemotePeers().map((p) => p.peerId)
+          : undefined;
+        const gridSlot = resolveGridSlotIndex(
+          this.webrtcLobby.getLocalPeerId(),
+          gridOrder,
+          fallbackPeers
         );
-        const slotSample = this.centerline.samples[slotIdx];
-        const spawnYaw = Math.atan2(slotSample.tangent.x, slotSample.tangent.z);
-        this.streamer.update(slotSample.distance);
-        this.lastSampleIndex = slotIdx;
-
-        const latSign = gridSlot % 2 === 0 ? -1 : 1;
-        const slotNormal = slotSample.normal.clone().normalize();
-        const spawnPos = slotSample.position
-          .clone()
-          .addScaledVector(slotSample.binormal, latSign * 1.8)
-          .addScaledVector(slotNormal, 0.55);
+        const gridSpawn = computeStaggeredGridSpawn(
+          this.centerline.samples,
+          this.centerline.totalLengthM,
+          gridSlot,
+          0.55
+        );
+        this.streamer.update(gridSpawn.slotDistanceM);
+        this.lastSampleIndex = gridSpawn.sampleIndex;
 
         this.vehicle = new RaycastVehicle(
           this.physicsWorld.world,
           this.physicsWorld.rapier,
           this.carProfile,
-          { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
-          spawnYaw,
-          slotNormal
+          { x: gridSpawn.position.x, y: gridSpawn.position.y, z: gridSpawn.position.z },
+          gridSpawn.yawRad,
+          gridSpawn.normal
         );
         this.vehicle.setReverseLock(true);
-        this.raceDirector.startProcedure(spawnPos.clone(), startHoldDurationSec);
+        this.raceDirector.startProcedure(gridSpawn.position.clone(), startHoldDurationSec, waitForGridSync);
       }
     } else {
+      const fallbackPeers = this.isMultiplayerSession()
+        ? this.webrtcLobby.getRemotePeers().map((p) => p.peerId)
+        : undefined;
+      const gridSlot = resolveGridSlotIndex(
+        this.webrtcLobby.getLocalPeerId(),
+        gridOrder,
+        fallbackPeers
+      );
+      const pgSpawn = new THREE.Vector3(
+        (gridSlot % 2 === 0 ? -1 : 1) * 2.35,
+        0.6,
+        -gridSlot * 8.0
+      );
       this.terrain?.setEnabled(false);
       this.arena.setEnabled(true);
       this.vehicle = new RaycastVehicle(
         this.physicsWorld.world,
         this.physicsWorld.rapier,
         this.carProfile,
-        { x: 0, y: 0.6, z: 0 },
+        { x: pgSpawn.x, y: pgSpawn.y, z: pgSpawn.z },
         0
       );
       this.vehicle.setReverseLock(true);
       this.raceDirector.setGantryTransform(new THREE.Vector3(0, 0, 15), new THREE.Vector3(0, 0, 1));
-      this.raceDirector.startProcedure(new THREE.Vector3(0, 0.6, 0), startHoldDurationSec);
+      this.raceDirector.startProcedure(pgSpawn, startHoldDurationSec, waitForGridSync);
     }
 
     // Phase 5: Enable dynamic consumables (tyre wear & fuel mass depletion)
     this.vehicle.setConsumablesEnabled(true);
     this.vehicle.setManualMode(this.manualTransmission);
 
-    // 2b. Attach Phase 3 Drying Line & Ghost Car to active track
+    // 2b. Attach Phase 3 Drying Line & Ghost Car to active track (disabled in multiplayer)
     const trackLen = this.centerline?.totalLengthM ?? 6000.0;
     this.dryingLine = new TrackDryingLine(trackLen, 256, 7);
     this.dryingLine.setRainIntensity(this.environmentManager.getState().rainIntensity);
     this.vehicle.dryingLine = this.dryingLine;
     this.ghostCarManager.setVehicleId(this.selectedVehicleId);
     this.ghostCarManager.setTrackKey(this.currentTrack);
+    this.ghostCarManager.setPlaybackEnabled(!this.isMultiplayerSession() && this.soloGhostPlaybackEnabled);
     this.ghostCarManager.startLapRecording();
     this.lastLapCountForGhost = 0;
     this.qualifyingTimedLapStarted = false;
@@ -1082,6 +1123,9 @@ class HostApplication {
     this.appState = AppState.RACING;
     this.hud.show();
     this.setLoading(false);
+    if (waitForGridSync) {
+      this.webrtcLobby.notifyLocalGridLoaded();
+    }
     } catch (err) {
       console.error('Race session failed to load:', err);
       if (generation !== this.raceStartGeneration) return;
@@ -1161,12 +1205,14 @@ class HostApplication {
     this.localRaceFinished = false;
     this.timingUpdateAccumulatorMs = 0;
     this.completedLapTimesMs = [];
+    this.lastGridOrder = undefined;
     this.raceResultsModal.close();
     this.sessionMaxSpeed = 0;
     this.sprintStartTime = null;
     this.sprintResult = null;
     this.sprint200Result = null;
     this.isSprintTracking = false;
+    this.ghostCarManager.setPlaybackEnabled(false);
     this.ghostCarManager.startLapRecording();
 
     this.driverManager.flushTelemetryStats(
@@ -1532,7 +1578,13 @@ class HostApplication {
           }
           break;
         case 'KeyK':
-          this.ghostCarManager.setPlaybackEnabled(!this.ghostCarManager.isPlaybackEnabled());
+          if (this.isMultiplayerSession()) {
+            this.ghostCarManager.setPlaybackEnabled(false);
+            this.hud.showNotification('GHOST CAR DISABLED IN MULTIPLAYER');
+          } else {
+            this.soloGhostPlaybackEnabled = !this.soloGhostPlaybackEnabled;
+            this.ghostCarManager.setPlaybackEnabled(this.soloGhostPlaybackEnabled);
+          }
           break;
         case 'KeyO':
           this.webrtcLobby.toggleModal();
@@ -1810,6 +1862,24 @@ class HostApplication {
     // Step 2D dynamic drying line moisture & evaporation
     this.dryingLine.step(frameDelta);
 
+    // Evaluate peer aerodynamic slipstream / dirty air before 240 Hz substeps
+    const activePeers = this.webrtcLobby.getActivePeerPhysicsStates();
+    if (activePeers.length > 0 && !isProcedureActive) {
+      const currBodyPos = this.vehicle.chassisBody.translation();
+      const currBodyRot = this.vehicle.chassisBody.rotation();
+      const currBodyVel = this.vehicle.chassisBody.linvel();
+      const horizontalSpeedMs = Math.hypot(currBodyVel.x, currBodyVel.z);
+      const slipstream = computeMultiplayerSlipstream(
+        currBodyPos,
+        currBodyRot,
+        horizontalSpeedMs,
+        activePeers
+      );
+      this.vehicle.setSlipstreamState(slipstream);
+    } else {
+      this.vehicle.setSlipstreamState(ZERO_SLIPSTREAM);
+    }
+
     // Substep limiter: run at most 6 substeps (25ms physics) per animation frame
     // Prevents the "Spiral of Death" where frames take longer due to physics backlog
     const maxSubSteps = 6;
@@ -1831,6 +1901,14 @@ class HostApplication {
         this.manualTransmission && this.keyState.clutch ? 1 : 0
       );
       this.physicsWorld.step();
+      if (
+        activePeers.length > 0 &&
+        this.webrtcLobby.lobbyConfig.collisionEnabled &&
+        !this.webrtcLobby.isLocalGhostInvulnerableActive() &&
+        !isProcedureActive
+      ) {
+        resolvePeerVehicleContacts(this.vehicle.chassisBody, activePeers, this.fixedDt);
+      }
       this.physicsAccumulator -= this.fixedDt;
       subSteps++;
     }
@@ -2004,7 +2082,12 @@ class HostApplication {
         this.vehicle.wheels[0].steerAngleRad,
         this.carMesh.getWheelSpinRad(0)
       );
-      this.ghostCarManager.updatePlayback(this.latestLapTelemetry.currentLapTimeMs);
+      if (this.isMultiplayerSession()) {
+        this.ghostCarManager.setPlaybackEnabled(false);
+        this.ghostCarManager.meshGroup.visible = false;
+      } else {
+        this.ghostCarManager.updatePlayback(this.latestLapTelemetry.currentLapTimeMs);
+      }
 
       // Update AI Competitor Field Simulation along circuit spline
       this.competitionField.update(proj.distanceMeters, speed, frameDelta);
@@ -2203,11 +2286,15 @@ class HostApplication {
         this.carMesh.rootGroup
       );
 
+      const ghostVisible =
+        !this.isMultiplayerSession() &&
+        this.ghostCarManager.isPlaybackEnabled() &&
+        this.ghostCarManager.hasBestGhost();
       const microRadar = this.carMesh.cockpit?.getMicroRadarDisplay?.();
       if (microRadar && this.centerline) {
-        // Phase 5 Step 5.6: Strictly retain personal best ghost car or real peers; eliminate synthetic AI dots
+        // Phase 5 Step 5.6: Strictly retain personal best ghost car in solo or real peers in multiplayer
         const nearbyCars: any[] = [];
-        if (this.ghostCarManager.hasBestGhost()) {
+        if (ghostVisible) {
           const gPos = this.ghostCarManager.getCurrentPosition();
           if (gPos && gPos.distanceTo(this.renderChassisPos) < 45.0) {
             nearbyCars.push({
@@ -2292,15 +2379,23 @@ class HostApplication {
       weatherLabel: envState.weather.replace('_', ' ').toUpperCase(),
       timeOfDayLabel: this.environmentManager.formatTimeOfDay(),
       pitStatusLabel,
-      ghostActive: this.ghostCarManager.hasBestGhost(),
+      ghostActive:
+        !this.isMultiplayerSession() &&
+        this.ghostCarManager.isPlaybackEnabled() &&
+        this.ghostCarManager.hasBestGhost(),
+      slipstreamStrength: this.vehicle.getSlipstreamState().strength,
       p2pPeerCount: this.webrtcLobby.getConnectedPeerCount(),
       raceTiming: this.webrtcLobby.getRaceTimingSnapshot(),
       localPeerId: this.webrtcLobby.getLocalPeerId(),
     });
 
-    // Phase 5 Step 5.6: Update Live Circuit Radar Minimap retaining strictly PB ghost car and real WebRTC peers
+    // Phase 5 Step 5.6: Update Live Circuit Radar Minimap retaining PB ghost car (solo only) and real WebRTC peers
     const radarDots: Array<{ x: number; z: number; color: string; number: string }> = [];
-    if (this.ghostCarManager.hasBestGhost()) {
+    if (
+      !this.isMultiplayerSession() &&
+      this.ghostCarManager.isPlaybackEnabled() &&
+      this.ghostCarManager.hasBestGhost()
+    ) {
       const gPos = this.ghostCarManager.getCurrentPosition();
       if (gPos) {
         radarDots.push({

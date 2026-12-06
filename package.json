@@ -23,6 +23,7 @@
     "test:track-sectors": "tsx scripts/test-track-sectors.ts",
     "test:mobile-steer": "tsx scripts/test-mobile-steering.ts",
     "test:paddock": "tsx scripts/test-paddock-lobby-flow.ts",
+    "test:multiplayer-physics": "tsx scripts/test-multiplayer-physics.ts",
     "test:cookie-auth": "tsx scripts/test-cookie-auth.ts",
     "test:vehicles": "tsx scripts/test-vehicle-roster.ts",
     "test:tracks": "tsx scripts/test-track-roster.ts",

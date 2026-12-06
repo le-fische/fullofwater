@@ -4480,7 +4480,7 @@ var DriverDatabase = class {
       };
     }
     for (const [id, peer] of room.peers.entries()) {
-      if (id !== peerId && now - peer.lastSeen > 3500) {
+      if (id !== peerId && now - peer.lastSeen > 15e3) {
         room.peers.delete(id);
         room.peerInboxes.delete(id);
       }
@@ -4548,12 +4548,18 @@ var DriverDatabase = class {
         }
       }
     }
+    const peerDetails = Array.from(room.peers.values()).filter((p) => p.peerId !== peerId).map((p) => ({
+      peerId: p.peerId,
+      driverTag: p.driverTag || p.peerId,
+      isHost: p.isHost
+    }));
     return {
       success: true,
       roomCode: code,
       peerId,
       isHost: actualHost,
       activePeers: existingPeers,
+      peerDetails,
       circuit: room.circuit,
       sessionStage: room.sessionStage,
       lapCount: room.lapCount,
@@ -4585,7 +4591,8 @@ var DriverDatabase = class {
     const sender = room.peers.get(from);
     const canControlSession = !!sender?.isHost;
     const config = payload?.config ?? payload;
-    if (type === "lobby_config_update" && config && canControlSession) {
+    const applyRoomConfig = () => {
+      if (!config) return;
       if (config.circuit) room.circuit = config.circuit;
       if (typeof config.lapCount === "number") room.lapCount = config.lapCount;
       if (typeof config.collisionEnabled === "boolean") room.collisionEnabled = config.collisionEnabled;
@@ -4593,10 +4600,15 @@ var DriverDatabase = class {
       if (typeof config.maxDrivers === "number") {
         room.maxDrivers = Math.max(room.peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
       }
+    };
+    if (type === "lobby_config_update" && config && canControlSession) {
+      applyRoomConfig();
       if (config.sessionStage) room.sessionStage = config.sessionStage;
     } else if (type === "race_start_qualifying" && canControlSession) {
+      applyRoomConfig();
       room.sessionStage = "qualifying";
     } else if (type === "race_start_launch" && canControlSession) {
+      applyRoomConfig();
       room.sessionStage = "race";
     } else if (type === "lobby_stage_reset" && canControlSession) {
       room.sessionStage = "lobby";
@@ -4705,7 +4717,7 @@ var DriverDatabase = class {
     }
     peer.lastSeen = now;
     for (const [pid, p] of room.peers.entries()) {
-      if (pid !== peerId && now - p.lastSeen > 8e3) {
+      if (pid !== peerId && now - p.lastSeen > 15e3) {
         room.peers.delete(pid);
         room.peerInboxes.delete(pid);
         for (const [otherId, otherInbox] of room.peerInboxes.entries()) {
@@ -4730,10 +4742,16 @@ var DriverDatabase = class {
     const messages = [...inbox];
     inbox.length = 0;
     const activePeers = Array.from(room.peers.keys()).filter((id) => id !== peerId);
+    const peerDetails = Array.from(room.peers.values()).filter((p) => p.peerId !== peerId).map((p) => ({
+      peerId: p.peerId,
+      driverTag: p.driverTag || p.peerId,
+      isHost: p.isHost
+    }));
     return {
       success: true,
       messages,
       activePeers,
+      peerDetails,
       circuit: room.circuit,
       sessionStage: room.sessionStage,
       lapCount: room.lapCount,
@@ -5100,10 +5118,10 @@ async function readPairSignals(pairToken, role, db) {
 
 // src/server/signal-room-store.ts
 import { getCache as getCache2 } from "@vercel/functions";
-var PEER_TTL_SEC = 20;
+var PEER_TTL_SEC = 30;
 var ROOM_TTL_SEC = 45;
 var MESSAGE_TTL_SEC = 60;
-var STALE_PEER_MS = 8e3;
+var STALE_PEER_MS = 15e3;
 function keyPart(value) {
   return encodeURIComponent(value);
 }
@@ -5218,8 +5236,13 @@ var SharedSignalRoomStore = class {
     let meta = await this.getMeta(code);
     if (!meta) meta = defaultMeta(code);
     let index = await this.getIndex(code);
-    let peers = await this.loadActivePeers(code, index, now, 3500);
+    let peers = await this.loadActivePeers(code, index, now, STALE_PEER_MS);
     const existingPeer = peers.get(peerId);
+    const buildPeerDetails = () => Array.from(peers.values()).filter((entry) => entry.peerId !== peerId).map((entry) => ({
+      peerId: entry.peerId,
+      driverTag: entry.driverTag || entry.peerId,
+      isHost: entry.isHost
+    }));
     const failure = (message, inProgress = false) => ({
       success: false,
       message,
@@ -5228,6 +5251,7 @@ var SharedSignalRoomStore = class {
       peerId,
       isHost: false,
       activePeers: Array.from(peers.keys()).filter((id) => id !== peerId),
+      peerDetails: buildPeerDetails(),
       circuit: meta.circuit,
       sessionStage: meta.sessionStage,
       lapCount: meta.lapCount,
@@ -5279,6 +5303,7 @@ var SharedSignalRoomStore = class {
       peerId,
       isHost: actualHost,
       activePeers: existingPeers,
+      peerDetails: buildPeerDetails(),
       circuit: meta.circuit,
       sessionStage: meta.sessionStage,
       lapCount: meta.lapCount,
@@ -5298,7 +5323,8 @@ var SharedSignalRoomStore = class {
     if (!sender) return { success: false, deliveredTo: 0 };
     const canControlSession = sender.isHost || meta.hostPeerId === from;
     const config = payload?.config ?? payload;
-    if (type === "lobby_config_update" && config && canControlSession) {
+    const applyConfigToMeta = () => {
+      if (!config) return;
       if (config.circuit) meta.circuit = String(config.circuit);
       if (typeof config.lapCount === "number") meta.lapCount = Math.max(1, Math.floor(config.lapCount));
       if (typeof config.collisionEnabled === "boolean") meta.collisionEnabled = config.collisionEnabled;
@@ -5306,10 +5332,15 @@ var SharedSignalRoomStore = class {
       if (typeof config.maxDrivers === "number") {
         meta.maxDrivers = Math.max(peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
       }
+    };
+    if (type === "lobby_config_update" && config && canControlSession) {
+      applyConfigToMeta();
       if (config.sessionStage) meta.sessionStage = String(config.sessionStage);
     } else if (type === "race_start_qualifying" && canControlSession) {
+      applyConfigToMeta();
       meta.sessionStage = "qualifying";
     } else if (type === "race_start_launch" && canControlSession) {
+      applyConfigToMeta();
       meta.sessionStage = "race";
     } else if (type === "lobby_stage_reset" && canControlSession) {
       meta.sessionStage = "lobby";
@@ -5420,6 +5451,11 @@ var SharedSignalRoomStore = class {
       success: true,
       messages: Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp),
       activePeers: activeIndex.filter((id) => id !== peerId),
+      peerDetails: Array.from(peers.values()).filter((entry) => entry.peerId !== peerId).map((entry) => ({
+        peerId: entry.peerId,
+        driverTag: entry.driverTag || entry.peerId,
+        isHost: entry.isHost
+      })),
       circuit: meta.circuit,
       sessionStage: meta.sessionStage,
       lapCount: meta.lapCount,

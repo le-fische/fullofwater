@@ -16,7 +16,12 @@ import * as THREE from 'three';
 import { globalDriverDatabase } from '../src/server/db/driver-database';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
 import { TrackMode } from '../src/common/types';
-import { usesFlyingLapStart } from '../src/host/gameplay/race-start';
+import {
+  RaceProcedureDirector,
+  computeStaggeredGridSpawn,
+  resolveGridSlotIndex,
+  usesFlyingLapStart,
+} from '../src/host/gameplay/race-start';
 import { WebRTCMultiplayerLobby } from '../src/host/net/webrtc-lobby';
 
 function assert(condition: boolean, message: string) {
@@ -223,9 +228,13 @@ async function runTests() {
     let rosterUpdates = 0;
     let qualiStarted = false;
     let raceStarted = false;
+    let launchedGridOrder: string[] | undefined;
     lobby.onPaddockRosterUpdate = () => { rosterUpdates++; };
     lobby.onStartQualifying = () => { qualiStarted = true; };
-    lobby.onStartRace = () => { raceStarted = true; };
+    lobby.onStartRace = (_cfg, gridOrder) => {
+      raceStarted = true;
+      launchedGridOrder = gridOrder;
+    };
 
     // Simulate poll batch returning an early ICE candidate BEFORE offer/answer + out-of-order peer_ready_sync
     g.fetch = async (url: string) => {
@@ -276,6 +285,18 @@ async function runTests() {
     lobby.launchHostQualifying();
     assert(qualiStarted, 'Host can launch Qualifying when both drivers are ready even without open DataChannel');
 
+    // Host launches Race directly from Paddock -> must include full gridOrder with both connected peers
+    lobby.launchHostRace();
+    assert(
+      raceStarted &&
+        Array.isArray(launchedGridOrder) &&
+        launchedGridOrder.length === 2 &&
+        launchedGridOrder.includes(lobby.getLocalPeerId()) &&
+        launchedGridOrder.includes('FRIEND_1'),
+      'launchHostRace() always emits non-empty gridOrder containing all connected P2P drivers'
+    );
+    raceStarted = false;
+
     // Also test wrapped payload.peerId departure + direct race launch
     await (lobby as any).handleIncomingBrokerMessage({
       id: 'm4',
@@ -295,6 +316,193 @@ async function runTests() {
     g.RTCSessionDescription = origRtcSdp;
     g.RTCIceCandidate = origRtcIce;
     g.fetch = origFetch;
+  }
+
+  // 5. Staggered 2-Column FIA Starting Grid & Multiplayer Ghost Suppression
+  console.log('\n--- Step 5: Staggered Starting Grid & Multiplayer Ghost Disablement ---');
+  {
+    const slot0 = resolveGridSlotIndex('PEER_A', ['PEER_A', 'PEER_B']);
+    const slot1 = resolveGridSlotIndex('PEER_B', ['PEER_A', 'PEER_B']);
+    assert(slot0 === 0 && slot1 === 1, 'resolveGridSlotIndex assigns distinct grid slots from gridOrder');
+
+    const fallbackA = resolveGridSlotIndex('PEER_A', undefined, ['PEER_B']);
+    const fallbackB = resolveGridSlotIndex('PEER_B', undefined, ['PEER_A']);
+    assert(fallbackA !== fallbackB, 'resolveGridSlotIndex falls back deterministically to separate slots without gridOrder');
+
+    const centerline = new NordschleifeCenterline(TrackMode.NORDSCHLEIFE);
+    const spawns = [0, 1, 2, 3, 4, 5].map((slot) =>
+      computeStaggeredGridSpawn(centerline.samples, centerline.totalLengthM, slot, 0.55)
+    );
+    for (let i = 0; i < spawns.length; i++) {
+      assert(
+        Math.abs(spawns[i].distanceBehindLineM - (8.0 + i * 8.0)) < 1e-6,
+        `P${i + 1} spawns ${8.0 + i * 8.0}m behind Start/Finish line`
+      );
+      if (i > 0) {
+        assert(
+          Math.sign(spawns[i].lateralOffsetM) !== Math.sign(spawns[i - 1].lateralOffsetM),
+          `P${i} and P${i + 1} alternate left/right grid columns`
+        );
+      }
+    }
+    for (let i = 0; i < spawns.length; i++) {
+      for (let j = i + 1; j < spawns.length; j++) {
+        const sep = spawns[i].position.distanceTo(spawns[j].position);
+        assert(sep >= 4.0, `P${i + 1} vs P${j + 1} physical spawn separation >= 4.0m (got ${sep.toFixed(2)}m)`);
+      }
+    }
+
+    const mainSrc = readFileSync(new URL('../src/host/main.ts', import.meta.url), 'utf8');
+    assert(
+      mainSrc.includes('isMultiplayerSession()') &&
+        mainSrc.includes('GHOST CAR DISABLED IN MULTIPLAYER') &&
+        mainSrc.includes('this.ghostCarManager.meshGroup.visible = false') &&
+        mainSrc.includes('computeStaggeredGridSpawn('),
+      'HostApp suppresses ghost car playback/dots/toggle in multiplayer and spawns cars using computeStaggeredGridSpawn'
+    );
+  }
+
+  // 6. Symmetric Guest Paddock Visibility, Offer Recovery & Synchronized Grid Start Barrier
+  console.log('\n--- Step 6: Symmetric Guest Visibility & Synchronized Race Start Barrier ---');
+  {
+    const g = globalThis as any;
+    const origRtcPc = g.RTCPeerConnection;
+    const origRtcSdp = g.RTCSessionDescription;
+    const origRtcIce = g.RTCIceCandidate;
+    const origFetch = g.fetch;
+
+    class MockSyncPC {
+      public remoteDescription: any = null;
+      public localDescription: any = null;
+      public signalingState = 'stable';
+      public connectionState = 'new';
+      public onicecandidate: ((ev: any) => void) | null = null;
+      public ondatachannel: ((ev: any) => void) | null = null;
+      public onconnectionstatechange: (() => void) | null = null;
+      public createDataChannel() {
+        return { readyState: 'connecting', binaryType: 'arraybuffer', close() {} };
+      }
+      public async createOffer() { return { type: 'offer', sdp: 'v=0-offer' }; }
+      public async createAnswer() { return { type: 'answer', sdp: 'v=0-answer' }; }
+      public async setLocalDescription(sdp: any) { this.localDescription = sdp; }
+      public async setRemoteDescription(sdp: any) { this.remoteDescription = sdp; }
+      public async addIceCandidate() {}
+      public close() { this.connectionState = 'closed'; }
+    }
+    g.RTCPeerConnection = MockSyncPC;
+    g.RTCSessionDescription = class { constructor(public init: any) { Object.assign(this, init); } };
+    g.RTCIceCandidate = class { constructor(public init: any) { Object.assign(this, init); } };
+
+    const guestSentTypes: string[] = [];
+    g.fetch = async (url: string, init?: any) => {
+      if (String(url).startsWith('/api/signal/poll')) {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            circuit: 'spa_francorchamps',
+            lapCount: 3,
+            collisionEnabled: false,
+            maxDrivers: 10,
+            isPublic: false,
+            activePeers: ['HOST_1'],
+            peerDetails: [{ peerId: 'HOST_1', driverTag: 'LE', isHost: true }],
+            messages: [],
+          }),
+        };
+      }
+      if (String(url).startsWith('/api/signal/send') && init?.body) {
+        try {
+          const parsed = JSON.parse(String(init.body));
+          if (parsed?.type) guestSentTypes.push(parsed.type);
+        } catch {}
+      }
+      return { ok: true, json: async () => ({ success: true }) };
+    };
+
+    try {
+      const guestLobby = new WebRTCMultiplayerLobby(new THREE.Scene());
+      guestLobby.setIsHost(false);
+      await guestLobby.pollSignalBroker();
+
+      const guestRoster = guestLobby.getPaddockRoster();
+      const hostEntry = guestRoster.find((r) => r.peerId === 'HOST_1');
+      assert(
+        Boolean(hostEntry && hostEntry.isHost && hostEntry.driverTag === 'LE'),
+        'Non-host guest sees Host (tag + HOST flag) immediately on poll before WebRTC offer arrives'
+      );
+      assert(
+        guestSentTypes.includes('webrtc_offer_request'),
+        'Passive guest proactively sends webrtc_offer_request when seeing an unconnected host'
+      );
+
+      // Verify 6s binary pose silence hides mesh without evicting peer during track loading
+      const hostSession = (guestLobby as any).peers.get('HOST_1');
+      hostSession.lastUpdateMs = performance.now() - 6500;
+      guestLobby.update(1 / 60, [0, 0, 0], [0, 0, 0, 1], 0, 0, 0);
+      assert(
+        guestLobby.getPaddockRoster().some((r) => r.peerId === 'HOST_1') &&
+          hostSession.meshGroup.visible === false,
+        'Binary pose silence >2.5s hides remote mesh without evicting connected peer from room'
+      );
+
+      // Verify RaceProcedureDirector holds start sequence while waiting for slow-loading peers
+      const barrierDirector = new RaceProcedureDirector(new THREE.Scene(), TrackMode.SPA_FRANCORCHAMPS);
+      const spawnPos = new THREE.Vector3(0, 0.5, 0);
+      barrierDirector.startProcedure(spawnPos, 1.0, true);
+      let barrierState = barrierDirector.update(3.0, spawnPos, 0, 0);
+      assert(
+        barrierDirector.isWaitingForGridSync() === true &&
+          barrierState.lightsCount === 0 &&
+          barrierState.controlsLocked === true &&
+          barrierState.bannerText.includes('WAITING FOR ALL DRIVERS'),
+        'RaceProcedureDirector holds grid at 0 red lights while peers are still loading'
+      );
+
+      // Verify Host + Guest grid sync barrier releases simultaneously once both report loaded
+      const hostSyncLobby = new WebRTCMultiplayerLobby(new THREE.Scene());
+      hostSyncLobby.setIsHost(true);
+      await (hostSyncLobby as any).initiatePeerConnection('GUEST_2');
+      let lightsReleasedHold: number | null = null;
+      hostSyncLobby.onRaceLightsSync = (holdSec) => {
+        lightsReleasedHold = holdSec;
+      };
+      hostSyncLobby.toggleLocalReady();
+      const g2Session = (hostSyncLobby as any).peers.get('GUEST_2');
+      g2Session.isReady = true;
+      hostSyncLobby.launchHostRace();
+      hostSyncLobby.notifyLocalGridLoaded();
+      assert(
+        lightsReleasedHold === null,
+        'Host waits after its own load completes until connected peer reports race_grid_loaded'
+      );
+      await (hostSyncLobby as any).handleIncomingBrokerMessage({
+        id: 'grid-loaded-1',
+        from: 'GUEST_2',
+        type: 'race_grid_loaded',
+        payload: { peerId: 'GUEST_2' },
+      });
+      assert(
+        lightsReleasedHold !== null,
+        'Synchronized race lights release automatically once both Host and Guest finish loading grid'
+      );
+
+      barrierDirector.releaseSynchronizedStart(lightsReleasedHold ?? 1.0);
+      barrierState = barrierDirector.update(1.2, spawnPos, 0, 0);
+      assert(
+        !barrierDirector.isWaitingForGridSync() && barrierState.lightsCount === 1,
+        'RaceProcedureDirector advances cleanly to Light 1 immediately after releaseSynchronizedStart()'
+      );
+
+      barrierDirector.dispose();
+      await guestLobby.leaveRoom();
+      await hostSyncLobby.leaveRoom();
+    } finally {
+      g.RTCPeerConnection = origRtcPc;
+      g.RTCSessionDescription = origRtcSdp;
+      g.RTCIceCandidate = origRtcIce;
+      g.fetch = origFetch;
+    }
   }
 
   console.log('\n==========================================================');

@@ -1,4 +1,5 @@
 import { CarProfile } from '../../common/types';
+import { SlipstreamState } from './multiplayer-physics';
 
 export interface AeroForces {
   downforceFrontN: number;
@@ -33,7 +34,7 @@ export class Aerodynamics {
    * @param forwardSpeedMs Forward speed in m/s
    * @param drsActive Whether Drag Reduction System wing flap is open
    */
-  computeForces(forwardSpeedMs: number, drsActive = false): AeroForces {
+  computeForces(forwardSpeedMs: number, drsActive = false, slipstream?: SlipstreamState): AeroForces {
     const v2 = forwardSpeedMs * forwardSpeedMs;
     const dynamicPressure = 0.5 * this.airDensity * v2;
 
@@ -50,6 +51,10 @@ export class Aerodynamics {
       clA *= (1.0 - this.profile.aero.drs.downforceReduction);
     }
 
+    if (slipstream && slipstream.strength > 0.001) {
+      cdA *= Math.max(0.5, 1.0 - slipstream.dragReduction);
+    }
+
     const totalDownforce = dynamicPressure * clA;
     const totalDrag = dynamicPressure * cdA;
 
@@ -57,10 +62,18 @@ export class Aerodynamics {
     const frontFrac = Math.max(0.35, Math.min(0.52, this.profile.aero.aeroBalanceFront - wingDelta * 0.003));
     const rearFrac = 1.0 - frontFrac;
 
+    let downforceFrontN = totalDownforce * frontFrac;
+    let downforceRearN = totalDownforce * rearFrac;
+
+    if (slipstream && slipstream.strength > 0.001) {
+      downforceFrontN *= Math.max(0.65, 1.0 - slipstream.frontDownforceLoss);
+      downforceRearN *= Math.max(0.75, 1.0 - slipstream.rearDownforceLoss);
+    }
+
     return {
-      downforceFrontN: totalDownforce * frontFrac,
-      downforceRearN: totalDownforce * rearFrac,
-      totalDownforceN: totalDownforce,
+      downforceFrontN,
+      downforceRearN,
+      totalDownforceN: downforceFrontN + downforceRearN,
       dragForceN: totalDrag,
     };
   }

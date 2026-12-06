@@ -22,6 +22,12 @@ interface SharedSignalMeta {
   lastActivity: number;
 }
 
+export interface SharedSignalPeerDetail {
+  peerId: string;
+  driverTag: string;
+  isHost: boolean;
+}
+
 export interface SharedSignalJoinResult {
   success: boolean;
   inProgress?: boolean;
@@ -30,6 +36,7 @@ export interface SharedSignalJoinResult {
   peerId: string;
   isHost: boolean;
   activePeers: string[];
+  peerDetails?: SharedSignalPeerDetail[];
   circuit: string;
   sessionStage: string;
   lapCount: number;
@@ -42,6 +49,7 @@ export interface SharedSignalPollResult {
   success: boolean;
   messages: ServerlessSignalMessage[];
   activePeers: string[];
+  peerDetails?: SharedSignalPeerDetail[];
   circuit?: string;
   sessionStage?: string;
   lapCount?: number;
@@ -50,10 +58,10 @@ export interface SharedSignalPollResult {
   isPublic?: boolean;
 }
 
-const PEER_TTL_SEC = 20;
+const PEER_TTL_SEC = 30;
 const ROOM_TTL_SEC = 45;
 const MESSAGE_TTL_SEC = 60;
-const STALE_PEER_MS = 8000;
+const STALE_PEER_MS = 15000;
 
 function keyPart(value: string): string {
   return encodeURIComponent(value);
@@ -206,8 +214,16 @@ export class SharedSignalRoomStore {
     if (!meta) meta = defaultMeta(code);
 
     let index = await this.getIndex(code);
-    let peers = await this.loadActivePeers(code, index, now, 3500);
+    let peers = await this.loadActivePeers(code, index, now, STALE_PEER_MS);
     const existingPeer = peers.get(peerId);
+    const buildPeerDetails = (): SharedSignalPeerDetail[] =>
+      Array.from(peers.values())
+        .filter((entry) => entry.peerId !== peerId)
+        .map((entry) => ({
+          peerId: entry.peerId,
+          driverTag: entry.driverTag || entry.peerId,
+          isHost: entry.isHost,
+        }));
     const failure = (message: string, inProgress = false): SharedSignalJoinResult => ({
       success: false,
       message,
@@ -216,6 +232,7 @@ export class SharedSignalRoomStore {
       peerId,
       isHost: false,
       activePeers: Array.from(peers.keys()).filter((id) => id !== peerId),
+      peerDetails: buildPeerDetails(),
       circuit: meta.circuit,
       sessionStage: meta.sessionStage,
       lapCount: meta.lapCount,
@@ -273,6 +290,7 @@ export class SharedSignalRoomStore {
       peerId,
       isHost: actualHost,
       activePeers: existingPeers,
+      peerDetails: buildPeerDetails(),
       circuit: meta.circuit,
       sessionStage: meta.sessionStage,
       lapCount: meta.lapCount,
@@ -301,7 +319,8 @@ export class SharedSignalRoomStore {
 
     const canControlSession = sender.isHost || meta.hostPeerId === from;
     const config = payload?.config ?? payload;
-    if (type === 'lobby_config_update' && config && canControlSession) {
+    const applyConfigToMeta = () => {
+      if (!config) return;
       if (config.circuit) meta.circuit = String(config.circuit);
       if (typeof config.lapCount === 'number') meta.lapCount = Math.max(1, Math.floor(config.lapCount));
       if (typeof config.collisionEnabled === 'boolean') meta.collisionEnabled = config.collisionEnabled;
@@ -309,10 +328,15 @@ export class SharedSignalRoomStore {
       if (typeof config.maxDrivers === 'number') {
         meta.maxDrivers = Math.max(peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
       }
+    };
+    if (type === 'lobby_config_update' && config && canControlSession) {
+      applyConfigToMeta();
       if (config.sessionStage) meta.sessionStage = String(config.sessionStage);
     } else if (type === 'race_start_qualifying' && canControlSession) {
+      applyConfigToMeta();
       meta.sessionStage = 'qualifying';
     } else if (type === 'race_start_launch' && canControlSession) {
+      applyConfigToMeta();
       meta.sessionStage = 'race';
     } else if (type === 'lobby_stage_reset' && canControlSession) {
       meta.sessionStage = 'lobby';
@@ -439,6 +463,13 @@ export class SharedSignalRoomStore {
       success: true,
       messages: Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp),
       activePeers: activeIndex.filter((id) => id !== peerId),
+      peerDetails: Array.from(peers.values())
+        .filter((entry) => entry.peerId !== peerId)
+        .map((entry) => ({
+          peerId: entry.peerId,
+          driverTag: entry.driverTag || entry.peerId,
+          isHost: entry.isHost,
+        })),
       circuit: meta.circuit,
       sessionStage: meta.sessionStage,
       lapCount: meta.lapCount,

@@ -6603,6 +6603,12 @@ dialog.settings-modal-dialog input:focus-visible {
   color: #fff;
 }
 
+.hud-tag-draft {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #38bdf8;
+}
+
 .hud-meta-row,
 .hud-sprint-row {
   color: var(--premium-muted);

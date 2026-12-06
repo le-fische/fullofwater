@@ -196,11 +196,17 @@ export class TrackLapTimer {
 
     const newSectorIndex = getSectorIndexAtDistance(this.sectorDefinitions, trackDistanceM);
 
+    const startGateThreshold = Math.min(250, this.totalLengthM * 0.1);
+    const outLapGateThreshold = Math.min(400, this.totalLengthM * 0.15);
+    const crossedStartLineFromOutLap =
+      this.prevDistance > this.totalLengthM - outLapGateThreshold &&
+      trackDistanceM < startGateThreshold;
+
     if (
       this.sectorCount > 0 &&
       this.lapStartTime === null &&
-      trackDistanceM > 10 &&
-      trackDistanceM < Math.min(250, this.totalLengthM * 0.1)
+      (crossedStartLineFromOutLap ||
+        (trackDistanceM > 10 && trackDistanceM < startGateThreshold))
     ) {
       this.lapStartTime = nowMs;
       this.lapCount = 1;

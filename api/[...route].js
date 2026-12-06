@@ -4231,12 +4231,16 @@ var DriverDatabase = class {
       timestamp: Date.now(),
       hasGhostTrajectory: !!(submission.ghostTrajectory && submission.ghostTrajectory.length > 0)
     };
+    const previousLeaderTimeMs = board.length > 0 ? board[0].lapTimeMs : Infinity;
+    let improvedBoardEntry = false;
     if (existingEntryIdx >= 0) {
       if (submission.totalLapTimeMs < board[existingEntryIdx].lapTimeMs) {
         board[existingEntryIdx] = newEntry;
+        improvedBoardEntry = true;
       }
     } else {
       board.push(newEntry);
+      improvedBoardEntry = true;
     }
     board.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
     const leaderTime = board[0].lapTimeMs;
@@ -4245,9 +4249,11 @@ var DriverDatabase = class {
       entry.deltaToLeaderMs = Math.round(entry.lapTimeMs - leaderTime);
     });
     this.leaderboards.set(circuitId, board);
-    const updatedEntry = board.find((e) => e.id === entryId);
-    const leaderboardRank = updatedEntry ? updatedEntry.rank : 1;
-    const isWorldRecord = leaderboardRank === 1;
+    const updatedEntry = board.find(
+      (e) => e.id === entryId || e.driverTag.toLowerCase() === account.driverTag.toLowerCase()
+    );
+    const leaderboardRank = updatedEntry ? updatedEntry.rank : board.length;
+    const isWorldRecord = improvedBoardEntry && leaderboardRank === 1 && submission.totalLapTimeMs < previousLeaderTimeMs;
     if (isWorldRecord && submission.ghostTrajectory && submission.ghostTrajectory.length > 0) {
       const wrKey = `${circuitId}_${submission.vehicleClass || "GTE"}_${submission.weather || "clear"}`;
       this.wrGhosts.set(wrKey, submission.ghostTrajectory);
@@ -5648,7 +5654,7 @@ var SharedLeaderboardStore = class {
       });
     }
     await this.cache.set(this.boardKey(cid), trimmed, { ttl: BOARD_TTL_SEC });
-    const isSharedLeader = trimmed[0]?.id === entry.id || Boolean(isWorldRecord);
+    const isSharedLeader = trimmed.length > 0 && (trimmed[0].id === entry.id || trimmed[0].driverTag.trim().toLowerCase() === tagKey) && trimmed[0].lapTimeMs === entry.lapTimeMs && Boolean(isWorldRecord);
     if (isSharedLeader && ghostTrajectory && ghostTrajectory.length >= 5) {
       await this.cache.set(
         this.ghostKey(cid, entry.vehicleClass || "GTE", entry.weather || "clear"),
@@ -6301,6 +6307,12 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       ...body,
       sessionToken: resolvedToken
     };
+    const circuitKey = (submission.circuitId || "nordschleife").toLowerCase();
+    const existingShared = await loadSharedLeaderboardEntries(circuitKey);
+    const sharedLeaderBeforeMs = existingShared && existingShared.length > 0 ? existingShared[0].lapTimeMs : Infinity;
+    if (existingShared && existingShared.length > 0) {
+      db.mergeSharedLeaderboardEntries(circuitKey, existingShared);
+    }
     const result = db.submitLap(submission);
     if (result.accepted && result.entry) {
       const mergedShared = await saveSharedLeaderboardEntry(
@@ -6311,11 +6323,16 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       );
       if (mergedShared && mergedShared.length > 0) {
         db.mergeSharedLeaderboardEntries(result.entry.circuitId, mergedShared);
-        const updated = mergedShared.find((item) => item.id === result.entry.id);
+        const entryTagKey = result.entry.driverTag.trim().toLowerCase();
+        const updated = mergedShared.find(
+          (item) => item.id === result.entry.id || item.driverTag.trim().toLowerCase() === entryTagKey
+        );
         if (updated) {
           result.leaderboardRank = updated.rank;
           result.deltaToLeaderMs = updated.deltaToLeaderMs;
-          result.newWorldRecord = updated.rank === 1;
+          result.newWorldRecord = Boolean(result.newWorldRecord) && updated.rank === 1 && submission.totalLapTimeMs < sharedLeaderBeforeMs;
+        } else {
+          result.newWorldRecord = false;
         }
       }
     }

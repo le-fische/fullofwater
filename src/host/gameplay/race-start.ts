@@ -648,3 +648,211 @@ export function computeStaggeredGridSpawn(
     normal: interpNormal,
   };
 }
+
+export interface FlyingLapSplineSample extends GridSpawnSample {
+  turnRate: number;
+}
+
+export interface FlyingLapSpawnPose {
+  sampleIndex: number;
+  spawnDistanceM: number;
+  distanceBehindLineM: number;
+  cornerEntryBehindLineM: number;
+  prepStraightAheadM: number;
+  prepStraightBehindM: number;
+  initialSpeedMs: number;
+  position: THREE.Vector3;
+  tangent: THREE.Vector3;
+  normal: THREE.Vector3;
+  yawRad: number;
+}
+
+/**
+ * Selects an equal-footing flying-lap out-lap spawn on a genuine prep straight
+ * 1-2 corners/complexes before Start/Finish (never mid-chicane or on a corner exit),
+ * giving Lap 1 the exact same entry rhythm and speed potential as Lap 2+.
+ */
+export function computeFlyingLapSpawn(
+  samples: readonly FlyingLapSplineSample[],
+  totalLengthM: number,
+  verticalClearanceM = 0.55,
+  slotIndex = 0
+): FlyingLapSpawnPose {
+  if (samples.length === 0) {
+    throw new Error('computeFlyingLapSpawn requires non-empty centerline samples.');
+  }
+
+  const n = samples.length;
+  const avgStepM = Math.max(0.5, totalLengthM / n);
+  const backDistOf = (idx: number) => totalLengthM - samples[idx].distance;
+
+  // 1. Locate the final genuine corner exit before Start/Finish
+  // (ignoring < 60 m S/F seam kinks and flat-out kinks via cascading turnRate thresholds)
+  let finalCornerExitBackM = 120;
+  for (const thresh of [0.032, 0.020, 0.014]) {
+    let found = -1;
+    for (let i = n - 1; i >= 0; i--) {
+      const backM = backDistOf(i);
+      if (backM < 60) continue;
+      if (backM > Math.min(1100, totalLengthM * 0.35)) break;
+      if (Math.abs(samples[i].turnRate) >= thresh) {
+        found = backM;
+        break;
+      }
+    }
+    if (found !== -1) {
+      finalCornerExitBackM = found;
+      break;
+    }
+  }
+
+  // 2. Measure contiguous straight runway ahead & behind any candidate sample
+  const STRAIGHT_THRESH = 0.014;
+  const maxStepLook = Math.ceil(500 / avgStepM);
+  const straightRunAt = (idx: number) => {
+    let aheadM = 0;
+    for (let k = 0; k < maxStepLook; k++) {
+      if (Math.abs(samples[(idx + k) % n].turnRate) >= STRAIGHT_THRESH) break;
+      aheadM += avgStepM;
+    }
+    let behindM = 0;
+    for (let k = 1; k < maxStepLook; k++) {
+      if (Math.abs(samples[((idx - k) % n + n) % n].turnRate) >= STRAIGHT_THRESH) break;
+      behindM += avgStepM;
+    }
+    return { aheadM, behindM, totalM: aheadM + behindM };
+  };
+
+  const minRequiredBackM = Math.max(280, finalCornerExitBackM + 110);
+  const hasGenuineCornerBeforeSF = (idx: number): boolean => {
+    for (let k = idx; k < n; k++) {
+      const backM = backDistOf(k);
+      if (backM < 55) break;
+      if (Math.abs(samples[k].turnRate) >= 0.015) return true;
+    }
+    return false;
+  };
+
+  // 3. Cascading prep-straight quality tiers (closest real prep straight 1-2 corners back wins)
+  const tiers = [
+    {
+      minTotal: 145,
+      minAhead: 95,
+      minBehind: 45,
+      maxBackM: Math.min(1300, totalLengthM * 0.42),
+      maxAheadPref: 185,
+    },
+    {
+      minTotal: 100,
+      minAhead: 65,
+      minBehind: 30,
+      maxBackM: Math.min(1420, totalLengthM * 0.45),
+      maxAheadPref: 150,
+    },
+    {
+      minTotal: 85,
+      minAhead: 55,
+      minBehind: 25,
+      maxBackM: Math.min(1850, totalLengthM * 0.48),
+      maxAheadPref: 140,
+    },
+  ];
+
+  let chosenIdx = -1;
+  for (const tier of tiers) {
+    let bestScore = Infinity;
+    let bestIdx = -1;
+
+    for (let i = n - 1; i >= 0; i--) {
+      const backM = backDistOf(i);
+      if (backM < minRequiredBackM) continue;
+      if (backM > tier.maxBackM) break;
+      if (!hasGenuineCornerBeforeSF(i)) continue;
+
+      const run = straightRunAt(i);
+      if (
+        run.totalM < tier.minTotal ||
+        run.aheadM < tier.minAhead ||
+        run.behindM < tier.minBehind
+      ) {
+        continue;
+      }
+
+      const idealAhead = Math.min(
+        tier.maxAheadPref,
+        Math.max(tier.minAhead + 15, run.totalM * 0.62)
+      );
+      const posPenalty = Math.abs(run.aheadM - idealAhead) * 1.3;
+      const curvePenalty = Math.abs(samples[i].turnRate) * 20000;
+      const score = backM * 0.55 + posPenalty + curvePenalty;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx !== -1) {
+      chosenIdx = bestIdx;
+      break;
+    }
+  }
+
+  if (chosenIdx === -1) {
+    let bestScore = Infinity;
+    const maxFallback = Math.min(1850, totalLengthM * 0.48);
+    for (let i = 0; i < n; i++) {
+      const backM = backDistOf(i);
+      if (backM < minRequiredBackM || backM > maxFallback) continue;
+      const run = straightRunAt(i);
+      const score = -run.totalM + Math.abs(samples[i].turnRate) * 20000 + backM * 0.25;
+      if (score < bestScore) {
+        bestScore = score;
+        chosenIdx = i;
+      }
+    }
+    if (chosenIdx === -1) {
+      chosenIdx = Math.max(0, n - 1);
+    }
+  }
+
+  // 4. Stagger multiplayer qualifying slots upstream along the straight without backing into the previous corner
+  const chosenRun = straightRunAt(chosenIdx);
+  const safeSlot = Math.max(0, Math.floor(slotIndex));
+  const maxStraightStepsBack =
+    chosenRun.behindM > 15
+      ? Math.max(0, Math.floor((chosenRun.behindM - 15) / avgStepM))
+      : safeSlot * 2;
+  const staggerSteps =
+    chosenRun.behindM > 15
+      ? Math.min(safeSlot * 3, maxStraightStepsBack)
+      : safeSlot * 2;
+  const finalIdx = (((chosenIdx - staggerSteps) % n) + n) % n;
+  const finalRun = straightRunAt(finalIdx);
+  const sp = samples[finalIdx];
+
+  // 5. Curvature-safe rolling speed
+  let maxAhead = 0;
+  for (let k = 0; k <= 12; k++) {
+    const tr = Math.abs(samples[(finalIdx + k) % n].turnRate);
+    if (tr > maxAhead) maxAhead = tr;
+  }
+  const initialSpeedMs = Math.min(40.0, Math.max(24.0, 42.0 - maxAhead * 650.0));
+  const normal = sp.normal.clone().normalize();
+  const tangent = sp.tangent.clone().normalize();
+  const position = sp.position.clone().addScaledVector(normal, verticalClearanceM);
+  const yawRad = Math.atan2(tangent.x, tangent.z);
+
+  return {
+    sampleIndex: finalIdx,
+    spawnDistanceM: sp.distance,
+    distanceBehindLineM: backDistOf(finalIdx),
+    cornerEntryBehindLineM: finalCornerExitBackM,
+    prepStraightAheadM: Math.round(finalRun.aheadM),
+    prepStraightBehindM: Math.round(finalRun.behindM),
+    initialSpeedMs,
+    position,
+    tangent,
+    normal,
+    yawRad,
+  };
+}

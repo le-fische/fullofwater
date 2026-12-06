@@ -36,6 +36,7 @@ import { GhostCarManager } from './gameplay/ghost-car';
 import { WebRTCMultiplayerLobby } from './net/webrtc-lobby';
 import {
   RaceProcedureDirector,
+  computeFlyingLapSpawn,
   computeStaggeredGridSpawn,
   resolveGridSlotIndex,
   usesFlyingLapStart,
@@ -947,66 +948,35 @@ class HostApplication {
       // Qualifying and Time Trial spawn before Start/Finish with rolling momentum for a flying lap.
       // Races spawn in the standing grid with a 5-light start.
       if (usesFlyingLapStart(mode)) {
-        let bestIdx = 0;
-        let targetDistance = 0;
-        if (isEifelTrack) {
-          const distanceBehind = this.currentTrack === TrackMode.GP_STRECKE ? 450.0 : 800.0;
-          targetDistance = Math.max(0, this.centerline.totalLengthM - distanceBehind);
-          let minDiff = Infinity;
-          for (let i = 0; i < this.centerline.samples.length; i++) {
-            const diff = Math.abs(this.centerline.samples[i].distance - targetDistance);
-            if (diff < minDiff) {
-              minDiff = diff;
-              bestIdx = i;
-            }
-          }
-        } else {
-          // Pick the straightest, flattest 60m approach window before S/F so flying starts never drop in front of a hairpin
-          const totalLen = this.centerline.totalLengthM;
-          const minD = Math.max(0, totalLen - Math.min(460.0, totalLen * 0.25));
-          const maxD = Math.max(0, totalLen - Math.min(80.0, totalLen * 0.06));
-          let bestScore = Infinity;
-          for (let i = 0; i < this.centerline.samples.length; i++) {
-            const s = this.centerline.samples[i];
-            if (s.distance < minD || s.distance > maxD) continue;
-            let maxAheadTurn = 0;
-            for (let k = 0; k <= 12 && i + k < this.centerline.samples.length; k++) {
-              const t = Math.abs(this.centerline.samples[i + k].turnRate);
-              if (t > maxAheadTurn) maxAheadTurn = t;
-            }
-            const score = maxAheadTurn + 0.5 * Math.abs(s.turnRate) + 0.15 * Math.abs(s.bankingRad);
-            if (score < bestScore) {
-              bestScore = score;
-              bestIdx = i;
-            }
-          }
-          targetDistance = this.centerline.samples[bestIdx].distance;
-        }
-
-        const spawnSample = this.centerline.samples[bestIdx];
-        const spawnYaw = Math.atan2(spawnSample.tangent.x, spawnSample.tangent.z);
-        const spawnNormal = spawnSample.normal.clone().normalize();
-        const spawnPos = spawnSample.position.clone().addScaledVector(spawnNormal, 0.55);
+        const fallbackPeers = this.isMultiplayerSession()
+          ? this.webrtcLobby.getRemotePeers().map((p) => p.peerId)
+          : undefined;
+        const flyingSlot = this.isMultiplayerSession()
+          ? resolveGridSlotIndex(this.webrtcLobby.getLocalPeerId(), gridOrder, fallbackPeers)
+          : 0;
+        const flyingSpawn = computeFlyingLapSpawn(
+          this.centerline.samples,
+          this.centerline.totalLengthM,
+          0.55,
+          flyingSlot
+        );
 
         this.vehicle = new RaycastVehicle(
           this.physicsWorld.world,
           this.physicsWorld.rapier,
           this.carProfile,
-          { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
-          spawnYaw,
-          spawnNormal
+          { x: flyingSpawn.position.x, y: flyingSpawn.position.y, z: flyingSpawn.position.z },
+          flyingSpawn.yawRad,
+          flyingSpawn.normal
         );
         this.vehicle.setReverseLock(true);
 
-        // Rolling out-lap momentum scaled safely for curvature
-        const initialSpeedMs = isEifelTrack
-          ? 40.0
-          : Math.min(36.0, Math.max(18.0, 36.0 - Math.abs(spawnSample.turnRate) * 900.0));
-        const rollVel = spawnSample.tangent.clone().multiplyScalar(initialSpeedMs);
+        // Rolling out-lap momentum upstream of the final corner complex
+        const rollVel = flyingSpawn.tangent.clone().multiplyScalar(flyingSpawn.initialSpeedMs);
         this.vehicle.setRollingVelocity(rollVel, 4, 6500);
 
-        this.streamer.update(spawnSample.distance);
-        this.lastSampleIndex = bestIdx;
+        this.streamer.update(flyingSpawn.spawnDistanceM);
+        this.lastSampleIndex = flyingSpawn.sampleIndex;
 
         this.raceDirector.setImmediateRacing();
         this.hud.showNotification('⚡ FLYING LAP OUT-LAP: ACCELERATE THROUGH S/F LINE TO COMMENCE TIMED HOTLAP');
@@ -2077,16 +2047,20 @@ class HostApplication {
         }
       }
 
-      this.ghostCarManager.recordSample(
-        this.latestLapTelemetry.currentLapTimeMs,
-        proj.distanceMeters,
-        [chassisPos.x, chassisPos.y, chassisPos.z],
-        [chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w],
-        this.vehicle.wheels[0].steerAngleRad,
-        this.carMesh.getWheelSpinRad(0)
-      );
-      if (this.isMultiplayerSession()) {
-        this.ghostCarManager.setPlaybackEnabled(false);
+      if (this.latestLapTelemetry.lapCount > 0) {
+        this.ghostCarManager.recordSample(
+          this.latestLapTelemetry.currentLapTimeMs,
+          proj.distanceMeters,
+          [chassisPos.x, chassisPos.y, chassisPos.z],
+          [chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w],
+          this.vehicle.wheels[0].steerAngleRad,
+          this.carMesh.getWheelSpinRad(0)
+        );
+      }
+      if (this.isMultiplayerSession() || this.latestLapTelemetry.lapCount === 0) {
+        if (this.isMultiplayerSession()) {
+          this.ghostCarManager.setPlaybackEnabled(false);
+        }
         this.ghostCarManager.meshGroup.visible = false;
       } else {
         this.ghostCarManager.updatePlayback(this.latestLapTelemetry.currentLapTimeMs);

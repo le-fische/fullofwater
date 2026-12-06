@@ -12,6 +12,11 @@ import { DriverDatabase, formatLapTime } from '../src/server/db/driver-database'
 import { SharedLeaderboardStore } from '../src/server/leaderboard-store';
 import { handleApiRequest } from '../src/server/api-dispatcher';
 import { GhostCarManager, GhostKeyframe } from '../src/host/gameplay/ghost-car';
+import { TrackLapTimer } from '../src/host/streaming/lap-timer';
+import { computeFlyingLapSpawn } from '../src/host/gameplay/race-start';
+import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
+import { CircuitCenterline } from '../src/host/streaming/centerline';
+import { TrackMode } from '../src/common/types';
 import { CIRCUIT_HOMOLOGATION, LapSubmissionPayload } from '../src/common/auth/driver-types';
 import { COUNTRIES, formatCountryBadge } from '../src/common/auth/countries';
 
@@ -22,7 +27,7 @@ async function runPhaseITests() {
 
   const db = new DriverDatabase({ enablePersistence: false });
   let testsPassed = 0;
-  const totalTests = 8;
+  const totalTests = 9;
 
   // -------------------------------------------------------------------------
   // TEST 1: Driver Authentication, Guest Mode & Frictionless "Claim License"
@@ -674,6 +679,228 @@ async function runPhaseITests() {
   console.log('  ✅ LeaderboardModal displays AVG SPEED (omitting WR ghost race button) and populates circuit filter pills.');
 
   testsPassed++;
+
+  // -------------------------------------------------------------------------
+  // TEST 9: Regression Guards — Strict WR Notification, Ghost Hygiene, 0m Lap 1 & Flying-Lap Spawn
+  // -------------------------------------------------------------------------
+  console.log('\n--- Step I.9: WR Notification, Ghost Hygiene, 0m Start Gate & One-Corner-Back Spawn ---');
+  {
+    const wrDb = new DriverDatabase({ enablePersistence: false });
+    const p1Reg = wrDb.register({
+      driverTag: 'WR_HOLDER',
+      displayName: 'WR Holder',
+      email: 'wr@test.local',
+      password: 'Password123!',
+    });
+    const p2Reg = wrDb.register({
+      driverTag: 'CHALLENGER',
+      displayName: 'Challenger',
+      email: 'challenger@test.local',
+      password: 'Password123!',
+    });
+    if (!p1Reg.success || !p1Reg.account || !p2Reg.success || !p2Reg.account) {
+      throw new Error('Failed to register WR regression drivers.');
+    }
+
+    const mkSplits = (totalMs: number) => {
+      const s = Math.floor(totalMs / monzaSectors);
+      return Array.from({ length: monzaSectors }, (_, idx) =>
+        idx === monzaSectors - 1 ? totalMs - s * (monzaSectors - 1) : s
+      );
+    };
+
+    const firstLap = wrDb.submitLap({
+      sessionToken: p1Reg.sessionToken,
+      driverTag: 'WR_HOLDER',
+      circuitId: 'monza',
+      vehicleId: 'porsche_911_rsr_19_992',
+      vehicleClass: 'GTE',
+      weather: 'clear',
+      inputCategory: 'keyboard',
+      totalLapTimeMs: 110_000,
+      sectorSplitsMs: mkSplits(110_000),
+      topSpeedKmh: 285,
+      isLapValid: true,
+    });
+    if (!firstLap.accepted || !firstLap.newWorldRecord || firstLap.leaderboardRank !== 1) {
+      throw new Error('First fastest lap on blank board must set initial Rank #1 WR.');
+    }
+    const creditsAfterFirstWr = wrDb.getSocialAccountState(p1Reg.account.id)?.wallet.credits ?? 0;
+
+    // Submitting a SLOWER lap while holding P1 must NOT trigger newWorldRecord or award +500 WR credits
+    const slowerRepeat = wrDb.submitLap({
+      sessionToken: p1Reg.sessionToken,
+      driverTag: 'WR_HOLDER',
+      circuitId: 'monza',
+      vehicleId: 'porsche_911_rsr_19_992',
+      vehicleClass: 'GTE',
+      weather: 'clear',
+      inputCategory: 'keyboard',
+      totalLapTimeMs: 114_000,
+      sectorSplitsMs: mkSplits(114_000),
+      topSpeedKmh: 280,
+      isLapValid: true,
+    });
+    if (slowerRepeat.newWorldRecord || slowerRepeat.newPersonalBest) {
+      throw new Error(
+        `Slower lap while holding P1 must return newWorldRecord=false & newPersonalBest=false (got wr=${slowerRepeat.newWorldRecord}, pb=${slowerRepeat.newPersonalBest})`
+      );
+    }
+    const creditsAfterSlowerRepeat = wrDb.getSocialAccountState(p1Reg.account.id)?.wallet.credits ?? 0;
+    if (creditsAfterSlowerRepeat !== creditsAfterFirstWr) {
+      throw new Error(
+        `Slower lap while holding P1 minted credits (${creditsAfterFirstWr} -> ${creditsAfterSlowerRepeat})`
+      );
+    }
+
+    // Challenger beats personal best (115s -> 112s) but still P2 behind 110s -> PB=true, WR=false
+    wrDb.submitLap({
+      sessionToken: p2Reg.sessionToken,
+      driverTag: 'CHALLENGER',
+      circuitId: 'monza',
+      vehicleId: 'porsche_911_rsr_19_992',
+      vehicleClass: 'GTE',
+      weather: 'clear',
+      inputCategory: 'keyboard',
+      totalLapTimeMs: 115_000,
+      sectorSplitsMs: mkSplits(115_000),
+      topSpeedKmh: 280,
+      isLapValid: true,
+    });
+    const p2Improvement = wrDb.submitLap({
+      sessionToken: p2Reg.sessionToken,
+      driverTag: 'CHALLENGER',
+      circuitId: 'monza',
+      vehicleId: 'porsche_911_rsr_19_992',
+      vehicleClass: 'GTE',
+      weather: 'clear',
+      inputCategory: 'keyboard',
+      totalLapTimeMs: 112_000,
+      sectorSplitsMs: mkSplits(112_000),
+      topSpeedKmh: 282,
+      isLapValid: true,
+    });
+    if (!p2Improvement.newPersonalBest || p2Improvement.newWorldRecord || p2Improvement.leaderboardRank !== 2) {
+      throw new Error('P2 PB improvement must return newPersonalBest=true, newWorldRecord=false, rank=2');
+    }
+
+    // Challenger actually beats P1 (108s < 110s) -> WR=true
+    const newRealWr = wrDb.submitLap({
+      sessionToken: p2Reg.sessionToken,
+      driverTag: 'CHALLENGER',
+      circuitId: 'monza',
+      vehicleId: 'porsche_911_rsr_19_992',
+      vehicleClass: 'GTE',
+      weather: 'clear',
+      inputCategory: 'keyboard',
+      totalLapTimeMs: 108_000,
+      sectorSplitsMs: mkSplits(108_000),
+      topSpeedKmh: 290,
+      isLapValid: true,
+    });
+    if (!newRealWr.newWorldRecord || newRealWr.leaderboardRank !== 1) {
+      throw new Error('Lap beating existing P1 time must return newWorldRecord=true and rank=1');
+    }
+
+    // SharedLeaderboardStore must NOT overwrite WR ghost on a slower lap even if isWorldRecord is passed true
+    const wrSharedCacheMap = new Map<string, unknown>();
+    const wrMockCache = {
+      get: async (key: string) => (wrSharedCacheMap.has(key) ? wrSharedCacheMap.get(key) : null),
+      set: async (key: string, val: unknown) => { wrSharedCacheMap.set(key, val); },
+      delete: async (key: string) => { wrSharedCacheMap.delete(key); },
+      expireTag: async () => {},
+    } as unknown as RuntimeCache;
+    const wrStore = new SharedLeaderboardStore(wrMockCache);
+    const fastGhost: GhostKeyframe[] = Array.from({ length: 6 }, (_, i) => ({
+      timeMs: i * 1000, distanceM: i * 50, x: 1, y: 1, z: i * 50, qx: 0, qy: 0, qz: 0, qw: 1, steerRad: 0,
+    }));
+    const slowGhost: GhostKeyframe[] = Array.from({ length: 6 }, (_, i) => ({
+      timeMs: i * 1000, distanceM: i * 40, x: 99, y: 1, z: i * 40, qx: 0, qy: 0, qz: 0, qw: 1, steerRad: 0,
+    }));
+    await wrStore.saveEntry('monza', newRealWr.entry!, fastGhost, true);
+    await wrStore.saveEntry('monza', slowerRepeat.entry!, slowGhost, true);
+    const savedWrGhost = await wrStore.loadWorldRecordGhost('monza', 'GTE', 'clear');
+    if (!savedWrGhost || savedWrGhost[0].x !== 1) {
+      throw new Error('SharedLeaderboardStore overwrote existing WR ghost with slower lap trajectory.');
+    }
+
+    // LapTimer 0m S/F crossing check from out-lap
+    const outLapTimer = new TrackLapTimer(5793, TrackMode.MONZA);
+    const outLapTelem = outLapTimer.update(5400, false, 1000);
+    if (outLapTelem.lapCount !== 0) {
+      throw new Error(`Expected lapCount=0 during pre-S/F out-lap, got ${outLapTelem.lapCount}`);
+    }
+    const sfCrossTelem = outLapTimer.update(2, false, 2000);
+    if (sfCrossTelem.lapCount !== 1) {
+      throw new Error(`Expected Lap 1 to trigger immediately at 0m S/F crossing (dist=2m), got lapCount=${sfCrossTelem.lapCount}`);
+    }
+
+    // GhostCarManager per-car storage key isolation & corrupted out-lap Frame 0 sanitization
+    const prevLS = (globalThis as any).localStorage;
+    const lsMap = new Map<string, string>();
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => lsMap.get(k) ?? null,
+      setItem: (k: string, v: string) => { lsMap.set(k, v); },
+    };
+    try {
+      lsMap.set('ghost_best_monza_porsche_911_rsr_19_992', JSON.stringify({
+        durationMs: 109_000,
+        frames: [
+          { timeMs: 0, distanceM: 5300, x: -900, y: 0, z: -900, qx: 0, qy: 0, qz: 0, qw: 1, steerRad: 0 },
+          { timeMs: 33, distanceM: 2, x: 0, y: 0, z: 2, qx: 0, qy: 0, qz: 0, qw: 1, steerRad: 0 },
+          { timeMs: 500, distanceM: 35, x: 0, y: 0, z: 35, qx: 0, qy: 0, qz: 0, qw: 1, steerRad: 0 },
+        ],
+      }));
+      const ghostTester = new GhostCarManager(undefined, 'monza', 'porsche_911_rsr_19_992');
+      const loadedFrames = ghostTester.getBestRecording();
+      if (loadedFrames.length !== 2 || loadedFrames[0].distanceM !== 2) {
+        throw new Error(`Expected corrupted out-lap Frame 0 (dist=5300) to be stripped cleanly, got ${JSON.stringify(loadedFrames[0])}`);
+      }
+      ghostTester.setVehicleId('ferrari_296_gt3');
+      if (ghostTester.hasBestGhost()) {
+        throw new Error('Switching vehicles must isolate local ghost storage per car.');
+      }
+    } finally {
+      (globalThis as any).localStorage = prevLS;
+    }
+
+    // One-corner-back prep-straight flying-lap spawn audit across representative & complex circuits
+    for (const cid of [
+      'nordschleife',
+      '24h',
+      'gp_strecke',
+      'monza',
+      'spa_francorchamps',
+      'le_mans',
+      'daytona',
+      'monaco',
+      'barcelona',
+      'road_atlanta',
+      'road_america',
+      'interlagos',
+      'paul_ricard',
+    ]) {
+      const assets = await loadCircuitRuntimeAssets(cid);
+      const cl = new CircuitCenterline(cid, assets.rawData, assets.config);
+      const pose = computeFlyingLapSpawn(cl.samples, cl.totalLengthM, 0.55, 0);
+      const spawnTurn = Math.abs(cl.samples[pose.sampleIndex].turnRate);
+      if (
+        pose.distanceBehindLineM < 280 ||
+        pose.prepStraightAheadM < 55 ||
+        pose.prepStraightBehindM < 30 ||
+        spawnTurn >= 0.005 ||
+        pose.initialSpeedMs < 24 ||
+        pose.initialSpeedMs > 40
+      ) {
+        throw new Error(
+          `${cid}: invalid prep-straight flying-lap spawn (back=${pose.distanceBehindLineM.toFixed(1)}m, ahead=${pose.prepStraightAheadM}m, behind=${pose.prepStraightBehindM}m, turn=${spawnTurn.toFixed(4)}, v0=${pose.initialSpeedMs.toFixed(1)}m/s)`
+        );
+      }
+    }
+
+    console.log('  ✅ Verified strict WR checks, shared ghost guard, 0m Lap 1 gate, per-car ghost sanitization, and one-corner-back spawns.');
+    testsPassed++;
+  }
 
   console.log('\n==========================================================');
   console.log(`✅ ALL PHASE I VALIDATION TESTS PASSED (Passed ${testsPassed}/${totalTests})`);

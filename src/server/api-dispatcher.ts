@@ -759,6 +759,14 @@ export async function handleApiRequest(
       ...body,
       sessionToken: resolvedToken,
     };
+    const circuitKey = (submission.circuitId || 'nordschleife').toLowerCase();
+    const existingShared = await loadSharedLeaderboardEntries(circuitKey);
+    const sharedLeaderBeforeMs =
+      existingShared && existingShared.length > 0 ? existingShared[0].lapTimeMs : Infinity;
+    if (existingShared && existingShared.length > 0) {
+      db.mergeSharedLeaderboardEntries(circuitKey, existingShared);
+    }
+
     const result = db.submitLap(submission);
     if (result.accepted && result.entry) {
       const mergedShared = await saveSharedLeaderboardEntry(
@@ -769,11 +777,19 @@ export async function handleApiRequest(
       );
       if (mergedShared && mergedShared.length > 0) {
         db.mergeSharedLeaderboardEntries(result.entry.circuitId, mergedShared);
-        const updated = mergedShared.find((item) => item.id === result.entry!.id);
+        const entryTagKey = result.entry.driverTag.trim().toLowerCase();
+        const updated = mergedShared.find(
+          (item) => item.id === result.entry!.id || item.driverTag.trim().toLowerCase() === entryTagKey
+        );
         if (updated) {
           result.leaderboardRank = updated.rank;
           result.deltaToLeaderMs = updated.deltaToLeaderMs;
-          result.newWorldRecord = updated.rank === 1;
+          result.newWorldRecord =
+            Boolean(result.newWorldRecord) &&
+            updated.rank === 1 &&
+            submission.totalLapTimeMs < sharedLeaderBeforeMs;
+        } else {
+          result.newWorldRecord = false;
         }
       }
     }

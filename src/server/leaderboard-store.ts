@@ -69,7 +69,11 @@ export class SharedLeaderboardStore {
 
     await this.cache.set(this.boardKey(cid), trimmed, { ttl: BOARD_TTL_SEC });
 
-    const isSharedLeader = trimmed[0]?.id === entry.id || Boolean(isWorldRecord);
+    const isSharedLeader =
+      trimmed.length > 0 &&
+      (trimmed[0].id === entry.id || trimmed[0].driverTag.trim().toLowerCase() === tagKey) &&
+      trimmed[0].lapTimeMs === entry.lapTimeMs &&
+      Boolean(isWorldRecord);
     if (isSharedLeader && ghostTrajectory && ghostTrajectory.length >= 5) {
       await this.cache.set(
         this.ghostKey(cid, entry.vehicleClass || 'GTE', entry.weather || 'clear'),

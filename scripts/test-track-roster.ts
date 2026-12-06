@@ -13,6 +13,7 @@ import { CircuitArchitecture } from '../src/host/render/circuit-architecture';
 import { NordschleifeChunkStreamer } from '../src/host/streaming/chunk-streamer';
 import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
 import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
+import { computeFlyingLapSpawn } from '../src/host/gameplay/race-start';
 import { maxElevationJerk } from './track-pipeline/parse-dgm1';
 
 function assert(condition: boolean, message: string): void {
@@ -258,37 +259,23 @@ async function main(): Promise<void> {
 
     const verifySpawn = (modeLabel: 'standing' | 'flying') => {
       const totalLen = cl.totalLengthM;
-      let sampleIdx = 0;
-      if (modeLabel === 'standing') {
-        const slotDist = (((totalLen - 6.0) % totalLen) + totalLen) % totalLen;
-        sampleIdx = Math.min(cl.samples.length - 1, Math.max(0, Math.round(slotDist / cl.sampleSpacingM)));
-      } else {
-        const minD = Math.max(0, totalLen - Math.min(460.0, totalLen * 0.25));
-        const maxD = Math.max(0, totalLen - Math.min(80.0, totalLen * 0.06));
-        let bestScore = Infinity;
-        for (let i = 0; i < cl.samples.length; i++) {
-          const s = cl.samples[i];
-          if (s.distance < minD || s.distance > maxD) continue;
-          let maxAheadTurn = 0;
-          for (let k = 0; k <= 12 && i + k < cl.samples.length; k++) {
-            const t = Math.abs(cl.samples[i + k].turnRate);
-            if (t > maxAheadTurn) maxAheadTurn = t;
-          }
-          const score = maxAheadTurn + 0.5 * Math.abs(s.turnRate) + 0.15 * Math.abs(s.bankingRad);
-          if (score < bestScore) {
-            bestScore = score;
-            sampleIdx = i;
-          }
-        }
-      }
+      const flyingPose =
+        modeLabel === 'flying'
+          ? computeFlyingLapSpawn(cl.samples, totalLen, 0.55, 0)
+          : null;
+      const sampleIdx = flyingPose
+        ? flyingPose.sampleIndex
+        : Math.min(
+            cl.samples.length - 1,
+            Math.max(0, Math.round(((((totalLen - 6.0) % totalLen) + totalLen) % totalLen) / cl.sampleSpacingM))
+          );
       const sp = cl.samples[sampleIdx];
       streamer.update(sp.distance);
-      const normal = sp.normal.clone().normalize();
-      const spawnPos = sp.position
-        .clone()
-        .addScaledVector(sp.binormal, modeLabel === 'standing' ? -1.8 : 0.0)
-        .addScaledVector(normal, 0.55);
-      const yaw = Math.atan2(sp.tangent.x, sp.tangent.z);
+      const normal = flyingPose ? flyingPose.normal : sp.normal.clone().normalize();
+      const spawnPos = flyingPose
+        ? flyingPose.position
+        : sp.position.clone().addScaledVector(sp.binormal, -1.8).addScaledVector(normal, 0.55);
+      const yaw = flyingPose ? flyingPose.yawRad : Math.atan2(sp.tangent.x, sp.tangent.z);
       const car = new RaycastVehicle(
         world,
         RAPIER,
@@ -298,9 +285,8 @@ async function main(): Promise<void> {
         normal
       );
       car.setReverseLock(true);
-      if (modeLabel === 'flying') {
-        const spd = Math.min(36.0, Math.max(18.0, 36.0 - Math.abs(sp.turnRate) * 900.0));
-        car.setRollingVelocity(sp.tangent.clone().multiplyScalar(spd), 4, 6500);
+      if (flyingPose) {
+        car.setRollingVelocity(flyingPose.tangent.clone().multiplyScalar(flyingPose.initialSpeedMs), 4, 6500);
       }
       let minUpY = 1.0;
       let maxLatOffset = 0;

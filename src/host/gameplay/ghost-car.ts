@@ -181,7 +181,13 @@ export class GhostCarManager {
     const resolved = VehicleRegistry.getVehicle(vehicleId).id;
     if (this.vehicleId === resolved) return;
     this.vehicleId = resolved;
+    this.currentRecording = [];
+    this.bestLapRecording = [];
+    this.bestLapDurationMs = null;
+    this.lastRecordTimeMs = -1000;
+    this.meshGroup.visible = false;
     this.upgradeToVehicleWireframe();
+    this.loadFromStorage(this.currentTrackId);
   }
 
   private upgradeToVehicleWireframe(): void {
@@ -521,6 +527,10 @@ export class GhostCarManager {
     this.meshGroup.visible = false;
   }
 
+  private getStorageKey(trackId = this.currentTrackId, vehicleId = this.vehicleId): string {
+    return `ghost_best_${trackId}_${vehicleId}`;
+  }
+
   private saveToStorage(): void {
     try {
       if (typeof localStorage === 'undefined') return;
@@ -531,7 +541,7 @@ export class GhostCarManager {
         durationMs: this.bestLapDurationMs,
         frames: compact,
       });
-      localStorage.setItem(`ghost_best_${this.currentTrackId}`, payload);
+      localStorage.setItem(this.getStorageKey(), payload);
     } catch {
       // Ignore storage quota errors in headless or private browsing
     }
@@ -540,12 +550,17 @@ export class GhostCarManager {
   private loadFromStorage(trackId: string): void {
     try {
       if (typeof localStorage === 'undefined') return;
-      const raw = localStorage.getItem(`ghost_best_${trackId}`);
+      const raw = localStorage.getItem(this.getStorageKey(trackId, this.vehicleId));
       if (!raw) return;
       const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.frames) && parsed.frames.length >= 2) {
-        this.bestLapDurationMs = parsed.durationMs;
-        this.bestLapRecording = parsed.frames;
+      if (parsed && Array.isArray(parsed.frames)) {
+        const sanitized = (parsed.frames as GhostKeyframe[]).filter(
+          (frame, idx) => idx > 3 || !(frame.timeMs <= 50 && frame.distanceM > 250)
+        );
+        if (sanitized.length >= 2) {
+          this.bestLapDurationMs = parsed.durationMs;
+          this.bestLapRecording = sanitized;
+        }
       }
     } catch {
       // Ignore parse errors

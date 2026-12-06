@@ -1624,12 +1624,16 @@ export class DriverDatabase {
       hasGhostTrajectory: !!(submission.ghostTrajectory && submission.ghostTrajectory.length > 0),
     };
 
+    const previousLeaderTimeMs = board.length > 0 ? board[0].lapTimeMs : Infinity;
+    let improvedBoardEntry = false;
     if (existingEntryIdx >= 0) {
       if (submission.totalLapTimeMs < board[existingEntryIdx].lapTimeMs) {
         board[existingEntryIdx] = newEntry;
+        improvedBoardEntry = true;
       }
     } else {
       board.push(newEntry);
+      improvedBoardEntry = true;
     }
 
     // Sort leaderboard ascending by lap time
@@ -1644,9 +1648,16 @@ export class DriverDatabase {
 
     this.leaderboards.set(circuitId, board);
 
-    const updatedEntry = board.find((e) => e.id === entryId);
-    const leaderboardRank = updatedEntry ? updatedEntry.rank : 1;
-    const isWorldRecord = leaderboardRank === 1;
+    const updatedEntry = board.find(
+      (e) =>
+        e.id === entryId ||
+        e.driverTag.toLowerCase() === account.driverTag.toLowerCase()
+    );
+    const leaderboardRank = updatedEntry ? updatedEntry.rank : board.length;
+    const isWorldRecord =
+      improvedBoardEntry &&
+      leaderboardRank === 1 &&
+      submission.totalLapTimeMs < previousLeaderTimeMs;
 
     // If new World Record, persist active WR ghost trajectory
     if (isWorldRecord && submission.ghostTrajectory && submission.ghostTrajectory.length > 0) {

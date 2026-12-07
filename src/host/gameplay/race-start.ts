@@ -550,6 +550,39 @@ export interface StaggeredGridSpawnResult {
   normal: THREE.Vector3;
 }
 
+export function computeSpawnQuaternion(
+  yawRad: number,
+  normal?: { x: number; y: number; z: number }
+): THREE.Quaternion {
+  const flatQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
+  if (!normal) return flatQuat;
+
+  const nLen = Math.hypot(normal.x, normal.y, normal.z);
+  if (nLen <= 1e-4) return flatQuat;
+
+  const ux = normal.x / nLen;
+  const uy = normal.y / nLen;
+  const uz = normal.z / nLen;
+  if (uy <= 0.1) return flatQuat;
+
+  const fx0 = Math.sin(yawRad);
+  const fz0 = Math.cos(yawRad);
+  const fDotU = fx0 * ux + fz0 * uz;
+  let fx = fx0 - fDotU * ux;
+  let fy = -fDotU * uy;
+  let fz = fz0 - fDotU * uz;
+  const fLen = Math.hypot(fx, fy, fz) || 1;
+  fx /= fLen;
+  fy /= fLen;
+  fz /= fLen;
+
+  const right = new THREE.Vector3(uy * fz - uz * fy, uz * fx - ux * fz, ux * fy - uy * fx);
+  const up = new THREE.Vector3(ux, uy, uz);
+  const fwd = new THREE.Vector3(fx, fy, fz);
+  const basis = new THREE.Matrix4().makeBasis(right, up, fwd);
+  return new THREE.Quaternion().setFromRotationMatrix(basis);
+}
+
 export function resolveGridSlotIndex(
   localPeerId: string,
   gridOrder?: string[],

@@ -19,14 +19,17 @@ import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
 import { TrackMode } from '../src/common/types';
 import {
   RaceProcedureDirector,
+  computeSpawnQuaternion,
   computeStaggeredGridSpawn,
   resolveGridSlotIndex,
   usesFlyingLapStart,
 } from '../src/host/gameplay/race-start';
 import {
   HermiteTrajectoryInterpolator,
+  StagedGridPose,
   WebRTCMultiplayerLobby,
 } from '../src/host/net/webrtc-lobby';
+import { REMOTE_FLAG_BRAKE_LIGHTS } from '../src/host/render/remote-car-rig';
 import { SharedSignalRoomStore } from '../src/server/signal-room-store';
 import type { RuntimeCache } from '@vercel/functions';
 
@@ -806,6 +809,145 @@ async function runTests() {
           storeUpdates[0].payload.seq === 2,
         'SharedSignalRoomStore preserves 25s-idle peers (45s TTL), refreshes lastSeen on send(), and coalesces timing relays'
       );
+
+      // --- Step 9: Immediate Staggered Grid Pre-Placement, Hold Visibility & Frame-1 Pose Flush ---
+      console.log('\n--- Step 9: Immediate Starting Grid Visibility & Pose Handoff ---');
+      const flatQuat = computeSpawnQuaternion(Math.PI / 3);
+      const expectedFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 3);
+      assert(flatQuat.angleTo(expectedFlat) < 1e-5, 'computeSpawnQuaternion matches flat Y-axis yaw rotation');
+
+      const slopeNormal = new THREE.Vector3(0.18, 0.97, -0.15).normalize();
+      const slopedQuat = computeSpawnQuaternion(0.85, slopeNormal);
+      const carUp = new THREE.Vector3(0, 1, 0).applyQuaternion(slopedQuat);
+      assert(
+        carUp.angleTo(slopeNormal) < 1e-5,
+        'computeSpawnQuaternion aligns vehicle up-axis with banked track normal'
+      );
+
+      const gridRelays: Array<{ type: string; payload: any }> = [];
+      let gridMockDc: any = null;
+      const PrevPC = g.RTCPeerConnection;
+      g.RTCPeerConnection = class extends PrevPC {
+        public createDataChannel() {
+          gridMockDc = new MockSyncPC().createDataChannel();
+          gridMockDc.onopen = null;
+          return gridMockDc;
+        }
+      };
+      g.fetch = async (url: string, init?: any) => {
+        const u = String(url);
+        if (u.startsWith('/api/signal/poll')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              circuit: 'fuji',
+              lapCount: 3,
+              collisionEnabled: false,
+              maxDrivers: 10,
+              isPublic: false,
+              activePeers: ['GRID_PEER_2'],
+              peerDetails: [{ peerId: 'GRID_PEER_2', driverTag: 'P2', isHost: false }],
+              messages: [],
+            }),
+          };
+        }
+        if (u.startsWith('/api/signal/send') && init?.body) {
+          const parsed = JSON.parse(String(init.body));
+          gridRelays.push({ type: parsed.type, payload: parsed.payload });
+        }
+        return { ok: true, json: async () => ({ success: true }) };
+      };
+
+      const gridLobby = new WebRTCMultiplayerLobby(new THREE.Scene());
+      gridLobby.setIsHost(true);
+      (gridLobby as any).roomId = '8844';
+      (gridLobby as any).signalPollTimer = 222 as any;
+      await gridLobby.pollSignalBroker();
+
+      const gridSession = (gridLobby as any).peers.get('GRID_PEER_2');
+      assert(
+        Boolean(gridSession) && gridSession.meshGroup.visible === false,
+        'Remote peer starts hidden before grid spawn pre-placement'
+      );
+
+      const gridPoseMap = new Map<string, StagedGridPose>([
+        [
+          'GRID_PEER_2',
+          {
+            pos: [124.5, 581.2, -310.4],
+            quat: [slopedQuat.x, slopedQuat.y, slopedQuat.z, slopedQuat.w],
+          },
+        ],
+      ]);
+      gridLobby.placePeersOnGrid(gridPoseMap, true);
+      assert(
+        gridSession.meshGroup.visible === true &&
+          Math.abs(gridSession.meshGroup.position.x - 124.5) < 1e-4 &&
+          Math.abs(gridSession.meshGroup.position.y - 581.2) < 1e-4 &&
+          (gridSession.wheelState.contactMask & REMOTE_FLAG_BRAKE_LIGHTS) !== 0 &&
+          gridSession.rig.getLightIntensities().brake > 2.0,
+        'placePeersOnGrid() immediately reveals opponent in staggered grid slot with brake lights illuminated before any packet'
+      );
+
+      // Simulate >3s grid load/countdown silence: staged car must remain visible
+      gridSession.lastUpdateMs = performance.now() - 3500;
+      gridLobby.update(1 / 60, [118, 581.2, -318], [0, 0, 0, 1], 0, 0, 0);
+      assert(
+        gridSession.meshGroup.visible === true &&
+          Math.abs(gridSession.meshGroup.position.x - 124.5) < 1e-4,
+        'Staged grid peer remains visible through >3s loading wait and red-light countdown'
+      );
+
+      // Opening WebRTC DataChannel while staged on the grid must NOT hide the peer car
+      if (gridMockDc?.onopen) {
+        gridMockDc.readyState = 'open';
+        gridMockDc.onopen();
+      }
+      assert(
+        gridSession.meshGroup.visible === true,
+        'dc.onopen on the grid does not flicker or hide staged opponent'
+      );
+
+      // Reset dc back to connecting to test HTTP immediate flush & live pose transition
+      if (gridMockDc) gridMockDc.readyState = 'connecting';
+      gridRelays.length = 0;
+      gridLobby.flushImmediatePose([118, 581.2, -318], [0, 0, 0, 1], 0, 0, 0, [0, 0, 0]);
+      assert(
+        gridRelays.some((m) => m.type === 'peer_pose_relay' && m.payload.p[0] === 118),
+        'flushImmediatePose() sends immediate frame-1 peer_pose_relay without waiting 240 ms'
+      );
+
+      // Transition to Lights Out + live pose update -> hands over to live trajectory & normal silence rules
+      await (gridLobby as any).handleIncomingBrokerMessage({
+        id: 'grid-live-1',
+        from: 'GRID_PEER_2',
+        type: 'peer_pose_relay',
+        payload: {
+          p: [130.0, 581.2, -300.0],
+          q: [0, 0, 0, 1],
+          v: [25, 0, 0],
+          spd: 90,
+          st: 0,
+          ws: 4,
+          seq: 1,
+          ts: performance.now(),
+        },
+      });
+      gridLobby.setGridStagingActive(false);
+      gridLobby.update(1 / 60, [118, 581.2, -318], [0, 0, 0, 1], 80, 0, 2);
+      assert(
+        gridSession.meshGroup.visible === true && Math.abs(gridSession.meshGroup.position.x - 130.0) < 0.05,
+        'Live pose smoothly takes over from staged grid hold once driver launches'
+      );
+      gridSession.lastUpdateMs = performance.now() - 3000;
+      gridLobby.update(1 / 60, [118, 581.2, -318], [0, 0, 0, 1], 80, 0, 2);
+      assert(
+        gridSession.meshGroup.visible === false,
+        'Normal >2.5s silence timeout resumes once Lights Out clears staged grid hold'
+      );
+      (gridLobby as any).signalPollTimer = null;
+      await gridLobby.leaveRoom();
     } finally {
       g.RTCPeerConnection = origRtcPc;
       g.RTCSessionDescription = origRtcSdp;

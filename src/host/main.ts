@@ -40,10 +40,11 @@ import { CompetitionField, RaceFlagStatus } from './gameplay/competition-field';
 import { TrackDryingLine } from './physics/drying-line';
 import { EnvironmentManager } from './render/environment-manager';
 import { GhostCarManager } from './gameplay/ghost-car';
-import { WebRTCMultiplayerLobby } from './net/webrtc-lobby';
+import { StagedGridPose, WebRTCMultiplayerLobby } from './net/webrtc-lobby';
 import {
   RaceProcedureDirector,
   computeFlyingLapSpawn,
+  computeSpawnQuaternion,
   computeStaggeredGridSpawn,
   resolveGridSlotIndex,
   usesFlyingLapStart,
@@ -797,6 +798,7 @@ class HostApplication {
     if (this.appState === AppState.RACING) {
       this.disposeRaceSession();
     }
+    this.webrtcLobby.clearStagedGridPoses();
     this.appState = AppState.LOADING;
     this.setLoading(true, 'PREPARING SESSION', 0.08);
     this.showroomStage.setEnabled(false);
@@ -1121,6 +1123,41 @@ class HostApplication {
     // 6. Ignite audio engine
     this.audio.startIgnition();
 
+    // Pre-place remote multiplayer opponents into their exact staggered grid slots before frame 1 renders
+    if (this.isMultiplayerSession()) {
+      const peerGridPoses = new Map<string, StagedGridPose>();
+      const localPeerId = this.webrtcLobby.getLocalPeerId();
+      const allPeerIds = Array.from(
+        new Set([
+          localPeerId,
+          ...(gridOrder ?? []),
+          ...this.webrtcLobby.getRemotePeers().map((p) => p.peerId),
+        ])
+      ).filter((id) => id !== 'RSR-PACE-91' && !id.startsWith('MANUAL-'));
+      const remotePeerIds = allPeerIds.filter((id) => id !== localPeerId);
+      const isFlyingStart = usesFlyingLapStart(mode);
+
+      for (const peerId of remotePeerIds) {
+        const peerSlot = resolveGridSlotIndex(peerId, gridOrder, allPeerIds);
+        if (this.currentTrack !== TrackMode.PROVING_GROUND && this.centerline) {
+          const spawn = isFlyingStart
+            ? computeFlyingLapSpawn(this.centerline.samples, this.centerline.totalLengthM, 0.40, peerSlot)
+            : computeStaggeredGridSpawn(this.centerline.samples, this.centerline.totalLengthM, peerSlot, 0.40);
+          const quat = computeSpawnQuaternion(spawn.yawRad, spawn.normal);
+          peerGridPoses.set(peerId, {
+            pos: [spawn.position.x, spawn.position.y, spawn.position.z],
+            quat: [quat.x, quat.y, quat.z, quat.w],
+          });
+        } else {
+          peerGridPoses.set(peerId, {
+            pos: [(peerSlot % 2 === 0 ? -1 : 1) * 2.35, 0.40, -peerSlot * 8.0],
+            quat: [0, 0, 0, 1],
+          });
+        }
+      }
+      this.webrtcLobby.placePeersOnGrid(peerGridPoses, !isFlyingStart);
+    }
+
     // 7. Warm up the completed frame before revealing the race
     this.setLoading(true, 'FINALIZING RENDER', 0.96);
     this.stage.render();
@@ -1140,6 +1177,21 @@ class HostApplication {
     this.setLoading(false);
     if (waitForGridSync) {
       this.webrtcLobby.notifyLocalGridLoaded();
+    }
+    if (this.isMultiplayerSession()) {
+      const startPos = this.vehicle.chassisBody.translation();
+      const startRot = this.vehicle.chassisBody.rotation();
+      const startVel = this.vehicle.chassisBody.linvel();
+      const startWheelState = this.carMesh.getWheelVisualState(1.0);
+      this.webrtcLobby.flushImmediatePose(
+        [startPos.x, startPos.y, startPos.z],
+        [startRot.x, startRot.y, startRot.z, startRot.w],
+        Math.abs(this.vehicle.getTelemetry().speedKmh),
+        this.vehicle.wheels[0].steerAngleRad,
+        this.carMesh.getWheelSpinRad(0),
+        [startVel.x, startVel.y, startVel.z],
+        startWheelState
+      );
     }
     } catch (err) {
       console.error('Race session failed to load:', err);
@@ -1207,6 +1259,7 @@ class HostApplication {
 
     this.raceDirector?.dispose();
     this.raceDirector = undefined;
+    this.webrtcLobby.clearStagedGridPoses();
     this.ghostInvulnerableTimer = 0;
     this.rolloverTimer = 0;
     this.offTrackStuckTimer = 0;
@@ -1931,6 +1984,7 @@ class HostApplication {
     // Prevent vehicle from shifting into reverse during race start procedures (standing clamp / formation)
     const isProcedureActive = Boolean(this.raceDirector?.isProcedureActive());
     this.vehicle.setReverseLock(isProcedureActive);
+    this.webrtcLobby.setGridStagingActive(isProcedureActive);
 
     const inputs = {
       steer: rawInputs.steer,

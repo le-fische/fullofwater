@@ -26,12 +26,18 @@ import {
   loadVehicleTemplate,
 } from '../render/vehicle-model-cache';
 import {
+  REMOTE_FLAG_BRAKE_LIGHTS,
   RemoteCarRig,
   RemoteWheelVisualState,
   createEmptyRemoteWheelState,
 } from '../render/remote-car-rig';
 import { getCachedIceServers, getIceServers, prefetchIceServers } from '../../common/ice-servers';
 import { PeerPhysicsSnapshot } from '../physics/multiplayer-physics';
+
+export interface StagedGridPose {
+  pos: [number, number, number];
+  quat: [number, number, number, number];
+}
 
 export interface PeerTelemetryPacket {
   peerId: string;
@@ -668,6 +674,8 @@ interface RemotePeerSession {
   lastOfferSentMs: number;
   reconnectAttempts: number;
   transportMode: 'connecting' | 'p2p' | 'relay';
+  stagedGridPose: StagedGridPose | null;
+  hasLivePoseInSession: boolean;
   kinematicBody?: any;
   kinematicCollider?: any;
 }
@@ -770,6 +778,8 @@ export class WebRTCMultiplayerLobby {
   private gridSyncReleased = false;
   private gridSyncFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private lastLaunchedTimingSessionId: string | null = null;
+  private stagedGridPoses = new Map<string, StagedGridPose>();
+  private gridStagingHoldActive = false;
 
   // In-browser loopback RTCPeerConnection for solo P2P verification
   private loopbackRemotePc: RTCPeerConnection | null = null;
@@ -1479,6 +1489,7 @@ export class WebRTCMultiplayerLobby {
 
   private resetSessionState(): void {
     this.clearGridSync();
+    this.clearStagedGridPoses();
     this.lastLaunchedTimingSessionId = null;
     this.isLocalReady = false;
     this.isGridReady = false;
@@ -3090,6 +3101,8 @@ export class WebRTCMultiplayerLobby {
       lastOfferSentMs: isInitiator ? nowMs : 0,
       reconnectAttempts: 0,
       transportMode: 'connecting',
+      stagedGridPose: null,
+      hasLivePoseInSession: false,
       interpolator: new HermiteTrajectoryInterpolator(),
       clock: new StablePeerClock(),
       lastPoseSequence: null,
@@ -3104,6 +3117,10 @@ export class WebRTCMultiplayerLobby {
     };
 
     this.peers.set(remotePeerId, session);
+    const stagedPose = this.stagedGridPoses.get(remotePeerId);
+    if (stagedPose) {
+      this.applyStagedGridPoseToSession(session, stagedPose);
+    }
     this.mountRemoteVehicle(session);
     this.attachPeerConnection(session, isInitiator, iceServers);
     this.createKinematicColliderForPeer(session);
@@ -3155,6 +3172,7 @@ export class WebRTCMultiplayerLobby {
       session.wheelState.spinRad.fill(decoded.wheelSpinRad);
     }
     session.lastUpdateMs = arrivalMs;
+    session.hasLivePoseInSession = true;
     session.meshGroup.visible = true;
 
     if (session.transportMode !== transport) {
@@ -3191,7 +3209,7 @@ export class WebRTCMultiplayerLobby {
       session.interpolator.setTransportProfile('p2p');
       session.clock.reset();
       session.lastPoseSequence = null;
-      if (!wasRelay) {
+      if (!wasRelay && !(this.gridStagingHoldActive && session.stagedGridPose)) {
         session.meshGroup.visible = false;
       }
       this.refreshLobbyUI();
@@ -3470,6 +3488,97 @@ export class WebRTCMultiplayerLobby {
     }
   }
 
+  private applyStagedGridPoseToSession(
+    session: RemotePeerSession,
+    pose: StagedGridPose,
+    nowMs = performance.now()
+  ): void {
+    session.stagedGridPose = {
+      pos: [pose.pos[0], pose.pos[1], pose.pos[2]],
+      quat: [pose.quat[0], pose.quat[1], pose.quat[2], pose.quat[3]],
+    };
+    session.hasLivePoseInSession = false;
+    session.targetPos.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    session.targetQuat.set(pose.quat[0], pose.quat[1], pose.quat[2], pose.quat[3]);
+    if (session.targetQuat.lengthSq() < 1e-8) session.targetQuat.identity();
+    else session.targetQuat.normalize();
+
+    session.meshGroup.position.copy(session.targetPos);
+    session.meshGroup.quaternion.copy(session.targetQuat);
+    session.meshGroup.visible = true;
+    session.vel = [0, 0, 0];
+    session.speedKmh = 0;
+    session.steerAngleRad = 0;
+    session.wheelSpinRad = 0;
+    session.interpolator.clear();
+    session.lastPoseSequence = null;
+    session.lastUpdateMs = nowMs;
+
+    const wheelState = createEmptyRemoteWheelState();
+    wheelState.compression = [0.05, 0.05, 0.05, 0.05];
+    wheelState.contactMask = 0x0f | REMOTE_FLAG_BRAKE_LIGHTS;
+    session.wheelState = wheelState;
+    session.rig.setState(wheelState);
+    session.rig.update();
+  }
+
+  public placePeersOnGrid(
+    poses: Map<string, StagedGridPose>,
+    holdGridVisibility = true
+  ): void {
+    this.stagedGridPoses.clear();
+    for (const [peerId, pose] of poses.entries()) {
+      this.stagedGridPoses.set(peerId, {
+        pos: [pose.pos[0], pose.pos[1], pose.pos[2]],
+        quat: [pose.quat[0], pose.quat[1], pose.quat[2], pose.quat[3]],
+      });
+    }
+    this.gridStagingHoldActive = holdGridVisibility;
+    const nowMs = performance.now();
+    for (const session of this.peers.values()) {
+      if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) continue;
+      const pose = this.stagedGridPoses.get(session.peerId);
+      if (pose) {
+        this.applyStagedGridPoseToSession(session, pose, nowMs);
+      }
+    }
+  }
+
+  public clearStagedGridPoses(): void {
+    this.stagedGridPoses.clear();
+    this.gridStagingHoldActive = false;
+    for (const session of this.peers.values()) {
+      session.stagedGridPose = null;
+      session.hasLivePoseInSession = false;
+    }
+  }
+
+  public setGridStagingActive(active: boolean): void {
+    if (this.gridStagingHoldActive && !active) {
+      const nowMs = performance.now();
+      for (const session of this.peers.values()) {
+        if (session.stagedGridPose !== null) {
+          session.lastUpdateMs = Math.max(session.lastUpdateMs, nowMs);
+        }
+      }
+    }
+    this.gridStagingHoldActive = active;
+  }
+
+  public flushImmediatePose(
+    localPos: [number, number, number],
+    localQuat: [number, number, number, number],
+    speedKmh: number,
+    steerAngleRad: number,
+    wheelSpinRad: number,
+    localVel: [number, number, number] = [0, 0, 0],
+    wheelState?: RemoteWheelVisualState
+  ): void {
+    this.poseSendAccumulatorMs = this.poseSendIntervalMs;
+    this.poseRelayAccumulatorMs = this.poseRelayIntervalMs;
+    this.update(0, localPos, localQuat, speedKmh, steerAngleRad, wheelSpinRad, localVel, wheelState);
+  }
+
   private syncPeerColliders(): void {
     for (const session of this.peers.values()) {
       if (this.lobbyConfig.collisionEnabled) {
@@ -3642,9 +3751,35 @@ export class WebRTCMultiplayerLobby {
     }
 
     for (const session of Array.from(this.peers.values())) {
+      const holdOnGrid =
+        this.gridStagingHoldActive &&
+        session.stagedGridPose !== null &&
+        !session.hasLivePoseInSession;
+      if (holdOnGrid && session.stagedGridPose) {
+        session.meshGroup.visible = true;
+        session.meshGroup.position.set(
+          session.stagedGridPose.pos[0],
+          session.stagedGridPose.pos[1],
+          session.stagedGridPose.pos[2]
+        );
+        session.meshGroup.quaternion.set(
+          session.stagedGridPose.quat[0],
+          session.stagedGridPose.quat[1],
+          session.stagedGridPose.quat[2],
+          session.stagedGridPose.quat[3]
+        );
+        session.rig.update();
+        continue;
+      }
+
       if (now - session.lastUpdateMs > 2500) {
-        session.meshGroup.visible = false;
-        session.interpolator.clear();
+        if (this.gridStagingHoldActive && session.stagedGridPose !== null) {
+          session.meshGroup.visible = true;
+          session.rig.update();
+        } else {
+          session.meshGroup.visible = false;
+          session.interpolator.clear();
+        }
         continue;
       }
       if (!session.meshGroup.visible) continue;

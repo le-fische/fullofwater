@@ -4071,10 +4071,15 @@ dialog.settings-modal-dialog input:focus-visible {
 }
 
 .settings-session-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(112px, 1fr));
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.settings-session-actions button {
+  white-space: nowrap;
 }
 
 .settings-btn-primary,

@@ -669,6 +669,10 @@ export const VEHICLE_DATABASE: Record<string, VehicleCatalogEntry> = {
 };
 
 export class VehicleRegistry {
+  static hasVehicle(id: string): boolean {
+    return Object.prototype.hasOwnProperty.call(VEHICLE_DATABASE, id);
+  }
+
   static getVehicle(id: string): VehicleCatalogEntry {
     return VEHICLE_DATABASE[id] ?? PORSCHE_992_RSR;
   }

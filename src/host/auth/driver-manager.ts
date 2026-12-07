@@ -14,6 +14,13 @@ import {
   LeaderboardEntry,
   InputCategory,
 } from '../../common/auth/driver-types';
+import { CarSetup } from '../../common/types';
+import {
+  SavedCarSetupPreset,
+  sanitizeCarSetup,
+  validateSetupPresetName,
+} from '../../common/car-setup';
+import { VehicleRegistry } from '../../common/vehicle-registry';
 import {
   AdminChatResponse,
   AdminOverviewResponse,
@@ -1072,5 +1079,174 @@ export class DriverManager {
       // Network error
     }
     return null;
+  }
+
+  private getLocalSetupsStorageKey(): string {
+    const acc = this.currentAccount;
+    const scope = acc && !acc.isGuest ? acc.id : 'guest';
+    return `fullofwater_setups_${scope}`;
+  }
+
+  private readLocalCarSetups(): SavedCarSetupPreset[] {
+    if (typeof localStorage === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(this.getLocalSetupsStorageKey());
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as SavedCarSetupPreset[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeLocalCarSetups(list: SavedCarSetupPreset[]): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(this.getLocalSetupsStorageKey(), JSON.stringify(list));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  public async getSavedCarSetups(vehicleId?: string): Promise<SavedCarSetupPreset[]> {
+    const token = this.getSessionToken();
+    const isAccount = Boolean(token && this.currentAccount && !this.currentAccount.isGuest);
+
+    if (isAccount) {
+      try {
+        const query = vehicleId ? `?vehicleId=${encodeURIComponent(vehicleId)}` : '';
+        const res = await fetch(`/api/setups${query}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          credentials: 'same-origin',
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && Array.isArray(data.presets)) {
+            if (!vehicleId) {
+              this.writeLocalCarSetups(data.presets);
+            }
+            return data.presets;
+          }
+        }
+      } catch {
+        // Fallback to local cache when offline
+      }
+    }
+
+    const local = this.readLocalCarSetups();
+    return vehicleId ? local.filter((p) => p.vehicleId === vehicleId) : local;
+  }
+
+  public async saveCarSetup(
+    vehicleId: string,
+    name: string,
+    setup: Partial<CarSetup>,
+    presetId?: string
+  ): Promise<{ success: boolean; message?: string; preset?: SavedCarSetupPreset; presets?: SavedCarSetupPreset[] }> {
+    const nameCheck = validateSetupPresetName(name);
+    if (!nameCheck.valid || !nameCheck.cleanName) {
+      return { success: false, message: nameCheck.reason || 'Invalid setup name.' };
+    }
+
+    const token = this.getSessionToken();
+    const isAccount = Boolean(token && this.currentAccount && !this.currentAccount.isGuest);
+
+    if (isAccount) {
+      try {
+        const res = await fetch('/api/setups', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ vehicleId, name: nameCheck.cleanName, setup, presetId }),
+        });
+        const data = await res.json();
+        if (data.success && Array.isArray(data.presets)) {
+          this.writeLocalCarSetups(data.presets);
+        }
+        return data;
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Unable to save setup to account.' };
+      }
+    }
+
+    // Guest / offline fallback with same censorship and profile sanitization
+    const profile = VehicleRegistry.getVehicle(vehicleId);
+    const sanitized = sanitizeCarSetup(setup, profile);
+    const all = this.readLocalCarSetups();
+    const now = Date.now();
+    const cleanLower = nameCheck.cleanName.toLowerCase();
+    let idx = presetId ? all.findIndex((p) => p.id === presetId) : -1;
+    if (idx < 0) {
+      idx = all.findIndex((p) => p.vehicleId === vehicleId && p.name.toLowerCase() === cleanLower);
+    }
+
+    let saved: SavedCarSetupPreset;
+    if (idx >= 0) {
+      saved = {
+        ...all[idx],
+        vehicleId,
+        name: nameCheck.cleanName,
+        setup: sanitized,
+        updatedAt: now,
+      };
+      all[idx] = saved;
+    } else {
+      saved = {
+        id: `local_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        userId: this.currentAccount?.id || 'guest',
+        vehicleId,
+        name: nameCheck.cleanName,
+        setup: sanitized,
+        createdAt: now,
+        updatedAt: now,
+      };
+      all.unshift(saved);
+    }
+
+    this.writeLocalCarSetups(all);
+    return {
+      success: true,
+      preset: saved,
+      presets: all.filter((p) => p.vehicleId === vehicleId),
+    };
+  }
+
+  public async deleteCarSetup(
+    presetId: string,
+    vehicleId?: string
+  ): Promise<{ success: boolean; message?: string; presets?: SavedCarSetupPreset[] }> {
+    const token = this.getSessionToken();
+    const isAccount = Boolean(token && this.currentAccount && !this.currentAccount.isGuest);
+
+    if (isAccount) {
+      try {
+        const res = await fetch('/api/setups/delete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ presetId, vehicleId }),
+        });
+        const data = await res.json();
+        if (data.success && Array.isArray(data.presets)) {
+          if (!vehicleId) this.writeLocalCarSetups(data.presets);
+        }
+        return data;
+      } catch (err: any) {
+        return { success: false, message: err?.message || 'Unable to delete setup from account.' };
+      }
+    }
+
+    const next = this.readLocalCarSetups().filter((p) => p.id !== presetId);
+    this.writeLocalCarSetups(next);
+    return {
+      success: true,
+      presets: vehicleId ? next.filter((p) => p.vehicleId === vehicleId) : next,
+    };
   }
 }

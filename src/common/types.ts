@@ -77,6 +77,8 @@ export interface VehicleTelemetry {
   fuelMassKg?: number; // Remaining fuel mass in kg (0.75 kg/L)
   totalMassKg?: number; // Dynamic chassis + fuel mass in kg
   tireCompound?: TireCompound;
+  tireHotPressurePsi?: [number, number, number, number];
+  aeroBalanceFrontPct?: number;
   isHydroplaning?: boolean;
   surfaceWetness?: number; // 0.0 (dry) to 1.0 (soaked) at vehicle position
   isDownshiftBlip?: boolean; // Electronic throttle rev-matching blip during downshifts
@@ -201,41 +203,75 @@ export interface CarProfile {
  * These override or scale the baseline homologation values from CarProfile.
  */
 export interface CarSetup {
-  // Aerodynamics
-  rearWingAngleDeg: number;       // e.g. 5.0° (low drag) to 18.0° (high downforce)
-  drsEnabled: boolean;           // Whether DRS is installed/operational
+  // Aerodynamics & Ride Height
+  rearWingAngleDeg: number;       // 0.0° (Monza low-drag) to 20.0° (max downforce)
+  frontSplitterClicks: number;    // 0 to 8 clicks
+  frontRideHeightMm: number;      // 45 to 95 mm
+  rearRideHeightMm: number;       // 50 to 105 mm
+  drsEnabled: boolean;            // Whether DRS is installed/operational
 
   // Transmission & Gearing
-  finalDriveRatio: number;       // e.g. 3.20 (Le Mans), 3.44 (Standard), 3.65 (Sprint)
+  finalDriveRatio: number;        // Track final drive ratio
   gearRatioSet: 'short' | 'standard' | 'long';
-  upshiftRpm: number;            // Driver-preferred shift target (8600 - 8900 RPM)
+  customGearRatios?: number[];    // Optional per-gear ratios overriding progressive gear spread
+  upshiftRpm: number;             // Driver-preferred shift target
 
   // Suspension & Anti-Roll
-  frontSpringNPerM: number;      // Front coil stiffness (120,000 - 180,000 N/m)
-  rearSpringNPerM: number;       // Rear coil stiffness (140,000 - 200,000 N/m)
-  frontAntiRollNmPerRad: number; // Front ARB stiffness (70,000 - 120,000 Nm/rad)
-  rearAntiRollNmPerRad: number;  // Rear ARB stiffness (50,000 - 100,000 Nm/rad)
-  rideHeightOffsetM: number;     // Suspension perch offset (-0.010m to +0.015m)
+  frontSpringNPerM: number;       // Front coil stiffness
+  rearSpringNPerM: number;        // Rear coil stiffness
+  frontAntiRollNmPerRad: number;  // Front ARB stiffness
+  rearAntiRollNmPerRad: number;   // Rear ARB stiffness
+  rideHeightOffsetM: number;      // Legacy perch offset (-0.015m to +0.020m)
+  frontBumpstopRangeMm: number;   // 5 to 45 mm
+  rearBumpstopRangeMm: number;    // 5 to 50 mm
+  frontBumpstopRateNPerMm: number;// 200 to 1200 N/mm
+  rearBumpstopRateNPerMm: number; // 200 to 1200 N/mm
 
-  // Brakes
-  frontBrakeBias: number;        // Front balance fraction (0.50 to 0.64, default 0.57)
-  maxBrakeTorqueNm: number;      // Peak pedal torque clamp (3600 to 5200 Nm)
+  // 4-Way Dampers (multipliers around profile baseline: 0.55 to 1.60)
+  frontBumpSlow: number;
+  frontBumpFast: number;
+  frontReboundSlow: number;
+  frontReboundFast: number;
+  rearBumpSlow: number;
+  rearBumpFast: number;
+  rearReboundSlow: number;
+  rearReboundFast: number;
+
+  // Alignment & Differential
+  frontCamberDeg: number;         // -4.2 to -0.8 deg
+  rearCamberDeg: number;          // -3.8 to -0.5 deg
+  frontToeDeg: number;            // -0.40 to +0.40 deg
+  rearToeDeg: number;             // -0.20 to +0.50 deg
+  casterDeg: number;              // 6.0 to 15.0 deg
+  diffPreloadNm: number;          // 20 to 300 Nm
+  diffPowerLock: number;          // 0.25 to 0.95
+  diffCoastLock: number;          // 0.15 to 0.85
+  steeringRatio: number;          // 10.0 to 18.0
+
+  // Brakes & Cooling
+  frontBrakeBias: number;         // Front balance fraction (0.48 to 0.68)
+  maxBrakeTorqueNm: number;       // Peak pedal torque clamp
+  brakePadCompound: 1 | 2 | 3 | 4;// 1=Aggressive Sprint, 2=Endurance Balanced, 3=Wet/Cold, 4=Max Bite Quali
+  brakeDuctFront: number;         // 0 (Closed) to 6 (Max Cooling)
+  brakeDuctRear: number;          // 0 (Closed) to 6 (Max Cooling)
 
   // Tires
   tireCompound: 'slick_soft' | 'slick_medium' | 'slick_hard' | 'wet';
-  tirePressureBarFront: number;  // Cold tire pressure (1.4 - 2.2 bar)
+  tirePressureBarFront: number;   // Cold tire pressure (1.4 - 2.2 bar)
   tirePressureBarRear: number;
 
   // Steering & Driver Electronics
-  tcLevel: number;               // 0 (Off) to 10 (Max intervention)
-  absLevel: number;              // 0 (Off) to 10 (Max intervention)
-  absEnabled: boolean;           // Master ABS toggle
-  espGain: number;               // 0.0 to 1.0 (Stability yaw damping)
-  counterSteerGain: number;      // 0.0 to 1.0 (Counter-steer assist)
-  highSpeedLockFraction: number; // 0.25 to 0.50 (Steering lock clamp at 250+ km/h)
+  tcLevel: number;                // TC1 slip threshold: 0 (Off) to 10 (Max intervention)
+  tcCutLevel: number;             // TC2 cut severity: 0 to 10
+  absLevel: number;               // 0 (Off) to 10 (Max intervention)
+  absEnabled: boolean;            // Master ABS toggle
+  ecuMap: 'quali' | 'race' | 'fuel_save' | 'wet';
+  espGain: number;                // 0.0 to 1.0 (Stability yaw damping)
+  counterSteerGain: number;       // 0.0 to 1.0 (Counter-steer assist)
+  highSpeedLockFraction: number;  // 0.25 to 0.50 (Steering lock clamp at 250+ km/h)
 
   // Consumables & Strategy (Phase 3)
-  fuelLoadL: number;             // Starting / pit refuel load in liters (5 to 110 L, 0.75 kg/L)
+  fuelLoadL: number;              // Starting / pit refuel load in liters (5 to 110 L, 0.75 kg/L)
 }
 
 export type WeatherCondition = 'clear' | 'drizzle' | 'heavy_rain' | 'dry' | 'light_rain';
@@ -265,6 +301,9 @@ export interface SectorSplit {
 
 export const DEFAULT_CAR_SETUP: CarSetup = {
   rearWingAngleDeg: 10.0,
+  frontSplitterClicks: 3,
+  frontRideHeightMm: 60,
+  rearRideHeightMm: 72,
   drsEnabled: false,
   finalDriveRatio: 3.44,
   gearRatioSet: 'standard',
@@ -274,14 +313,40 @@ export const DEFAULT_CAR_SETUP: CarSetup = {
   frontAntiRollNmPerRad: 95000,
   rearAntiRollNmPerRad: 75000,
   rideHeightOffsetM: 0.0,
+  frontBumpstopRangeMm: 18,
+  rearBumpstopRangeMm: 22,
+  frontBumpstopRateNPerMm: 500,
+  rearBumpstopRateNPerMm: 500,
+  frontBumpSlow: 1.0,
+  frontBumpFast: 1.0,
+  frontReboundSlow: 1.0,
+  frontReboundFast: 1.0,
+  rearBumpSlow: 1.0,
+  rearBumpFast: 1.0,
+  rearReboundSlow: 1.0,
+  rearReboundFast: 1.0,
+  frontCamberDeg: -3.2,
+  rearCamberDeg: -2.6,
+  frontToeDeg: -0.08,
+  rearToeDeg: 0.16,
+  casterDeg: 10.5,
+  diffPreloadNm: 90,
+  diffPowerLock: 0.75,
+  diffCoastLock: 0.45,
+  steeringRatio: 13.5,
   frontBrakeBias: 0.57,
   maxBrakeTorqueNm: 6800,
+  brakePadCompound: 2,
+  brakeDuctFront: 3,
+  brakeDuctRear: 3,
   tireCompound: 'slick_medium',
-  tirePressureBarFront: 1.8,
-  tirePressureBarRear: 1.8,
+  tirePressureBarFront: 1.72,
+  tirePressureBarRear: 1.72,
   tcLevel: 6,
+  tcCutLevel: 5,
   absLevel: 8,
   absEnabled: true,
+  ecuMap: 'race',
   espGain: 0.45,
   counterSteerGain: 0.30,
   highSpeedLockFraction: 0.35,

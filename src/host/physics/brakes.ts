@@ -13,6 +13,9 @@ export class BrakeSystem {
 
   private config: BrakeConfig;
   private basePadFriction: number;
+  private padCompound: 1 | 2 | 3 | 4 = 2;
+  private brakeDuctFront = 3; // 0 (closed) to 6 (max cooling)
+  private brakeDuctRear = 3;  // 0 (closed) to 6 (max cooling)
 
   // Thermal threshold above which pad outgassing & glaze causes thermal fade
   public static readonly THERMAL_FADE_THRESHOLD_C = 750.0;
@@ -54,17 +57,33 @@ export class BrakeSystem {
     return this.config.maxTorqueNm;
   }
 
+  public setPadCompound(compound: 1 | 2 | 3 | 4): void {
+    this.padCompound = compound;
+  }
+
+  public setBrakeDucts(front: number, rear: number): void {
+    this.brakeDuctFront = Math.max(0, Math.min(6, Math.round(front)));
+    this.brakeDuctRear = Math.max(0, Math.min(6, Math.round(rear)));
+  }
+
+  private getPadCharacteristics(): { frictionScale: number; coldBite: number; fadeThresholdC: number } {
+    if (this.padCompound === 1) return { frictionScale: 1.06, coldBite: 0.80, fadeThresholdC: 720 };
+    if (this.padCompound === 3) return { frictionScale: 0.96, coldBite: 0.92, fadeThresholdC: 640 };
+    if (this.padCompound === 4) return { frictionScale: 1.10, coldBite: 0.86, fadeThresholdC: 680 };
+    return { frictionScale: 1.00, coldBite: 0.78, fadeThresholdC: 800 };
+  }
+
   /**
-   * Computes thermal fade multiplier [0.40 .. 1.0] for a rotor temperature T (°C).
-   * Below 750°C: 1.0 (full pad bite).
-   * Above 750°C: progressive thermal fade reducing pad friction coefficient.
+   * Computes thermal fade multiplier [0.40 .. 1.10] for a rotor temperature T (°C),
+   * factoring in active brake pad compound.
    */
   public computeFadeFactorForTemp(tempC: number): number {
-    if (tempC <= BrakeSystem.THERMAL_FADE_THRESHOLD_C) {
-      return 1.0;
+    const pad = this.getPadCharacteristics();
+    if (tempC <= pad.fadeThresholdC) {
+      return pad.frictionScale;
     }
-    const excessC = tempC - BrakeSystem.THERMAL_FADE_THRESHOLD_C;
-    return Math.max(0.40, 1.0 - 0.0017 * excessC);
+    const excessC = tempC - pad.fadeThresholdC;
+    return Math.max(0.40, pad.frictionScale - 0.0017 * excessC);
   }
 
   /**
@@ -79,24 +98,22 @@ export class BrakeSystem {
     padFrictionCoeff: number;
     operatingZone: 'cold' | 'optimal' | 'warm' | 'fade';
   } {
+    const pad = this.getPadCharacteristics();
     let factor = 1.0;
     let zone: 'cold' | 'optimal' | 'warm' | 'fade' = 'warm';
 
     if (tempC < 200.0) {
-      // Cold bite: 0.76 at 25°C ramping to 0.95 at 200°C
-      factor = 0.76 + (tempC / 200.0) * 0.19;
+      factor = pad.coldBite + (tempC / 200.0) * (0.95 - pad.coldBite);
       zone = 'cold';
     } else if (tempC >= 350.0 && tempC <= 650.0) {
-      // Optimal motorsport thermal window
-      factor = 1.05;
+      factor = 1.05 * pad.frictionScale;
       zone = 'optimal';
-    } else if (tempC > BrakeSystem.THERMAL_FADE_THRESHOLD_C) {
-      // Thermal fade
-      const excess = tempC - BrakeSystem.THERMAL_FADE_THRESHOLD_C;
-      factor = Math.max(0.43, 1.0 - 0.00165 * excess);
+    } else if (tempC > pad.fadeThresholdC) {
+      const excess = tempC - pad.fadeThresholdC;
+      factor = Math.max(0.43, pad.frictionScale - 0.00165 * excess);
       zone = 'fade';
     } else {
-      factor = 1.0;
+      factor = pad.frictionScale;
       zone = 'warm';
     }
 
@@ -131,9 +148,20 @@ export class BrakeSystem {
   }
 
   /**
+   * Heat radiated from hot rotors into each tyre cavity (modulated by brake duct openness).
+   */
+  public getBrakeHeatRadiationC(wheelIndex: number, dt: number): number {
+    const duct = wheelIndex < 2 ? this.brakeDuctFront : this.brakeDuctRear;
+    const rotorDelta = Math.max(0, this.tempsC[wheelIndex] - 90);
+    // Closed ducts trap more heat into the wheel rim and tyre cavity
+    const rimBleedScale = 1.15 - duct * 0.11;
+    return rotorDelta * 0.00018 * rimBleedScale * dt;
+  }
+
+  /**
    * Background thermal simulation loop.
    * Dissipates mechanical brake power (P = tau * omega) into rotor heat,
-   * with convective cooling from air ducts proportional to car velocity.
+   * with convective cooling from air ducts proportional to car velocity & duct opening.
    */
   updateThermal(
     dt: number,
@@ -142,12 +170,14 @@ export class BrakeSystem {
     wheelOmegas: [number, number, number, number]
   ): void {
     const carSpeedMs = Math.abs(carSpeedKmh) / 3.6;
-    // Convective air cooling increases linearly with road speed
-    const coolingRate = 0.035 * (1.0 + carSpeedMs / 22.0);
+    // Convective air cooling increases with road speed and front/rear duct openings
+    const baseCoolingRate = 0.035 * (1.0 + carSpeedMs / 22.0);
 
     for (let i = 0; i < 4; i++) {
       const isFront = i < 2;
       const thermalMass = isFront ? this.thermalMassFront : this.thermalMassRear;
+      const duct = isFront ? this.brakeDuctFront : this.brakeDuctRear;
+      const coolingRate = baseCoolingRate * (0.55 + duct * 0.15);
 
       // Power dissipated into heat: P = tau * omega (Watts = J/s)
       const powerWatts = Math.abs(wheelBrakeTorques[i] * wheelOmegas[i]);

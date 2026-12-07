@@ -62,6 +62,13 @@ export interface MainMenuOptions {
   onOpenCustomization?: () => void;
   onOpenAdmin?: () => void;
   onOpenSettings?: () => void;
+  onOpenCarSetup?: () => void;
+  getActiveSetupSummary?: (vehicleId?: string) => {
+    name: string;
+    estimatedTopSpeedKmh: number;
+    aeroBalanceFrontPct: number;
+    gearRatioSet: string;
+  };
   driverManager?: DriverManager;
   onLeavePaddock?: () => void;
   onPaddockReadyToggle?: () => boolean;
@@ -141,6 +148,47 @@ export class MainMenu {
     this.bindEvents();
     this.notifyStageBackdrop();
     void this.generateQrCode();
+  }
+
+  public updateCarSetupUI(vehicleId?: string): void {
+    const summary = this.options.getActiveSetupSummary?.(vehicleId ?? this.getPreviewOrSelectedCarId());
+    if (!summary) return;
+    const nameEls = this.rootElement.querySelectorAll('[data-setup-summary-name]');
+    nameEls.forEach((el) => {
+      el.textContent = summary.name;
+    });
+    const detailEls = this.rootElement.querySelectorAll('[data-setup-summary-detail]');
+    detailEls.forEach((el) => {
+      el.textContent = `${summary.estimatedTopSpeedKmh} km/h · BAL ${summary.aeroBalanceFrontPct}% F · ${summary.gearRatioSet.toUpperCase()}`;
+    });
+  }
+
+  private getPreviewOrSelectedCarId(): string {
+    if (this.viewMode === 'singleplayer' && this.spStage === 'car') {
+      const preview = CAR_CONTENT[this.carPreviewIndex];
+      if (preview && preview.status === 'available') {
+        return preview.id;
+      }
+    }
+    return this.selectedCarId;
+  }
+
+  private renderSetupEntryCardMarkup(buttonId: string, vehicleId?: string): string {
+    const summary = this.options.getActiveSetupSummary?.(vehicleId ?? this.getPreviewOrSelectedCarId()) ?? {
+      name: 'DEFAULT',
+      estimatedTopSpeedKmh: 295,
+      aeroBalanceFrontPct: 44.0,
+      gearRatioSet: 'standard',
+    };
+    return `
+      <div class="setup-menu-entry">
+        <div class="setup-menu-meta">
+          <strong data-setup-summary-name>${escapeHtml(summary.name)}</strong>
+          <small data-setup-summary-detail>${summary.estimatedTopSpeedKmh} km/h &bull; BAL ${summary.aeroBalanceFrontPct}% F &bull; ${escapeHtml(summary.gearRatioSet.toUpperCase())}</small>
+        </div>
+        <button id="${buttonId}" class="setup-menu-open-btn" type="button">TUNE / PRESETS</button>
+      </div>
+    `;
   }
 
   public setPhoneConnected(connected: boolean): void {
@@ -967,6 +1015,7 @@ export class MainMenu {
     const previewCar = CAR_CONTENT[this.carPreviewIndex];
     if (previewCar.status === 'available') {
       this.ensureCompatibleLiveryForVehicle(previewCar.id);
+      this.updateCarSetupUI(previewCar.id);
     }
     this.options.onCarPreviewChanged?.(previewCar.id);
   }
@@ -1040,6 +1089,7 @@ export class MainMenu {
         const previewCar = CAR_CONTENT[this.carPreviewIndex];
         if (previewCar?.status === 'available') {
           this.ensureCompatibleLiveryForVehicle(previewCar.id);
+          this.updateCarSetupUI(previewCar.id);
           this.options.onCarPreviewChanged?.(previewCar.id);
         }
       });
@@ -1056,6 +1106,7 @@ export class MainMenu {
         this.refreshCarCarousel();
         if (CAR_CONTENT[index].status === 'available') {
           this.ensureCompatibleLiveryForVehicle(CAR_CONTENT[index].id);
+          this.updateCarSetupUI(CAR_CONTENT[index].id);
         }
         this.options.onCarPreviewChanged?.(CAR_CONTENT[index].id);
       });
@@ -1197,6 +1248,14 @@ export class MainMenu {
                   <input type="text" id="custom-car-number-input" value="${escapeHtml(this.selectedCarNumber)}" maxlength="3" placeholder="80" autocomplete="off" />
                 </div>
               </div>
+            </section>
+
+            <section class="studio-group">
+              <div class="studio-group-head">
+                <span>CAR SETUP</span>
+                <span class="studio-livery-label">PRESETS &amp; ACC</span>
+              </div>
+              ${this.renderSetupEntryCardMarkup('menu-car-setup-btn', displayCar.id)}
             </section>
           </div>
 
@@ -1342,6 +1401,10 @@ export class MainMenu {
               <span>SESSION</span>
               <strong>${escapeHtml(this.getSessionSummaryText())}</strong>
             </div>
+            <button class="launch-summary-chip" type="button" id="session-car-setup-btn">
+              <span>CAR SETUP</span>
+              <strong data-setup-summary-name>${escapeHtml(this.options.getActiveSetupSummary?.().name || 'DEFAULT')}</strong>
+            </button>
           </div>
 
           <div class="launch-actions-row">
@@ -1488,6 +1551,14 @@ export class MainMenu {
                   <input type="text" id="custom-car-number-input" value="${escapeHtml(this.selectedCarNumber)}" maxlength="3" placeholder="80" autocomplete="off" />
                 </div>
               </div>
+            </section>
+
+            <section class="studio-group">
+              <div class="studio-group-head">
+                <span>CAR SETUP</span>
+                <span class="studio-livery-label">TRACK TUNE</span>
+              </div>
+              ${this.renderSetupEntryCardMarkup('paddock-car-setup-btn')}
             </section>
 
             ${
@@ -1812,6 +1883,9 @@ export class MainMenu {
     this.rootElement.querySelector('#paddock-settings-btn')?.addEventListener('click', () => {
       this.options.onOpenLobbySettings?.();
     });
+    this.rootElement.querySelector('#paddock-car-setup-btn')?.addEventListener('click', () => {
+      this.options.onOpenCarSetup?.();
+    });
   }
 
   private bindEvents(): void {
@@ -1966,8 +2040,22 @@ export class MainMenu {
       this.rootElement.querySelector('#stage-next-btn')?.addEventListener('click', () => {
         this.goToSingleplayerStage('session');
       });
+      this.rootElement.querySelector('#menu-car-setup-btn')?.addEventListener('click', () => {
+        const preview = CAR_CONTENT[this.carPreviewIndex];
+        if (preview && preview.status === 'available' && preview.id !== this.selectedCarId) {
+          this.selectedCarId = preview.id;
+          this.ensureCompatibleLiveryForVehicle(preview.id);
+          this.refreshCarCarousel();
+          this.options.onCarChanged?.(preview.id);
+        }
+        this.options.onOpenCarSetup?.();
+      });
       return;
     }
+
+    this.rootElement.querySelector('#session-car-setup-btn')?.addEventListener('click', () => {
+      this.options.onOpenCarSetup?.();
+    });
 
     // Stage 3: Unified Session Setup (Mode + Laps + Time + Weather + Drive)
     this.rootElement.querySelectorAll<HTMLButtonElement>('[data-mode-id]').forEach((card) => {

@@ -3,6 +3,61 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 
+// src/common/types.ts
+var DEFAULT_CAR_SETUP = {
+  rearWingAngleDeg: 10,
+  frontSplitterClicks: 3,
+  frontRideHeightMm: 60,
+  rearRideHeightMm: 72,
+  drsEnabled: false,
+  finalDriveRatio: 3.44,
+  gearRatioSet: "standard",
+  upshiftRpm: 8800,
+  frontSpringNPerM: 125e3,
+  rearSpringNPerM: 145e3,
+  frontAntiRollNmPerRad: 95e3,
+  rearAntiRollNmPerRad: 75e3,
+  rideHeightOffsetM: 0,
+  frontBumpstopRangeMm: 18,
+  rearBumpstopRangeMm: 22,
+  frontBumpstopRateNPerMm: 500,
+  rearBumpstopRateNPerMm: 500,
+  frontBumpSlow: 1,
+  frontBumpFast: 1,
+  frontReboundSlow: 1,
+  frontReboundFast: 1,
+  rearBumpSlow: 1,
+  rearBumpFast: 1,
+  rearReboundSlow: 1,
+  rearReboundFast: 1,
+  frontCamberDeg: -3.2,
+  rearCamberDeg: -2.6,
+  frontToeDeg: -0.08,
+  rearToeDeg: 0.16,
+  casterDeg: 10.5,
+  diffPreloadNm: 90,
+  diffPowerLock: 0.75,
+  diffCoastLock: 0.45,
+  steeringRatio: 13.5,
+  frontBrakeBias: 0.57,
+  maxBrakeTorqueNm: 6800,
+  brakePadCompound: 2,
+  brakeDuctFront: 3,
+  brakeDuctRear: 3,
+  tireCompound: "slick_medium",
+  tirePressureBarFront: 1.72,
+  tirePressureBarRear: 1.72,
+  tcLevel: 6,
+  tcCutLevel: 5,
+  absLevel: 8,
+  absEnabled: true,
+  ecuMap: "race",
+  espGain: 0.45,
+  counterSteerGain: 0.3,
+  highSpeedLockFraction: 0.35,
+  fuelLoadL: 60
+};
+
 // scripts/track-pipeline/circuits.json
 var circuits_default = {
   version: 1,
@@ -2388,6 +2443,9 @@ var VEHICLE_DATABASE = {
   toyota_gr_supra_gt4_evo: TOYOTA_GR_SUPRA_GT4_EVO
 };
 var VehicleRegistry = class {
+  static hasVehicle(id) {
+    return Object.prototype.hasOwnProperty.call(VEHICLE_DATABASE, id);
+  }
   static getVehicle(id) {
     return VEHICLE_DATABASE[id] ?? PORSCHE_992_RSR;
   }
@@ -2404,6 +2462,201 @@ var VehicleRegistry = class {
     VEHICLE_DATABASE[entry.id] = entry;
   }
 };
+
+// src/common/math.ts
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+// src/common/car-setup.ts
+var VALID_COMPOUNDS = /* @__PURE__ */ new Set([
+  "slick_soft",
+  "slick_medium",
+  "slick_hard",
+  "wet"
+]);
+var VALID_GEAR_SETS = /* @__PURE__ */ new Set(["short", "standard", "long"]);
+var VALID_ECU_MAPS = /* @__PURE__ */ new Set(["quali", "race", "fuel_save", "wet"]);
+function computeEffectiveGearRatios(profile, setup) {
+  const baseRatios = profile.transmission.ratios;
+  const count = baseRatios.length;
+  if (Array.isArray(setup.customGearRatios) && setup.customGearRatios.length === count) {
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const base = baseRatios[i];
+      const raw = typeof setup.customGearRatios[i] === "number" && Number.isFinite(setup.customGearRatios[i]) ? setup.customGearRatios[i] : base;
+      let val = clamp(Number(raw.toFixed(3)), Number((base * 0.85).toFixed(3)), Number((base * 1.15).toFixed(3)));
+      if (i > 0 && val > out[i - 1] - 0.04) {
+        val = Number(Math.max(0.55, out[i - 1] - 0.04).toFixed(3));
+      }
+      out.push(val);
+    }
+    return out;
+  }
+  return baseRatios.map((r, i) => {
+    const t = count > 1 ? i / (count - 1) : 0;
+    const mult = setup.gearRatioSet === "long" ? 1 - 0.09 * t : setup.gearRatioSet === "short" ? 1 + 0.06 * t : 1;
+    return Number((r * mult).toFixed(3));
+  });
+}
+function getDefaultRideHeightsForClass(carClass) {
+  const cls = (carClass || "").toUpperCase();
+  if (cls.includes("F1")) return { frontMm: 46, rearMm: 56 };
+  if (cls.includes("LMH") || cls.includes("LMDH") || cls === "GTP" || cls.includes("LMP")) {
+    return { frontMm: 50, rearMm: 62 };
+  }
+  if (cls.includes("GT4")) return { frontMm: 68, rearMm: 80 };
+  return { frontMm: 60, rearMm: 72 };
+}
+function createDefaultCarSetup(profile) {
+  const baseHeights = getDefaultRideHeightsForClass(profile.class);
+  const compound = VALID_COMPOUNDS.has(
+    profile.tires.compound
+  ) ? profile.tires.compound : "slick_medium";
+  const tcDefault = clamp(Math.round((profile.assists.tractionControl ?? 0.6) * 10), 0, 10);
+  const absDefault = profile.assists.abs === false ? 0 : 8;
+  return {
+    ...DEFAULT_CAR_SETUP,
+    frontRideHeightMm: baseHeights.frontMm,
+    rearRideHeightMm: baseHeights.rearMm,
+    drsEnabled: Boolean(profile.aero.drs),
+    finalDriveRatio: profile.transmission.finalDrive,
+    gearRatioSet: "standard",
+    upshiftRpm: profile.transmission.upshiftRpm,
+    frontSpringNPerM: profile.suspension.front.springNPerM,
+    rearSpringNPerM: profile.suspension.rear.springNPerM,
+    frontAntiRollNmPerRad: profile.suspension.front.antiRollNmPerRad,
+    rearAntiRollNmPerRad: profile.suspension.rear.antiRollNmPerRad,
+    frontBrakeBias: profile.brakes.frontBias,
+    maxBrakeTorqueNm: profile.brakes.maxTorqueNm,
+    tireCompound: compound,
+    tcLevel: tcDefault,
+    tcCutLevel: clamp(Math.round(tcDefault * 0.85), 0, 10),
+    absLevel: absDefault,
+    absEnabled: profile.assists.abs !== false,
+    espGain: profile.assists.stability ?? DEFAULT_CAR_SETUP.espGain,
+    counterSteerGain: profile.assists.counterSteer ?? DEFAULT_CAR_SETUP.counterSteerGain,
+    highSpeedLockFraction: profile.steering.highSpeedLockFraction ?? DEFAULT_CAR_SETUP.highSpeedLockFraction
+  };
+}
+function asFiniteNumber(val, fallback) {
+  return typeof val === "number" && Number.isFinite(val) ? val : fallback;
+}
+function sanitizeCarSetup(raw, profile) {
+  const base = createDefaultCarSetup(profile);
+  if (!raw || typeof raw !== "object") {
+    return base;
+  }
+  const baseFd = profile.transmission.finalDrive;
+  const minFd = Math.min(2.5, Number((baseFd * 0.75).toFixed(2)));
+  const maxFd = Math.max(5.5, Number((baseFd * 1.25).toFixed(2)));
+  const minUpshift = Math.max(profile.engine.idleRpm + 500, Math.round(profile.engine.redlineRpm * 0.8));
+  const maxUpshift = profile.engine.limiterRpm;
+  const frontSpringBase = profile.suspension.front.springNPerM;
+  const rearSpringBase = profile.suspension.rear.springNPerM;
+  const frontArbBase = profile.suspension.front.antiRollNmPerRad;
+  const rearArbBase = profile.suspension.rear.antiRollNmPerRad;
+  const padRaw = asFiniteNumber(raw.brakePadCompound, base.brakePadCompound);
+  const clampedPad = clamp(Math.round(padRaw), 1, 4);
+  const absLevel = clamp(Math.round(asFiniteNumber(raw.absLevel, base.absLevel)), 0, 10);
+  const absEnabled = typeof raw.absEnabled === "boolean" ? raw.absEnabled && absLevel > 0 : absLevel > 0;
+  return {
+    rearWingAngleDeg: clamp(asFiniteNumber(raw.rearWingAngleDeg, base.rearWingAngleDeg), 0, 20),
+    frontSplitterClicks: clamp(Math.round(asFiniteNumber(raw.frontSplitterClicks, base.frontSplitterClicks)), 0, 8),
+    frontRideHeightMm: clamp(Math.round(asFiniteNumber(raw.frontRideHeightMm, base.frontRideHeightMm)), 42, 95),
+    rearRideHeightMm: clamp(Math.round(asFiniteNumber(raw.rearRideHeightMm, base.rearRideHeightMm)), 46, 105),
+    drsEnabled: typeof raw.drsEnabled === "boolean" ? raw.drsEnabled : base.drsEnabled,
+    finalDriveRatio: clamp(Number(asFiniteNumber(raw.finalDriveRatio, base.finalDriveRatio).toFixed(3)), minFd, maxFd),
+    gearRatioSet: VALID_GEAR_SETS.has(raw.gearRatioSet) ? raw.gearRatioSet : base.gearRatioSet,
+    customGearRatios: Array.isArray(raw.customGearRatios) && raw.customGearRatios.length === profile.transmission.ratios.length ? computeEffectiveGearRatios(profile, {
+      gearRatioSet: VALID_GEAR_SETS.has(raw.gearRatioSet) ? raw.gearRatioSet : base.gearRatioSet,
+      customGearRatios: raw.customGearRatios
+    }) : void 0,
+    upshiftRpm: clamp(Math.round(asFiniteNumber(raw.upshiftRpm, base.upshiftRpm)), minUpshift, maxUpshift),
+    frontSpringNPerM: clamp(
+      Math.round(asFiniteNumber(raw.frontSpringNPerM, base.frontSpringNPerM)),
+      Math.round(frontSpringBase * 0.65),
+      Math.round(frontSpringBase * 1.45)
+    ),
+    rearSpringNPerM: clamp(
+      Math.round(asFiniteNumber(raw.rearSpringNPerM, base.rearSpringNPerM)),
+      Math.round(rearSpringBase * 0.65),
+      Math.round(rearSpringBase * 1.45)
+    ),
+    frontAntiRollNmPerRad: clamp(
+      Math.round(asFiniteNumber(raw.frontAntiRollNmPerRad, base.frontAntiRollNmPerRad)),
+      Math.round(frontArbBase * 0.45),
+      Math.round(frontArbBase * 1.65)
+    ),
+    rearAntiRollNmPerRad: clamp(
+      Math.round(asFiniteNumber(raw.rearAntiRollNmPerRad, base.rearAntiRollNmPerRad)),
+      Math.round(rearArbBase * 0.45),
+      Math.round(rearArbBase * 1.65)
+    ),
+    rideHeightOffsetM: clamp(asFiniteNumber(raw.rideHeightOffsetM, base.rideHeightOffsetM), -0.015, 0.02),
+    frontBumpstopRangeMm: clamp(Math.round(asFiniteNumber(raw.frontBumpstopRangeMm, base.frontBumpstopRangeMm)), 5, 45),
+    rearBumpstopRangeMm: clamp(Math.round(asFiniteNumber(raw.rearBumpstopRangeMm, base.rearBumpstopRangeMm)), 5, 50),
+    frontBumpstopRateNPerMm: clamp(Math.round(asFiniteNumber(raw.frontBumpstopRateNPerMm, base.frontBumpstopRateNPerMm)), 200, 1200),
+    rearBumpstopRateNPerMm: clamp(Math.round(asFiniteNumber(raw.rearBumpstopRateNPerMm, base.rearBumpstopRateNPerMm)), 200, 1200),
+    frontBumpSlow: clamp(Number(asFiniteNumber(raw.frontBumpSlow, base.frontBumpSlow).toFixed(2)), 0.55, 1.6),
+    frontBumpFast: clamp(Number(asFiniteNumber(raw.frontBumpFast, base.frontBumpFast).toFixed(2)), 0.55, 1.6),
+    frontReboundSlow: clamp(Number(asFiniteNumber(raw.frontReboundSlow, base.frontReboundSlow).toFixed(2)), 0.55, 1.6),
+    frontReboundFast: clamp(Number(asFiniteNumber(raw.frontReboundFast, base.frontReboundFast).toFixed(2)), 0.55, 1.6),
+    rearBumpSlow: clamp(Number(asFiniteNumber(raw.rearBumpSlow, base.rearBumpSlow).toFixed(2)), 0.55, 1.6),
+    rearBumpFast: clamp(Number(asFiniteNumber(raw.rearBumpFast, base.rearBumpFast).toFixed(2)), 0.55, 1.6),
+    rearReboundSlow: clamp(Number(asFiniteNumber(raw.rearReboundSlow, base.rearReboundSlow).toFixed(2)), 0.55, 1.6),
+    rearReboundFast: clamp(Number(asFiniteNumber(raw.rearReboundFast, base.rearReboundFast).toFixed(2)), 0.55, 1.6),
+    frontCamberDeg: clamp(Number(asFiniteNumber(raw.frontCamberDeg, base.frontCamberDeg).toFixed(1)), -4.2, -0.8),
+    rearCamberDeg: clamp(Number(asFiniteNumber(raw.rearCamberDeg, base.rearCamberDeg).toFixed(1)), -3.8, -0.5),
+    frontToeDeg: clamp(Number(asFiniteNumber(raw.frontToeDeg, base.frontToeDeg).toFixed(2)), -0.4, 0.4),
+    rearToeDeg: clamp(Number(asFiniteNumber(raw.rearToeDeg, base.rearToeDeg).toFixed(2)), -0.2, 0.5),
+    casterDeg: clamp(Number(asFiniteNumber(raw.casterDeg, base.casterDeg).toFixed(1)), 6, 15),
+    diffPreloadNm: clamp(Math.round(asFiniteNumber(raw.diffPreloadNm, base.diffPreloadNm)), 20, 300),
+    diffPowerLock: clamp(Number(asFiniteNumber(raw.diffPowerLock, base.diffPowerLock).toFixed(2)), 0.25, 0.95),
+    diffCoastLock: clamp(Number(asFiniteNumber(raw.diffCoastLock, base.diffCoastLock).toFixed(2)), 0.15, 0.85),
+    steeringRatio: clamp(Number(asFiniteNumber(raw.steeringRatio, base.steeringRatio).toFixed(1)), 10, 18),
+    frontBrakeBias: clamp(Number(asFiniteNumber(raw.frontBrakeBias, base.frontBrakeBias).toFixed(3)), 0.48, 0.68),
+    maxBrakeTorqueNm: clamp(Math.round(asFiniteNumber(raw.maxBrakeTorqueNm, base.maxBrakeTorqueNm)), 2500, 9e3),
+    brakePadCompound: clampedPad,
+    brakeDuctFront: clamp(Math.round(asFiniteNumber(raw.brakeDuctFront, base.brakeDuctFront)), 0, 6),
+    brakeDuctRear: clamp(Math.round(asFiniteNumber(raw.brakeDuctRear, base.brakeDuctRear)), 0, 6),
+    tireCompound: VALID_COMPOUNDS.has(raw.tireCompound) ? raw.tireCompound : base.tireCompound,
+    tirePressureBarFront: clamp(Number(asFiniteNumber(raw.tirePressureBarFront, base.tirePressureBarFront).toFixed(2)), 1.4, 2.2),
+    tirePressureBarRear: clamp(Number(asFiniteNumber(raw.tirePressureBarRear, base.tirePressureBarRear).toFixed(2)), 1.4, 2.2),
+    tcLevel: clamp(Math.round(asFiniteNumber(raw.tcLevel, base.tcLevel)), 0, 10),
+    tcCutLevel: clamp(Math.round(asFiniteNumber(raw.tcCutLevel, base.tcCutLevel)), 0, 10),
+    absLevel,
+    absEnabled,
+    ecuMap: VALID_ECU_MAPS.has(raw.ecuMap) ? raw.ecuMap : base.ecuMap,
+    espGain: clamp(Number(asFiniteNumber(raw.espGain, base.espGain).toFixed(2)), 0, 1),
+    counterSteerGain: clamp(Number(asFiniteNumber(raw.counterSteerGain, base.counterSteerGain).toFixed(2)), 0, 1),
+    highSpeedLockFraction: clamp(Number(asFiniteNumber(raw.highSpeedLockFraction, base.highSpeedLockFraction).toFixed(2)), 0.25, 0.55),
+    fuelLoadL: clamp(Math.round(asFiniteNumber(raw.fuelLoadL, base.fuelLoadL)), 5, 110)
+  };
+}
+function validateSetupPresetName(rawName) {
+  const cleanName = String(rawName ?? "").trim().replace(/\s+/g, " ");
+  if (cleanName.length < 2) {
+    return { valid: false, reason: "Setup name must be at least 2 characters." };
+  }
+  if (cleanName.length > 32) {
+    return { valid: false, reason: "Setup name must be 32 characters or fewer." };
+  }
+  if (!/^[a-zA-Z0-9 _\-().+/#]+$/.test(cleanName)) {
+    return {
+      valid: false,
+      reason: "Use letters, numbers, spaces, or _ - ( ) . + / # only."
+    };
+  }
+  const profanityCheck = isProfaneOrBanned(cleanName);
+  if (profanityCheck.isBanned) {
+    return {
+      valid: false,
+      reason: profanityCheck.reason || "Setup name violates content moderation policy."
+    };
+  }
+  return { valid: true, cleanName };
+}
 
 // src/common/auth/social-types.ts
 var COSMETIC_CATALOG = [
@@ -2470,6 +2723,8 @@ var DriverDatabase = class {
   auditLogs = [];
   chatMutes = /* @__PURE__ */ new Map();
   testOrders = /* @__PURE__ */ new Map();
+  carSetups = /* @__PURE__ */ new Map();
+  // userId -> presets
   chatLastSentAt = /* @__PURE__ */ new Map();
   // Pairing tokens: pairToken -> SessionPairingToken
   pairingTokens = /* @__PURE__ */ new Map();
@@ -2565,7 +2820,7 @@ var DriverDatabase = class {
   }
   serializeState() {
     return {
-      version: 3,
+      version: 4,
       users: Array.from(this.users.entries()),
       passwords: Array.from(this.passwords.entries()),
       sessions: Array.from(this.sessions.entries()),
@@ -2583,6 +2838,7 @@ var DriverDatabase = class {
       auditLogs: this.auditLogs,
       chatMutes: Array.from(this.chatMutes.entries()),
       testOrders: Array.from(this.testOrders.entries()),
+      carSetups: Array.from(this.carSetups.entries()),
       authorizedShortTags: Array.from(this.authorizedShortTags)
     };
   }
@@ -2680,6 +2936,9 @@ var DriverDatabase = class {
       }
       if (Array.isArray(data.testOrders)) {
         this.testOrders = new Map(data.testOrders);
+      }
+      if (Array.isArray(data.carSetups)) {
+        this.carSetups = new Map(data.carSetups);
       }
       if (Array.isArray(data.authorizedShortTags)) {
         for (const tag of data.authorizedShortTags) {
@@ -4353,6 +4612,103 @@ var DriverDatabase = class {
     inbox.length = 0;
     return { success: true, messages };
   }
+  // ==========================================
+  // ACCOUNT-BOUND CROSS-TRACK CAR SETUP PRESETS
+  // ==========================================
+  getUserCarSetups(userId, vehicleId) {
+    const list = this.carSetups.get(userId) || [];
+    const filtered = vehicleId ? list.filter((item) => item.vehicleId === vehicleId) : list;
+    return filtered.slice().sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  replaceUserCarSetups(userId, presets) {
+    const clean = presets.filter((p) => p && p.userId === userId && VehicleRegistry.hasVehicle(p.vehicleId)).map((p) => ({
+      ...p,
+      setup: sanitizeCarSetup(p.setup, VehicleRegistry.getVehicle(p.vehicleId))
+    }));
+    this.carSetups.set(userId, clean);
+  }
+  saveUserCarSetup(userId, vehicleId, name, rawSetup, presetId) {
+    if (!this.users.has(userId)) {
+      return { success: false, message: "Account not found." };
+    }
+    if (!VehicleRegistry.hasVehicle(vehicleId)) {
+      return { success: false, message: "Unknown vehicle profile." };
+    }
+    const nameCheck = validateSetupPresetName(name);
+    if (!nameCheck.valid || !nameCheck.cleanName) {
+      return { success: false, message: nameCheck.reason || "Invalid setup name." };
+    }
+    const profile = VehicleRegistry.getVehicle(vehicleId);
+    const sanitizedSetup = sanitizeCarSetup(rawSetup, profile);
+    const existing = [...this.carSetups.get(userId) || []];
+    const now = Date.now();
+    const targetNameLower = nameCheck.cleanName.toLowerCase();
+    let existingIdx = presetId ? existing.findIndex((p) => p.id === presetId) : -1;
+    if (existingIdx >= 0 && existing[existingIdx].userId !== userId) {
+      return { success: false, message: "Cannot modify another driver preset." };
+    }
+    if (existingIdx < 0) {
+      existingIdx = existing.findIndex(
+        (p) => p.vehicleId === vehicleId && p.name.toLowerCase() === targetNameLower
+      );
+    }
+    let saved;
+    if (existingIdx >= 0) {
+      saved = {
+        ...existing[existingIdx],
+        vehicleId,
+        name: nameCheck.cleanName,
+        setup: sanitizedSetup,
+        updatedAt: now
+      };
+      existing[existingIdx] = saved;
+    } else {
+      const carCount = existing.filter((p) => p.vehicleId === vehicleId).length;
+      if (carCount >= 25) {
+        return { success: false, message: "Maximum 25 saved setups per car." };
+      }
+      if (existing.length >= 100) {
+        return { success: false, message: "Maximum 100 saved setups per account." };
+      }
+      saved = {
+        id: `stp_${crypto.randomBytes(8).toString("hex")}`,
+        userId,
+        vehicleId,
+        name: nameCheck.cleanName,
+        setup: sanitizedSetup,
+        createdAt: now,
+        updatedAt: now
+      };
+      existing.unshift(saved);
+    }
+    this.carSetups.set(userId, existing);
+    this.saveToDisk();
+    return {
+      success: true,
+      preset: saved,
+      presets: this.getUserCarSetups(userId)
+    };
+  }
+  deleteUserCarSetup(userId, presetId) {
+    if (!presetId) {
+      return { success: false, message: "Missing preset ID." };
+    }
+    const existing = this.carSetups.get(userId) || [];
+    const idx = existing.findIndex((p) => p.id === presetId);
+    if (idx < 0) {
+      return { success: false, message: "Saved setup not found for your account." };
+    }
+    if (existing[idx].userId !== userId) {
+      return { success: false, message: "Forbidden: preset belongs to another driver." };
+    }
+    const next = existing.filter((p) => p.id !== presetId);
+    this.carSetups.set(userId, next);
+    this.saveToDisk();
+    return {
+      success: true,
+      presets: this.getUserCarSetups(userId)
+    };
+  }
   pruneStalePairSignals(now) {
     const maxAgeMs = 10 * 60 * 1e3;
     for (const [key, session] of this.pairSignals.entries()) {
@@ -5352,6 +5708,45 @@ async function resolveServerIceServers(env = process.env, fetchImpl = globalThis
   };
 }
 
+// src/server/setup-store.ts
+import { getCache as getCache4 } from "@vercel/functions";
+var SETUP_TTL_SEC = 60 * 60 * 24 * 30;
+var cachedSetupNamespace = null;
+function isSharedSetupStoreEnabled() {
+  return typeof process !== "undefined" && process.env?.VERCEL === "1";
+}
+function getSetupCache() {
+  if (!isSharedSetupStoreEnabled()) return null;
+  if (cachedSetupNamespace) return cachedSetupNamespace;
+  try {
+    cachedSetupNamespace = getCache4({ namespace: "fow-car-setups" });
+    return cachedSetupNamespace;
+  } catch {
+    return null;
+  }
+}
+function setupsKey(userId) {
+  return `setups:${encodeURIComponent(userId)}`;
+}
+async function loadSharedUserSetups(userId) {
+  const cache = getSetupCache();
+  if (!cache) return null;
+  try {
+    const raw = await cache.get(setupsKey(userId));
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return null;
+  }
+}
+async function saveSharedUserSetups(userId, presets) {
+  const cache = getSetupCache();
+  if (!cache) return;
+  try {
+    await cache.set(setupsKey(userId), presets, { ttl: SETUP_TTL_SEC });
+  } catch {
+  }
+}
+
 // src/server/api-dispatcher.ts
 async function readJsonBody(req) {
   const preParsed = req.body;
@@ -6100,6 +6495,66 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       success: true,
       ...resolved
     });
+    return true;
+  }
+  if (pathname === "/api/setups" && req.method === "GET") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const userId = authenticatedSession.auth.account.id;
+    const vehicleId = url.searchParams.get("vehicleId") || void 0;
+    const shared = await loadSharedUserSetups(userId);
+    if (shared && shared.length > 0 && db.getUserCarSetups(userId).length === 0) {
+      db.replaceUserCarSetups(userId, shared);
+    }
+    const presets = db.getUserCarSetups(userId, vehicleId);
+    sendJson(res, 200, { success: true, presets });
+    return true;
+  }
+  if (pathname === "/api/setups" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const userId = authenticatedSession.auth.account.id;
+    const body = await readJsonBody(req);
+    if (!body?.vehicleId || !body?.name || !body?.setup) {
+      sendJson(res, 400, { success: false, message: "Missing vehicleId, name, or setup payload." });
+      return true;
+    }
+    const shared = await loadSharedUserSetups(userId);
+    if (shared && shared.length > 0 && db.getUserCarSetups(userId).length === 0) {
+      db.replaceUserCarSetups(userId, shared);
+    }
+    const result = db.saveUserCarSetup(userId, body.vehicleId, body.name, body.setup, body.presetId);
+    if (result.success && result.presets) {
+      await saveSharedUserSetups(userId, result.presets);
+    }
+    sendJson(res, result.success ? 200 : 400, result);
+    return true;
+  }
+  if (pathname === "/api/setups/delete" && req.method === "POST") {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const userId = authenticatedSession.auth.account.id;
+    const body = await readJsonBody(req);
+    if (!body?.presetId) {
+      sendJson(res, 400, { success: false, message: "Missing presetId." });
+      return true;
+    }
+    const shared = await loadSharedUserSetups(userId);
+    if (shared && shared.length > 0 && db.getUserCarSetups(userId).length === 0) {
+      db.replaceUserCarSetups(userId, shared);
+    }
+    const result = db.deleteUserCarSetup(userId, body.presetId);
+    if (result.success && result.presets) {
+      await saveSharedUserSetups(userId, result.presets);
+    }
+    const filtered = result.success && result.presets && body.vehicleId ? result.presets.filter((p) => p.vehicleId === body.vehicleId) : result.presets;
+    sendJson(res, result.success ? 200 : 400, { ...result, presets: filtered });
     return true;
   }
   return false;

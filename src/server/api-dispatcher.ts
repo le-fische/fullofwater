@@ -42,6 +42,9 @@ import {
   removeSharedLeaderboardEntry,
 } from './leaderboard-store';
 import { resolveServerIceServers } from './ice-servers';
+import { loadSharedUserSetups, saveSharedUserSetups } from './setup-store';
+import type { SavedCarSetupPreset } from '../common/car-setup';
+import type { CarSetup } from '../common/types';
 
 async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
   // Vercel Node.js serverless runtime pre-parses req.body and drains the stream
@@ -995,6 +998,80 @@ export async function handleApiRequest(
       success: true,
       ...resolved,
     });
+    return true;
+  }
+
+  // 18. GET /api/setups (Account-bound cross-track car setups)
+  if (pathname === '/api/setups' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const userId = authenticatedSession.auth.account!.id;
+    const vehicleId = url.searchParams.get('vehicleId') || undefined;
+    const shared = await loadSharedUserSetups(userId);
+    if (shared && shared.length > 0 && db.getUserCarSetups(userId).length === 0) {
+      db.replaceUserCarSetups(userId, shared);
+    }
+    const presets = db.getUserCarSetups(userId, vehicleId);
+    sendJson(res, 200, { success: true, presets });
+    return true;
+  }
+
+  // 19. POST /api/setups (Save or overwrite account-bound censored preset)
+  if (pathname === '/api/setups' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const userId = authenticatedSession.auth.account!.id;
+    const body = await readJsonBody<{
+      vehicleId?: string;
+      name?: string;
+      setup?: Partial<CarSetup>;
+      presetId?: string;
+    }>(req);
+    if (!body?.vehicleId || !body?.name || !body?.setup) {
+      sendJson(res, 400, { success: false, message: 'Missing vehicleId, name, or setup payload.' } satisfies ApiResult);
+      return true;
+    }
+    const shared = await loadSharedUserSetups(userId);
+    if (shared && shared.length > 0 && db.getUserCarSetups(userId).length === 0) {
+      db.replaceUserCarSetups(userId, shared);
+    }
+    const result = db.saveUserCarSetup(userId, body.vehicleId, body.name, body.setup, body.presetId);
+    if (result.success && result.presets) {
+      await saveSharedUserSetups(userId, result.presets);
+    }
+    sendJson(res, result.success ? 200 : 400, result);
+    return true;
+  }
+
+  // 20. POST /api/setups/delete (Delete owned saved preset)
+  if (pathname === '/api/setups/delete' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const userId = authenticatedSession.auth.account!.id;
+    const body = await readJsonBody<{ presetId?: string; vehicleId?: string }>(req);
+    if (!body?.presetId) {
+      sendJson(res, 400, { success: false, message: 'Missing presetId.' } satisfies ApiResult);
+      return true;
+    }
+    const shared = await loadSharedUserSetups(userId);
+    if (shared && shared.length > 0 && db.getUserCarSetups(userId).length === 0) {
+      db.replaceUserCarSetups(userId, shared);
+    }
+    const result = db.deleteUserCarSetup(userId, body.presetId);
+    if (result.success && result.presets) {
+      await saveSharedUserSetups(userId, result.presets);
+    }
+    const filtered =
+      result.success && result.presets && body.vehicleId
+        ? result.presets.filter((p: SavedCarSetupPreset) => p.vehicleId === body.vehicleId)
+        : result.presets;
+    sendJson(res, result.success ? 200 : 400, { ...result, presets: filtered });
     return true;
   }
 

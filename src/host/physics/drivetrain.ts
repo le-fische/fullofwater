@@ -1,4 +1,5 @@
-import { CarProfile } from '../../common/types';
+import { CarProfile, CarSetup } from '../../common/types';
+import { computeEffectiveGearRatios } from '../../common/car-setup';
 import { clamp, lerp } from '../../common/math';
 
 export class Drivetrain {
@@ -15,6 +16,9 @@ export class Drivetrain {
   private postDownshiftInhibitTimer = 0;
   private reverseLock = false;
   private finalDriveOverride: number | null = null;
+  private gearRatioSet: CarSetup['gearRatioSet'] = 'standard';
+  private customGearRatiosOverride: number[] | null = null;
+  private ecuMap: CarSetup['ecuMap'] = 'race';
   private upshiftRpmOverride: number | null = null;
   private manualMode = false;
   private clutchInput = 0;
@@ -84,6 +88,28 @@ export class Drivetrain {
     this.upshiftRpmOverride = clamp(rpm, minUpshift, this.profile.engine.limiterRpm);
   }
 
+  public setGearRatioSet(set: CarSetup['gearRatioSet']): void {
+    this.gearRatioSet = set;
+  }
+
+  public setCustomGearRatios(ratios?: number[]): void {
+    this.customGearRatiosOverride =
+      Array.isArray(ratios) && ratios.length === this.profile.transmission.ratios.length
+        ? [...ratios]
+        : null;
+  }
+
+  public setEcuMap(map: CarSetup['ecuMap']): void {
+    this.ecuMap = map;
+  }
+
+  public getFuelBurnMultiplier(): number {
+    if (this.ecuMap === 'quali') return 1.12;
+    if (this.ecuMap === 'fuel_save') return 0.84;
+    if (this.ecuMap === 'wet') return 0.96;
+    return 1.0;
+  }
+
   /**
    * Linear interpolation of engine torque from RPM curve.
    */
@@ -133,7 +159,11 @@ export class Drivetrain {
     clutchInput: number;
   } {
     const { idleRpm, redlineRpm, limiterRpm, engineBrakeNm } = this.profile.engine;
-    const { ratios, reverse, shiftTimeS, downshiftRpm } = this.profile.transmission;
+    const { reverse, shiftTimeS, downshiftRpm } = this.profile.transmission;
+    const ratios = computeEffectiveGearRatios(this.profile, {
+      gearRatioSet: this.gearRatioSet,
+      customGearRatios: this.customGearRatiosOverride ?? undefined,
+    });
     const finalDrive = this.finalDriveOverride ?? this.profile.transmission.finalDrive;
     const upshiftRpm = this.upshiftRpmOverride ?? this.profile.transmission.upshiftRpm;
 
@@ -197,7 +227,8 @@ export class Drivetrain {
 
     // In reverse, the brake pedal acts as reverse throttle, and throttle pedal acts as brake
     const inReverse = this.currentGear === -1;
-    const effectiveThrottle = inReverse ? brake : throttle;
+    const rawEffectiveThrottle = inReverse ? brake : throttle;
+    const effectiveThrottle = this.ecuMap === 'wet' ? Math.pow(clamp(rawEffectiveThrottle, 0, 1), 1.35) : rawEffectiveThrottle;
 
     // Direction & Neutral/Reverse transition logic:
     // Standstill threshold: < 0.6 km/h (~0.16 m/s) is true standstill.
@@ -391,7 +422,9 @@ export class Drivetrain {
           limiterCut = Math.max(0.0, 1.0 - (this.currentRpm - redlineRpm) / (limiterRpm - redlineRpm));
         }
 
-        const engineTorque = peakTorque * effectiveThrottle * tcTorqueFactor * clutchFactor * limiterCut;
+        const ecuTorqueMult =
+          this.ecuMap === 'quali' ? 1.03 : this.ecuMap === 'fuel_save' ? 0.93 : this.ecuMap === 'wet' ? 0.95 : 1.0;
+        const engineTorque = peakTorque * ecuTorqueMult * effectiveThrottle * tcTorqueFactor * clutchFactor * limiterCut;
 
         // Mechanical coupling: if wheels are spinning faster than limiter RPM, engine provides compression drag
         if (coupledRpm > limiterRpm && this.currentGear > 0) {

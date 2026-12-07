@@ -13,7 +13,10 @@ export class DrivingAssists {
 
   // Dynamic setup overrides
   private tcLevel = 6; // 0 (off) to 10 (max)
+  private tcCutLevel = 5; // TC2 torque cut severity 0..10
+  private absLevel = 8; // 0 (off) to 10 (max)
   private absEnabled = true;
+  private steeringRatio = 13.5; // Baseline 13.5
   private espGainOverride: number | null = null;
   private counterSteerOverride: number | null = null;
   private highSpeedLockOverride: number | null = null;
@@ -32,8 +35,23 @@ export class DrivingAssists {
     return this.tcLevel;
   }
 
+  public setTcCutLevel(level: number): void {
+    this.tcCutLevel = clamp(Math.round(level), 0, 10);
+  }
+
+  public setAbsLevel(level: number): void {
+    this.absLevel = clamp(Math.round(level), 0, 10);
+    this.absEnabled = this.absLevel > 0;
+  }
+
+  public setSteeringRatio(ratio: number): void {
+    this.steeringRatio = clamp(ratio, 10.0, 18.0);
+  }
+
   public setAbsEnabled(enabled: boolean): void {
     this.absEnabled = enabled;
+    if (!enabled) this.absLevel = 0;
+    else if (this.absLevel <= 0) this.absLevel = 8;
   }
 
   public getAbsEnabled(): boolean {
@@ -121,7 +139,8 @@ export class DrivingAssists {
   private frontSlipLimitDeg: number | null = null;
 
   public processWheelSteering(normalizedInputSteer: number, speedKmh = 0): number {
-    const maxWheelAngleDeg = this.profile.steering.maxWheelAngleDeg;
+    const ratioScale = clamp(13.5 / this.steeringRatio, 0.72, 1.32);
+    const maxWheelAngleDeg = this.profile.steering.maxWheelAngleDeg * ratioScale;
     const speedSensitivityStartKmh = this.profile.steering.speedSensitivityStartKmh;
     const highSpeedLockFraction = this.highSpeedLockOverride ?? this.profile.steering.highSpeedLockFraction;
 
@@ -160,8 +179,8 @@ export class DrivingAssists {
     frontAxleVelAngleRad: number | null = null
   ): number {
     void chassisSideslipRad;
-    const { maxWheelAngleDeg, maxRateDegPerS, speedSensitivityStartKmh } =
-      this.profile.steering;
+    const { maxRateDegPerS, speedSensitivityStartKmh } = this.profile.steering;
+    const maxWheelAngleDeg = this.profile.steering.maxWheelAngleDeg * clamp(13.5 / this.steeringRatio, 0.72, 1.32);
     const highSpeedLockFraction = this.highSpeedLockOverride ?? this.profile.steering.highSpeedLockFraction;
     const counterSteerCoeff = this.counterSteerOverride ?? (this.profile.assists.counterSteer ?? 0.30);
     if (this.frontSlipLimitDeg === null) this.frontSlipLimitDeg = this.computeFrontSlipLimitDeg();
@@ -276,7 +295,7 @@ export class DrivingAssists {
       return 1.0;
     }
 
-    const tcStrength = this.tcLevel / 6.0; // 1.0 at baseline level 6
+    const tcStrength = (this.tcCutLevel / 6.0); // TC2 cut severity (1.0 at baseline 6)
     const maxRearSlip = Math.max(rearSlipRatios[0], rearSlipRatios[1]);
     const slipThreshold = clamp(0.24 - this.tcLevel * 0.01, 0.12, 0.24);
 
@@ -304,14 +323,15 @@ export class DrivingAssists {
     isSteeredWheel = false,
     steerAngleAbsRad = 0
   ): number {
-    if (!this.absEnabled) {
+    if (!this.absEnabled || this.absLevel <= 0) {
       this.isAbsActive = false;
       return rawBrakeTorque;
     }
+    const levelFactor = (this.absLevel - 8) * 0.005;
     // Steered front wheels under corner entry steer target a tighter slip window (-0.12)
     // to preserve lateral cornering force fy on the friction circle
     const isTrailBraking = isSteeredWheel && steerAngleAbsRad > 0.04;
-    const absThreshold = isTrailBraking ? -0.12 : -0.16;
+    const absThreshold = (isTrailBraking ? -0.12 : -0.16) + levelFactor;
 
     if (slipRatio < absThreshold) {
       this.isAbsActive = true;

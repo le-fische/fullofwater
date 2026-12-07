@@ -27,6 +27,12 @@ import {
 } from '../../common/auth/moderation';
 import { SECTOR_LAYOUT_VERSION } from '../../common/track-sectors';
 import { VehicleRegistry } from '../../common/vehicle-registry';
+import { CarSetup } from '../../common/types';
+import {
+  SavedCarSetupPreset,
+  sanitizeCarSetup,
+  validateSetupPresetName,
+} from '../../common/car-setup';
 import {
   AdminAction,
   AdminDriverRow,
@@ -114,6 +120,7 @@ export class DriverDatabase {
   private auditLogs: AuditLogEntry[] = [];
   private chatMutes = new Map<string, number>();
   private testOrders = new Map<string, CheckoutReceipt & { userId: string; createdAt: number }>();
+  private carSetups = new Map<string, SavedCarSetupPreset[]>(); // userId -> presets
   private chatLastSentAt = new Map<string, number>();
 
   // Pairing tokens: pairToken -> SessionPairingToken
@@ -231,7 +238,7 @@ export class DriverDatabase {
 
   private serializeState() {
     return {
-      version: 3,
+      version: 4,
       users: Array.from(this.users.entries()),
       passwords: Array.from(this.passwords.entries()),
       sessions: Array.from(this.sessions.entries()),
@@ -249,6 +256,7 @@ export class DriverDatabase {
       auditLogs: this.auditLogs,
       chatMutes: Array.from(this.chatMutes.entries()),
       testOrders: Array.from(this.testOrders.entries()),
+      carSetups: Array.from(this.carSetups.entries()),
       authorizedShortTags: Array.from(this.authorizedShortTags),
     };
   }
@@ -349,6 +357,9 @@ export class DriverDatabase {
       }
       if (Array.isArray(data.testOrders)) {
         this.testOrders = new Map(data.testOrders);
+      }
+      if (Array.isArray(data.carSetups)) {
+        this.carSetups = new Map(data.carSetups);
       }
       if (Array.isArray(data.authorizedShortTags)) {
         for (const tag of data.authorizedShortTags) {
@@ -2412,6 +2423,130 @@ export class DriverDatabase {
     inbox.length = 0; // Drain messages
 
     return { success: true, messages };
+  }
+
+  // ==========================================
+  // ACCOUNT-BOUND CROSS-TRACK CAR SETUP PRESETS
+  // ==========================================
+
+  public getUserCarSetups(userId: string, vehicleId?: string): SavedCarSetupPreset[] {
+    const list = this.carSetups.get(userId) || [];
+    const filtered = vehicleId ? list.filter((item) => item.vehicleId === vehicleId) : list;
+    return filtered.slice().sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  public replaceUserCarSetups(userId: string, presets: SavedCarSetupPreset[]): void {
+    const clean = presets
+      .filter((p) => p && p.userId === userId && VehicleRegistry.hasVehicle(p.vehicleId))
+      .map((p) => ({
+        ...p,
+        setup: sanitizeCarSetup(p.setup, VehicleRegistry.getVehicle(p.vehicleId)),
+      }));
+    this.carSetups.set(userId, clean);
+  }
+
+  public saveUserCarSetup(
+    userId: string,
+    vehicleId: string,
+    name: string,
+    rawSetup: Partial<CarSetup>,
+    presetId?: string
+  ): {
+    success: boolean;
+    message?: string;
+    preset?: SavedCarSetupPreset;
+    presets?: SavedCarSetupPreset[];
+  } {
+    if (!this.users.has(userId)) {
+      return { success: false, message: 'Account not found.' };
+    }
+    if (!VehicleRegistry.hasVehicle(vehicleId)) {
+      return { success: false, message: 'Unknown vehicle profile.' };
+    }
+
+    const nameCheck = validateSetupPresetName(name);
+    if (!nameCheck.valid || !nameCheck.cleanName) {
+      return { success: false, message: nameCheck.reason || 'Invalid setup name.' };
+    }
+
+    const profile = VehicleRegistry.getVehicle(vehicleId);
+    const sanitizedSetup = sanitizeCarSetup(rawSetup, profile);
+    const existing = [...(this.carSetups.get(userId) || [])];
+    const now = Date.now();
+    const targetNameLower = nameCheck.cleanName.toLowerCase();
+
+    // Update by explicit presetId (only if owned by userId) or case-insensitive matching name for this car
+    let existingIdx = presetId ? existing.findIndex((p) => p.id === presetId) : -1;
+    if (existingIdx >= 0 && existing[existingIdx].userId !== userId) {
+      return { success: false, message: 'Cannot modify another driver preset.' };
+    }
+    if (existingIdx < 0) {
+      existingIdx = existing.findIndex(
+        (p) => p.vehicleId === vehicleId && p.name.toLowerCase() === targetNameLower
+      );
+    }
+
+    let saved: SavedCarSetupPreset;
+    if (existingIdx >= 0) {
+      saved = {
+        ...existing[existingIdx],
+        vehicleId,
+        name: nameCheck.cleanName,
+        setup: sanitizedSetup,
+        updatedAt: now,
+      };
+      existing[existingIdx] = saved;
+    } else {
+      const carCount = existing.filter((p) => p.vehicleId === vehicleId).length;
+      if (carCount >= 25) {
+        return { success: false, message: 'Maximum 25 saved setups per car.' };
+      }
+      if (existing.length >= 100) {
+        return { success: false, message: 'Maximum 100 saved setups per account.' };
+      }
+      saved = {
+        id: `stp_${crypto.randomBytes(8).toString('hex')}`,
+        userId,
+        vehicleId,
+        name: nameCheck.cleanName,
+        setup: sanitizedSetup,
+        createdAt: now,
+        updatedAt: now,
+      };
+      existing.unshift(saved);
+    }
+
+    this.carSetups.set(userId, existing);
+    this.saveToDisk();
+    return {
+      success: true,
+      preset: saved,
+      presets: this.getUserCarSetups(userId),
+    };
+  }
+
+  public deleteUserCarSetup(
+    userId: string,
+    presetId: string
+  ): { success: boolean; message?: string; presets?: SavedCarSetupPreset[] } {
+    if (!presetId) {
+      return { success: false, message: 'Missing preset ID.' };
+    }
+    const existing = this.carSetups.get(userId) || [];
+    const idx = existing.findIndex((p) => p.id === presetId);
+    if (idx < 0) {
+      return { success: false, message: 'Saved setup not found for your account.' };
+    }
+    if (existing[idx].userId !== userId) {
+      return { success: false, message: 'Forbidden: preset belongs to another driver.' };
+    }
+    const next = existing.filter((p) => p.id !== presetId);
+    this.carSetups.set(userId, next);
+    this.saveToDisk();
+    return {
+      success: true,
+      presets: this.getUserCarSetups(userId),
+    };
   }
 
   private pruneStalePairSignals(now: number): void {

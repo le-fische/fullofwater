@@ -9,7 +9,14 @@ import { RearViewMirrorRenderer } from './render/cockpit/rear-view-mirror';
 import { HostHud } from './render/hud';
 import { EngineAudioSynth } from './audio/engine-synth';
 import { HostNetworkBridge } from './net/host-server';
-import { CarProfile, SteeringInputMode, TrackMode, WeatherCondition } from '../common/types';
+import { CarProfile, CarSetup, SteeringInputMode, TrackMode, WeatherCondition } from '../common/types';
+import {
+  computeSetupPerformanceMetrics,
+  createDefaultCarSetup,
+  sanitizeCarSetup,
+} from '../common/car-setup';
+import './ui/car-setup-modal.css';
+import { CarSetupModal } from './ui/car-setup-modal';
 import { VehicleRegistry } from '../common/vehicle-registry';
 import { getCarContent, getTrackContent, isDevOnlyTrack } from '../common/content-registry';
 import { isDeveloperTag } from '../common/auth/driver-types';
@@ -147,7 +154,10 @@ class HostApplication {
   public shopModal!: ShopModal;
   public adminDashboardModal!: AdminDashboardModal;
   public settingsModal!: SettingsModal;
+  public carSetupModal!: CarSetupModal;
   private raceResultsModal!: RaceResultsModal;
+  private activeSetupsByCar = new Map<string, CarSetup>();
+  private activeSetupLabelsByCar = new Map<string, string>();
   public graphicsSettings = new GraphicsSettingsManager();
   private rolloverTimer = 0;
   private offTrackStuckTimer = 0;
@@ -333,6 +343,25 @@ class HostApplication {
       },
     });
 
+    this.carSetupModal = new CarSetupModal(menuContainer, {
+      driverManager: this.driverManager,
+      getActiveProfile: () =>
+        this.appState === AppState.RACING && this.vehicle
+          ? this.vehicle.profile
+          : VehicleRegistry.getVehicle(this.selectedVehicleId),
+      getCurrentSetup: () => this.getActiveSetupForCar(this.selectedVehicleId),
+      onApplySetup: (setup, activeLabel) => {
+        this.setActiveSetupForCar(this.selectedVehicleId, setup, activeLabel || 'CUSTOM');
+        this.mainMenu?.updateCarSetupUI();
+        if (this.appState === AppState.RACING && this.vehicle) {
+          this.vehicle.applySetup(setup);
+          this.hud.showNotification(`SETUP APPLIED: ${(activeLabel || 'CUSTOM').toUpperCase()}`);
+        }
+      },
+    });
+
+    this.loadPersistedActiveSetups();
+
     this.raceResultsModal = new RaceResultsModal(menuContainer, {
       isMultiplayer: () => this.webrtcLobby.isConnectedToRoom() || this.webrtcLobby.getPaddockRoster().length > 1,
       onRestart: () => {
@@ -414,6 +443,7 @@ class HostApplication {
         this.selectedVehicleId = VehicleRegistry.getVehicle(vehicleId).id;
         this.showroomStage.setVehicleId(this.selectedVehicleId);
         this.webrtcLobby.setVehicleId(this.selectedVehicleId);
+        this.mainMenu.updateCarSetupUI();
       },
       onCarPreviewChanged: (vehicleId) => {
         if (getCarContent(vehicleId).status === 'available') this.showroomStage.setVehicleId(vehicleId);
@@ -473,6 +503,12 @@ class HostApplication {
       onOpenSettings: () => {
         this.settingsModal.open();
       },
+      onOpenCarSetup: () => {
+        if (this.appState !== AppState.SHOWROOM) return;
+        void this.carSetupModal.open();
+      },
+      getActiveSetupSummary: (vehicleId?: string) =>
+        this.getActiveSetupSummary(vehicleId || this.selectedVehicleId),
       driverManager: this.driverManager,
       onLeavePaddock: () => {
         void this.webrtcLobby.leaveRoom();
@@ -1045,7 +1081,8 @@ class HostApplication {
       this.raceDirector.startProcedure(pgSpawn, startHoldDurationSec, waitForGridSync);
     }
 
-    // Phase 5: Enable dynamic consumables (tyre wear & fuel mass depletion)
+    // Phase 5: Enable dynamic consumables (tyre wear & fuel mass depletion) and apply car setup
+    this.vehicle.applySetup(this.getActiveSetupForCar(this.selectedVehicleId));
     this.vehicle.setConsumablesEnabled(true);
     this.vehicle.setManualMode(this.manualTransmission);
 
@@ -1238,6 +1275,7 @@ class HostApplication {
   private hasOpenModal(): boolean {
     return Boolean(
       this.settingsModal?.isOpen?.() ||
+      this.carSetupModal?.isOpen?.() ||
       this.leaderboardModal?.isModalOpen?.() ||
       this.driverProfileModal?.isModalOpen?.() ||
       this.chatPanel?.isOpen?.() ||
@@ -1248,6 +1286,71 @@ class HostApplication {
       this.mainMenu?.isQrModalActive?.() ||
       this.raceResultsModal?.isModalOpen?.()
     );
+  }
+
+  private loadPersistedActiveSetups(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem('fullofwater_active_setups_v1');
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, { label?: string; setup?: Partial<CarSetup> }>;
+      if (!parsed || typeof parsed !== 'object') return;
+      for (const [vehicleId, entry] of Object.entries(parsed)) {
+        if (!VehicleRegistry.hasVehicle(vehicleId) || !entry?.setup) continue;
+        const prof = VehicleRegistry.getVehicle(vehicleId);
+        this.activeSetupsByCar.set(vehicleId, sanitizeCarSetup(entry.setup, prof));
+        this.activeSetupLabelsByCar.set(vehicleId, (entry.label || 'CUSTOM').slice(0, 32));
+      }
+    } catch {
+      // Ignore malformed local storage
+    }
+  }
+
+  private getActiveSetupForCar(vehicleId: string): CarSetup {
+    const profile = VehicleRegistry.getVehicle(vehicleId);
+    const existing = this.activeSetupsByCar.get(profile.id);
+    if (existing) {
+      return sanitizeCarSetup(existing, profile);
+    }
+    const def = createDefaultCarSetup(profile);
+    this.activeSetupsByCar.set(profile.id, def);
+    this.activeSetupLabelsByCar.set(profile.id, 'DEFAULT');
+    return def;
+  }
+
+  private setActiveSetupForCar(vehicleId: string, setup: CarSetup, label: string): void {
+    const profile = VehicleRegistry.getVehicle(vehicleId);
+    const clean = sanitizeCarSetup(setup, profile);
+    this.activeSetupsByCar.set(profile.id, clean);
+    this.activeSetupLabelsByCar.set(profile.id, label);
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const dump: Record<string, { label: string; setup: CarSetup }> = {};
+        for (const [vid, s] of this.activeSetupsByCar.entries()) {
+          dump[vid] = { label: this.activeSetupLabelsByCar.get(vid) || 'CUSTOM', setup: s };
+        }
+        localStorage.setItem('fullofwater_active_setups_v1', JSON.stringify(dump));
+      } catch {
+        // Ignore quota errors
+      }
+    }
+  }
+
+  private getActiveSetupSummary(vehicleId: string): {
+    name: string;
+    estimatedTopSpeedKmh: number;
+    aeroBalanceFrontPct: number;
+    gearRatioSet: string;
+  } {
+    const profile = VehicleRegistry.getVehicle(vehicleId);
+    const setup = this.getActiveSetupForCar(profile.id);
+    const metrics = computeSetupPerformanceMetrics(setup, profile);
+    return {
+      name: this.activeSetupLabelsByCar.get(profile.id) || 'DEFAULT',
+      estimatedTopSpeedKmh: metrics.estimatedTopSpeedKmh,
+      aeroBalanceFrontPct: metrics.aeroBalanceFrontPct,
+      gearRatioSet: setup.gearRatioSet,
+    };
   }
 
   private clearDrivingInput(): void {
@@ -1352,6 +1455,7 @@ class HostApplication {
 
       // 2. Guard open modals: prevent hotkeys or leaving race when a modal is open
       const isSettingsOpen = this.settingsModal?.isOpen?.() ?? false;
+      const isCarSetupOpen = this.carSetupModal?.isOpen?.() ?? false;
       const isLeaderboardOpen = this.leaderboardModal?.isModalOpen?.() ?? false;
       const isProfileOpen = this.driverProfileModal?.isModalOpen?.() ?? false;
       const isChatOpen = this.chatPanel?.isOpen?.() ?? false;
@@ -1362,11 +1466,12 @@ class HostApplication {
       const isQrOpen = this.mainMenu?.isQrModalActive?.() ?? false;
       const isRaceResultsOpen = this.raceResultsModal?.isModalOpen?.() ?? false;
 
-      const isAnyModalOpen = isSettingsOpen || isLeaderboardOpen || isProfileOpen || isChatOpen || isCustomizationOpen || isShopOpen || isAdminOpen || isLobbyOpen || isQrOpen || isRaceResultsOpen;
+      const isAnyModalOpen = isSettingsOpen || isCarSetupOpen || isLeaderboardOpen || isProfileOpen || isChatOpen || isCustomizationOpen || isShopOpen || isAdminOpen || isLobbyOpen || isQrOpen || isRaceResultsOpen;
 
       if (e.code === 'Escape' || e.key === 'Escape') {
         e.preventDefault();
         if (e.repeat) return;
+        if (isCarSetupOpen) this.carSetupModal.close();
         if (isSettingsOpen) this.settingsModal.close();
         if (isLeaderboardOpen) this.leaderboardModal.close();
         if (isProfileOpen) this.driverProfileModal.close();
@@ -1800,7 +1905,7 @@ class HostApplication {
     // 2. STATE: ACTIVE RACING ON TRACK
     if (!this.vehicle || !this.carMesh || !this.cameraCtrl) return;
 
-    const isSettingsOpen = this.settingsModal.isOpen();
+    const isSettingsOpen = this.settingsModal.isOpen() || this.carSetupModal.isOpen();
     const isMultiplayerSession = this.webrtcLobby.isConnectedToRoom() ||
       this.webrtcLobby.getPaddockRoster().length > 1;
     if (isSettingsOpen) {

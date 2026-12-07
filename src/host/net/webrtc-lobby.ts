@@ -425,17 +425,22 @@ export class HermiteTrajectoryInterpolator {
   private retentionMs = 350;
   private maxExtrapolationSec = 0.18;
   private readonly lambda = 1.8;
+  private transportProfile: 'p2p' | 'relay' = 'p2p';
+  private maxGapResetMs = 250;
   public bufferDelayMs = 70;
 
   public setTransportProfile(mode: 'p2p' | 'relay'): void {
+    this.transportProfile = mode;
     if (mode === 'relay') {
-      this.bufferDelayMs = 240;
+      this.bufferDelayMs = 260;
       this.retentionMs = 1500;
       this.maxExtrapolationSec = 0.65;
+      this.maxGapResetMs = 1600;
     } else {
       this.bufferDelayMs = 70;
       this.retentionMs = 350;
       this.maxExtrapolationSec = 0.18;
+      this.maxGapResetMs = 250;
     }
   }
 
@@ -469,7 +474,7 @@ export class HermiteTrajectoryInterpolator {
       const expectedDistance =
         Math.max(previous.vel.length(), v.length()) * Math.max(0, gapMs) * 0.001;
       const teleportLimit = Math.max(6, expectedDistance * 4 + 2);
-      if (gapMs > 250 || gapMs < -0.01 || distance > teleportLimit) {
+      if (gapMs > this.maxGapResetMs || gapMs < -0.01 || distance > teleportLimit) {
         this.snapshots.length = 0;
         previous = undefined;
       }
@@ -480,7 +485,7 @@ export class HermiteTrajectoryInterpolator {
       v.copy(p).sub(previous.pos).divideScalar(dtSec);
     }
 
-    if (previous) {
+    if (previous && this.transportProfile === 'p2p') {
       const intervalMs = timeMs - previous.timeMs;
       if (intervalMs > 35 || intervalMs < 8) {
         this.bufferDelayMs = Math.min(100, this.bufferDelayMs + 1.5);
@@ -709,6 +714,9 @@ export class WebRTCMultiplayerLobby {
   private poseRelayAccumulatorMs = 0;
   private readonly poseRelayIntervalMs = 240;
   private poseRelayInFlight = false;
+  private lastTimingUpdateRelayMs = 0;
+  private lastTimingSnapshotRelayMs = 0;
+  private signalRejoinInFlight = false;
 
   // Physics collision world & Rapier handles (Phase 4.6 Kinematic Impulse Mode)
   private physicsWorld: any = null;
@@ -1343,6 +1351,9 @@ export class WebRTCMultiplayerLobby {
     this.pollInFlight = false;
     this.poseRelayAccumulatorMs = 0;
     this.poseRelayInFlight = false;
+    this.lastTimingUpdateRelayMs = 0;
+    this.lastTimingSnapshotRelayMs = 0;
+    this.signalRejoinInFlight = false;
     this.resetSessionState();
   }
 
@@ -1648,6 +1659,8 @@ export class WebRTCMultiplayerLobby {
     this.timingEntries.clear();
     this.timingFirstFinishAtMs = null;
     this.timingFinalNotified = false;
+    this.lastTimingUpdateRelayMs = 0;
+    this.lastTimingSnapshotRelayMs = 0;
     this.lobbyConfig.timingSessionId = undefined;
   }
 
@@ -1659,12 +1672,28 @@ export class WebRTCMultiplayerLobby {
       update,
     };
     const payload = JSON.stringify(message);
+    let hasRelayPeer = false;
     for (const session of this.peers.values()) {
-      if (session.peerId === 'RSR-PACE-91' || session.dc?.readyState !== 'open') continue;
-      try {
-        session.dc.send(payload);
-      } catch (_e) {
-        // Ignore a channel that closed between the state check and send.
+      if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) continue;
+      if (session.dc?.readyState === 'open') {
+        try {
+          session.dc.send(payload);
+          continue;
+        } catch (_e) {
+          // Fall through to HTTP relay for this peer if send throws.
+        }
+      }
+      hasRelayPeer = true;
+    }
+    if (hasRelayPeer && this.isConnectedToRoom()) {
+      const now = performance.now();
+      if (
+        update.status === 'finished' ||
+        this.lastTimingUpdateRelayMs === 0 ||
+        now - this.lastTimingUpdateRelayMs >= 450
+      ) {
+        this.lastTimingUpdateRelayMs = now;
+        void this.sendSignalBrokerMessage('race_timing_update', message);
       }
     }
   }
@@ -1676,12 +1705,28 @@ export class WebRTCMultiplayerLobby {
       snapshot,
     };
     const payload = JSON.stringify(message);
+    let hasRelayPeer = false;
     for (const session of this.peers.values()) {
-      if (session.peerId === 'RSR-PACE-91' || session.dc?.readyState !== 'open') continue;
-      try {
-        session.dc.send(payload);
-      } catch (_e) {
-        // Ignore a channel that closed between the state check and send.
+      if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) continue;
+      if (session.dc?.readyState === 'open') {
+        try {
+          session.dc.send(payload);
+          continue;
+        } catch (_e) {
+          // Fall through to HTTP relay for this peer if send throws.
+        }
+      }
+      hasRelayPeer = true;
+    }
+    if (hasRelayPeer && this.isConnectedToRoom()) {
+      const now = performance.now();
+      if (
+        snapshot.isFinal ||
+        this.lastTimingSnapshotRelayMs === 0 ||
+        now - this.lastTimingSnapshotRelayMs >= 450
+      ) {
+        this.lastTimingSnapshotRelayMs = now;
+        void this.sendSignalBrokerMessage('race_timing_snapshot', message);
       }
     }
   }
@@ -1696,7 +1741,7 @@ export class WebRTCMultiplayerLobby {
         carNumber: session.carNumber,
         liveryIndex: session.liveryIndex ?? 0,
       });
-      const merged = mergeTimingUpdate(current, message.update, session.dc?.readyState === 'open');
+      const merged = mergeTimingUpdate(current, message.update, true);
       this.timingEntries.set(session.peerId, merged);
       if (merged.status === 'finished' && this.timingFirstFinishAtMs === null) {
         this.timingFirstFinishAtMs = performance.now();
@@ -1964,11 +2009,43 @@ export class WebRTCMultiplayerLobby {
     const generation = this.roomGeneration;
     try {
       const res = await fetch(
-        `/api/signal/poll?room=${encodeURIComponent(roomId)}&peerId=${encodeURIComponent(this.localPeerId)}`
+        `/api/signal/poll?room=${encodeURIComponent(roomId)}&peerId=${encodeURIComponent(this.localPeerId)}`,
+        { cache: 'no-store' }
       );
       if (!res.ok) return;
       const data = await res.json();
-      if (generation !== this.roomGeneration || roomId !== this.roomId || !data || !data.success) return;
+      if (generation !== this.roomGeneration || roomId !== this.roomId || !data) return;
+      if (!data.success) {
+        if (this.isConnectedToRoom() && !this.signalRejoinInFlight) {
+          this.signalRejoinInFlight = true;
+          try {
+            const joinRes = await fetch('/api/signal/join', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                roomCode: roomId,
+                peerId: this.localPeerId,
+                driverTag: this.driverTag || this.localPeerId,
+                isHost: this.isHost,
+                circuit: this.lobbyConfig.circuit,
+                lapCount: this.lobbyConfig.lapCount,
+                collisionEnabled: this.lobbyConfig.collisionEnabled,
+                maxDrivers: this.lobbyConfig.maxDrivers,
+                isPublic: this.lobbyConfig.isPublic,
+              }),
+            });
+            if (joinRes.ok) {
+              const joinData = await joinRes.json();
+              if (generation === this.roomGeneration && roomId === this.roomId && joinData?.success && Array.isArray(joinData.activePeers)) {
+                await this.reconcileActivePeers(joinData.activePeers, joinData.peerDetails);
+              }
+            }
+          } finally {
+            this.signalRejoinInFlight = false;
+          }
+        }
+        return;
+      }
 
       if (!this.isHost && (
         data.circuit !== this.lobbyConfig.circuit ||
@@ -2488,6 +2565,15 @@ export class WebRTCMultiplayerLobby {
           },
           'relay'
         );
+      }
+    } else if (
+      (msg.type === 'race_timing_update' || msg.type === 'race_timing_snapshot') &&
+      msg.from
+    ) {
+      const session = this.peers.get(msg.from);
+      const timingPayload = (msg.payload?.kind ? msg.payload : msg) as RaceTimingMessage;
+      if (session && timingPayload?.kind) {
+        this.handleTimingMessage(session, timingPayload);
       }
     } else if (msg.type === 'lobby_config_update' && (msg.config || msg.payload?.config)) {
       this.applyIncomingLobbyConfig(msg.config || msg.payload?.config);

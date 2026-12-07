@@ -58,10 +58,15 @@ export interface SharedSignalPollResult {
   isPublic?: boolean;
 }
 
-const PEER_TTL_SEC = 30;
-const ROOM_TTL_SEC = 45;
+const PEER_TTL_SEC = 60;
+const ROOM_TTL_SEC = 90;
 const MESSAGE_TTL_SEC = 60;
-const STALE_PEER_MS = 15000;
+const STALE_PEER_MS = 45000;
+const COALESCED_SIGNAL_TYPES = new Set([
+  'peer_pose_relay',
+  'race_timing_update',
+  'race_timing_snapshot',
+]);
 
 function keyPart(value: string): string {
   return encodeURIComponent(value);
@@ -168,8 +173,8 @@ export class SharedSignalRoomStore {
       payload,
       timestamp,
     };
-    if (type === 'peer_pose_relay') {
-      const prevIdx = existing.findIndex((entry) => entry.type === 'peer_pose_relay' && entry.from === from);
+    if (COALESCED_SIGNAL_TYPES.has(type)) {
+      const prevIdx = existing.findIndex((entry) => entry.type === type && entry.from === from);
       if (prevIdx >= 0) {
         existing[prevIdx] = message;
       } else {
@@ -325,6 +330,9 @@ export class SharedSignalRoomStore {
     const peers = await this.loadActivePeers(code, index, now);
     const sender = peers.get(from);
     if (!sender) return { success: false, deliveredTo: 0 };
+
+    sender.lastSeen = now;
+    await this.setPeer(code, sender);
 
     const canControlSession = sender.isHost || meta.hostPeerId === from;
     const config = payload?.config ?? payload;

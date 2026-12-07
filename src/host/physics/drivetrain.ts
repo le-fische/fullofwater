@@ -225,11 +225,6 @@ export class Drivetrain {
       }
     }
 
-    // In reverse, the brake pedal acts as reverse throttle, and throttle pedal acts as brake
-    const inReverse = this.currentGear === -1;
-    const rawEffectiveThrottle = inReverse ? brake : throttle;
-    const effectiveThrottle = this.ecuMap === 'wet' ? Math.pow(clamp(rawEffectiveThrottle, 0, 1), 1.35) : rawEffectiveThrottle;
-
     // Direction & Neutral/Reverse transition logic:
     // Standstill threshold: < 0.6 km/h (~0.16 m/s) is true standstill.
     // While rolling forward (>= 0.6 km/h), vehicle stays in 1st gear (1), never prematurely dropping to Neutral.
@@ -275,14 +270,22 @@ export class Drivetrain {
         // While moving forward (>= 0.6 km/h), transmission is in 1st gear minimum
         if (this.currentGear === 0 && carSpeedKmh >= 0.6) {
           this.currentGear = 1;
+        } else if (this.currentGear === 0 && carSpeedKmh <= -0.6 && brake > 0.25 && !this.reverseLock) {
+          this.currentGear = -1;
         }
       }
     }
 
-    // Calculate gear ratio
+    // In reverse, the brake pedal acts as reverse throttle, and throttle pedal acts as brake.
+    // Evaluated after gear transitions so shifting into or out of Reverse applies on the same tick.
+    const inReverse = this.currentGear === -1;
+    const rawEffectiveThrottle = inReverse ? brake : throttle;
+    const effectiveThrottle = this.ecuMap === 'wet' ? Math.pow(clamp(rawEffectiveThrottle, 0, 1), 1.35) : rawEffectiveThrottle;
+
+    // Calculate gear ratio (profiles store reverse as negative, so negate |reverse| cleanly)
     let currentRatio = 0;
     if (this.currentGear === -1) {
-      currentRatio = -reverse;
+      currentRatio = -Math.abs(reverse);
     } else if (this.currentGear >= 1 && this.currentGear <= ratios.length) {
       currentRatio = ratios[this.currentGear - 1];
     }
@@ -429,6 +432,8 @@ export class Drivetrain {
         // Mechanical coupling: if wheels are spinning faster than limiter RPM, engine provides compression drag
         if (coupledRpm > limiterRpm && this.currentGear > 0) {
           driveTorque = -engineBrakeNm * Math.abs(totalRatio) * 2.0 * clutchTorqueFactor;
+        } else if (coupledRpm > limiterRpm && this.currentGear === -1) {
+          driveTorque = engineBrakeNm * Math.abs(totalRatio) * 2.0 * clutchTorqueFactor;
         } else {
           // Total wheel torque = engineTorque * gearRatio * finalDrive * efficiency (~94%)
           driveTorque = engineTorque * totalRatio * 0.94 * clutchTorqueFactor;

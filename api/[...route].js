@@ -4421,8 +4421,8 @@ var DriverDatabase = class {
       timestamp: now
     };
     const pushToInbox = (inbox) => {
-      if (type === "peer_pose_relay") {
-        const prevIdx = inbox.findIndex((entry) => entry.type === "peer_pose_relay" && entry.from === from);
+      if (type === "peer_pose_relay" || type === "race_timing_update" || type === "race_timing_snapshot") {
+        const prevIdx = inbox.findIndex((entry) => entry.type === type && entry.from === from);
         if (prevIdx >= 0) {
           inbox[prevIdx] = msg;
           return;
@@ -5024,10 +5024,15 @@ async function readPairSignals(pairToken, role, db) {
 
 // src/server/signal-room-store.ts
 import { getCache as getCache2 } from "@vercel/functions";
-var PEER_TTL_SEC = 30;
-var ROOM_TTL_SEC = 45;
+var PEER_TTL_SEC = 60;
+var ROOM_TTL_SEC = 90;
 var MESSAGE_TTL_SEC = 60;
-var STALE_PEER_MS = 15e3;
+var STALE_PEER_MS = 45e3;
+var COALESCED_SIGNAL_TYPES = /* @__PURE__ */ new Set([
+  "peer_pose_relay",
+  "race_timing_update",
+  "race_timing_snapshot"
+]);
 function keyPart(value) {
   return encodeURIComponent(value);
 }
@@ -5109,8 +5114,8 @@ var SharedSignalRoomStore = class {
       payload,
       timestamp
     };
-    if (type === "peer_pose_relay") {
-      const prevIdx = existing.findIndex((entry) => entry.type === "peer_pose_relay" && entry.from === from);
+    if (COALESCED_SIGNAL_TYPES.has(type)) {
+      const prevIdx = existing.findIndex((entry) => entry.type === type && entry.from === from);
       if (prevIdx >= 0) {
         existing[prevIdx] = message;
       } else {
@@ -5236,6 +5241,8 @@ var SharedSignalRoomStore = class {
     const peers = await this.loadActivePeers(code, index, now);
     const sender = peers.get(from);
     if (!sender) return { success: false, deliveredTo: 0 };
+    sender.lastSeen = now;
+    await this.setPeer(code, sender);
     const canControlSession = sender.isHost || meta.hostPeerId === from;
     const config = payload?.config ?? payload;
     const applyConfigToMeta = () => {

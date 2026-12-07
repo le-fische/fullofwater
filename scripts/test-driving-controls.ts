@@ -356,6 +356,42 @@ async function testAutomaticGearboxAntiHunt(): Promise<void> {
 
     physicsWorld.world.removeRigidBody(vehicle.chassisBody);
   }
+
+  // 3. Reverse gear actuation & forward recovery test (Rapier 3D RaycastVehicle)
+  {
+    const profile = VehicleRegistry.getVehicle('porsche_911_rsr_19_992');
+    const reverseCar = new RaycastVehicle(physicsWorld.world, physicsWorld.rapier, profile, { x: 0, y: 0.5, z: 0 });
+    reverseCar.setReverseLock(false);
+
+    for (let i = 0; i < 120; i++) {
+      reverseCar.step(dt, 0, 0, 0);
+      physicsWorld.step();
+    }
+
+    // Hold brake/reverse past 0.30s hold threshold -> must engage Reverse (-1) and accelerate backward
+    for (let i = 0; i < Math.round(1.8 / dt); i++) {
+      reverseCar.step(dt, 0, 0, 1.0);
+      physicsWorld.step();
+    }
+    const revTel = reverseCar.getTelemetry();
+    assert(
+      revTel.gear === -1 && revTel.speedKmh < -5,
+      `Automatic Reverse engages after holding brake and accelerates backward (gear=${revTel.gear}, speed=${revTel.speedKmh.toFixed(1)} km/h)`
+    );
+
+    // Stop reverse motion with throttle, then press throttle from standstill -> must launch forward in Gear 1
+    for (let i = 0; i < Math.round(2.5 / dt); i++) {
+      reverseCar.step(dt, 0, 1.0, 0);
+      physicsWorld.step();
+    }
+    const fwdTel = reverseCar.getTelemetry();
+    assert(
+      fwdTel.gear >= 1 && fwdTel.speedKmh > 10,
+      `Throttle after reversing brakes to a stop and launches forward (gear=${fwdTel.gear}, speed=${fwdTel.speedKmh.toFixed(1)} km/h)`
+    );
+
+    physicsWorld.world.removeRigidBody(reverseCar.chassisBody);
+  }
 }
 
 async function main(): Promise<void> {

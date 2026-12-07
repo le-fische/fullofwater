@@ -2163,8 +2163,12 @@ export class DriverDatabase {
     };
 
     const pushToInbox = (inbox: ServerlessSignalMessage[]): void => {
-      if (type === 'peer_pose_relay') {
-        const prevIdx = inbox.findIndex((entry) => entry.type === 'peer_pose_relay' && entry.from === from);
+      if (
+        type === 'peer_pose_relay' ||
+        type === 'race_timing_update' ||
+        type === 'race_timing_snapshot'
+      ) {
+        const prevIdx = inbox.findIndex((entry) => entry.type === type && entry.from === from);
         if (prevIdx >= 0) {
           inbox[prevIdx] = msg;
           return;

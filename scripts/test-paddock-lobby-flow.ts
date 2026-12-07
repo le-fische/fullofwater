@@ -23,7 +23,12 @@ import {
   resolveGridSlotIndex,
   usesFlyingLapStart,
 } from '../src/host/gameplay/race-start';
-import { WebRTCMultiplayerLobby } from '../src/host/net/webrtc-lobby';
+import {
+  HermiteTrajectoryInterpolator,
+  WebRTCMultiplayerLobby,
+} from '../src/host/net/webrtc-lobby';
+import { SharedSignalRoomStore } from '../src/server/signal-room-store';
+import type { RuntimeCache } from '@vercel/functions';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -645,6 +650,162 @@ async function runTests() {
 
       (glareHostLobby as any).signalPollTimer = null;
       await glareHostLobby.leaveRoom();
+
+      // --- Step 8: Hermite Relay Mode, HTTP Race Timing Relay & Signal Store TTL/Coalescing ---
+      console.log('\n--- Step 8: Hermite Relay Profile, HTTP Timing Fallback & Store Coalescing ---');
+      const interp = new HermiteTrajectoryInterpolator();
+      interp.setTransportProfile('relay');
+      interp.pushSnapshot(1000, [0, 0, 0], [0, 0, 0, 1], [30, 0, 0], 108, 0, 0);
+      interp.pushSnapshot(1300, [9, 0, 0], [0, 0, 0, 1], [30, 0, 0], 108, 0, 0);
+      interp.pushSnapshot(1600, [18, 0, 0], [0, 0, 0, 1], [30, 0, 0], 108, 0, 0);
+      const midEval = interp.evaluate(1450 + interp.bufferDelayMs);
+      assert(
+        interp.getSnapshotCount() === 3 &&
+          interp.bufferDelayMs === 260 &&
+          Boolean(midEval) &&
+          midEval!.pos.x > 10.0 &&
+          midEval!.pos.x < 17.0,
+        'HermiteTrajectoryInterpolator preserves 260 ms relay buffer across 300 ms gaps without wiping snapshots'
+      );
+
+      // Verify HTTP timing fallback sends and merges updates/snapshots when DataChannel is closed
+      const timingRelays: Array<{ type: string; payload: any }> = [];
+      let rejoinCalls = 0;
+      let expiredPollOnce = false;
+      g.fetch = async (url: string, init?: any) => {
+        const u = String(url);
+        if (u.startsWith('/api/signal/poll')) {
+          if (!expiredPollOnce) {
+            expiredPollOnce = true;
+            return { ok: true, json: async () => ({ success: false, activePeers: [], messages: [] }) };
+          }
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              circuit: 'fuji',
+              lapCount: 3,
+              collisionEnabled: false,
+              maxDrivers: 10,
+              isPublic: false,
+              activePeers: ['PEER_TIMING'],
+              peerDetails: [{ peerId: 'PEER_TIMING', driverTag: 'FRIEND', isHost: false }],
+              messages: [],
+            }),
+          };
+        }
+        if (u.startsWith('/api/signal/join')) {
+          rejoinCalls++;
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              activePeers: ['PEER_TIMING'],
+              peerDetails: [{ peerId: 'PEER_TIMING', driverTag: 'FRIEND', isHost: false }],
+            }),
+          };
+        }
+        if (u.startsWith('/api/signal/send') && init?.body) {
+          const parsed = JSON.parse(String(init.body));
+          timingRelays.push({ type: parsed.type, payload: parsed.payload });
+        }
+        return { ok: true, json: async () => ({ success: true }) };
+      };
+
+      const timingHost = new WebRTCMultiplayerLobby(new THREE.Scene());
+      timingHost.setIsHost(true);
+      (timingHost as any).roomId = '7788';
+      (timingHost as any).signalPollTimer = 111 as any;
+      await timingHost.pollSignalBroker();
+      assert(
+        rejoinCalls === 1 && timingHost.getPaddockRoster().some((r) => r.peerId === 'PEER_TIMING'),
+        'pollSignalBroker() automatically rejoins room when server returns expired session while connected'
+      );
+
+      let latestSnapshotStandingsCount = 0;
+      let latestGuestProgress = 0;
+      timingHost.onRaceTimingUpdate = (snap) => {
+        latestSnapshotStandingsCount = snap.standings.length;
+        const guestRow = snap.standings.find((s) => s.peerId === 'PEER_TIMING');
+        if (guestRow) latestGuestProgress = guestRow.lapProgressRatio;
+      };
+      const initialSnap = timingHost.beginTimingSession('race', undefined, 3);
+      const timingSessionId = initialSnap.sessionId;
+      await (timingHost as any).handleIncomingBrokerMessage({
+        id: 'timing-upd-1',
+        from: 'PEER_TIMING',
+        type: 'race_timing_update',
+        payload: {
+          kind: 'race_timing_update',
+          sessionId: timingSessionId,
+          update: {
+            completedLaps: 0,
+            currentLapTimeMs: 12500,
+            lastLapTimeMs: null,
+            bestLapTimeMs: null,
+            totalRaceTimeMs: 12500,
+            lapProgressRatio: 0.42,
+            currentSectorIndex: 2,
+            isLapValid: true,
+            status: 'racing',
+            updatedAtMs: 12500,
+          },
+        },
+      });
+      const snapshotRelays = timingRelays.filter((m) => m.type === 'race_timing_snapshot');
+      assert(
+        latestSnapshotStandingsCount === 2 &&
+          Math.abs(latestGuestProgress - 0.42) < 1e-6 &&
+          snapshotRelays.length >= 1,
+        'HTTP race_timing_update merges remote driver progress and relays race_timing_snapshot without open DataChannel'
+      );
+      (timingHost as any).signalPollTimer = null;
+      await timingHost.leaveRoom();
+
+      // Verify DriverDatabase + SharedSignalRoomStore coalesce timing relays and send() refreshes lastSeen
+      globalDriverDatabase.joinSignalRoom('5111', 'H_TIM', 'HOST', true);
+      globalDriverDatabase.joinSignalRoom('5111', 'G_TIM', 'GUEST', false);
+      globalDriverDatabase.sendSignalMessage('5111', 'G_TIM', 'H_TIM', 'race_timing_update', { seq: 1, progress: 0.1 });
+      globalDriverDatabase.sendSignalMessage('5111', 'G_TIM', 'H_TIM', 'race_timing_update', { seq: 2, progress: 0.35 });
+      globalDriverDatabase.sendSignalMessage('5111', 'H_TIM', 'G_TIM', 'race_timing_snapshot', { lap: 1, v: 1 });
+      globalDriverDatabase.sendSignalMessage('5111', 'H_TIM', 'G_TIM', 'race_timing_snapshot', { lap: 1, v: 2 });
+      const polledH = globalDriverDatabase.pollSignalMessages('5111', 'H_TIM');
+      const polledG = globalDriverDatabase.pollSignalMessages('5111', 'G_TIM');
+      const dbUpdates = polledH.messages.filter((m) => m.type === 'race_timing_update');
+      const dbSnapshots = polledG.messages.filter((m) => m.type === 'race_timing_snapshot');
+      assert(
+        dbUpdates.length === 1 &&
+          dbUpdates[0].payload.seq === 2 &&
+          dbSnapshots.length === 1 &&
+          dbSnapshots[0].payload.v === 2,
+        'DriverDatabase coalesces duplicate race_timing_update and race_timing_snapshot messages'
+      );
+      globalDriverDatabase.leaveSignalRoom('5111', 'G_TIM');
+      globalDriverDatabase.leaveSignalRoom('5111', 'H_TIM');
+
+      const cacheMap = new Map<string, any>();
+      const mockCache: RuntimeCache = {
+        get: async (k: string) => cacheMap.get(k) ?? null,
+        set: async (k: string, v: any) => { cacheMap.set(k, v); },
+        delete: async (k: string) => { cacheMap.delete(k); },
+      } as unknown as RuntimeCache;
+      const store = new SharedSignalRoomStore(mockCache);
+      await store.join('5222', 'H_S', 'HOST', true);
+      await store.join('5222', 'G_S', 'GUEST', false);
+      const beforePeer = cacheMap.get('peer:5222:G_S');
+      beforePeer.lastSeen = Date.now() - 25000;
+      cacheMap.set('peer:5222:G_S', beforePeer);
+      await store.send('5222', 'G_S', 'H_S', 'race_timing_update', { seq: 1 });
+      await store.send('5222', 'G_S', 'H_S', 'race_timing_update', { seq: 2 });
+      const refreshedPeer = cacheMap.get('peer:5222:G_S');
+      const polledStore = await store.poll('5222', 'H_S');
+      const storeUpdates = polledStore.messages.filter((m) => m.type === 'race_timing_update');
+      assert(
+        Date.now() - refreshedPeer.lastSeen < 5000 &&
+          storeUpdates.length === 1 &&
+          storeUpdates[0].payload.seq === 2,
+        'SharedSignalRoomStore preserves 25s-idle peers (45s TTL), refreshes lastSeen on send(), and coalesces timing relays'
+      );
     } finally {
       g.RTCPeerConnection = origRtcPc;
       g.RTCSessionDescription = origRtcSdp;

@@ -647,7 +647,8 @@ export class RaycastVehicle {
     const rearFzSum = fzRL + fzRR;
     let rlDriveShare = 0.5;
     let rrDriveShare = 0.5;
-    if (dtInfo.wheelTorqueNm > 0 && rearFzSum > 1.0 && this.wheels[2].isDriven && this.wheels[3].isDriven) {
+    const isPowerDriveTorque = dtInfo.gear === -1 ? dtInfo.wheelTorqueNm < 0 : dtInfo.wheelTorqueNm > 0;
+    if (isPowerDriveTorque && rearFzSum > 1.0 && this.wheels[2].isDriven && this.wheels[3].isDriven) {
       const preloadFraction = clamp(this.setup.diffPreloadNm / 300, 0.05, 0.35);
       const lsdLock = clamp(this.setup.diffPowerLock + preloadFraction * 0.15, 0.25, 0.95);
       rlDriveShare = clamp(lerp(0.5, fzRL / rearFzSum, lsdLock), 0.15, 0.85);
@@ -657,7 +658,7 @@ export class RaycastVehicle {
     // Off-throttle / braking differential coast locking torque resisting speed delta between driven rear wheels
     const rearOmegaDelta = this.wheels[2].angularVelocity - this.wheels[3].angularVelocity;
     const diffCoastResistanceNm =
-      dtInfo.wheelTorqueNm <= 0
+      !isPowerDriveTorque
         ? clamp(rearOmegaDelta * (this.setup.diffPreloadNm * 0.25 + this.setup.diffCoastLock * 85), -650, 650)
         : clamp(rearOmegaDelta * (this.setup.diffPreloadNm * 0.12), -350, 350);
 
@@ -998,11 +999,16 @@ export class RaycastVehicle {
 
         // Mechanical Axle Drive Torque Limit:
         // A driven wheel cannot exert more propulsive traction force on the road than the mechanical
-        // torque delivered by the powertrain to the wheel axle (F_propulsive <= tau_drive / r_wheel).
-        // This ensures vehicle acceleration in higher gears accurately reflects actual engine horsepower.
-        if (w.isDriven && tireForces.fx > 0 && driveTorqueOnWheel > 0) {
-          const maxPropulsiveForce = driveTorqueOnWheel / w.radius;
-          tireForces.fx = Math.min(tireForces.fx, maxPropulsiveForce);
+        // torque delivered by the powertrain to the wheel axle (|F_propulsive| <= |tau_drive| / r_wheel).
+        // This ensures vehicle acceleration in higher gears and reverse reflects actual powertrain torque.
+        if (w.isDriven && isDrivingThrottle) {
+          if (!inReverse && tireForces.fx > 0) {
+            const maxPropulsiveForce = Math.max(0, driveTorqueOnWheel / w.radius);
+            tireForces.fx = Math.min(tireForces.fx, maxPropulsiveForce);
+          } else if (inReverse && tireForces.fx < 0) {
+            const maxReverseForce = Math.min(0, driveTorqueOnWheel / w.radius);
+            tireForces.fx = Math.max(tireForces.fx, maxReverseForce);
+          }
         }
 
         // Combined slip with the longitudinal force the tire really transmits. The driven rear

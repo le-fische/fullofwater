@@ -126,7 +126,7 @@
     },
     {
       "id": "fuji", "name": "Fuji Speedway", "shortName": "Fuji Speedway", "country": "JP", "location": "Oyama, Japan", "aliases": [], "osmQueryName": "Fuji Speedway", "source": "osm", "artifactDirectory": "fuji", "osmFileId": "fuji",
-      "origin": {"lat": 35.368, "lon": 138.927}, "startFinish": {"lat": 35.3724, "lon": 138.9277}, "bbox": [35.35, 138.9, 35.39, 138.95], "expectedLengthM": 4563, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 247, "seed": 4563, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "origin": {"lat": 35.368, "lon": 138.927}, "startFinish": {"lat": 35.372656, "lon": 138.927806}, "bbox": [35.35, 138.9, 35.39, 138.95], "expectedLengthM": 4563, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 51, "seed": 4563, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
       "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["TGR–Coca-Cola", "100R–Hairpin", "Dunlop–Panasonic"], "sectorFractions": [0, 0.32, 0.66, 1.0]
     },
     {

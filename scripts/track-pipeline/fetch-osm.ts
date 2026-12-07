@@ -386,17 +386,41 @@ function resampleClosedLoop(points: [number, number][], step: number): [number, 
 }
 
 function rotateToStartFinish(pts: [number, number][], circuit: CircuitDefinition): [number, number][] {
+  if (pts.length === 0) return pts;
   const [startX, startZ] = projectWgs84(circuit.startFinish.lat, circuit.startFinish.lon, circuit.origin);
-  let startIndex = 0;
+  let bestSegIdx = 0;
+  let bestT = 0;
+  let bestProj: [number, number] = pts[0];
   let minDistance = Infinity;
-  pts.forEach((point, index) => {
-    const distance = Math.hypot(point[0] - startX, point[1] - startZ);
+
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const abx = b[0] - a[0];
+    const abz = b[1] - a[1];
+    const abLenSq = abx * abx + abz * abz;
+    const t = abLenSq > 1e-6
+      ? Math.max(0, Math.min(1, ((startX - a[0]) * abx + (startZ - a[1]) * abz) / abLenSq))
+      : 0;
+    const px = a[0] + abx * t;
+    const pz = a[1] + abz * t;
+    const distance = Math.hypot(px - startX, pz - startZ);
     if (distance < minDistance) {
       minDistance = distance;
-      startIndex = index;
+      bestSegIdx = i;
+      bestT = t;
+      bestProj = [px, pz];
     }
-  });
-  return [...pts.slice(startIndex), ...pts.slice(0, startIndex)];
+  }
+
+  if (bestT <= 1e-4) {
+    return [...pts.slice(bestSegIdx), ...pts.slice(0, bestSegIdx)];
+  }
+  const nextIdx = (bestSegIdx + 1) % pts.length;
+  if (bestT >= 1 - 1e-4) {
+    return [...pts.slice(nextIdx), ...pts.slice(0, nextIdx)];
+  }
+  return [bestProj, ...pts.slice(nextIdx), ...pts.slice(0, nextIdx)];
 }
 
 function selectAndAlignLoop(circuit: CircuitDefinition, loops: StitchedLoop[]): { points: [number, number][]; length: number } {

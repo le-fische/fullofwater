@@ -88,6 +88,19 @@ function escapeHtml(value: unknown): string {
 }
 
 const CAR_CLASS_FILTERS = ['ALL', 'GT3', 'HYPERCAR', 'F1', 'LMP2', 'GT4'] as const;
+const TRACK_DISCIPLINE_FILTERS = ['ALL', 'F1 / GP', 'ENDURANCE', 'GT / SPRINT', 'IMSA / US'] as const;
+
+function matchesTrackFilter(track: TrackContent, filter: string): boolean {
+  if (filter === 'ALL') return true;
+  const disc = track.discipline.toUpperCase();
+  if (filter === 'F1 / GP') return disc.includes('F1') || disc.includes('GP') || track.id === TrackMode.GP_STRECKE;
+  if (filter === 'ENDURANCE') return disc.includes('ENDURANCE') || disc.includes('WEC');
+  if (filter === 'GT / SPRINT') {
+    return disc.includes('GT') || disc.includes('SPRINT') || disc.includes('TOURING') || disc.includes('SUPERCARS');
+  }
+  if (filter === 'IMSA / US') return disc.includes('IMSA') || track.country === 'US';
+  return true;
+}
 
 function matchesCarFilter(carClass: string, category: string, filter: string): boolean {
   if (filter === 'ALL') return true;
@@ -117,6 +130,9 @@ export class MainMenu {
   private paddockRoster: PaddockRosterEntry[] = [];
 
   private selectedTrack: TrackMode = TrackMode.NORDSCHLEIFE;
+  private trackViewMode: 'gallery' | 'inspect' = 'gallery';
+  private trackDisciplineFilter: string = 'ALL';
+  private trackGalleryScrollLeft = 0;
   private selectedCarId: string = DEFAULT_CAR_ID;
   private carPreviewIndex = Math.max(0, CAR_CONTENT.findIndex((car) => car.id === DEFAULT_CAR_ID));
   private carClassFilter: string = 'ALL';
@@ -203,6 +219,9 @@ export class MainMenu {
 
   public getActiveStageMode(): ShowroomStageMode {
     if (this.viewMode === 'singleplayer') {
+      if (this.spStage === 'track') {
+        return this.trackViewMode === 'inspect' ? 'track' : 'mode';
+      }
       return this.spStage === 'session' ? 'conditions' : this.spStage;
     }
     return 'car';
@@ -324,6 +343,10 @@ export class MainMenu {
     const currIdx = SINGLEPLAYER_STAGE_ORDER.indexOf(this.spStage);
     const nextIdx = SINGLEPLAYER_STAGE_ORDER.indexOf(target);
     const dir = nextIdx > currIdx ? 'forward' : nextIdx < currIdx ? 'backward' : 'none';
+    if (target === 'track') {
+      this.trackViewMode = 'gallery';
+      this.updateTrackHologramPins([]);
+    }
     this.transitionView(dir, () => {
       this.viewMode = 'singleplayer';
       this.showMultiplayerDrawer = false;
@@ -348,6 +371,10 @@ export class MainMenu {
 
   public handleEscapeBack(): boolean {
     if (this.viewMode !== 'singleplayer') return false;
+    if (this.spStage === 'track' && this.trackViewMode === 'inspect') {
+      this.closeTrackInspect();
+      return true;
+    }
     const idx = SINGLEPLAYER_STAGE_ORDER.indexOf(this.spStage);
     if (idx > 0) {
       this.goToSingleplayerStage(SINGLEPLAYER_STAGE_ORDER[idx - 1]);
@@ -876,41 +903,275 @@ export class MainMenu {
     return out.length > 0 ? out : CAR_CONTENT.map((_, idx) => idx);
   }
 
-  private renderTrackCarousel(): string {
+  private getFilteredTracks(): TrackContent[] {
+    const visible = this.getVisibleTracks();
+    const filtered = visible.filter((track) => matchesTrackFilter(track, this.trackDisciplineFilter));
+    return filtered.length > 0 ? filtered : visible;
+  }
+
+  private openTrackInspect(trackId: TrackMode): void {
+    const scroller = this.rootElement.querySelector<HTMLElement>('#track-flashcard-scroller');
+    if (scroller) {
+      this.trackGalleryScrollLeft = scroller.scrollLeft;
+    }
+    this.updateTrackHologramPins([]);
+    this.transitionView('forward', () => {
+      this.selectedTrack = trackId;
+      this.trackViewMode = 'inspect';
+    });
+  }
+
+  private closeTrackInspect(): void {
+    this.updateTrackHologramPins([]);
+    this.transitionView('backward', () => {
+      this.trackViewMode = 'gallery';
+    });
+  }
+
+  private renderTrackCardVisual(track: TrackContent): string {
+    if (track.mapAsset) {
+      return `<img class="track-card-map-img" src="${escapeHtml(track.mapAsset)}" alt="${escapeHtml(track.name)} circuit layout" loading="lazy" draggable="false" />`;
+    }
+    return `
+      <svg class="track-card-map-fallback" viewBox="0 0 200 124" aria-hidden="true">
+        <rect x="2" y="2" width="196" height="120" rx="10" fill="none" stroke="rgba(255,255,255,0.08)" />
+        <line x1="26" y1="62" x2="174" y2="62" stroke="#e2e8f0" stroke-width="4" stroke-linecap="round" />
+        <circle cx="100" cy="62" r="24" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="5 4" />
+        <circle cx="42" cy="62" r="5" fill="#22c55e" stroke="#ffffff" stroke-width="2" />
+      </svg>
+    `;
+  }
+
+  private renderTrackFlashcard(item: TrackContent): string {
+    const isSelected = item.id === this.selectedTrack;
+    const disciplineLabel = item.devOnly ? `[DEV] ${item.discipline}` : item.discipline;
+    return `
+      <button
+        class="track-flashcard ${isSelected ? 'is-selected' : ''}"
+        type="button"
+        data-track-inspect="${item.id}"
+        style="--track-accent: ${item.accent};"
+      >
+        <div class="track-card-hero" style="background: ${item.gradient};">
+          <div class="track-card-badges">
+            <span class="track-card-discipline">${escapeHtml(disciplineLabel)}</span>
+            ${
+              isSelected
+                ? `
+                  <span class="track-card-selected-badge">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                    <span>SELECTED</span>
+                  </span>
+                `
+                : ''
+            }
+          </div>
+          <div class="track-card-map-frame">
+            ${this.renderTrackCardVisual(item)}
+          </div>
+        </div>
+
+        <div class="track-card-body">
+          <div class="track-card-title-block">
+            <h2 class="track-card-name">${escapeHtml(item.name)}</h2>
+            <p class="track-card-location">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"></path>
+                <circle cx="12" cy="10" r="3"></circle>
+              </svg>
+              <span>${escapeHtml(item.location)} &bull; ${escapeHtml(item.country)}</span>
+            </p>
+          </div>
+
+          <div class="track-card-specs">
+            <div class="track-card-spec">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="6" cy="19" r="3"></circle>
+                <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path>
+                <circle cx="18" cy="5" r="3"></circle>
+              </svg>
+              <span>${escapeHtml(item.length)}</span>
+            </div>
+            <div class="track-card-spec">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 14 4 9 9 4"></polyline>
+                <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
+              </svg>
+              <span>${escapeHtml(item.corners)}</span>
+            </div>
+            <div class="track-card-spec">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m8 3 4 8 5-5 5 15H2L8 3z"></path>
+              </svg>
+              <span>${escapeHtml(item.elevation)}</span>
+            </div>
+          </div>
+
+          <p class="track-card-desc">${escapeHtml(item.description)}</p>
+
+          <div class="track-card-cta">
+            <span>${isSelected ? 'REVEAL 3D MAP' : 'INSPECT 3D MAP'}</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+              <polyline points="12 5 19 12 12 19"></polyline>
+            </svg>
+          </div>
+        </div>
+      </button>
+    `;
+  }
+
+  private renderTrackGalleryView(): string {
+    this.ensureValidSelectedTrack();
+    const filteredTracks = this.getFilteredTracks();
+    const selectedContent = getTrackContent(this.selectedTrack);
+
+    return `
+      <div class="sp-stage-view track-gallery-shell">
+        <div class="track-gallery-header">
+          <div class="track-gallery-heading">
+            <span class="stage-eyebrow">01 / SELECT CIRCUIT</span>
+            <h1>CHOOSE CIRCUIT</h1>
+            <div class="track-gallery-selected-chip">
+              <span class="selected-dot" style="background: ${selectedContent.accent};"></span>
+              <span>ACTIVE: <strong>${escapeHtml(selectedContent.name.toUpperCase())}</strong> &bull; ${escapeHtml(selectedContent.length)}</span>
+            </div>
+          </div>
+
+          <div class="track-gallery-actions">
+            <div class="track-gallery-scroll-btns">
+              <button class="track-gallery-scroll-btn" type="button" data-gallery-scroll="-1" aria-label="Scroll circuits left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+              </button>
+              <button class="track-gallery-scroll-btn" type="button" data-gallery-scroll="1" aria-label="Scroll circuits right">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </button>
+            </div>
+
+            <button id="stage-next-btn" class="stage-primary-btn" type="button">
+              <span>NEXT: CAR</span>
+              <span aria-hidden="true">&rarr;</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="track-gallery-filters">
+          <div class="track-filter-row" role="group" aria-label="Filter circuits by series">
+            ${TRACK_DISCIPLINE_FILTERS.map((filter) => {
+              const active = this.trackDisciplineFilter === filter;
+              return `<button class="track-filter-pill ${active ? 'is-active' : ''}" type="button" data-track-filter="${filter}" aria-pressed="${active}">${filter}</button>`;
+            }).join('')}
+          </div>
+          <span id="track-gallery-status" class="track-gallery-count" aria-live="polite">
+            ${filteredTracks.length} CIRCUIT${filteredTracks.length === 1 ? '' : 'S'}
+          </span>
+        </div>
+
+        <div
+          id="studio-track-gallery"
+          class="track-gallery-carousel"
+          role="region"
+          aria-roledescription="carousel"
+          aria-label="Circuit flashcards"
+        >
+          <div id="track-flashcard-scroller" class="track-flashcard-scroller" tabindex="0">
+            ${filteredTracks.map((item) => this.renderTrackFlashcard(item)).join('')}
+          </div>
+        </div>
+
+        <div class="track-gallery-hint">
+          <span>SWIPE OR SCROLL HORIZONTALLY TO BROWSE &bull; CLICK ANY CARD TO REVEAL 3D MAP</span>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderTrackInspectView(): string {
     this.ensureValidSelectedTrack();
     const tracks = this.getVisibleTracks();
-    const activeIndex = Math.max(0, tracks.findIndex((track) => track.id === this.selectedTrack));
+    const activeIndex = Math.max(0, tracks.findIndex((item) => item.id === this.selectedTrack));
     const track = tracks[activeIndex];
 
     return `
-      <div id="studio-track-carousel" class="track-stage-dock" role="region" aria-label="Circuit selection" tabindex="0">
-        <div class="track-dock-header">
-          <div class="track-dock-nav">
-            <button class="track-dock-arrow" type="button" data-track-step="-1" aria-label="Previous circuit">&#8249;</button>
-            <span class="track-dock-counter">${String(activeIndex + 1).padStart(2, '0')} / ${String(tracks.length).padStart(2, '0')}</span>
-            <button class="track-dock-arrow" type="button" data-track-step="1" aria-label="Next circuit">&#8250;</button>
+      <div class="sp-stage-view track-stage-shell">
+        <div class="track-stage-frame" aria-hidden="true"></div>
+
+        <div id="track-hologram-labels" class="track-hologram-labels" aria-hidden="true">
+          <svg id="track-hologram-svg" class="track-hologram-svg"></svg>
+          <div id="track-pin-layer" class="track-pin-layer"></div>
+        </div>
+
+        <div class="track-editorial-top">
+          <div class="track-editorial-identity">
+            <span id="track-editorial-location" class="track-editorial-location">${escapeHtml(track.location.toUpperCase())} &bull; ${escapeHtml(track.country)}</span>
+            <h1 id="track-editorial-title" class="track-editorial-title">${escapeHtml(track.name.toUpperCase())}</h1>
           </div>
 
-          <div class="content-carousel-dots track-dock-dots" role="tablist" aria-label="Circuits">
-            ${tracks.map((item, index) => `
-              <button class="content-carousel-dot ${item.id === track.id ? 'is-active' : ''}" type="button" role="tab" aria-selected="${item.id === track.id}" data-track-dot="${index}" aria-label="${escapeHtml(item.name)}"></button>
-            `).join('')}
+          <div class="track-telemetry-strip">
+            <div class="track-tel-cell">
+              <span class="tel-label">LENGTH</span>
+              <strong id="track-metric-length">${track.lengthKm.toFixed(3)} KM</strong>
+            </div>
+            <div class="track-tel-cell">
+              <span class="tel-label">CORNERS</span>
+              <strong id="track-metric-turns">${escapeHtml(track.corners.toUpperCase())}</strong>
+            </div>
+            <div class="track-tel-cell">
+              <span class="tel-label">ELEVATION</span>
+              <strong id="track-metric-elev">${escapeHtml(track.elevation.toUpperCase())}</strong>
+            </div>
+            <div class="track-tel-cell">
+              <span class="tel-label">SERIES</span>
+              <strong id="track-metric-disc">${escapeHtml(track.discipline.toUpperCase())}</strong>
+            </div>
           </div>
+        </div>
+
+        <div class="track-cam-controls">
+          <button id="track-rot-left" class="track-cam-btn" type="button" title="Rotate circuit left" aria-label="Rotate circuit left">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+          <button id="track-rot-right" class="track-cam-btn" type="button" title="Rotate circuit right" aria-label="Rotate circuit right">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+          <button id="track-motion-toggle" class="track-cam-btn is-toggle" type="button" aria-label="${this.isTrackMotionPaused ? 'Play track animation' : 'Pause track animation'}" title="${this.isTrackMotionPaused ? 'Play animation' : 'Pause animation'}">
+            ${
+              this.isTrackMotionPaused
+                ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+                : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
+            }
+          </button>
+        </div>
+
+        <div class="track-inspect-bar">
+          <div class="track-inspect-bar-left">
+            <button id="track-back-gallery-btn" class="stage-ghost-btn track-back-btn" type="button">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+              <span>ALL TRACKS</span>
+            </button>
+
+            <div class="track-dock-nav">
+              <button class="track-dock-arrow" type="button" data-track-step="-1" aria-label="Previous circuit">&#8249;</button>
+              <span id="track-inspect-counter" class="track-dock-counter">${String(activeIndex + 1).padStart(2, '0')} / ${String(tracks.length).padStart(2, '0')}</span>
+              <button class="track-dock-arrow" type="button" data-track-step="1" aria-label="Next circuit">&#8250;</button>
+            </div>
+          </div>
+
+          <p id="track-inspect-desc" class="track-inspect-desc">${escapeHtml(track.description)}</p>
 
           <button id="stage-next-btn" class="stage-primary-btn" type="button">
             <span>NEXT: CAR</span>
             <span aria-hidden="true">&rarr;</span>
           </button>
-        </div>
-
-        <div class="content-carousel-rail track-dock-rail">
-          ${tracks.map((item) => `
-            <button class="content-rail-card ${item.id === track.id ? 'is-active' : ''}" type="button" data-track-id="${item.id}" style="--content-accent: ${item.accent};">
-              <span>${escapeHtml(item.devOnly ? `[DEV] ${item.discipline}` : item.discipline)}</span>
-              <strong>${escapeHtml(item.name)}</strong>
-              <small>${escapeHtml(item.length)}</small>
-            </button>
-          `).join('')}
         </div>
       </div>
     `;
@@ -965,13 +1226,11 @@ export class MainMenu {
     `;
   }
 
-  private refreshTrackCarousel(): void {
-    const dockMount = this.rootElement.querySelector('#studio-track-carousel');
-    if (dockMount) {
-      dockMount.outerHTML = this.renderTrackCarousel();
-      this.bindTrackCarouselEvents();
-    }
-    const track = getTrackContent(this.selectedTrack);
+  private refreshTrackInspectDetails(): void {
+    const tracks = this.getVisibleTracks();
+    const activeIndex = Math.max(0, tracks.findIndex((item) => item.id === this.selectedTrack));
+    const track = tracks[activeIndex];
+
     const titleEl = this.rootElement.querySelector('#track-editorial-title');
     if (titleEl) titleEl.textContent = track.name.toUpperCase();
     const locEl = this.rootElement.querySelector('#track-editorial-location');
@@ -984,9 +1243,10 @@ export class MainMenu {
     if (elevEl) elevEl.textContent = track.elevation.toUpperCase();
     const discEl = this.rootElement.querySelector('#track-metric-disc');
     if (discEl) discEl.textContent = track.discipline.toUpperCase();
-
-    const activeCard = this.rootElement.querySelector<HTMLElement>('.track-dock-rail .content-rail-card.is-active');
-    activeCard?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    const counterEl = this.rootElement.querySelector('#track-inspect-counter');
+    if (counterEl) counterEl.textContent = `${String(activeIndex + 1).padStart(2, '0')} / ${String(tracks.length).padStart(2, '0')}`;
+    const descEl = this.rootElement.querySelector('#track-inspect-desc');
+    if (descEl) descEl.textContent = track.description;
   }
 
   private refreshCarCarousel(): void {
@@ -1002,7 +1262,7 @@ export class MainMenu {
     const nextIndex = (currentIndex + delta + tracks.length) % tracks.length;
     this.selectedTrack = tracks[nextIndex].id;
     this.updateTrackHologramPins([]);
-    this.refreshTrackCarousel();
+    this.refreshTrackInspectDetails();
     this.options.onTrackPreviewChanged?.(this.selectedTrack);
   }
 
@@ -1020,53 +1280,164 @@ export class MainMenu {
     this.options.onCarPreviewChanged?.(previewCar.id);
   }
 
-  private bindTrackCarouselEvents(): void {
-    const root = this.rootElement.querySelector<HTMLElement>('#studio-track-carousel');
-    if (!root) return;
+  private syncGalleryScrollControls(scroller: HTMLElement): void {
+    const gallery = this.rootElement.querySelector<HTMLElement>('#studio-track-gallery');
+    const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    const canLeft = scroller.scrollLeft > 2;
+    const canRight = scroller.scrollLeft < maxScroll - 2;
+    if (gallery) {
+      gallery.classList.toggle('can-scroll-left', canLeft);
+      gallery.classList.toggle('can-scroll-right', canRight);
+    }
+    const prevBtn = this.rootElement.querySelector<HTMLButtonElement>('[data-gallery-scroll="-1"]');
+    const nextBtn = this.rootElement.querySelector<HTMLButtonElement>('[data-gallery-scroll="1"]');
+    if (prevBtn) prevBtn.disabled = !canLeft;
+    if (nextBtn) nextBtn.disabled = !canRight;
+  }
 
-    root.querySelectorAll<HTMLButtonElement>('[data-track-step]').forEach((button) => {
+  private bindTrackGalleryEvents(): void {
+    const scroller = this.rootElement.querySelector<HTMLElement>('#track-flashcard-scroller');
+    const reducedMotion =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+    if (scroller) {
+      scroller.scrollLeft = this.trackGalleryScrollLeft;
+      this.syncGalleryScrollControls(scroller);
+      if (typeof requestAnimationFrame !== 'undefined') {
+        requestAnimationFrame(() => this.syncGalleryScrollControls(scroller));
+      }
+
+      scroller.addEventListener(
+        'scroll',
+        () => {
+          this.trackGalleryScrollLeft = scroller.scrollLeft;
+          this.syncGalleryScrollControls(scroller);
+        },
+        { passive: true }
+      );
+
+      // Keep two-finger touchpad horizontal swiping (deltaX !== 0) 100% native while letting vertical mouse wheels pan horizontally
+      scroller.addEventListener(
+        'wheel',
+        (event: WheelEvent) => {
+          event.stopPropagation();
+          if (event.deltaX === 0 && Math.abs(event.deltaY) > 0) {
+            event.preventDefault();
+            scroller.scrollLeft += event.deltaY;
+          }
+        },
+        { passive: false }
+      );
+
+      let isMouseDragging = false;
+      let dragStartX = 0;
+      let dragStartScrollLeft = 0;
+      let didDrag = false;
+
+      scroller.addEventListener('pointerdown', (event: PointerEvent) => {
+        if (event.pointerType !== 'mouse' || event.button !== 0) return;
+        isMouseDragging = true;
+        didDrag = false;
+        dragStartX = event.clientX;
+        dragStartScrollLeft = scroller.scrollLeft;
+      });
+
+      scroller.addEventListener('pointermove', (event: PointerEvent) => {
+        if (!isMouseDragging) return;
+        const dx = event.clientX - dragStartX;
+        if (!didDrag && Math.abs(dx) > 6) {
+          didDrag = true;
+          scroller.classList.add('is-dragging');
+        }
+        if (didDrag) {
+          scroller.scrollLeft = dragStartScrollLeft - dx;
+        }
+      });
+
+      const endMouseDrag = () => {
+        if (!isMouseDragging) return;
+        isMouseDragging = false;
+        scroller.classList.remove('is-dragging');
+        if (didDrag) {
+          setTimeout(() => {
+            didDrag = false;
+          }, 0);
+        }
+      };
+
+      scroller.addEventListener('pointerup', endMouseDrag);
+      scroller.addEventListener('pointercancel', endMouseDrag);
+      scroller.addEventListener('pointerleave', endMouseDrag);
+
+      scroller.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault();
+          event.stopPropagation();
+          const dir = event.key === 'ArrowRight' ? 1 : -1;
+          scroller.scrollBy({ left: dir * 310, behavior: reducedMotion ? 'auto' : 'smooth' });
+        }
+      });
+
+      scroller.querySelectorAll<HTMLButtonElement>('[data-track-inspect]').forEach((card) => {
+        card.addEventListener('click', () => {
+          if (didDrag) return;
+          const trackId = card.dataset.trackInspect as TrackMode | undefined;
+          const tracks = this.getVisibleTracks();
+          if (!trackId || !tracks.some((item) => item.id === trackId)) return;
+          this.openTrackInspect(trackId);
+        });
+      });
+
+      this.rootElement.querySelectorAll<HTMLButtonElement>('[data-gallery-scroll]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const dir = Number(btn.dataset.galleryScroll) || 0;
+          const stride = Math.max(300, Math.round(scroller.clientWidth * 0.65));
+          scroller.scrollBy({ left: dir * stride, behavior: reducedMotion ? 'auto' : 'smooth' });
+        });
+      });
+    }
+
+    this.rootElement.querySelectorAll<HTMLButtonElement>('[data-track-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextFilter = btn.dataset.trackFilter || 'ALL';
+        if (nextFilter === this.trackDisciplineFilter) return;
+        this.trackDisciplineFilter = nextFilter;
+        this.trackGalleryScrollLeft = 0;
+        this.render();
+        this.bindEvents();
+      });
+    });
+
+    this.rootElement.querySelector('#stage-next-btn')?.addEventListener('click', () => {
+      this.goToSingleplayerStage('car');
+    });
+  }
+
+  private bindTrackInspectEvents(): void {
+    this.rootElement.querySelector('#track-back-gallery-btn')?.addEventListener('click', () => {
+      this.closeTrackInspect();
+    });
+
+    this.rootElement.querySelectorAll<HTMLButtonElement>('[data-track-step]').forEach((button) => {
       button.addEventListener('click', () => this.stepTrack(Number(button.dataset.trackStep) || 0));
     });
-    root.querySelectorAll<HTMLButtonElement>('[data-track-dot]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const index = Number(button.dataset.trackDot);
-        const tracks = this.getVisibleTracks();
-        const track = tracks[index];
-        if (!track) return;
-        this.selectedTrack = track.id;
-        this.updateTrackHologramPins([]);
-        this.refreshTrackCarousel();
-        this.options.onTrackPreviewChanged?.(this.selectedTrack);
-      });
+
+    this.rootElement.querySelector('#track-rot-left')?.addEventListener('click', () => {
+      this.options.onTrackCameraControl?.('rotate_left');
     });
-    root.querySelectorAll<HTMLButtonElement>('[data-track-id]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const trackId = button.dataset.trackId as TrackMode | undefined;
-        const tracks = this.getVisibleTracks();
-        if (!trackId || !tracks.some((track) => track.id === trackId)) return;
-        this.selectedTrack = trackId;
-        this.updateTrackHologramPins([]);
-        this.refreshTrackCarousel();
-        this.options.onTrackPreviewChanged?.(this.selectedTrack);
-      });
-    });
-    root.addEventListener('keydown', (event: KeyboardEvent) => {
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        event.preventDefault();
-        event.stopPropagation();
-        this.stepTrack(event.key === 'ArrowRight' ? 1 : -1);
-      }
+    this.rootElement.querySelector('#track-rot-right')?.addEventListener('click', () => {
+      this.options.onTrackCameraControl?.('rotate_right');
     });
 
-    let pointerStartX: number | null = null;
-    root.addEventListener('pointerdown', (event: PointerEvent) => {
-      pointerStartX = event.clientX;
-    });
-    root.addEventListener('pointerup', (event: PointerEvent) => {
-      if (pointerStartX === null || (event.target as Element).closest('button')) return;
-      const delta = event.clientX - pointerStartX;
-      pointerStartX = null;
-      if (Math.abs(delta) > 48) this.stepTrack(delta < 0 ? 1 : -1);
+    const motionBtn = this.rootElement.querySelector<HTMLButtonElement>('#track-motion-toggle');
+    motionBtn?.addEventListener('click', () => {
+      this.isTrackMotionPaused = !this.isTrackMotionPaused;
+      this.options.onTrackCameraControl?.('toggle_pause');
+      motionBtn.setAttribute('aria-label', this.isTrackMotionPaused ? 'Play track animation' : 'Pause track animation');
+      motionBtn.setAttribute('title', this.isTrackMotionPaused ? 'Play animation' : 'Pause animation');
+      motionBtn.innerHTML = this.isTrackMotionPaused
+        ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+        : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
     });
 
     this.rootElement.querySelector('#stage-next-btn')?.addEventListener('click', () => {
@@ -1157,61 +1528,7 @@ export class MainMenu {
   }
 
   private renderTrackStageView(): string {
-    const track = getTrackContent(this.selectedTrack);
-    return `
-      <div class="sp-stage-view track-stage-shell">
-        <div class="track-stage-frame" aria-hidden="true"></div>
-
-        <div id="track-hologram-labels" class="track-hologram-labels" aria-hidden="true">
-          <svg id="track-hologram-svg" class="track-hologram-svg"></svg>
-          <div id="track-pin-layer" class="track-pin-layer"></div>
-        </div>
-
-        <div class="track-editorial-top">
-          <div class="track-editorial-identity">
-            <span id="track-editorial-location" class="track-editorial-location">${escapeHtml(track.location.toUpperCase())} &bull; ${escapeHtml(track.country)}</span>
-            <h1 id="track-editorial-title" class="track-editorial-title">${escapeHtml(track.name.toUpperCase())}</h1>
-          </div>
-
-          <div class="track-telemetry-strip">
-            <div class="track-tel-cell">
-              <span class="tel-label">LENGTH</span>
-              <strong id="track-metric-length">${track.lengthKm.toFixed(3)} KM</strong>
-            </div>
-            <div class="track-tel-cell">
-              <span class="tel-label">CORNERS</span>
-              <strong id="track-metric-turns">${escapeHtml(track.corners.toUpperCase())}</strong>
-            </div>
-            <div class="track-tel-cell">
-              <span class="tel-label">ELEVATION</span>
-              <strong id="track-metric-elev">${escapeHtml(track.elevation.toUpperCase())}</strong>
-            </div>
-            <div class="track-tel-cell">
-              <span class="tel-label">SERIES</span>
-              <strong id="track-metric-disc">${escapeHtml(track.discipline.toUpperCase())}</strong>
-            </div>
-          </div>
-        </div>
-
-        <div class="track-cam-controls">
-          <button id="track-rot-left" class="track-cam-btn" type="button" title="Rotate circuit left" aria-label="Rotate circuit left">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-          </button>
-          <button id="track-rot-right" class="track-cam-btn" type="button" title="Rotate circuit right" aria-label="Rotate circuit right">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-          </button>
-          <button id="track-motion-toggle" class="track-cam-btn is-toggle" type="button" aria-label="${this.isTrackMotionPaused ? 'Play track animation' : 'Pause track animation'}" title="${this.isTrackMotionPaused ? 'Play animation' : 'Pause animation'}">
-            ${
-              this.isTrackMotionPaused
-                ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
-                : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>'
-            }
-          </button>
-        </div>
-
-        ${this.renderTrackCarousel()}
-      </div>
-    `;
+    return this.trackViewMode === 'inspect' ? this.renderTrackInspectView() : this.renderTrackGalleryView();
   }
 
   private renderCarStageView(): string {
@@ -1989,23 +2306,11 @@ export class MainMenu {
     });
 
     if (this.spStage === 'track') {
-      this.bindTrackCarouselEvents();
-      this.rootElement.querySelector('#track-rot-left')?.addEventListener('click', () => {
-        this.options.onTrackCameraControl?.('rotate_left');
-      });
-      this.rootElement.querySelector('#track-rot-right')?.addEventListener('click', () => {
-        this.options.onTrackCameraControl?.('rotate_right');
-      });
-      const motionBtn = this.rootElement.querySelector<HTMLButtonElement>('#track-motion-toggle');
-      motionBtn?.addEventListener('click', () => {
-        this.isTrackMotionPaused = !this.isTrackMotionPaused;
-        this.options.onTrackCameraControl?.('toggle_pause');
-        motionBtn.setAttribute('aria-label', this.isTrackMotionPaused ? 'Play track animation' : 'Pause track animation');
-        motionBtn.setAttribute('title', this.isTrackMotionPaused ? 'Play animation' : 'Pause animation');
-        motionBtn.innerHTML = this.isTrackMotionPaused
-          ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
-          : '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
-      });
+      if (this.trackViewMode === 'inspect') {
+        this.bindTrackInspectEvents();
+      } else {
+        this.bindTrackGalleryEvents();
+      }
       return;
     }
 

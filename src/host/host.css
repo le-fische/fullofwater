@@ -7707,6 +7707,10 @@ dialog.settings-modal-dialog input:focus-visible {
 .stage-ghost-btn:focus-visible,
 .track-cam-btn:focus-visible,
 .track-dock-arrow:focus-visible,
+.track-gallery-scroll-btn:focus-visible,
+.track-filter-pill:focus-visible,
+.track-flashcard:focus-visible,
+.track-flashcard-scroller:focus-visible,
 .car-class-pill:focus-visible,
 .mode-card:focus-visible,
 .condition-tile:focus-visible,
@@ -8012,7 +8016,7 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 .track-cam-controls {
   position: fixed;
   right: 36px;
-  bottom: 174px;
+  bottom: 112px;
   z-index: 4;
   display: flex;
   flex-direction: column;
@@ -8043,13 +8047,439 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   transform: scale(1.06);
 }
 
-.track-stage-dock {
+/* -------- Stage 1A: Track Flashcard Gallery Carousel -------- */
+.track-gallery-shell {
+  justify-content: center;
+  gap: 14px;
+  padding: 12px 0 8px;
+  pointer-events: auto;
+}
+
+.track-gallery-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.track-gallery-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.track-gallery-heading h1 {
+  margin: 0;
+  color: #fafafa;
+  font-size: clamp(24px, 2.8vw, 34px);
+  font-weight: 900;
+  letter-spacing: -0.5px;
+  line-height: 1;
+}
+
+.track-gallery-selected-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(14, 16, 20, 0.84);
+  color: #a1a1aa;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+}
+
+.track-gallery-selected-chip .selected-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.track-gallery-selected-chip strong {
+  color: #fafafa;
+}
+
+.track-gallery-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.track-gallery-scroll-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.track-gallery-scroll-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(16, 18, 22, 0.86);
+  color: #fafafa;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
+}
+
+.track-gallery-scroll-btn:hover:not(:disabled) {
+  border-color: #d2ff00;
+  color: #d2ff00;
+  background: rgba(210, 255, 0, 0.08);
+}
+
+.track-gallery-scroll-btn:disabled {
+  opacity: 0.34;
+  cursor: default;
+}
+
+.track-gallery-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.track-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.track-filter-pill {
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(18, 20, 25, 0.78);
+  color: #a1a1aa;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.track-filter-pill:hover {
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+
+.track-filter-pill.is-active {
+  background: #d2ff00;
+  border-color: #d2ff00;
+  color: #090a0c;
+}
+
+.track-gallery-count {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #71717a;
+}
+
+.track-gallery-carousel {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.track-gallery-carousel::before,
+.track-gallery-carousel::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 18px;
+  width: 34px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.track-gallery-carousel::before {
+  left: 0;
+  background: linear-gradient(90deg, rgba(7, 8, 11, 0.88), transparent);
+}
+
+.track-gallery-carousel::after {
+  right: 0;
+  background: linear-gradient(270deg, rgba(7, 8, 11, 0.88), transparent);
+}
+
+.track-gallery-carousel.can-scroll-left::before,
+.track-gallery-carousel.can-scroll-right::after {
+  opacity: 1;
+}
+
+.track-flashcard-scroller {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: none;
+  padding: 10px 4px 20px;
+  cursor: grab;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(210, 255, 0, 0.35) rgba(255, 255, 255, 0.05);
+}
+
+.track-flashcard-scroller.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.track-flashcard-scroller::-webkit-scrollbar {
+  height: 7px;
+}
+
+.track-flashcard-scroller::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 999px;
+}
+
+.track-flashcard-scroller::-webkit-scrollbar-thumb {
+  background: rgba(210, 255, 0, 0.32);
+  border-radius: 999px;
+}
+
+.track-flashcard-scroller::-webkit-scrollbar-thumb:hover {
+  background: rgba(210, 255, 0, 0.58);
+}
+
+.track-flashcard {
+  flex: 0 0 clamp(268px, 22vw, 304px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(12, 14, 18, 0.92);
+  color: #e4e4e7;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.track-flashcard:hover {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--track-accent) 72%, rgba(255, 255, 255, 0.25));
+  box-shadow: 0 20px 42px rgba(0, 0, 0, 0.62);
+}
+
+.track-flashcard.is-selected {
+  border-color: #d2ff00;
+  box-shadow: 0 0 0 1px rgba(210, 255, 0, 0.45), 0 18px 40px rgba(0, 0, 0, 0.6);
+}
+
+.track-card-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.track-card-badges {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.track-card-discipline {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(9, 10, 14, 0.72);
+  border: 1px solid color-mix(in srgb, var(--track-accent) 45%, rgba(255, 255, 255, 0.14));
+  color: var(--track-accent);
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+}
+
+.track-card-selected-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #d2ff00;
+  color: #090a0c;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+}
+
+.track-card-map-frame {
+  height: 138px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #090d14;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.track-card-map-img,
+.track-card-map-fallback {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  transition: transform 0.24s ease;
+}
+
+.track-flashcard:hover .track-card-map-img,
+.track-flashcard:hover .track-card-map-fallback {
+  transform: scale(1.04);
+}
+
+.track-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 15px 13px;
+  flex: 1;
+}
+
+.track-card-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.track-card-name {
+  margin: 0;
+  color: #fafafa;
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: -0.2px;
+  line-height: 1.15;
+}
+
+.track-card-location {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #a1a1aa;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.track-card-location svg {
+  color: var(--track-accent);
+  flex-shrink: 0;
+}
+
+.track-card-specs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.track-card-spec {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.track-card-spec svg {
+  color: #a1a1aa;
+}
+
+.track-card-spec span {
+  color: #f4f4f5;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-card-desc {
+  margin: 0;
+  color: #a1a1aa;
+  font-size: 11px;
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: 1;
+}
+
+.track-card-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  color: #d4d4d8;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.9px;
+}
+
+.track-flashcard:hover .track-card-cta,
+.track-flashcard.is-selected .track-card-cta {
+  color: #d2ff00;
+}
+
+.track-gallery-hint {
+  display: flex;
+  justify-content: center;
+  color: #71717a;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-align: center;
+}
+
+/* -------- Stage 1B: Click-to-Inspect 3D Map Bar -------- */
+.track-inspect-bar {
   position: relative;
   z-index: 3;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 14px 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 12px 16px;
   border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 12px;
   background: rgba(10, 11, 14, 0.84);
@@ -8059,11 +8489,30 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
 }
 
-.track-dock-header {
+.track-inspect-bar-left {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 14px;
+  flex-shrink: 0;
+}
+
+.track-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+}
+
+.track-inspect-desc {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  color: #a1a1aa;
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .track-dock-nav {
@@ -8099,21 +8548,6 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   letter-spacing: 1px;
   min-width: 50px;
   text-align: center;
-}
-
-.track-dock-dots {
-  flex: 1;
-  padding: 0;
-}
-
-.track-stage-dock .content-carousel-dot.is-active {
-  background: #d2ff00;
-  box-shadow: 0 0 10px rgba(210, 255, 0, 0.55);
-}
-
-.track-dock-rail {
-  margin-top: 0;
-  grid-auto-columns: minmax(118px, 1fr);
 }
 
 /* ---------------- Stage 2: Focused Car Showroom ---------------- */
@@ -8517,6 +8951,27 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
     padding: 16px;
   }
 
+  .track-gallery-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .track-gallery-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .track-inspect-bar {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .track-inspect-desc {
+    order: 3;
+    flex-basis: 100%;
+    white-space: normal;
+  }
+
   .car-stage-panel {
     width: 100%;
   }
@@ -8532,7 +8987,27 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 
   .track-cam-controls {
     right: 16px;
-    bottom: 136px;
+    bottom: 146px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track-flashcard,
+  .track-card-map-img,
+  .track-card-map-fallback,
+  .track-gallery-scroll-btn,
+  .track-filter-pill,
+  .track-cam-btn {
+    transition: none;
+  }
+
+  .track-flashcard:hover {
+    transform: none;
+  }
+
+  .track-flashcard:hover .track-card-map-img,
+  .track-flashcard:hover .track-card-map-fallback {
+    transform: none;
   }
 }
 

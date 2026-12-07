@@ -369,7 +369,8 @@ async function runPhase5eValidation(): Promise<void> {
 
     const menuUxSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/host/ui/main-menu.ts'), 'utf-8');
     assert(
-      menuUxSrc.includes('id="studio-track-carousel"') &&
+      menuUxSrc.includes('id="studio-track-gallery"') &&
+        menuUxSrc.includes('data-track-inspect') &&
         menuUxSrc.includes('id="studio-car-carousel"') &&
         menuUxSrc.includes('data-track-step') &&
         menuUxSrc.includes('data-car-step') &&
@@ -377,7 +378,7 @@ async function runPhase5eValidation(): Promise<void> {
         menuUxSrc.includes("'ArrowLeft'") &&
         menuUxSrc.includes("'ArrowRight'") &&
         menuUxSrc.includes("available ? '' : 'disabled'"),
-      'Track and car carousels provide arrows, indicators, swipe/keyboard input, and disabled future-car selection'
+      'Track gallery/inspector and car carousel provide arrows, indicators, swipe/keyboard input, and disabled future-car selection'
     );
 
     const loadingHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');

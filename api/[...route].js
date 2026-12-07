@@ -4420,6 +4420,17 @@ var DriverDatabase = class {
       payload,
       timestamp: now
     };
+    const pushToInbox = (inbox) => {
+      if (type === "peer_pose_relay") {
+        const prevIdx = inbox.findIndex((entry) => entry.type === "peer_pose_relay" && entry.from === from);
+        if (prevIdx >= 0) {
+          inbox[prevIdx] = msg;
+          return;
+        }
+      }
+      inbox.push(msg);
+      if (inbox.length > 128) inbox.splice(0, inbox.length - 128);
+    };
     let count = 0;
     if (to && to !== "all") {
       let inbox = room.peerInboxes.get(to);
@@ -4427,12 +4438,12 @@ var DriverDatabase = class {
         inbox = [];
         room.peerInboxes.set(to, inbox);
       }
-      inbox.push(msg);
+      pushToInbox(inbox);
       count++;
     } else {
       for (const [peerId, inbox] of room.peerInboxes.entries()) {
         if (peerId !== from) {
-          inbox.push(msg);
+          pushToInbox(inbox);
           count++;
         }
       }
@@ -5098,7 +5109,16 @@ var SharedSignalRoomStore = class {
       payload,
       timestamp
     };
-    existing.push(message);
+    if (type === "peer_pose_relay") {
+      const prevIdx = existing.findIndex((entry) => entry.type === "peer_pose_relay" && entry.from === from);
+      if (prevIdx >= 0) {
+        existing[prevIdx] = message;
+      } else {
+        existing.push(message);
+      }
+    } else {
+      existing.push(message);
+    }
     if (existing.length > 64) existing.splice(0, existing.length - 64);
     await this.cache.set(key, existing, { ttl: MESSAGE_TTL_SEC });
     const inboxKey = this.inboxIndexKey(roomCode, to);

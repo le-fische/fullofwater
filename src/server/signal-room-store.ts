@@ -168,7 +168,16 @@ export class SharedSignalRoomStore {
       payload,
       timestamp,
     };
-    existing.push(message);
+    if (type === 'peer_pose_relay') {
+      const prevIdx = existing.findIndex((entry) => entry.type === 'peer_pose_relay' && entry.from === from);
+      if (prevIdx >= 0) {
+        existing[prevIdx] = message;
+      } else {
+        existing.push(message);
+      }
+    } else {
+      existing.push(message);
+    }
     if (existing.length > 64) existing.splice(0, existing.length - 64);
     await this.cache.set(key, existing, { ttl: MESSAGE_TTL_SEC });
 

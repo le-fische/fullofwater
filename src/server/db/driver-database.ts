@@ -2162,6 +2162,18 @@ export class DriverDatabase {
       timestamp: now,
     };
 
+    const pushToInbox = (inbox: ServerlessSignalMessage[]): void => {
+      if (type === 'peer_pose_relay') {
+        const prevIdx = inbox.findIndex((entry) => entry.type === 'peer_pose_relay' && entry.from === from);
+        if (prevIdx >= 0) {
+          inbox[prevIdx] = msg;
+          return;
+        }
+      }
+      inbox.push(msg);
+      if (inbox.length > 128) inbox.splice(0, inbox.length - 128);
+    };
+
     let count = 0;
     if (to && to !== 'all') {
       let inbox = room.peerInboxes.get(to);
@@ -2169,13 +2181,13 @@ export class DriverDatabase {
         inbox = [];
         room.peerInboxes.set(to, inbox);
       }
-      inbox.push(msg);
+      pushToInbox(inbox);
       count++;
     } else {
       // Broadcast to all other peers in room
       for (const [peerId, inbox] of room.peerInboxes.entries()) {
         if (peerId !== from) {
-          inbox.push(msg);
+          pushToInbox(inbox);
           count++;
         }
       }

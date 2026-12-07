@@ -500,6 +500,151 @@ async function runTests() {
       barrierDirector.dispose();
       await guestLobby.leaveRoom();
       await hostSyncLobby.leaveRoom();
+
+      // --- Step 7: Double-Offer Glare Guard, Stale Epoch Filter & HTTP Pose Relay Fallback ---
+      console.log('\n--- Step 7: Double-Offer Glare Guard, Stale Epoch Filter & HTTP Pose Relay Fallback ---');
+      const relaySentMessages: Array<{ type: string; payload: any }> = [];
+      let hostPollBatch = 0;
+      g.fetch = async (url: string, init?: any) => {
+        if (String(url).startsWith('/api/signal/poll')) {
+          hostPollBatch++;
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              circuit: 'monza',
+              lapCount: 3,
+              collisionEnabled: false,
+              maxDrivers: 10,
+              isPublic: false,
+              activePeers: ['GUEST_GLARE'],
+              peerDetails: [{ peerId: 'GUEST_GLARE', driverTag: 'FRIEND', isHost: false }],
+              messages:
+                hostPollBatch === 1
+                  ? [
+                      {
+                        id: 'glare-req-1',
+                        from: 'GUEST_GLARE',
+                        type: 'webrtc_offer_request',
+                        payload: {},
+                      },
+                    ]
+                  : [],
+            }),
+          };
+        }
+        if (String(url).startsWith('/api/signal/send') && init?.body) {
+          try {
+            const parsed = JSON.parse(String(init.body));
+            relaySentMessages.push({ type: parsed.type, payload: parsed.payload });
+          } catch {}
+        }
+        return { ok: true, json: async () => ({ success: true }) };
+      };
+
+      const glareHostLobby = new WebRTCMultiplayerLobby(new THREE.Scene());
+      glareHostLobby.setIsHost(true);
+      await glareHostLobby.pollSignalBroker();
+
+      const sentOffers = relaySentMessages.filter((m) => m.type === 'webrtc_offer');
+      assert(
+        sentOffers.length === 1 && sentOffers[0].payload?.epoch === 1,
+        'Host receiving activePeers + webrtc_offer_request in same poll sends exactly 1 offer without closing pc #1'
+      );
+
+      // Verify stale epoch answer is ignored cleanly without throwing or overwriting live PC
+      const glareSession = (glareHostLobby as any).peers.get('GUEST_GLARE');
+      const livePc = glareSession.pc;
+      glareSession.offerEpoch = 2;
+      await (glareHostLobby as any).handleIncomingBrokerMessage({
+        id: 'stale-ans-1',
+        from: 'GUEST_GLARE',
+        type: 'webrtc_answer',
+        payload: { sdp: { type: 'answer', sdp: 'stale-sdp' }, epoch: 1 },
+      });
+      assert(
+        livePc.remoteDescription === null,
+        'Stale webrtc_answer with older offer epoch is ignored cleanly'
+      );
+
+      // Verify server-side DriverDatabase coalesces peer_pose_relay frames without losing critical signals
+      globalDriverDatabase.joinSignalRoom('4999', 'HOST_R', 'HOST', true);
+      globalDriverDatabase.joinSignalRoom('4999', 'GUEST_R', 'FRIEND', false);
+      globalDriverDatabase.sendSignalMessage('4999', 'HOST_R', 'GUEST_R', 'webrtc_offer', { sdp: 'o1', epoch: 1 });
+      globalDriverDatabase.sendSignalMessage('4999', 'HOST_R', 'GUEST_R', 'peer_pose_relay', { p: [1, 0, 2], seq: 1 });
+      globalDriverDatabase.sendSignalMessage('4999', 'HOST_R', 'GUEST_R', 'peer_pose_relay', { p: [10, 1, 20], seq: 2 });
+      globalDriverDatabase.sendSignalMessage('4999', 'HOST_R', 'GUEST_R', 'race_lights_go', { holdDurationSec: 1.0 });
+      const polledForGuest = globalDriverDatabase.pollSignalMessages('4999', 'GUEST_R');
+      const poseMsgs = polledForGuest.messages.filter((m) => m.type === 'peer_pose_relay');
+      assert(
+        poseMsgs.length === 1 &&
+          poseMsgs[0].payload.seq === 2 &&
+          poseMsgs[0].payload.p[0] === 10 &&
+          polledForGuest.messages.some((m) => m.type === 'webrtc_offer') &&
+          polledForGuest.messages.some((m) => m.type === 'race_lights_go'),
+        'Server signaling coalesces duplicate peer_pose_relay messages while preserving offers and race lights'
+      );
+      globalDriverDatabase.leaveSignalRoom('4999', 'GUEST_R');
+      globalDriverDatabase.leaveSignalRoom('4999', 'HOST_R');
+
+      // Verify HTTP pose relay fallback renders blocked P2P peers on track and yields when DataChannel opens
+      (glareHostLobby as any).signalPollTimer = 12345 as any;
+      relaySentMessages.length = 0;
+      glareHostLobby.update(0.25, [120, 2.5, -340], [0, 0, 0, 1], 185, 0.04, 12.0, [45, 0, 0]);
+      const emittedRelays = relaySentMessages.filter((m) => m.type === 'peer_pose_relay');
+      assert(
+        emittedRelays.length === 1 && emittedRelays[0].payload.p[0] === 120,
+        'When P2P DataChannel is blocked/connecting, update() emits peer_pose_relay frames over HTTP'
+      );
+
+      await (glareHostLobby as any).handleIncomingBrokerMessage({
+        id: 'pose-relay-1',
+        from: 'GUEST_GLARE',
+        type: 'peer_pose_relay',
+        payload: {
+          p: [215.5, 4.2, -98.0],
+          q: [0, 0, 0, 1],
+          v: [30, 0, 0],
+          spd: 108,
+          st: 0.02,
+          ws: 5,
+          seq: 7,
+          ts: performance.now(),
+        },
+      });
+      glareHostLobby.update(1 / 60, [120, 2.5, -340], [0, 0, 0, 1], 185, 0.04, 12.0);
+      assert(
+        glareSession.meshGroup.visible === true &&
+          glareSession.transportMode === 'relay' &&
+          glareHostLobby.getConnectedPeerCount() === 1 &&
+          glareHostLobby.getActivePeerPhysicsStates().length === 1 &&
+          Math.abs(glareSession.meshGroup.position.x - 215.5) < 0.01,
+        'Incoming peer_pose_relay reveals remote car mesh, updates world position, and enables slipstream/contact state'
+      );
+
+      glareSession.dc = { readyState: 'open', binaryType: 'arraybuffer', close() {} } as any;
+      await (glareHostLobby as any).handleIncomingBrokerMessage({
+        id: 'pose-relay-2-ignored',
+        from: 'GUEST_GLARE',
+        type: 'peer_pose_relay',
+        payload: {
+          p: [999, 99, 999],
+          q: [0, 0, 0, 1],
+          v: [0, 0, 0],
+          spd: 0,
+          st: 0,
+          ws: 0,
+          seq: 99,
+          ts: performance.now(),
+        },
+      });
+      assert(
+        Math.abs(glareSession.targetPos.x - 215.5) < 0.01,
+        'Relay pose packets are ignored once direct WebRTC DataChannel is open'
+      );
+
+      (glareHostLobby as any).signalPollTimer = null;
+      await glareHostLobby.leaveRoom();
     } finally {
       g.RTCPeerConnection = origRtcPc;
       g.RTCSessionDescription = origRtcSdp;

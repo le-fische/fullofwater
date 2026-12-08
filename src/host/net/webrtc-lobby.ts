@@ -438,7 +438,7 @@ export class HermiteTrajectoryInterpolator {
   public setTransportProfile(mode: 'p2p' | 'relay'): void {
     this.transportProfile = mode;
     if (mode === 'relay') {
-      this.bufferDelayMs = 260;
+      this.bufferDelayMs = 350;
       this.retentionMs = 1500;
       this.maxExtrapolationSec = 0.65;
       this.maxGapResetMs = 1600;
@@ -705,7 +705,7 @@ export class WebRTCMultiplayerLobby {
   private isLocalReady = false;
   private signalingWs: WebSocket | null = null;
   private signalPollTimer: number | null = null;
-  private signalPollIntervalMs = 400;
+  private signalPollIntervalMs = 1000;
   private pollInFlight = false;
   private roomGeneration = 0;
   private processedBrokerMessageIds = new Set<string>();
@@ -720,7 +720,7 @@ export class WebRTCMultiplayerLobby {
   private poseSendAccumulatorMs = 0;
   private readonly poseSendIntervalMs = 1000 / 60;
   private poseRelayAccumulatorMs = 0;
-  private readonly poseRelayIntervalMs = 240;
+  private readonly poseRelayIntervalMs = 330;
   private poseRelayInFlight = false;
   private lastTimingUpdateRelayMs = 0;
   private lastTimingSnapshotRelayMs = 0;
@@ -1357,7 +1357,7 @@ export class WebRTCMultiplayerLobby {
       clearInterval(this.signalPollTimer);
       this.signalPollTimer = null;
     }
-    this.signalPollIntervalMs = 400;
+    this.signalPollIntervalMs = 1000;
     this.pollInFlight = false;
     this.poseRelayAccumulatorMs = 0;
     this.poseRelayInFlight = false;
@@ -1369,6 +1369,7 @@ export class WebRTCMultiplayerLobby {
 
   public async returnToPaddock(): Promise<void> {
     this.resetSessionState();
+    this.setSignalPollInterval(1000);
     for (const session of this.peers.values()) {
       session.isReady = false;
     }
@@ -1701,7 +1702,7 @@ export class WebRTCMultiplayerLobby {
       if (
         update.status === 'finished' ||
         this.lastTimingUpdateRelayMs === 0 ||
-        now - this.lastTimingUpdateRelayMs >= 450
+        now - this.lastTimingUpdateRelayMs >= 1000
       ) {
         this.lastTimingUpdateRelayMs = now;
         void this.sendSignalBrokerMessage('race_timing_update', message);
@@ -1734,7 +1735,7 @@ export class WebRTCMultiplayerLobby {
       if (
         snapshot.isFinal ||
         this.lastTimingSnapshotRelayMs === 0 ||
-        now - this.lastTimingSnapshotRelayMs >= 450
+        now - this.lastTimingSnapshotRelayMs >= 1000
       ) {
         this.lastTimingSnapshotRelayMs = now;
         void this.sendSignalBrokerMessage('race_timing_snapshot', message);
@@ -1919,7 +1920,7 @@ export class WebRTCMultiplayerLobby {
           }
         });
 
-      this.signalPollIntervalMs = 400;
+      this.signalPollIntervalMs = 1000;
       this.pollInFlight = false;
       this.signalPollTimer = window.setInterval(() => {
         void this.pollSignalBroker();
@@ -2015,6 +2016,13 @@ export class WebRTCMultiplayerLobby {
 
   public async pollSignalBroker(): Promise<void> {
     if (typeof fetch === 'undefined' || this.pollInFlight) return;
+    if (typeof document !== 'undefined') {
+      if (document.visibilityState === 'hidden') {
+        this.setSignalPollInterval(5000);
+      } else if (this.signalPollIntervalMs >= 5000) {
+        this.setSignalPollInterval(1000);
+      }
+    }
     this.pollInFlight = true;
     const roomId = this.roomId;
     const generation = this.roomGeneration;
@@ -3621,12 +3629,21 @@ export class WebRTCMultiplayerLobby {
         hasUnconnectedRealPeer = true;
       }
     }
-    this.setSignalPollInterval(hasUnconnectedRealPeer ? 220 : 400);
+    const isTabHidden =
+      typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const nextPollMs = isTabHidden
+      ? 5000
+      : hasUnconnectedRealPeer
+        ? 330
+        : hasOpenPeer
+          ? 2000
+          : 1500;
+    this.setSignalPollInterval(nextPollMs);
 
     const hasLoopbackPeer =
       this.loopbackRemoteDc !== null && this.loopbackRemoteDc.readyState === 'open';
 
-    if (hasUnconnectedRealPeer && this.isConnectedToRoom()) {
+    if (!isTabHidden && hasUnconnectedRealPeer && this.isConnectedToRoom()) {
       this.poseRelayAccumulatorMs += Math.min(Math.max(dt, 0), 0.25) * 1000;
       if (this.poseRelayAccumulatorMs >= this.poseRelayIntervalMs && !this.poseRelayInFlight) {
         this.poseRelayAccumulatorMs %= this.poseRelayIntervalMs;

@@ -598,7 +598,8 @@ async function runTests() {
       // Verify HTTP pose relay fallback renders blocked P2P peers on track and yields when DataChannel opens
       (glareHostLobby as any).signalPollTimer = 12345 as any;
       relaySentMessages.length = 0;
-      glareHostLobby.update(0.25, [120, 2.5, -340], [0, 0, 0, 1], 185, 0.04, 12.0, [45, 0, 0]);
+      glareHostLobby.update(0.20, [120, 2.5, -340], [0, 0, 0, 1], 185, 0.04, 12.0, [45, 0, 0]);
+      glareHostLobby.update(0.20, [120, 2.5, -340], [0, 0, 0, 1], 185, 0.04, 12.0, [45, 0, 0]);
       const emittedRelays = relaySentMessages.filter((m) => m.type === 'peer_pose_relay');
       assert(
         emittedRelays.length === 1 && emittedRelays[0].payload.p[0] === 120,
@@ -664,11 +665,11 @@ async function runTests() {
       const midEval = interp.evaluate(1450 + interp.bufferDelayMs);
       assert(
         interp.getSnapshotCount() === 3 &&
-          interp.bufferDelayMs === 260 &&
+          interp.bufferDelayMs === 350 &&
           Boolean(midEval) &&
           midEval!.pos.x > 10.0 &&
           midEval!.pos.x < 17.0,
-        'HermiteTrajectoryInterpolator preserves 260 ms relay buffer across 300 ms gaps without wiping snapshots'
+        'HermiteTrajectoryInterpolator preserves 350 ms relay buffer across 300 ms gaps without wiping snapshots'
       );
 
       // Verify HTTP timing fallback sends and merges updates/snapshots when DataChannel is closed
@@ -948,6 +949,60 @@ async function runTests() {
       );
       (gridLobby as any).signalPollTimer = null;
       await gridLobby.leaveRoom();
+
+      // --- Step 10: Vercel Runtime Cache Write-Budget Verification ---
+      console.log('\n--- Step 10: Runtime Cache Write-Budget Verification ---');
+      let cacheWrites = 0;
+      const countedMap = new Map<string, any>();
+      const countedCache: RuntimeCache = {
+        get: async (k: string) => countedMap.get(k) ?? null,
+        set: async (k: string, v: any) => {
+          cacheWrites++;
+          countedMap.set(k, v);
+        },
+        delete: async (k: string) => {
+          cacheWrites++;
+          countedMap.delete(k);
+        },
+      } as unknown as RuntimeCache;
+      const budgetStore = new SharedSignalRoomStore(countedCache);
+      await budgetStore.join('6111', 'H_BUDGET', 'HOST', true);
+      await budgetStore.join('6111', 'G_BUDGET', 'GUEST', false);
+      // Drain initial peer_joined messages
+      await budgetStore.poll('6111', 'H_BUDGET');
+      await budgetStore.poll('6111', 'G_BUDGET');
+
+      // Empty polls within the 15s peer / 25s room heartbeat window must issue 0 cache writes
+      cacheWrites = 0;
+      for (let i = 0; i < 10; i++) {
+        await budgetStore.poll('6111', 'H_BUDGET');
+        await budgetStore.poll('6111', 'G_BUDGET');
+      }
+      assert(
+        cacheWrites === 0,
+        `10 consecutive empty poll cycles for 2 peers issued ${cacheWrites} Runtime Cache writes (expected 0)`
+      );
+
+      // 5 HTTP peer_pose_relay send+poll cycles must issue <= 6 writes total (1 slot write per send, 0 deletes on poll)
+      cacheWrites = 0;
+      for (let i = 0; i < 5; i++) {
+        await budgetStore.send('6111', 'G_BUDGET', 'H_BUDGET', 'peer_pose_relay', { p: [i, 0, 0], seq: i + 1 });
+        await budgetStore.poll('6111', 'H_BUDGET');
+      }
+      assert(
+        cacheWrites <= 6,
+        `5 peer_pose_relay send+poll cycles used ${cacheWrites} writes (expected <= 6; down from ~45)`
+      );
+
+      // Critical control signals (race_lights_go) MUST still drain & delete after 1 poll so they are never replayed
+      await budgetStore.send('6111', 'H_BUDGET', 'G_BUDGET', 'race_lights_go', { holdDurationSec: 1.1 });
+      const firstControlPoll = await budgetStore.poll('6111', 'G_BUDGET');
+      const secondControlPoll = await budgetStore.poll('6111', 'G_BUDGET');
+      assert(
+        firstControlPoll.messages.some((m) => m.type === 'race_lights_go') &&
+          !secondControlPoll.messages.some((m) => m.type === 'race_lights_go'),
+        'Critical control signals (race_lights_go) are drained and deleted after 1 poll without replay'
+      );
     } finally {
       g.RTCPeerConnection = origRtcPc;
       g.RTCSessionDescription = origRtcSdp;

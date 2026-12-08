@@ -62,6 +62,8 @@ const PEER_TTL_SEC = 60;
 const ROOM_TTL_SEC = 90;
 const MESSAGE_TTL_SEC = 60;
 const STALE_PEER_MS = 45000;
+const PEER_HEARTBEAT_MS = 15000;
+const ROOM_HEARTBEAT_MS = 25000;
 const COALESCED_SIGNAL_TYPES = new Set([
   'peer_pose_relay',
   'race_timing_update',
@@ -194,16 +196,23 @@ export class SharedSignalRoomStore {
     }
   }
 
-  private async refreshPublicIndex(meta: SharedSignalMeta): Promise<void> {
+  private async refreshPublicIndex(meta: SharedSignalMeta, forceRefresh = false): Promise<void> {
     const key = 'public-rooms:v1';
     const current = ((await this.cache.get(key)) as string[] | null) || [];
     const indexed = new Set(current);
+    const wasListed = indexed.has(meta.roomCode);
     const isListable = meta.isPublic &&
       meta.driverCount > 0 &&
       Date.now() - meta.lastActivity < 30000 &&
       (meta.sessionStage === 'lobby' || meta.sessionStage === 'paddock');
-    if (isListable) indexed.add(meta.roomCode);
-    else indexed.delete(meta.roomCode);
+
+    if (isListable) {
+      if (wasListed && !forceRefresh) return;
+      indexed.add(meta.roomCode);
+    } else {
+      if (!wasListed) return;
+      indexed.delete(meta.roomCode);
+    }
     await this.cache.set(key, Array.from(indexed).sort(), { ttl: ROOM_TTL_SEC });
   }
 
@@ -286,7 +295,7 @@ export class SharedSignalRoomStore {
     meta.driverCount = peers.size;
     meta.lastActivity = now;
     await this.setMeta(meta);
-    await this.refreshPublicIndex(meta);
+    await this.refreshPublicIndex(meta, true);
 
     const existingPeers = Array.from(peers.keys()).filter((id) => id !== peerId);
     await Promise.all(existingPeers.map((otherId) => this.appendMessage(
@@ -331,11 +340,14 @@ export class SharedSignalRoomStore {
     const sender = peers.get(from);
     if (!sender) return { success: false, deliveredTo: 0 };
 
-    sender.lastSeen = now;
-    await this.setPeer(code, sender);
+    if (now - sender.lastSeen >= PEER_HEARTBEAT_MS) {
+      sender.lastSeen = now;
+      await this.setPeer(code, sender);
+    }
 
     const canControlSession = sender.isHost || meta.hostPeerId === from;
     const config = payload?.config ?? payload;
+    let metaDirty = false;
     const applyConfigToMeta = () => {
       if (!config) return;
       if (config.circuit) meta.circuit = String(config.circuit);
@@ -349,21 +361,31 @@ export class SharedSignalRoomStore {
     if (type === 'lobby_config_update' && config && canControlSession) {
       applyConfigToMeta();
       if (config.sessionStage) meta.sessionStage = String(config.sessionStage);
+      metaDirty = true;
     } else if (type === 'race_start_qualifying' && canControlSession) {
       applyConfigToMeta();
       meta.sessionStage = 'qualifying';
+      metaDirty = true;
     } else if (type === 'race_start_launch' && canControlSession) {
       applyConfigToMeta();
       meta.sessionStage = 'race';
+      metaDirty = true;
     } else if (type === 'lobby_stage_reset' && canControlSession) {
       meta.sessionStage = 'lobby';
+      metaDirty = true;
     }
 
-    meta.lastActivity = now;
-    meta.driverCount = peers.size;
-    meta.hostTag = Array.from(peers.values()).find((peer) => peer.isHost)?.driverTag || 'HOST';
-    await this.setMeta(meta);
-    await this.refreshPublicIndex(meta);
+    const nextHostTag = Array.from(peers.values()).find((peer) => peer.isHost)?.driverTag || 'HOST';
+    if (meta.driverCount !== peers.size || meta.hostTag !== nextHostTag) {
+      metaDirty = true;
+    }
+    if (metaDirty || now - meta.lastActivity >= ROOM_HEARTBEAT_MS) {
+      meta.lastActivity = now;
+      meta.driverCount = peers.size;
+      meta.hostTag = nextHostTag;
+      await this.setMeta(meta);
+      await this.refreshPublicIndex(meta, true);
+    }
 
     const recipients = to && to !== 'all'
       ? [to]
@@ -394,26 +416,36 @@ export class SharedSignalRoomStore {
       return { success: false, messages: [], activePeers: Array.from(peers.keys()).filter((id) => id !== peerId) };
     }
 
-    caller.lastSeen = now;
-    await this.setPeer(code, caller);
+    if (now - caller.lastSeen >= PEER_HEARTBEAT_MS) {
+      caller.lastSeen = now;
+      await this.setPeer(code, caller);
+    }
 
     const stalePeerIds = previousIndex.filter((id) => id !== peerId && !peers.has(id));
     for (const staleId of stalePeerIds) {
       await this.cache.delete(this.peerKey(code, staleId));
     }
-    const activeIndex = Array.from(peers.keys());
-    await this.setIndex(code, activeIndex);
+    const activeIndex = Array.from(peers.keys()).sort();
+    const indexChanged =
+      stalePeerIds.length > 0 ||
+      activeIndex.length !== previousIndex.length ||
+      activeIndex.some((id, i) => id !== previousIndex[i]);
+    if (indexChanged || now - meta.lastActivity >= ROOM_HEARTBEAT_MS) {
+      await this.setIndex(code, activeIndex);
+    }
 
+    let metaDirty = stalePeerIds.length > 0;
     let activeHost = Array.from(peers.values()).find((peer) => peer.isHost);
     let hostMigrationSender: string | null = null;
     if (!activeHost) {
-      const promotedId = activeIndex.slice().sort()[0];
+      const promotedId = activeIndex[0];
       const promoted = promotedId ? peers.get(promotedId) : undefined;
       if (promoted) {
         promoted.isHost = true;
         await this.setPeer(code, promoted);
         activeHost = promoted;
         meta.hostPeerId = promoted.peerId;
+        metaDirty = true;
         const migrationSender = stalePeerIds[0] || 'system';
         hostMigrationSender = migrationSender;
         await Promise.all(activeIndex.map((id) => this.appendMessage(
@@ -427,6 +459,7 @@ export class SharedSignalRoomStore {
       }
     } else if (meta.hostPeerId !== activeHost.peerId) {
       meta.hostPeerId = activeHost.peerId;
+      metaDirty = true;
     }
 
     const inboxSenders = ((await this.cache.get(this.inboxIndexKey(code, peerId))) as string[] | null) || [];
@@ -448,7 +481,15 @@ export class SharedSignalRoomStore {
     });
 
     await Promise.all(streamKeys.map(async (key, index) => {
-      const drained = new Set((streams[index] || []).map((message) => message.id));
+      const batch = streams[index];
+      if (!batch || batch.length === 0) return;
+
+      // Pure ephemeral relay slots (poses & timing) are overwritten in place on next send and
+      // deduplicated client-side by msg.id, so skip deleting them on every poll.
+      const hasNonCoalesced = batch.some((message) => !COALESCED_SIGNAL_TYPES.has(message.type));
+      if (!hasNonCoalesced) return;
+
+      const drained = new Set(batch.map((message) => message.id));
       const latest = ((await this.cache.get(key)) as ServerlessSignalMessage[] | null) || [];
       const remaining = latest.filter((message) => !drained.has(message.id));
       if (remaining.length > 0) {
@@ -469,12 +510,18 @@ export class SharedSignalRoomStore {
       ))));
     }
 
-    meta.driverCount = peers.size;
-    meta.hostPeerId = activeHost?.peerId ?? null;
-    meta.hostTag = activeHost?.driverTag || 'HOST';
-    meta.lastActivity = now;
-    await this.setMeta(meta);
-    await this.refreshPublicIndex(meta);
+    const nextHostTag = activeHost?.driverTag || 'HOST';
+    if (meta.driverCount !== peers.size || meta.hostTag !== nextHostTag) {
+      metaDirty = true;
+    }
+    if (metaDirty || now - meta.lastActivity >= ROOM_HEARTBEAT_MS) {
+      meta.driverCount = peers.size;
+      meta.hostPeerId = activeHost?.peerId ?? null;
+      meta.hostTag = nextHostTag;
+      meta.lastActivity = now;
+      await this.setMeta(meta);
+      await this.refreshPublicIndex(meta, true);
+    }
 
     return {
       success: true,

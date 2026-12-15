@@ -27,3 +27,4 @@ All runtime vehicle 3D models in `public/assets/cars/` are either verified open-
 | `mclaren_720s_gt3_evo` | `public/assets/cars/mclaren_720s_gt3_evo/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
 | `porsche_718_cayman_gt4_rs` | `public/assets/cars/porsche_718_cayman_gt4_rs/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
 | `toyota_gr_supra_gt4_evo` | `public/assets/cars/toyota_gr_supra_gt4_evo/model.glb` | `procedural_spec` | MIT (in-repo) | Parametric motorsport GLB (`scripts/car-pipeline/build-spec-glb.ts`) |
+| `redbull_rb22_2026` | `public/assets/cars/redbull_rb22_2026/model.glb` | `cc_glb` | CC-BY 4.0 | Dave Love SketchFab (https://sketchfab.com/3d-models/2026-redbull-rb22-0a3d24a58e0549d591a5a48c22eec383) |

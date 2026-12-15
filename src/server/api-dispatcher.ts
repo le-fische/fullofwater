@@ -21,14 +21,7 @@ import {
   SocialStateResponse,
 } from '../common/auth/social-types';
 import {
-  isRuntimeCacheEnabled,
-  savePairingSession,
-  markPairVerified,
-  checkPairVerified,
-  pushPairSignal,
-  readPairSignals,
-} from './pair-signal-store';
-import {
+  isSharedSignalStoreEnabled,
   joinSharedSignalRoom,
   leaveSharedSignalRoom,
   sendSharedSignalMessage,
@@ -248,7 +241,7 @@ export async function handleApiRequest(
       success: true,
       ok: true,
       vercel: process.env.VERCEL === '1',
-      hasRuntimeCache: isRuntimeCacheEnabled(),
+      hasRuntimeCache: isSharedSignalStoreEnabled(),
       timestamp: Date.now(),
     });
     return true;
@@ -838,43 +831,6 @@ export async function handleApiRequest(
     return true;
   }
 
-  // 9. POST /api/pair/create
-  if (pathname === '/api/pair/create' && req.method === 'POST') {
-    const body = await readJsonBody<{ driverTag: string; hostIp?: string; preferredToken?: string }>(req);
-    if (!body || !body.driverTag) {
-      sendJson(res, 400, { success: false, message: 'Missing driverTag.' });
-      return true;
-    }
-    const tokenObj = db.createPairingSession(body.driverTag, body.hostIp, body.preferredToken);
-    await savePairingSession(tokenObj);
-    sendJson(res, 200, { success: true, pairing: tokenObj });
-    return true;
-  }
-
-  // 10. POST /api/pair/verify
-  if (pathname === '/api/pair/verify' && req.method === 'POST') {
-    const body = await readJsonBody<{ pairToken: string; driverTag?: string }>(req);
-    if (!body || !body.pairToken) {
-      sendJson(res, 400, { success: false, message: 'Missing pairToken.' });
-      return true;
-    }
-    const resVerify = await markPairVerified(body.pairToken, body.driverTag, db);
-    sendJson(res, resVerify.success ? 200 : 400, resVerify);
-    return true;
-  }
-
-  // 11. GET /api/pair/status
-  if (pathname === '/api/pair/status' && req.method === 'GET') {
-    const pairToken = url.searchParams.get('token') || '';
-    if (!pairToken) {
-      sendJson(res, 400, { success: false, message: 'Missing token parameter.' });
-      return true;
-    }
-    const status = await checkPairVerified(pairToken, db);
-    sendJson(res, 200, { success: true, ...status });
-    return true;
-  }
-
   // 11b. GET /api/signal/rooms (Public paddock discovery)
   if (pathname === '/api/signal/rooms' && req.method === 'GET') {
     const sharedRooms = await listSharedPublicSignalRooms();
@@ -952,40 +908,6 @@ export async function handleApiRequest(
     }
 
     const result = await pollSharedSignalMessages(room, peerId) ?? db.pollSignalMessages(room, peerId);
-    sendJson(res, 200, result);
-    return true;
-  }
-
-  // 15. POST /api/pair/signal/send (Direct Phone-to-Desktop WebRTC Handshake)
-  if (pathname === '/api/pair/signal/send' && req.method === 'POST') {
-    const body = await readJsonBody<{
-      pairToken: string;
-      from: 'host' | 'controller';
-      type: string;
-      payload: any;
-    }>(req);
-
-    if (!body || !body.pairToken || !body.from || !body.type) {
-      sendJson(res, 400, { success: false, message: 'Missing pairToken, from, or type.' });
-      return true;
-    }
-
-    const result = await pushPairSignal(body.pairToken, body.from, body.type, body.payload, db);
-    sendJson(res, result.success ? 200 : 400, result);
-    return true;
-  }
-
-  // 16. GET /api/pair/signal/poll (Poll Phone-to-Desktop WebRTC Signals)
-  if (pathname === '/api/pair/signal/poll' && req.method === 'GET') {
-    const token = url.searchParams.get('token') || '';
-    const role = (url.searchParams.get('role') || 'controller') as 'host' | 'controller';
-
-    if (!token) {
-      sendJson(res, 400, { success: false, message: 'Missing token parameter.' });
-      return true;
-    }
-
-    const result = await readPairSignals(token, role, db);
     sendJson(res, 200, result);
     return true;
   }

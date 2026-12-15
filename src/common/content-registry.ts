@@ -495,6 +495,7 @@ interface CarPresentation {
 
 export const CAR_PRESENTATION: Record<string, CarPresentation> = {
   porsche_911_rsr_19_992: { shortName: '911 RSR-19', category: 'GT ENDURANCE', accent: '#ef4444', status: 'available' },
+  redbull_rb22_2026: { shortName: 'RB22 (2026)', category: 'FORMULA', accent: '#facc15', status: 'available' },
   formula_apex_2026: { shortName: 'Apex 2026', category: 'FORMULA', accent: '#38bdf8', status: 'in-development' },
   porsche_963_lmdh: { shortName: '963 LMDh', category: 'HYPERCAR', accent: '#f59e0b', status: 'in-development' },
   oreca_07_gibson: { shortName: 'Oreca 07', category: 'LMP2', accent: '#06b6d4', status: 'in-development' },

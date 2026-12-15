@@ -1,5 +1,6 @@
 import { CarProfile, TireCompound } from './types';
 import { VehicleRegistry } from './vehicle-registry';
+import { RB22_BOP_OVERLAYS } from '../vehicles/redbull-rb22/rb22-profile';
 
 export interface VehicleBoPOverlay {
   id: string;
@@ -110,6 +111,7 @@ export const BASELINE_BOP_OVERLAYS: VehicleBoPOverlay[] = [
   // GT4 BoPs
   { id: 'porsche_718_cayman_gt4_rs_gt4_clubsport', vehicleId: 'porsche_718_cayman_gt4_rs', series: 'GT4 Clubsport Trophy', restrictorPercent: 98, tireCompound: 'slick_medium' },
   { id: 'toyota_gr_supra_gt4_evo_gt4_clubsport', vehicleId: 'toyota_gr_supra_gt4_evo', series: 'GT4 Clubsport Trophy', restrictorPercent: 100, tireCompound: 'slick_medium' },
+  ...RB22_BOP_OVERLAYS,
 ];
 
 for (const overlay of BASELINE_BOP_OVERLAYS) {

@@ -229,6 +229,36 @@ export class CircuitCenterline {
           return maxW;
         };
         trackWidth = THREE.MathUtils.lerp(this.config.trackWidthM, 18.0, ovalBlend(dist));
+      } else if (this.circuitId === 'spa_francorchamps') {
+        const total = this.totalLengthM || 6993.6;
+        // Authentic 1:1 Spa-Francorchamps racing widths smoothly blended per section
+        if (dist >= 6835 || dist <= 360) {
+          // F1 Start/Finish straight (FIA Grade 1 grid width)
+          trackWidth = 14.5;
+        } else if (dist > 360 && dist <= 440) {
+          const t = (dist - 360) / 80;
+          const blend = 0.5 - 0.5 * Math.cos(Math.PI * t);
+          trackWidth = THREE.MathUtils.lerp(14.5, 13.5, blend);
+        } else if (dist > 440 && dist <= 520) {
+          const t = (dist - 440) / 80;
+          trackWidth = THREE.MathUtils.lerp(13.5, 13.0, t);
+        } else if (dist > 520 && dist <= 1420) {
+          // Endurance descent -> Eau Rouge -> Raidillon
+          trackWidth = 13.0;
+        } else if (dist > 1420 && dist <= 1500) {
+          const t = (dist - 1420) / 80;
+          trackWidth = THREE.MathUtils.lerp(13.0, 12.5, t);
+        } else if (dist >= 3750 && dist <= 4020) {
+          // Pouhon high-speed double-left apron width
+          const edge = Math.min((dist - 3750) / 45, (4020 - dist) / 45, 1);
+          trackWidth = THREE.MathUtils.lerp(12.5, 13.2, Math.max(0, edge));
+        } else if (dist >= 6680 && dist < 6835) {
+          // Bus Stop Chicane transitioning to S/F width
+          const t = (dist - 6680) / (total - 6680);
+          trackWidth = THREE.MathUtils.lerp(13.5, 14.5, Math.min(1, t * 1.4));
+        } else {
+          trackWidth = 12.5;
+        }
       }
 
       landmark.bankingDeg = THREE.MathUtils.radToDeg(bankingRad);
@@ -338,7 +368,8 @@ export class CircuitCenterline {
     const matched = this.samples[bestIndex];
     const offset = new THREE.Vector3().subVectors(point, matched.position);
     const lateralDist = offset.dot(matched.binormal);
-    const halfWidth = matched.trackWidth / 2 + 2.0; // 2m tolerance for kerbs & runoffs
+    const kerbTolerance = this.circuitId === 'spa_francorchamps' ? 1.40 : 2.0;
+    const halfWidth = matched.trackWidth / 2 + kerbTolerance;
     const isOffTrack = Math.abs(lateralDist) > halfWidth;
 
     return {

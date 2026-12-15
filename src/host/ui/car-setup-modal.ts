@@ -53,12 +53,18 @@ const ADVANCED_TABS: ReadonlyArray<{ id: AdvancedSetupTab; label: string }> = [
   { id: 'aero_gears', label: 'AERO & GEARS' },
 ];
 
-const COMPOUND_OPTIONS: ReadonlyArray<{ id: CarSetup['tireCompound']; label: string }> = [
-  { id: 'slick_soft', label: 'SOFT' },
-  { id: 'slick_medium', label: 'MEDIUM' },
-  { id: 'slick_hard', label: 'HARD' },
-  { id: 'wet', label: 'WET' },
+const COMPOUND_OPTIONS: ReadonlyArray<{ id: CarSetup['tireCompound']; label: string; color: string }> = [
+  { id: 'slick_soft', label: 'SOFT', color: '#ef4444' },
+  { id: 'slick_medium', label: 'MEDIUM', color: '#facc15' },
+  { id: 'slick_hard', label: 'HARD', color: '#f8fafc' },
+  { id: 'intermediate', label: 'INTER', color: '#22c55e' },
+  { id: 'wet', label: 'WET', color: '#38bdf8' },
 ];
+
+function formatSetupCompoundLabel(compound: CarSetup['tireCompound']): string {
+  if (compound === 'intermediate') return 'INTER';
+  return compound.replace('slick_', '').toUpperCase();
+}
 
 const ECU_OPTIONS: ReadonlyArray<{ id: CarSetup['ecuMap']; label: string }> = [
   { id: 'quali', label: 'QUALI' },
@@ -467,11 +473,11 @@ export class CarSetupModal {
             <div class="setup-param-card" data-hint-key="tireCompound">
               <div class="setup-param-head">
                 <span class="setup-param-label">TYRE COMPOUND</span>
-                <strong class="setup-param-value">${escapeHtml(this.draftSetup.tireCompound.replace('slick_', '').toUpperCase())}</strong>
+                <strong class="setup-param-value">${escapeHtml(formatSetupCompoundLabel(this.draftSetup.tireCompound))}</strong>
               </div>
               <div class="setup-pill-row">
                 ${COMPOUND_OPTIONS.map(
-                  (c) => `<button type="button" class="setup-choice-pill ${this.draftSetup.tireCompound === c.id ? 'is-active' : ''}" data-set-field="tireCompound" data-set-val="${c.id}">${c.label}</button>`
+                  (c) => `<button type="button" class="setup-choice-pill ${this.draftSetup.tireCompound === c.id ? 'is-active' : ''}" data-set-field="tireCompound" data-set-val="${c.id}"><span class="compound-dot" style="background:${c.color}" aria-hidden="true"></span><span>${c.label}</span></button>`
                 ).join('')}
               </div>
             </div>
@@ -523,11 +529,11 @@ export class CarSetupModal {
               <span class="setup-param-label">TYRE COMPOUND</span>
               <button class="setup-hint-trigger" type="button" data-hint-btn="tireCompound" aria-label="Explain Tyre Compound">?</button>
             </div>
-            <strong class="setup-param-value">${escapeHtml(this.draftSetup.tireCompound.replace('slick_', '').toUpperCase())}</strong>
+            <strong class="setup-param-value">${escapeHtml(formatSetupCompoundLabel(this.draftSetup.tireCompound))}</strong>
           </div>
           <div class="setup-pill-row">
             ${COMPOUND_OPTIONS.map(
-              (c) => `<button type="button" class="setup-choice-pill ${this.draftSetup.tireCompound === c.id ? 'is-active' : ''}" data-set-field="tireCompound" data-set-val="${c.id}">${c.label}</button>`
+              (c) => `<button type="button" class="setup-choice-pill ${this.draftSetup.tireCompound === c.id ? 'is-active' : ''}" data-set-field="tireCompound" data-set-val="${c.id}"><span class="compound-dot" style="background:${c.color}" aria-hidden="true"></span><span>${c.label}</span></button>`
             ).join('')}
           </div>
         </div>

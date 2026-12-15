@@ -392,53 +392,6 @@ html, body {
   z-index: 5;
 }
 
-/* QR Code Connection Box */
-.hud-qr-box {
-  position: absolute;
-  bottom: 24px;
-  right: 24px;
-  background: rgba(18, 18, 22, 0.85);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 8px;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transition: opacity 0.5s ease;
-  pointer-events: auto;
-}
-
-.qr-title {
-  font-size: 11px;
-  font-weight: 800;
-  color: #e4e4e7;
-  letter-spacing: 1px;
-  margin-bottom: 8px;
-}
-
-#qr-canvas {
-  border-radius: 6px;
-  border: 1px solid #3f3f46;
-}
-
-.qr-url {
-  font-size: 11px;
-  font-family: monospace;
-  color: #38bdf8;
-  margin-top: 6px;
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.qr-sub {
-  font-size: 10px;
-  color: #71717a;
-  margin-top: 2px;
-}
-
 /* Bottom Left Minimap Panel */
 .hud-minimap-panel {
   position: absolute;
@@ -2338,6 +2291,42 @@ html, body {
   pointer-events: none;
   z-index: 998;
   transition: opacity 0.3s ease;
+}
+
+.hud-wrong-way-banner {
+  position: fixed;
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 24px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(239, 68, 68, 0.72);
+  border-left: 4px solid #ef4444;
+  border-right: 4px solid #ef4444;
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(239, 68, 68, 0.35);
+  pointer-events: none;
+  z-index: 999;
+}
+
+.hud-wrong-way-title {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 2.4px;
+  color: #f87171;
+}
+
+.hud-wrong-way-sub {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #cbd5e1;
 }
 
 /* ==========================================================================
@@ -4705,7 +4694,17 @@ dialog.settings-modal-dialog input:focus-visible {
 .driver-ping-pill {
   font-size: 9px;
   font-family: 'SF Mono', monospace;
+  font-weight: 700;
   color: #64748b;
+  letter-spacing: 0.4px;
+}
+
+.driver-ping-pill.transport-p2p {
+  color: #34d399;
+}
+
+.driver-ping-pill.transport-relay {
+  color: #fbbf24;
 }
 
 .driver-ready-pill {
@@ -5754,6 +5753,302 @@ dialog.settings-modal-dialog input:focus-visible {
 
 .studio-number-box input:focus {
   outline: none;
+}
+
+.livery-custom-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(24, 24, 27, 0.9);
+  color: #e4e4e7;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.livery-custom-toggle-btn:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #ffffff;
+}
+
+.livery-custom-toggle-btn.is-active {
+  border-color: #ffffff;
+  background: rgba(220, 38, 38, 0.24);
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.7);
+}
+
+.custom-wheel-mini-icon {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: conic-gradient(#ef4444, #facc15, #22c55e, #38bdf8, #a855f7, #ef4444);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.custom-livery-studio {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(9, 10, 14, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.custom-channel-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.custom-channel-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(24, 24, 27, 0.75);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.custom-channel-btn.is-active {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.16);
+  color: #ffffff;
+}
+
+.custom-channel-pip {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.65);
+}
+
+.custom-channel-name {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+}
+
+.custom-channel-hex {
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 8.5px;
+  color: #94a3b8;
+}
+
+.color-wheel-layout {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.color-wheel-disc-wrap {
+  position: relative;
+  width: 136px;
+  height: 136px;
+  flex-shrink: 0;
+}
+
+.color-wheel-canvas {
+  width: 136px;
+  height: 136px;
+  border-radius: 50%;
+  cursor: crosshair;
+  display: block;
+}
+
+.color-wheel-reticle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1.5px #09090b;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.color-wheel-controls {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.color-wheel-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.color-wheel-preview-chip {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  flex-shrink: 0;
+}
+
+.color-wheel-hex-input {
+  width: 76px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #09090b;
+  color: #f8fafc;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.color-wheel-native-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(39, 39, 42, 0.85);
+  color: #e4e4e7;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+}
+
+.color-wheel-native-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.color-wheel-slider-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: #94a3b8;
+}
+
+.color-wheel-value-slider {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  appearance: none;
+  outline: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+}
+
+.color-wheel-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.color-quick-chip {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+}
+
+.custom-livery-meta-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.custom-pattern-row,
+.custom-finish-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.custom-mini-pill {
+  flex: 1 1 auto;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(24, 24, 27, 0.75);
+  color: #cbd5e1;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+}
+
+.custom-mini-pill.is-active {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.22);
+  color: #ffffff;
+}
+
+.custom-mini-pill.is-reset {
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.35);
+}
+
+.menu-tyre-pill-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.menu-tyre-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 17, 22, 0.85);
+  color: #e2e8f0;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.menu-tyre-pill.is-active {
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.menu-tyre-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.5);
 }
 
 .studio-footer {
@@ -6937,98 +7232,6 @@ dialog.settings-modal-dialog input:focus-visible {
   border-radius: 8px;
 }
 
-/* Phone pairing card */
-.hud-qr-box {
-  right: 20px;
-  bottom: 86px;
-  width: 190px;
-  padding: 14px;
-  background:
-    radial-gradient(circle at 50% 0%, rgba(220, 38, 38, 0.12), transparent 55%),
-    var(--premium-panel);
-  border: 1px solid var(--premium-border);
-  border-radius: 14px;
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.46);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-}
-
-.qr-kicker {
-  color: #f87171;
-  font-family: var(--premium-mono);
-  font-size: 7px;
-  font-weight: 900;
-  letter-spacing: 1.6px;
-}
-
-.qr-title {
-  margin: 2px 0 10px;
-  color: var(--premium-text);
-  font-size: 13px;
-  font-weight: 900;
-  letter-spacing: 1.4px;
-}
-
-.qr-code-frame {
-  display: flex;
-  justify-content: center;
-  padding: 7px;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
-}
-
-#qr-canvas {
-  display: block;
-  width: 132px;
-  height: 132px;
-  border: 0;
-  border-radius: 5px;
-}
-
-.qr-pin-line {
-  margin-top: 10px;
-  color: var(--premium-dim);
-  font-family: var(--premium-mono);
-  font-size: 8px;
-  font-weight: 800;
-  letter-spacing: 1.2px;
-  text-align: center;
-}
-
-#qr-pin-code {
-  display: inline-block;
-  margin-left: 4px;
-  color: #f87171;
-  font-size: 14px;
-  letter-spacing: 2px;
-}
-
-.qr-url {
-  max-width: 160px;
-  margin-top: 6px;
-  color: var(--premium-dim);
-  font-family: var(--premium-mono);
-  font-size: 8px;
-}
-
-.qr-url-link {
-  color: var(--premium-muted);
-  text-decoration: none;
-}
-
-.qr-url-link:hover {
-  color: #fca5a5;
-  text-decoration: underline;
-}
-
-.qr-sub {
-  margin-top: 5px;
-  color: var(--premium-dim);
-  font-size: 8px;
-  text-align: center;
-}
-
 /* Shared secondary-modal shell */
 .leaderboard-modal-backdrop,
 .driver-modal-backdrop,
@@ -7398,18 +7601,6 @@ dialog.settings-modal-dialog input:focus-visible {
   letter-spacing: 1.2px;
 }
 
-.menu-modal-card .qr-box {
-  padding: 9px;
-  border: 1px solid var(--premium-border);
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
-}
-
-#menu-qr-pin-code {
-  color: #f87171;
-}
-
 @media (max-width: 1180px) {
   .hud-control-group-system {
     display: none;
@@ -7433,11 +7624,6 @@ dialog.settings-modal-dialog input:focus-visible {
     left: 12px;
     bottom: 78px;
   }
-
-  .hud-qr-box {
-    right: 12px;
-    bottom: 78px;
-  }
 }
 
 @media (max-width: 620px) {
@@ -7452,11 +7638,6 @@ dialog.settings-modal-dialog input:focus-visible {
   .hud-minimap-panel {
     transform: scale(0.86);
     transform-origin: bottom left;
-  }
-
-  .hud-qr-box {
-    transform: scale(0.86);
-    transform-origin: bottom right;
   }
 
   .driver-stats-grid {
@@ -9010,4 +9191,285 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
     transform: none;
   }
 }
+
+/* ============================================================================
+ * STAGE 2 RACING HUD: 4-Corner Tyre/Fuel Card, LMU Proximity Radar, Pit MFD
+ * ============================================================================ */
+
+.hud-tyre-panel {
+  position: absolute;
+  right: 20px;
+  bottom: 86px;
+  width: 248px;
+  padding: 10px 12px;
+  background: var(--premium-panel, rgba(9, 12, 18, 0.88));
+  border: 1px solid var(--premium-border, rgba(148, 163, 184, 0.25));
+  border-radius: 12px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 22;
+}
+
+.hud-tyre-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-tyre-title {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #94a3b8;
+}
+
+.hud-compound-pill {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #facc15;
+  color: #09090b;
+}
+
+.hud-compound-pill.compound-soft {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.hud-compound-pill.compound-hard {
+  background: #e2e8f0;
+  color: #09090b;
+}
+
+.hud-compound-pill.compound-inter {
+  background: #22c55e;
+  color: #052e16;
+}
+
+.hud-compound-pill.compound-wet {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.hud-fuel-pill {
+  font-family: monospace;
+  font-size: 11px;
+  font-weight: 800;
+  color: #e2e8f0;
+}
+
+.hud-tyre-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.hud-tyre-cell {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 6px;
+  padding: 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hud-tyre-cell.temp-cold {
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.hud-tyre-cell.temp-opt {
+  border-color: rgba(34, 197, 94, 0.6);
+}
+
+.hud-tyre-cell.temp-hot {
+  border-color: rgba(239, 68, 68, 0.75);
+}
+
+.tyre-pos {
+  font-size: 9px;
+  font-weight: 800;
+  color: #94a3b8;
+  letter-spacing: 0.6px;
+}
+
+.tyre-wear {
+  font-family: monospace;
+  font-size: 13px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+
+.tyre-meta {
+  font-family: monospace;
+  font-size: 9.5px;
+  color: #cbd5e1;
+}
+
+.hud-pit-badges {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-limiter-pill {
+  flex: 1;
+  background: rgba(30, 41, 59, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 5px;
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.hud-limiter-pill.is-active {
+  background: rgba(234, 179, 8, 0.24);
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+.hud-limiter-pill.is-speeding {
+  background: rgba(220, 38, 38, 0.48);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+.hud-penalty-pill {
+  background: rgba(220, 38, 38, 0.35);
+  border: 1px solid #ef4444;
+  color: #fecaca;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 4px 7px;
+  border-radius: 5px;
+}
+
+.hud-pit-menu {
+  position: absolute;
+  right: 280px;
+  bottom: 86px;
+  width: 236px;
+  padding: 10px 12px;
+  background: rgba(9, 12, 18, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 12px;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  pointer-events: auto;
+  z-index: 28;
+}
+
+.hud-pit-menu-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #38bdf8;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.hud-pit-menu-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-bottom: 6px;
+}
+
+.hud-pit-menu-row:last-child {
+  margin-bottom: 0;
+}
+
+.hud-mfd-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: monospace;
+  font-weight: 800;
+}
+
+.hud-mfd-btn {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 4px;
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.hud-mfd-btn.is-on {
+  background: rgba(34, 197, 94, 0.26);
+  border-color: #22c55e;
+  color: #86efac;
+}
+
+.hud-lmu-radar-wrap {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  width: 164px;
+  height: 164px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  z-index: 21;
+}
+
+.hud-lmu-radar-wrap.is-visible {
+  opacity: 1;
+}
+
+.hud-garage-banner {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  background: rgba(9, 12, 18, 0.9);
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  border-radius: 8px;
+  color: #dcfce7;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  pointer-events: auto;
+  z-index: 35;
+}
+
+.hud-garage-setup-btn {
+  background: rgba(34, 197, 94, 0.22);
+  border: 1px solid #22c55e;
+  border-radius: 5px;
+  color: #86efac;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+
 

@@ -11,6 +11,7 @@ export interface SettingsGameplayState {
   absEnabled: boolean;
   tcLevel: number;
   cameraMode: string;
+  autoPitLimiter?: boolean;
 }
 
 export interface SettingsSessionInfo {
@@ -29,6 +30,7 @@ export interface SettingsModalOptions {
   onToggleManualTransmission?: () => void;
   onSetAbsEnabled?: (enabled: boolean) => void;
   onSetTcLevel?: (level: number) => void;
+  onToggleAutoPitLimiter?: () => void;
   onCycleCamera?: () => void;
   onRecenterCamera?: () => void;
   getSessionInfo?: () => SettingsSessionInfo;
@@ -77,6 +79,7 @@ export class SettingsModal {
   private onToggleManualTransmission?: () => void;
   private onSetAbsEnabled?: (enabled: boolean) => void;
   private onSetTcLevel?: (level: number) => void;
+  private onToggleAutoPitLimiter?: () => void;
   private onCycleCamera?: () => void;
   private onRecenterCamera?: () => void;
   private getSessionInfo?: () => SettingsSessionInfo;
@@ -97,6 +100,7 @@ export class SettingsModal {
     this.onToggleManualTransmission = options.onToggleManualTransmission;
     this.onSetAbsEnabled = options.onSetAbsEnabled;
     this.onSetTcLevel = options.onSetTcLevel;
+    this.onToggleAutoPitLimiter = options.onToggleAutoPitLimiter;
     this.onCycleCamera = options.onCycleCamera;
     this.onRecenterCamera = options.onRecenterCamera;
     this.getSessionInfo = options.getSessionInfo;
@@ -521,6 +525,18 @@ export class SettingsModal {
                 </div>
                 <div class="settings-onboard-row">
                   <div>
+                    <span class="settings-card-title">AUTO PIT LIMITER</span>
+                    <span class="settings-card-desc">Throttle-cut speed limiter engages automatically in pit lane; off = manual [L]</span>
+                  </div>
+                  <button
+                    id="settings-pit-limiter-btn"
+                    class="settings-toggle-btn ${gameplay.autoPitLimiter ? 'is-active' : ''}"
+                    type="button"
+                    aria-pressed="${gameplay.autoPitLimiter ? 'true' : 'false'}"
+                  >${gameplay.autoPitLimiter ? 'AUTO' : 'MANUAL [L]'}</button>
+                </div>
+                <div class="settings-onboard-row">
+                  <div>
                     <span class="settings-card-title">TRACTION CONTROL</span>
                     <span class="settings-card-desc">0 = off, 10 = maximum intervention</span>
                   </div>
@@ -563,10 +579,12 @@ export class SettingsModal {
                 </div>
                 <div class="settings-control-grid">
                   <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</span>
-                  <span><kbd>SPACE</kbd> Handbrake</span>
+                  <span><kbd>SPACE</kbd> Handbrake / F1 Donuts</span>
                   <span><kbd>RMB</kbd> Free look</span>
                   <span><kbd>X</kbd> Recenter camera</span>
                   <span><kbd>C</kbd> Cycle camera</span>
+                  <span><kbd>L</kbd> Pit limiter</span>
+                  <span><kbd>F</kbd> Pit MFD</span>
                   <span><kbd>F2</kbd> Auto / manual</span>
                   <span><kbd>N</kbd> Radar mode</span>
                   <span><kbd>F4</kbd> Performance</span>
@@ -717,6 +735,12 @@ export class SettingsModal {
       this.updateGameplayUI();
     });
 
+    const pitLimBtn = this.modalEl.querySelector('#settings-pit-limiter-btn') as HTMLButtonElement | null;
+    pitLimBtn?.addEventListener('click', () => {
+      this.onToggleAutoPitLimiter?.();
+      this.updateGameplayUI();
+    });
+
     const tcSlider = this.modalEl.querySelector('#settings-tc-slider') as HTMLInputElement | null;
     const tcVal = this.modalEl.querySelector('#settings-tc-val') as HTMLElement | null;
     tcSlider?.addEventListener('input', () => {
@@ -834,6 +858,14 @@ export class SettingsModal {
       absBtn.textContent = gameplay.absEnabled ? 'ON' : 'OFF';
       absBtn.classList.toggle('is-active', gameplay.absEnabled);
       absBtn.setAttribute('aria-pressed', gameplay.absEnabled ? 'true' : 'false');
+    }
+
+    const pitLimBtn = this.modalEl.querySelector('#settings-pit-limiter-btn') as HTMLButtonElement | null;
+    if (pitLimBtn) {
+      const autoPit = Boolean(gameplay.autoPitLimiter);
+      pitLimBtn.textContent = autoPit ? 'AUTO' : 'MANUAL [L]';
+      pitLimBtn.classList.toggle('is-active', autoPit);
+      pitLimBtn.setAttribute('aria-pressed', autoPit ? 'true' : 'false');
     }
 
     const tcSlider = this.modalEl.querySelector('#settings-tc-slider') as HTMLInputElement | null;

@@ -1,5 +1,4 @@
-import QRCode from 'qrcode';
-import { TrackMode, WeatherCondition } from '../../common/types';
+import { CarSetup, TrackMode, WeatherCondition } from '../../common/types';
 import {
   CAR_CONTENT,
   DEFAULT_CAR_ID,
@@ -10,11 +9,19 @@ import {
   isDevOnlyTrack,
 } from '../../common/content-registry';
 import {
+  CustomLiveryConfig,
+  CustomLiveryPattern,
+  LiveryTheme,
   PRESET_LIVERIES,
+  buildCustomLiveryTheme,
+  customConfigFromLivery,
   getCompatibleLiveryIndices,
   getDefaultLiveryIndexForVehicle,
   isLiveryCompatibleWithVehicle,
+  loadSavedCustomLivery,
+  saveCustomLivery,
 } from '../render/livery-system';
+import { ColorWheelWidget } from './color-wheel';
 import type { ProjectedTrackPin, ShowroomStageMode } from '../render/showroom-stage';
 import { DriverManager } from '../auth/driver-manager';
 import { isDeveloperTag } from '../../common/auth/driver-types';
@@ -41,6 +48,9 @@ export interface MainMenuOptions {
     vehicleId: string
   ) => void;
   onLiveryChanged: (liveryIndex: number, carNumber: string) => void;
+  onCustomLiveryChanged?: (theme: LiveryTheme | null, carNumber: string) => void;
+  onTireCompoundChanged?: (compound: CarSetup['tireCompound'], vehicleId: string) => void;
+  getActiveTireCompound?: (vehicleId?: string) => CarSetup['tireCompound'];
   onCarChanged?: (vehicleId: string) => void;
   onCarPreviewChanged?: (vehicleId: string) => void;
   onCarNumberChanged: (carNumber: string) => void;
@@ -89,6 +99,27 @@ function escapeHtml(value: unknown): string {
 
 const CAR_CLASS_FILTERS = ['ALL', 'GT3', 'HYPERCAR', 'F1', 'LMP2', 'GT4'] as const;
 const TRACK_DISCIPLINE_FILTERS = ['ALL', 'F1 / GP', 'ENDURANCE', 'GT / SPRINT', 'IMSA / US'] as const;
+const MENU_COMPOUND_OPTIONS: ReadonlyArray<{ id: CarSetup['tireCompound']; label: string; color: string }> = [
+  { id: 'slick_soft', label: 'SOFT', color: '#ef4444' },
+  { id: 'slick_medium', label: 'MED', color: '#facc15' },
+  { id: 'slick_hard', label: 'HARD', color: '#f8fafc' },
+  { id: 'intermediate', label: 'INTER', color: '#22c55e' },
+  { id: 'wet', label: 'WET', color: '#38bdf8' },
+];
+type CustomColorChannel = 'primaryColor' | 'secondaryColor' | 'accentColor' | 'rimColor';
+const CUSTOM_CHANNELS: ReadonlyArray<{ key: CustomColorChannel; label: string }> = [
+  { key: 'primaryColor', label: 'BASE' },
+  { key: 'secondaryColor', label: 'STRIPE' },
+  { key: 'accentColor', label: 'ACCENT' },
+  { key: 'rimColor', label: 'RIMS' },
+];
+const CUSTOM_PATTERNS: ReadonlyArray<{ id: CustomLiveryPattern; label: string }> = [
+  { id: 'stripes', label: 'STRIPES' },
+  { id: 'stealth', label: 'AERO CUT' },
+  { id: 'grello', label: 'CHEVRON' },
+  { id: 'weissach', label: 'WEISSACH' },
+  { id: 'rothmans', label: 'TWO-TONE' },
+];
 
 function matchesTrackFilter(track: TrackContent, filter: string): boolean {
   if (filter === 'ALL') return true;
@@ -137,15 +168,17 @@ export class MainMenu {
   private carPreviewIndex = Math.max(0, CAR_CONTENT.findIndex((car) => car.id === DEFAULT_CAR_ID));
   private carClassFilter: string = 'ALL';
   private selectedLiveryIndex = 0;
+  private customLiveryOpen = false;
+  private customLiveryActive = false;
+  private activeCustomChannel: CustomColorChannel = 'primaryColor';
+  private customLiveryConfig: CustomLiveryConfig = customConfigFromLivery(PRESET_LIVERIES[0]);
+  private colorWheelWidget: ColorWheelWidget | null = null;
   private selectedCarNumber: string = PRESET_LIVERIES[0].carNumber;
   private selectedMode = 'quick_race';
   private selectedLapCount = 3;
   private selectedWeather: WeatherCondition = 'clear';
   private selectedTimeOfDay: number = 19.5;
   private isTrackMotionPaused = false;
-
-  private isPhoneConnected = false;
-  private isQrModalOpen = false;
 
   // Pooled DOM refs for zero-churn 3D track label updates
   private trackPinDomCache = new Map<string, { tagEl: HTMLElement; stemEl: SVGLineElement }>();
@@ -163,7 +196,6 @@ export class MainMenu {
     this.render();
     this.bindEvents();
     this.notifyStageBackdrop();
-    void this.generateQrCode();
   }
 
   public updateCarSetupUI(vehicleId?: string): void {
@@ -205,16 +237,6 @@ export class MainMenu {
         <button id="${buttonId}" class="setup-menu-open-btn" type="button">TUNE / PRESETS</button>
       </div>
     `;
-  }
-
-  public setPhoneConnected(connected: boolean): void {
-    this.isPhoneConnected = connected;
-    const pill = this.rootElement.querySelector('#menu-qr-toggle-btn');
-    if (pill) {
-      pill.className = `menu-pill ${connected ? 'menu-pill-green' : 'menu-pill-standby'}`;
-      const text = pill.querySelector('.status-text');
-      if (text) text.textContent = connected ? 'WHEEL LINKED' : 'PHONE WHEEL';
-    }
   }
 
   public getActiveStageMode(): ShowroomStageMode {
@@ -422,9 +444,11 @@ export class MainMenu {
 
   public selectLivery(index: number): void {
     if (index < 0 || index >= PRESET_LIVERIES.length) return;
+    this.customLiveryActive = false;
     this.selectedLiveryIndex = index;
     const liv = PRESET_LIVERIES[index];
     this.selectedCarNumber = liv.carNumber;
+    this.options.onCustomLiveryChanged?.(null, this.selectedCarNumber);
     this.options.onLiveryChanged(index, this.selectedCarNumber);
 
     const titleEl = this.rootElement.querySelector('#menu-active-livery-name');
@@ -435,26 +459,122 @@ export class MainMenu {
       const btnIdx = Number(btn.getAttribute('data-livery-idx') || '-1');
       btn.classList.toggle('livery-swatch-active', btnIdx === index);
     });
+    this.rootElement.querySelector('#menu-custom-livery-toggle')?.classList.remove('is-active');
 
     this.syncCarNumberUI(true);
   }
 
+  private getDisplayedCarId(): string {
+    const preview = CAR_CONTENT[this.carPreviewIndex];
+    return preview && preview.status === 'available' ? preview.id : this.selectedCarId;
+  }
+
+  private applyAndNotifyCustomLivery(carId: string): void {
+    this.customLiveryActive = true;
+    saveCustomLivery(carId, this.customLiveryConfig);
+    const theme = buildCustomLiveryTheme(this.customLiveryConfig, carId, this.selectedCarNumber);
+    this.options.onCustomLiveryChanged?.(theme, this.selectedCarNumber);
+
+    const titleEl = this.rootElement.querySelector('#menu-active-livery-name');
+    if (titleEl) titleEl.textContent = theme.name;
+    this.rootElement.querySelectorAll('.livery-swatch-btn').forEach((btn) => btn.classList.remove('livery-swatch-active'));
+    this.rootElement.querySelector('#menu-custom-livery-toggle')?.classList.add('is-active');
+    this.syncCustomChannelPips();
+  }
+
+  private syncCustomChannelPips(): void {
+    this.rootElement.querySelectorAll<HTMLElement>('[data-custom-channel]').forEach((btn) => {
+      const ch = btn.dataset.customChannel as CustomColorChannel | undefined;
+      if (!ch) return;
+      btn.classList.toggle('is-active', ch === this.activeCustomChannel);
+      const pip = btn.querySelector<HTMLElement>('.custom-channel-pip');
+      const hexEl = btn.querySelector<HTMLElement>('.custom-channel-hex');
+      const col = this.customLiveryConfig[ch];
+      if (pip) pip.style.background = col;
+      if (hexEl) hexEl.textContent = col.toUpperCase();
+    });
+  }
+
   private renderCompatibleSwatchesMarkup(carId: string, carClass?: string): string {
     const indices = getCompatibleLiveryIndices(carId, carClass);
-    return indices
+    const presetButtons = indices
       .map((idx) => {
         const liv = PRESET_LIVERIES[idx];
+        const isActive = !this.customLiveryActive && idx === this.selectedLiveryIndex;
         return `
                     <button
-                      class="livery-swatch-btn ${idx === this.selectedLiveryIndex ? 'livery-swatch-active' : ''}"
+                      class="livery-swatch-btn ${isActive ? 'livery-swatch-active' : ''}"
                       data-livery-idx="${idx}"
                       title="${escapeHtml(liv.name)}"
+                      aria-label="${escapeHtml(liv.name)}"
                       type="button"
-                      style="background: linear-gradient(135deg, ${liv.primaryColor} 55%, ${liv.secondaryColor} 55%);"
+                      style="background: linear-gradient(135deg, ${liv.primaryColor} 50%, ${liv.secondaryColor} 50%, ${liv.secondaryColor} 82%, ${liv.accentColor} 82%);"
                     ></button>
                   `;
       })
       .join('');
+    const customToggle = `
+      <button
+        id="menu-custom-livery-toggle"
+        class="livery-custom-toggle-btn ${this.customLiveryActive || this.customLiveryOpen ? 'is-active' : ''}"
+        type="button"
+        aria-expanded="${this.customLiveryOpen ? 'true' : 'false'}"
+        title="Custom 4-Color Wheel Studio"
+      >
+        <span class="custom-wheel-mini-icon" aria-hidden="true"></span>
+        <span>CUSTOM</span>
+      </button>
+    `;
+    return presetButtons + customToggle;
+  }
+
+  private renderCustomLiveryStudioMarkup(): string {
+    if (!this.customLiveryOpen) return '';
+    return `
+      <div class="custom-livery-studio" id="custom-livery-studio">
+        <div class="custom-channel-tabs">
+          ${CUSTOM_CHANNELS.map((ch) => {
+            const val = this.customLiveryConfig[ch.key];
+            return `
+              <button type="button" class="custom-channel-btn ${ch.key === this.activeCustomChannel ? 'is-active' : ''}" data-custom-channel="${ch.key}">
+                <span class="custom-channel-pip" style="background:${val}" aria-hidden="true"></span>
+                <span class="custom-channel-name">${ch.label}</span>
+                <span class="custom-channel-hex">${val.toUpperCase()}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+        <div id="custom-livery-wheel-host"></div>
+        <div class="custom-livery-meta-controls">
+          <div class="custom-pattern-row" role="group" aria-label="Livery Pattern">
+            ${CUSTOM_PATTERNS.map(
+              (p) => `<button type="button" class="custom-mini-pill ${this.customLiveryConfig.decalType === p.id ? 'is-active' : ''}" data-custom-pattern="${p.id}">${p.label}</button>`
+            ).join('')}
+          </div>
+          <div class="custom-finish-row">
+            <button type="button" class="custom-mini-pill ${this.customLiveryConfig.carbonFinish === 'matte' ? 'is-active' : ''}" data-custom-finish="matte">MATTE</button>
+            <button type="button" class="custom-mini-pill ${this.customLiveryConfig.carbonFinish === 'gloss' ? 'is-active' : ''}" data-custom-finish="gloss">GLOSS</button>
+            <button type="button" class="custom-mini-pill is-reset" id="custom-livery-seed-btn" title="Copy current preset colors">RESET PRESET</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderTyreCompoundRowMarkup(carId: string): string {
+    const active = this.options.getActiveTireCompound?.(carId) ?? 'slick_medium';
+    return `
+      <div class="menu-tyre-pill-row" id="menu-tyre-compound-row" role="group" aria-label="Tyre Compound">
+        ${MENU_COMPOUND_OPTIONS.map(
+          (c) => `
+            <button type="button" class="menu-tyre-pill ${active === c.id ? 'is-active' : ''}" data-menu-compound="${c.id}">
+              <span class="menu-tyre-dot" style="background:${c.color}" aria-hidden="true"></span>
+              <span>${c.label}</span>
+            </button>
+          `
+        ).join('')}
+      </div>
+    `;
   }
 
   private ensureCompatibleLiveryForVehicle(vehicleId: string): void {
@@ -465,28 +585,147 @@ export class MainMenu {
       this.selectedCarNumber = PRESET_LIVERIES[nextIdx]?.carNumber || '1';
       this.options.onLiveryChanged(this.selectedLiveryIndex, this.selectedCarNumber);
     }
+
+    const savedCustom = loadSavedCustomLivery(car.id);
+    if (savedCustom) {
+      this.customLiveryConfig = savedCustom;
+      this.customLiveryActive = true;
+      this.options.onCustomLiveryChanged?.(
+        buildCustomLiveryTheme(savedCustom, car.id, this.selectedCarNumber),
+        this.selectedCarNumber
+      );
+    } else {
+      this.customLiveryActive = false;
+      this.customLiveryConfig = customConfigFromLivery(
+        PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]
+      );
+      this.options.onCustomLiveryChanged?.(null, this.selectedCarNumber);
+    }
+
     const swatchContainer = this.rootElement.querySelector('.studio-swatches');
     if (swatchContainer) {
       swatchContainer.innerHTML = this.renderCompatibleSwatchesMarkup(car.id, car.class);
-      this.rootElement.querySelectorAll('.livery-swatch-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const idx = parseInt(btn.getAttribute('data-livery-idx') || '0', 10);
-          this.selectLivery(idx);
-          if (this.viewMode === 'paddock') {
-            this.options.onPaddockCustomization?.({
-              liveryIndex: this.selectedLiveryIndex,
-              carNumber: this.selectedCarNumber,
-              driverTag: this.options.driverManager?.getDriverTag() || 'RACER',
-            });
-          }
-        });
+      this.bindLiveryAndCustomEvents(car.id);
+    }
+    const tyreHost = this.rootElement.querySelector('#menu-tyre-compound-row');
+    if (tyreHost) {
+      const activeComp = this.options.getActiveTireCompound?.(car.id) ?? 'slick_medium';
+      tyreHost.querySelectorAll<HTMLElement>('[data-menu-compound]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.menuCompound === activeComp);
       });
     }
     const titleEl = this.rootElement.querySelector('#menu-active-livery-name');
     if (titleEl) {
-      titleEl.textContent = (PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]).name;
+      titleEl.textContent = this.customLiveryActive
+        ? 'Custom Studio Wrap'
+        : (PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]).name;
     }
+    this.colorWheelWidget?.setColor(this.customLiveryConfig[this.activeCustomChannel]);
+    this.syncCustomChannelPips();
     this.syncCarNumberUI(true);
+  }
+
+  private bindLiveryAndCustomEvents(carId: string): void {
+    this.rootElement.querySelectorAll('.livery-swatch-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.getAttribute('data-livery-idx') || '0', 10);
+        this.selectLivery(idx);
+        if (this.viewMode === 'paddock') {
+          this.options.onPaddockCustomization?.({
+            liveryIndex: this.selectedLiveryIndex,
+            carNumber: this.selectedCarNumber,
+            driverTag: this.options.driverManager?.getDriverTag() || 'RACER',
+          });
+        }
+      });
+    });
+
+    this.rootElement.querySelector('#menu-custom-livery-toggle')?.addEventListener('click', () => {
+      const targetCarId = this.getDisplayedCarId();
+      this.customLiveryOpen = !this.customLiveryOpen;
+      if (this.customLiveryOpen && !this.customLiveryActive) {
+        this.customLiveryConfig =
+          loadSavedCustomLivery(targetCarId) ??
+          customConfigFromLivery(PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]);
+        this.applyAndNotifyCustomLivery(targetCarId);
+      }
+      this.render();
+      this.bindEvents();
+    });
+
+    const wheelHost = this.rootElement.querySelector('#custom-livery-wheel-host') as HTMLElement | null;
+    if (this.customLiveryOpen && wheelHost) {
+      this.colorWheelWidget = new ColorWheelWidget(
+        wheelHost,
+        this.customLiveryConfig[this.activeCustomChannel],
+        (hex) => {
+          const activeCarId = this.getDisplayedCarId();
+          this.customLiveryConfig[this.activeCustomChannel] = hex;
+          if (this.activeCustomChannel === 'accentColor') {
+            this.customLiveryConfig.caliperColor = hex;
+          }
+          this.applyAndNotifyCustomLivery(activeCarId);
+        }
+      );
+
+      this.rootElement.querySelectorAll<HTMLButtonElement>('[data-custom-channel]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ch = btn.dataset.customChannel as CustomColorChannel | undefined;
+          if (!ch) return;
+          this.activeCustomChannel = ch;
+          this.colorWheelWidget?.setColor(this.customLiveryConfig[ch]);
+          this.syncCustomChannelPips();
+        });
+      });
+
+      this.rootElement.querySelectorAll<HTMLButtonElement>('[data-custom-pattern]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pattern = btn.dataset.customPattern as CustomLiveryPattern | undefined;
+          if (!pattern) return;
+          this.customLiveryConfig.decalType = pattern;
+          this.rootElement.querySelectorAll('[data-custom-pattern]').forEach((b) =>
+            b.classList.toggle('is-active', b === btn)
+          );
+          this.applyAndNotifyCustomLivery(this.getDisplayedCarId());
+        });
+      });
+
+      this.rootElement.querySelectorAll<HTMLButtonElement>('[data-custom-finish]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const finish = btn.dataset.customFinish === 'matte' ? 'matte' : 'gloss';
+          this.customLiveryConfig.carbonFinish = finish;
+          this.rootElement.querySelectorAll('[data-custom-finish]').forEach((b) =>
+            b.classList.toggle('is-active', b === btn)
+          );
+          this.applyAndNotifyCustomLivery(this.getDisplayedCarId());
+        });
+      });
+
+      this.rootElement.querySelector('#custom-livery-seed-btn')?.addEventListener('click', () => {
+        const activeCarId = this.getDisplayedCarId();
+        this.customLiveryConfig = customConfigFromLivery(
+          PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]
+        );
+        this.colorWheelWidget?.setColor(this.customLiveryConfig[this.activeCustomChannel]);
+        this.applyAndNotifyCustomLivery(activeCarId);
+        this.render();
+        this.bindEvents();
+      });
+    } else {
+      this.colorWheelWidget = null;
+    }
+
+    this.rootElement.querySelectorAll<HTMLButtonElement>('[data-menu-compound]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const comp = btn.dataset.menuCompound as CarSetup['tireCompound'] | undefined;
+        if (!comp) return;
+        const activeCarId = this.getDisplayedCarId() || carId;
+        this.rootElement.querySelectorAll('[data-menu-compound]').forEach((b) =>
+          b.classList.toggle('is-active', b === btn)
+        );
+        this.options.onTireCompoundChanged?.(comp, activeCarId);
+      });
+    });
   }
 
   private resetTrackPinCache(): void {
@@ -717,15 +956,6 @@ export class MainMenu {
     const badges = (social?.loadout.badgeIds || []).map((id) => getCosmetic(id)).filter(Boolean).slice(0, 3);
 
     return `
-      <button id="menu-qr-toggle-btn" class="menu-pill ${this.isPhoneConnected ? 'menu-pill-green' : 'menu-pill-standby'}" type="button" title="Pair Phone Steering">
-        <span class="status-dot"></span>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="7" y="2" width="10" height="20" rx="2"></rect>
-          <line x1="12" y1="18" x2="12" y2="18.01"></line>
-        </svg>
-        <span class="status-text" id="menu-controller-status-text">${this.isPhoneConnected ? 'WHEEL LINKED' : 'PHONE WHEEL'}</span>
-      </button>
-
       <div id="menu-driver-passport-pill" class="menu-driver-pill" role="button" tabindex="0" title="Driver Account & Stats">
         <span class="menu-driver-avatar" style="background: ${escapeHtml(icon?.background || color)}; color: ${escapeHtml(icon?.accent || '#ffffff')};">${escapeHtml(icon?.glyph || tag.slice(0, 2).toUpperCase())}</span>
         <span class="menu-driver-tag">${escapeHtml(tag)}</span>
@@ -887,8 +1117,6 @@ export class MainMenu {
       <div class="showroom-viewport-hint">
         <span>DRAG TO ROTATE &bull; SCROLL TO ZOOM</span>
       </div>
-
-      ${this.renderQrModalMarkup()}
     `;
   }
 
@@ -1538,7 +1766,9 @@ export class MainMenu {
       this.selectedLiveryIndex = getDefaultLiveryIndexForVehicle(displayCar.id, displayCar.class);
       this.selectedCarNumber = PRESET_LIVERIES[this.selectedLiveryIndex]?.carNumber || this.selectedCarNumber;
     }
-    const activeLivery = PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
+    const activeLivery = this.customLiveryActive
+      ? buildCustomLiveryTheme(this.customLiveryConfig, displayCar.id, this.selectedCarNumber)
+      : PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
 
     return `
       <div class="sp-stage-view game-stage-row car-stage-row">
@@ -1565,6 +1795,15 @@ export class MainMenu {
                   <input type="text" id="custom-car-number-input" value="${escapeHtml(this.selectedCarNumber)}" maxlength="3" placeholder="80" autocomplete="off" />
                 </div>
               </div>
+              ${this.renderCustomLiveryStudioMarkup()}
+            </section>
+
+            <section class="studio-group">
+              <div class="studio-group-head">
+                <span>TYRE COMPOUND</span>
+                <span class="studio-livery-label">VISUAL &amp; GRIP</span>
+              </div>
+              ${this.renderTyreCompoundRowMarkup(displayCar.id)}
             </section>
 
             <section class="studio-group">
@@ -1760,8 +1999,6 @@ export class MainMenu {
       </header>
 
       ${stageContent}
-
-      ${this.renderQrModalMarkup()}
     `;
   }
 
@@ -1773,6 +2010,17 @@ export class MainMenu {
     return this.paddockRoster
       .map((driver) => {
         const liv = PRESET_LIVERIES[driver.liveryIndex] || PRESET_LIVERIES[0];
+        let pillLabel = 'SYNC';
+        let pillClass = '';
+        if (driver.transportMode === 'local') {
+          pillLabel = 'LOCAL';
+        } else if (driver.transportMode === 'p2p' || driver.isConnected) {
+          pillLabel = driver.rttMs > 0 ? `P2P ${Math.round(driver.rttMs)}ms` : 'P2P';
+          pillClass = 'transport-p2p';
+        } else if (driver.transportMode === 'relay') {
+          pillLabel = 'RELAY';
+          pillClass = 'transport-relay';
+        }
         return `
           <div class="paddock-driver-card ${driver.isReady ? 'driver-card-ready' : 'driver-card-staging'}">
             <div class="driver-card-left">
@@ -1782,7 +2030,7 @@ export class MainMenu {
               ${driver.isHost ? '<span class="driver-crown-tag">HOST</span>' : ''}
             </div>
             <div class="driver-card-right">
-              ${driver.rttMs > 0 ? `<span class="driver-ping-pill">${Math.round(driver.rttMs)}ms</span>` : `<span class="driver-ping-pill">${driver.isConnected ? 'P2P' : 'SIGNAL'}</span>`}
+              <span class="driver-ping-pill ${pillClass}">${pillLabel}</span>
               <span class="driver-ready-pill ${driver.isReady ? 'ready-true' : 'ready-false'}">
                 ${driver.isReady ? 'READY' : 'WAIT'}
               </span>
@@ -1951,33 +2199,6 @@ export class MainMenu {
           }
         </div>
       </div>
-
-      ${this.renderQrModalMarkup()}
-    `;
-  }
-
-  private renderQrModalMarkup(): string {
-    const dm = this.options.driverManager;
-    const tag = dm?.getDriverTag() || 'GUEST';
-    const pairToken = dm?.getActivePairToken() || '------';
-
-    return `
-      <div id="menu-qr-modal" class="menu-modal-backdrop" style="display: ${this.isQrModalOpen ? 'flex' : 'none'};">
-        <div class="menu-modal-card">
-          <div class="modal-header">
-            <h3>PHONE STEERING</h3>
-            <button id="menu-qr-close-btn" class="modal-close-btn" aria-label="Close" type="button">&times;</button>
-          </div>
-          <p class="modal-desc">Scan QR code with your phone camera (Driver: <strong>${tag}</strong>)</p>
-          <div class="qr-box">
-            <canvas id="menu-qr-canvas"></canvas>
-          </div>
-          <div id="menu-qr-pin-wrap" style="text-align: center; margin: 10px 0 4px 0; font-size: 11px; color: #94a3b8;">
-            PIN <strong id="menu-qr-pin-code" style="color: #fafafa; font-family: monospace; font-size: 16px; letter-spacing: 2px;">${pairToken}</strong>
-          </div>
-          <div id="menu-qr-url" class="modal-tip"></div>
-        </div>
-      </div>
     `;
   }
 
@@ -2013,20 +2234,6 @@ export class MainMenu {
     const settingsBtn = this.rootElement.querySelector('#menu-settings-btn');
     settingsBtn?.addEventListener('click', () => {
       this.options.onOpenSettings?.();
-    });
-
-    const qrToggleBtn = this.rootElement.querySelector('#menu-qr-toggle-btn');
-    qrToggleBtn?.addEventListener('click', () => {
-      if (this.isQrModalOpen) {
-        this.closeQrModal();
-      } else {
-        this.openQrModal();
-      }
-    });
-
-    const qrCloseBtn = this.rootElement.querySelector('#menu-qr-close-btn');
-    qrCloseBtn?.addEventListener('click', () => {
-      this.closeQrModal();
     });
   }
 
@@ -2316,13 +2523,7 @@ export class MainMenu {
 
     if (this.spStage === 'car') {
       this.bindCarCarouselEvents();
-
-      this.rootElement.querySelectorAll('.livery-swatch-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const idx = parseInt(btn.getAttribute('data-livery-idx') || '0', 10);
-          this.selectLivery(idx);
-        });
-      });
+      this.bindLiveryAndCustomEvents(this.getDisplayedCarId());
 
       const numberInput = this.rootElement.querySelector('#custom-car-number-input') as HTMLInputElement | null;
       if (numberInput) {
@@ -2423,23 +2624,6 @@ export class MainMenu {
     if (el) el.textContent = this.getSessionSummaryText();
   }
 
-  public openQrModal(): void {
-    this.isQrModalOpen = true;
-    const modal = this.rootElement.querySelector('#menu-qr-modal') as HTMLElement | null;
-    if (modal) modal.style.display = 'flex';
-    void this.generateQrCode();
-  }
-
-  public closeQrModal(): void {
-    this.isQrModalOpen = false;
-    const modal = this.rootElement.querySelector('#menu-qr-modal') as HTMLElement | null;
-    if (modal) modal.style.display = 'none';
-  }
-
-  public isQrModalActive(): boolean {
-    return this.isQrModalOpen;
-  }
-
   public updateDriverUI(): void {
     this.ensureValidSelectedTrack();
     this.render();
@@ -2482,56 +2666,6 @@ export class MainMenu {
     if (updateInputField) {
       const input = this.rootElement.querySelector('#custom-car-number-input') as HTMLInputElement | null;
       if (input) input.value = this.selectedCarNumber;
-    }
-  }
-
-  private async generateQrCode(): Promise<void> {
-    const canvas = this.rootElement.querySelector('#menu-qr-canvas') as HTMLCanvasElement | null;
-    const urlEl = this.rootElement.querySelector('#menu-qr-url');
-    const pinEl = this.rootElement.querySelector('#menu-qr-pin-code');
-    if (!canvas || typeof window === 'undefined') return;
-
-    let controllerUrl = `${window.location.origin}/controller.html`;
-    let hostIp = window.location.hostname;
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      try {
-        const resp = await fetch('/api/network-info');
-        if (resp.ok) {
-          const info = await resp.json();
-          if (info.controllerUrl) controllerUrl = info.controllerUrl;
-          if (info.ip) hostIp = info.ip;
-        }
-      } catch {
-        // fallback origin url
-      }
-    }
-
-    if (this.options.driverManager) {
-      const pairToken = await this.options.driverManager.startPairingSession(hostIp);
-      if (pairToken) {
-        if (pinEl) pinEl.textContent = pairToken;
-        const separator = controllerUrl.includes('?') ? '&' : '?';
-        controllerUrl += `${separator}pairToken=${pairToken}&driverTag=${encodeURIComponent(
-          this.options.driverManager.getDriverTag()
-        )}`;
-      }
-    }
-
-    if (urlEl) {
-      urlEl.innerHTML = `<a href="${controllerUrl}" target="_blank" rel="noopener" style="color: #fafafa; text-decoration: underline; font-family: monospace; word-break: break-all;">${controllerUrl}</a>`;
-    }
-
-    try {
-      await QRCode.toCanvas(canvas, controllerUrl, {
-        width: 180,
-        margin: 1,
-        color: {
-          dark: '#09090b',
-          light: '#ffffff',
-        },
-      });
-    } catch (err) {
-      console.error('Failed to generate Menu QR code:', err);
     }
   }
 }

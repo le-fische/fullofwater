@@ -24,6 +24,7 @@ import {
   resolveGridSlotIndex,
   usesFlyingLapStart,
 } from '../src/host/gameplay/race-start';
+import { WrongWayMonitor } from '../src/host/gameplay/wrong-way';
 import {
   HermiteTrajectoryInterpolator,
   StagedGridPose,
@@ -45,24 +46,6 @@ async function runTests() {
   console.log('\n==========================================================');
   console.log('🏎️  VALIDATION: PADDOCK LOBBY FLOW, 1:1 STEERING & QUALI');
   console.log('==========================================================\n');
-
-  // ---------------------------------------------------------
-  // 1. 1:1 Per-User Isolated Steering PIN & URL
-  // ---------------------------------------------------------
-  console.log('--- Step 1: 1:1 Isolated Steering Session Pairing ---');
-  const tokenHost1 = globalDriverDatabase.createPairingSession('DRIVER_ALPHA', '192.168.1.100');
-  const tokenHost2 = globalDriverDatabase.createPairingSession('DRIVER_BRAVO', '192.168.1.101');
-
-  assert(tokenHost1.pairToken.length === 6, `Host 1 generated 6-digit PIN: ${tokenHost1.pairToken}`);
-  assert(tokenHost2.pairToken.length === 6, `Host 2 generated 6-digit PIN: ${tokenHost2.pairToken}`);
-  assert(tokenHost1.pairToken !== tokenHost2.pairToken, 'Each user gets an isolated, unique pair token');
-
-  // Verify pairing matching
-  const verify1 = globalDriverDatabase.verifyPairingSession(tokenHost1.pairToken, 'DRIVER_ALPHA');
-  assert(verify1.success, 'Driver Alpha controller verifies with matching pair token');
-
-  const verifyMismatch = globalDriverDatabase.verifyPairingSession(tokenHost1.pairToken, 'DRIVER_BRAVO');
-  assert(!verifyMismatch.success, 'Driver Bravo cannot hijack Driver Alpha pairing session');
 
   // ---------------------------------------------------------
   // 2. Ghost Session Elimination & Session Staging Lock
@@ -1003,6 +986,112 @@ async function runTests() {
           !secondControlPoll.messages.some((m) => m.type === 'race_lights_go'),
         'Critical control signals (race_lights_go) are drained and deleted after 1 poll without replay'
       );
+
+      // --- Step 11: Wrong-Way Auto-Ghost Hysteresis & WebRTC P2P Ping/Pong RTT ---
+      console.log('\n--- Step 11: Wrong-Way Detector & WebRTC Ping/Pong Transport Status ---');
+      const ww = new WrongWayMonitor();
+      const procCheck = ww.update(0.8, { x: 0, z: -1 }, { x: 0, z: 1 }, { x: 0, z: -8 }, true);
+      assert(
+        !procCheck.isWrongWay && !procCheck.justActivated,
+        'WrongWayMonitor stays inactive during race start procedures'
+      );
+
+      const s1 = ww.update(0.20, { x: 0, z: -1 }, { x: 0, z: 1 }, { x: 0, z: -5 }, false);
+      const s2 = ww.update(0.20, { x: 0, z: -1 }, { x: 0, z: 1 }, { x: 0, z: -5 }, false);
+      assert(!s1.isWrongWay && !s2.isWrongWay, 'WrongWayMonitor ignores brief spins (< 0.55 s)');
+
+      const sustainedWrong = ww.update(0.20, { x: 0, z: -1 }, { x: 0, z: 1 }, { x: 0, z: -8 }, false);
+      assert(
+        sustainedWrong.isWrongWay && sustainedWrong.justActivated,
+        'WrongWayMonitor triggers justActivated + active state after sustained wrong-way driving'
+      );
+
+      const recoverHalf = ww.update(0.25, { x: 0, z: 1 }, { x: 0, z: 1 }, { x: 0, z: 12 }, false);
+      const recoverDone = ww.update(0.25, { x: 0, z: 1 }, { x: 0, z: 1 }, { x: 0, z: 12 }, false);
+      assert(
+        recoverHalf.isWrongWay && !recoverDone.isWrongWay,
+        'WrongWayMonitor clears cleanly after 0.40 s sustained forward recovery'
+      );
+
+      let pingDc: any = null;
+      const sentDcStrings: string[] = [];
+      const PrevPingPc = g.RTCPeerConnection;
+      g.RTCPeerConnection = class extends PrevPingPc {
+        public createDataChannel() {
+          pingDc = {
+            readyState: 'open',
+            binaryType: 'arraybuffer',
+            onopen: null as (() => void) | null,
+            onclose: null as (() => void) | null,
+            onmessage: null as ((ev: { data: any }) => void) | null,
+            send(data: any) {
+              if (typeof data === 'string') sentDcStrings.push(data);
+            },
+            close() {},
+          };
+          return pingDc;
+        }
+      };
+      g.fetch = async (url: string) => {
+        if (String(url).startsWith('/api/signal/poll')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              circuit: 'fuji',
+              lapCount: 3,
+              collisionEnabled: false,
+              maxDrivers: 10,
+              isPublic: false,
+              activePeers: ['PING_PEER'],
+              peerDetails: [{ peerId: 'PING_PEER', driverTag: 'FRIEND', isHost: false }],
+              messages: [],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ success: true }) };
+      };
+
+      const pingLobby = new WebRTCMultiplayerLobby(new THREE.Scene());
+      pingLobby.setIsHost(true);
+      await pingLobby.pollSignalBroker();
+      if (pingDc?.onopen) pingDc.onopen();
+
+      const pingPayloads = sentDcStrings
+        .map((raw) => {
+          try {
+            return JSON.parse(raw);
+          } catch {
+            return null;
+          }
+        })
+        .filter((p) => p?.kind === '__ping');
+      assert(pingPayloads.length >= 1, 'DataChannel opening immediately emits a __ping frame');
+
+      if (pingDc?.onmessage) {
+        pingDc.onmessage({
+          data: JSON.stringify({ kind: '__pong', ts: Math.max(0, performance.now() - 24) }),
+        });
+      }
+      const p2pSummary = pingLobby.getTransportSummary();
+      const p2pRosterRow = pingLobby.getPaddockRoster().find((r) => r.peerId === 'PING_PEER');
+      assert(
+        p2pSummary.mode === 'p2p' &&
+          p2pSummary.avgRttMs >= 1 &&
+          p2pRosterRow?.transportMode === 'p2p' &&
+          (p2pRosterRow?.rttMs ?? 0) >= 1,
+        `WebRTC __pong updates real P2P RTT and transport status (mode=${p2pSummary.mode}, avgRtt=${p2pSummary.avgRttMs}ms)`
+      );
+
+      // Simulate fallback to HTTP relay transport mode
+      pingDc.readyState = 'connecting';
+      (pingLobby as any).peers.get('PING_PEER').transportMode = 'relay';
+      const relaySummary = pingLobby.getTransportSummary();
+      assert(
+        relaySummary.mode === 'relay',
+        `getTransportSummary reports 'relay' when DataChannel closes and peer uses HTTP relay`
+      );
+      await pingLobby.leaveRoom();
     } finally {
       g.RTCPeerConnection = origRtcPc;
       g.RTCSessionDescription = origRtcSdp;

@@ -10,6 +10,7 @@ import {
 import {
   CircuitFeatures,
   buildPolygonBounds,
+  isDistanceInWrappedRange,
   isPointInPolygons,
 } from '../../common/circuit-features';
 
@@ -150,6 +151,23 @@ export class CircuitTerrain {
       }
     };
     trackPointSets.forEach((pts, sIdx) => addTrackData(pts, sIdx === 0));
+    if (features?.pitLane?.roadwayPoints?.length) {
+      for (const wp of features.pitLane.roadwayPoints) {
+        const cx = Math.floor(wp.x / CELL);
+        const cz = Math.floor(wp.z / CELL);
+        for (let dx = -2; dx <= 2; dx++) {
+          for (let dz = -2; dz <= 2; dz++) {
+            const key = `${cx + dx},${cz + dz}`;
+            let list = trackGrid.get(key);
+            if (!list) {
+              list = [];
+              trackGrid.set(key, list);
+            }
+            list.push({ x: wp.x, y: wp.y, z: wp.z, idx: -2 });
+          }
+        }
+      }
+    }
 
     // 1. Populate heights & weld road corridor flush into 1:1 hillsides (no artificial valleys/moats)
     const minGridSafeR = Math.max(16.0, step * 0.78);
@@ -177,7 +195,7 @@ export class CircuitTerrain {
               nearestY = tp.y;
               nearestIdx = tp.idx;
             }
-            if (dSq < 60.0 * 60.0 && tp.y < minStackY) {
+            if (dSq < 24.0 * 24.0 && tp.y < minStackY) {
               minStackY = tp.y;
             }
             if (Math.abs(wx - tp.x) <= cellBoxHalf && Math.abs(wz - tp.z) <= cellBoxHalf && tp.y < minCellY) {
@@ -185,16 +203,34 @@ export class CircuitTerrain {
             }
           }
           const minHorizDist = Math.sqrt(minHorizSq);
-          const featureSpan =
+          const primaryPtsLen = Math.max(1, (trackPointSets[0]?.length ?? 1) * 5);
+          const inPitCorridor = Boolean(
+            features?.pitLane &&
+              nearestIdx >= 0 &&
+              isDistanceInWrappedRange(
+                nearestIdx * 5,
+                features.pitLane.entryStartM - 30,
+                features.pitLane.exitEndM + 30,
+                primaryPtsLen
+              )
+          );
+          const maxBar =
             features && nearestIdx >= 0
-              ? Math.min(26.0, 9.0 + Math.max(features.leftBarrierM[nearestIdx] ?? 5.0, features.rightBarrierM[nearestIdx] ?? 5.0))
-              : minGridSafeR;
+              ? Math.max(features.leftBarrierM[nearestIdx] ?? 5.0, features.rightBarrierM[nearestIdx] ?? 5.0)
+              : 5.0;
+          const trueBarrierReach = 8.8 + maxBar + step * 1.15;
+          const featureSpan =
+            nearestIdx === -2
+              ? 24.0
+              : features && nearestIdx >= 0
+                ? Math.min(64.0, Math.max(inPitCorridor ? 28.0 + step : 0, trueBarrierReach))
+                : minGridSafeR;
           const corridorR = Math.max(minGridSafeR, featureSpan);
           const outerBlendR = corridorR + 28.0;
 
           if (minHorizDist < outerBlendR) {
             const hasMultiLevelBelow = minStackY < nearestY - 3.5;
-            const targetY = (hasMultiLevelBelow ? minStackY : nearestY) - 0.40;
+            const targetY = (hasMultiLevelBelow ? minStackY : nearestY) - (nearestIdx === -2 ? 0.35 : 0.40);
             if (minHorizDist <= corridorR) {
               wy = hasMultiLevelBelow ? Math.min(wy, targetY) : targetY;
             } else {

@@ -5,6 +5,7 @@
 
 import { CarProfile } from './types';
 import { buildSpecVehicle } from './vehicle-spec-builder';
+import { REDBULL_RB22_2026 } from '../vehicles/redbull-rb22/rb22-profile';
 
 export interface VehicleWrapBounds {
   zMin: number;
@@ -644,6 +645,7 @@ export const TOYOTA_GR_SUPRA_GT4_EVO = buildSpecVehicle({
 
 export const VEHICLE_DATABASE: Record<string, VehicleCatalogEntry> = {
   porsche_911_rsr_19_992: PORSCHE_992_RSR,
+  redbull_rb22_2026: REDBULL_RB22_2026,
   formula_apex_2026: FORMULA_APEX_2026,
   porsche_963_lmdh: PORSCHE_963_LMDH,
   oreca_07_gibson: ORECA_07_GIBSON,

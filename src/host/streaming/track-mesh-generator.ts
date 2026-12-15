@@ -6,7 +6,12 @@ import {
   getCircuitRuntimeConfig,
   sampleDem,
 } from '../../common/circuit-registry';
-import type { CircuitFeatures, RunoffSurfaceCode } from '../../common/circuit-features';
+import {
+  CircuitFeatures,
+  hasExplicitKerbAt,
+  isDistanceInWrappedRange,
+  RunoffSurfaceCode,
+} from '../../common/circuit-features';
 
 interface VoronoiSpatialGrid {
   cellSize: number;
@@ -263,6 +268,8 @@ export class TrackMeshGenerator {
     const urban = config.biome === 'urban_street' || config.biome === 'harbor_street';
     const vergeWidth = urban ? Math.max(0.05, config.urbanBarrierOffsetM - 1.25) : 3.80;
     const totalSamples = samples.length;
+    const totalCircuitLen = samples[totalSamples - 1]?.distance || 0;
+    const hasExplicitKerbs = Boolean(features?.kerbZones && features.kerbZones.length > 0);
     const isSurveyedTrack =
       Boolean(features) &&
       config.id !== 'nordschleife' &&
@@ -274,6 +281,8 @@ export class TrackMeshGenerator {
 
     // Helper: independent left/right continuous kerb window for surveyed real-world tracks
     const hasSideKerbAt = (centerIdx: number, side: 'left' | 'right'): boolean => {
+      const explicit = hasExplicitKerbAt(features, samples[centerIdx].distance, side, totalCircuitLen);
+      if (explicit !== null) return explicit;
       if (!isSurveyedTrack) return hasCornerKerb(samples[centerIdx]);
       // Banked bowls always get kerbs on the apron
       if (Math.abs(samples[centerIdx].bankingRad) >= 0.035) return true;
@@ -329,7 +338,6 @@ export class TrackMeshGenerator {
     const colIndices: number[] = [];
 
     const chunkSampleCount = endIndex - startIndex + 1;
-    const totalCircuitLen = samples[totalSamples - 1]?.distance || 0;
 
     // --- 1. Visual Geometry Generation (Adaptive Catmull-Rom Spline Sub-Sampling) ---
     let visualSliceCount = 0;
@@ -381,7 +389,7 @@ export class TrackMeshGenerator {
               if (u <= 0.5) continue;
 
               const sameLevel = Math.abs(other.position.y - sp.position.y) <= config.verticalSeparationM;
-              if (other.position.y < minOtherY) {
+              if (dSq < 48 * 48 && other.position.y < minOtherY) {
                 minOtherY = other.position.y;
               }
 
@@ -559,13 +567,27 @@ export class TrackMeshGenerator {
           (!config.id || config.id === 'nordschleife' || config.id === '24h'); // Concrete Karussell bowl (Eifel only)
 
         const halfW = trackWidth / 2;
-        const lineW = 0.20; // 20cm painted white line
-        const kerbW = 1.25; // 1.25m FIA kerb
+        const lineW = hasExplicitKerbs ? 0.22 : 0.20; // Crisp painted white boundary line
+        const baseKerbW = 1.25; // 1.25m FIA kerb
         const barrierH = 1.15; // 1.15m Armco steel barrier
 
-        // Gentle visual bevel (1.8 cm) on kerbs when active; flush on straights
-        const kerbHL = hasKerbL ? 0.018 : 0.0;
-        const kerbHR = hasKerbR ? 0.018 : 0.0;
+        const hasSurveyedPit = Boolean(features?.pitLane?.roadwayPoints?.length);
+        const pitMeshSideEarly: 'left' | 'right' = features?.pitLane
+          ? features.pitLane.side === 'right'
+            ? 'left'
+            : 'right'
+          : 'right';
+        const inPitOpenEdgeEarly = Boolean(
+          features?.pitLane?.openEdgeRanges?.some((r) =>
+            isDistanceInWrappedRange(dist, r.startM, r.endM, totalCircuitLen)
+          )
+        );
+        const kerbWL = hasSurveyedPit && inPitOpenEdgeEarly && pitMeshSideEarly === 'left' && !hasKerbL ? 0.12 : baseKerbW;
+        const kerbWR = hasSurveyedPit && inPitOpenEdgeEarly && pitMeshSideEarly === 'right' && !hasKerbR ? 0.12 : baseKerbW;
+
+        // Subtle chamfered 3D kerb relief (3.6 cm on explicit FIA kerbs, 1.8 cm on heuristic kerbs; flush on straights)
+        const kerbHL = hasKerbL ? (hasExplicitKerbs ? 0.036 : 0.018) : 0.0;
+        const kerbHR = hasKerbR ? (hasExplicitKerbs ? 0.036 : 0.018) : 0.0;
 
         // Visual Cross-Section Positions
         const pRoadLeft = pCenter.clone().addScaledVector(b, -halfW);
@@ -585,32 +607,88 @@ export class TrackMeshGenerator {
 
         // Kerbs (independent left/right vertical relief)
         const pKerbInnerLeft = pRoadLeft.clone().addScaledVector(n, kerbHL * 0.2);
-        const pKerbOuterLeft = pRoadLeft.clone().addScaledVector(b, -kerbW).addScaledVector(n, kerbHL);
+        const pKerbOuterLeft = pRoadLeft.clone().addScaledVector(b, -kerbWL).addScaledVector(n, kerbHL);
         const pKerbInnerRight = pRoadRight.clone().addScaledVector(n, kerbHR * 0.2);
-        const pKerbOuterRight = pRoadRight.clone().addScaledVector(b, kerbW).addScaledVector(n, kerbHR);
+        const pKerbOuterRight = pRoadRight.clone().addScaledVector(b, kerbWR).addScaledVector(n, kerbHR);
 
         // Variable Per-Side Runoff Width (interpolated cleanly between idx0 and idx1, bounded by same-level Voronoi)
-        const vergeWidthL = THREE.MathUtils.lerp(
+        const bypassBlendFor = (dCheck: number, side: 'left' | 'right'): number => {
+          const ranges = features?.pitLane?.barrierBypassRanges;
+          if (!ranges || pitMeshSideEarly !== side) return 0;
+          let best = 0;
+          for (const r of ranges) {
+            if (isDistanceInWrappedRange(dCheck, r.startM, r.endM, totalCircuitLen)) return 1;
+            const dStart = ((r.startM - dCheck) % totalCircuitLen + totalCircuitLen) % totalCircuitLen;
+            const dEnd = ((dCheck - r.endM) % totalCircuitLen + totalCircuitLen) % totalCircuitLen;
+            const dEdge = Math.min(dStart, dEnd);
+            if (dEdge < 12) {
+              best = Math.max(best, 0.5 * (1 + Math.cos((Math.PI * dEdge) / 12)));
+            }
+          }
+          return best;
+        };
+        const bypassBlendL = bypassBlendFor(dist, 'left');
+        const bypassBlendR = bypassBlendFor(dist, 'right');
+
+        // Collapse pit-side verge strictly INSIDE barrierBypassRanges (never pull active Armco inward!)
+        const vergeShrinkFor = (dCheck: number, side: 'left' | 'right'): number => {
+          const ranges = features?.pitLane?.barrierBypassRanges;
+          if (!ranges || pitMeshSideEarly !== side) return 0;
+          let best = 0;
+          for (const r of ranges) {
+            if (!isDistanceInWrappedRange(dCheck, r.startM, r.endM, totalCircuitLen)) continue;
+            const dIntoStart = ((dCheck - r.startM) % totalCircuitLen + totalCircuitLen) % totalCircuitLen;
+            const dBeforeEnd = ((r.endM - dCheck) % totalCircuitLen + totalCircuitLen) % totalCircuitLen;
+            const edgeDist = Math.min(dIntoStart, dBeforeEnd);
+            const shrink = edgeDist >= 20 ? 1 : 0.5 * (1 - Math.cos((Math.PI * edgeDist) / 20));
+            if (shrink > best) best = shrink;
+          }
+          return best;
+        };
+        const vergeShrinkL = vergeShrinkFor(dist, 'left');
+        const vergeShrinkR = vergeShrinkFor(dist, 'right');
+
+        const rawVergeL = THREE.MathUtils.lerp(
           getSampleVerge(idx0, 'left', smoothMaxSameL[idx0]),
           getSampleVerge(idx1, 'left', smoothMaxSameL[idx1]),
           t
         );
-        const vergeWidthR = THREE.MathUtils.lerp(
+        const rawVergeR = THREE.MathUtils.lerp(
           getSampleVerge(idx0, 'right', smoothMaxSameR[idx0]),
           getSampleVerge(idx1, 'right', smoothMaxSameR[idx1]),
           t
         );
+        const vergeWidthL =
+          hasSurveyedPit && vergeShrinkL > 0
+            ? THREE.MathUtils.lerp(
+                rawVergeL,
+                inPitOpenEdgeEarly && pitMeshSideEarly === 'left' ? 0.05 : 0.25,
+                vergeShrinkL
+              )
+            : rawVergeL;
+        const vergeWidthR =
+          hasSurveyedPit && vergeShrinkR > 0
+            ? THREE.MathUtils.lerp(
+                rawVergeR,
+                inPitOpenEdgeEarly && pitMeshSideEarly === 'right' ? 0.05 : 0.25,
+                vergeShrinkR
+              )
+            : rawVergeR;
         const isDaytonaOval = isDaytonaOvalDist(dist);
         const surfCodeL: RunoffSurfaceCode = isDaytonaOval
           ? 4
-          : isGravelRunoff(config, dist, true)
-            ? 1
-            : (features?.leftSurface?.[idx0] ?? (features?.defaultRunoffSurface ?? 0));
+          : hasSurveyedPit && inPitOpenEdgeEarly && pitMeshSideEarly === 'left'
+            ? 2
+            : isGravelRunoff(config, dist, true)
+              ? 1
+              : (features?.leftSurface?.[idx0] ?? (features?.defaultRunoffSurface ?? 0));
         const surfCodeR: RunoffSurfaceCode = isDaytonaOval
           ? 2
-          : isGravelRunoff(config, dist, false)
-            ? 1
-            : (features?.rightSurface?.[idx0] ?? (features?.defaultRunoffSurface ?? 0));
+          : hasSurveyedPit && inPitOpenEdgeEarly && pitMeshSideEarly === 'right'
+            ? 2
+            : isGravelRunoff(config, dist, false)
+              ? 1
+              : (features?.rightSurface?.[idx0] ?? (features?.defaultRunoffSurface ?? 0));
 
         // Extend verges horizontally along hRight from kerb edge so banked turns never shoot verges into the sky
         const pGrassNearLeft = pKerbOuterLeft.clone().addScaledVector(hRight, -0.05);
@@ -618,9 +696,14 @@ export class TrackMeshGenerator {
         const pGrassNearRight = pKerbOuterRight.clone().addScaledVector(hRight, 0.05);
         const pGrassFarRight = pKerbOuterRight.clone().addScaledVector(hRight, vergeWidthR);
 
-        // Continuous safety barriers (taller 1.55 m concrete SAFER wall on Daytona Oval outside)
-        const hasBarrierL = true;
-        const hasBarrierR = true;
+        // Continuous safety barriers (suppressed inside pit hairpin bypass ranges so pit-exit decks connect smoothly)
+        const inPitBarrierBypass = Boolean(
+          features?.pitLane?.barrierBypassRanges?.some((r) =>
+            isDistanceInWrappedRange(dist, r.startM, r.endM, totalCircuitLen)
+          )
+        );
+        const hasBarrierL = !(inPitBarrierBypass && pitMeshSideEarly === 'left');
+        const hasBarrierR = !(inPitBarrierBypass && pitMeshSideEarly === 'right');
 
         const barrierHL = isDaytonaOval ? 1.55 : hasBarrierL ? barrierH : 0.0;
         const pBarrierLowerLeft = pGrassFarLeft.clone().addScaledVector(vUp, hasBarrierL ? 0.25 : 0.0);
@@ -634,7 +717,9 @@ export class TrackMeshGenerator {
         const pBarrierTopRight = pGrassFarRight.clone().addScaledVector(vUp, barrierHR);
         const pBarrierOuterBaseRight = pGrassFarRight.clone().addScaledVector(hRight, hasBarrierR ? 0.22 : 0.0);
 
-        // Outward-sloping embankments welded directly into the sculpted terrain height
+        // Outward-sloping embankments welded directly into the sculpted terrain height.
+        // When a surveyed pit roadway runs beside the track, collapse the pit-side embankment
+        // reach to zero inside barrierBypassRanges so Main_Track_Mesh never bridges over lower pit curves.
         const dMaxL = Math.max(
           0.25,
           Math.min(28.0, embL0 * h00 + mEmbL0 * h10 + embL1 * h01 + mEmbL1 * h11)
@@ -643,26 +728,40 @@ export class TrackMeshGenerator {
           0.25,
           Math.min(28.0, embR0 * h00 + mEmbR0 * h10 + embR1 * h01 + mEmbR1 * h11)
         );
-        const scaleL = dMaxL / 35.0;
-        const scaleR = dMaxR / 35.0;
+        const scaleL = (dMaxL / 35.0) * (hasSurveyedPit ? 1.0 - bypassBlendL : 1.0);
+        const scaleR = (dMaxR / 35.0) * (hasSurveyedPit ? 1.0 - bypassBlendR : 1.0);
 
         const pEmbankOuterLeft = pGrassFarLeft.clone().addScaledVector(hRight, -35.0 * scaleL);
         const terrainOuterY_L = sampleGround(pEmbankOuterLeft.x, pEmbankOuterLeft.z, pGrassFarLeft.y - 0.35);
-        pEmbankOuterLeft.y = Math.min(terrainOuterY_L, floorYL - 0.80);
+        const slopedOuterY_L = Math.min(terrainOuterY_L, floorYL - 0.80);
+        pEmbankOuterLeft.y = hasSurveyedPit
+          ? THREE.MathUtils.lerp(slopedOuterY_L, pGrassFarLeft.y - 0.35, bypassBlendL)
+          : THREE.MathUtils.lerp(slopedOuterY_L, pGrassFarLeft.y - 0.06, bypassBlendL);
 
         const pEmbankMidLeft = pGrassFarLeft.clone().addScaledVector(hRight, -14.0 * scaleL);
-        pEmbankMidLeft.y = THREE.MathUtils.lerp(pGrassFarLeft.y, pEmbankOuterLeft.y, 0.65);
+        pEmbankMidLeft.y = hasSurveyedPit
+          ? THREE.MathUtils.lerp(THREE.MathUtils.lerp(pGrassFarLeft.y, pEmbankOuterLeft.y, 0.65), pGrassFarLeft.y - 0.24, bypassBlendL)
+          : THREE.MathUtils.lerp(THREE.MathUtils.lerp(pGrassFarLeft.y, pEmbankOuterLeft.y, 0.65), pGrassFarLeft.y - 0.04, bypassBlendL);
         const pEmbankNearLeft = pGrassFarLeft.clone().addScaledVector(hRight, -4.0 * scaleL);
-        pEmbankNearLeft.y = THREE.MathUtils.lerp(pGrassFarLeft.y, pEmbankOuterLeft.y, 0.30);
+        pEmbankNearLeft.y = hasSurveyedPit
+          ? THREE.MathUtils.lerp(THREE.MathUtils.lerp(pGrassFarLeft.y, pEmbankOuterLeft.y, 0.30), pGrassFarLeft.y - 0.12, bypassBlendL)
+          : THREE.MathUtils.lerp(THREE.MathUtils.lerp(pGrassFarLeft.y, pEmbankOuterLeft.y, 0.30), pGrassFarLeft.y - 0.02, bypassBlendL);
 
         const pEmbankOuterRight = pGrassFarRight.clone().addScaledVector(hRight, 35.0 * scaleR);
         const terrainOuterY_R = sampleGround(pEmbankOuterRight.x, pEmbankOuterRight.z, pGrassFarRight.y - 0.35);
-        pEmbankOuterRight.y = Math.min(terrainOuterY_R, floorYR - 0.80);
+        const slopedOuterY_R = Math.min(terrainOuterY_R, floorYR - 0.80);
+        pEmbankOuterRight.y = hasSurveyedPit
+          ? THREE.MathUtils.lerp(slopedOuterY_R, pGrassFarRight.y - 0.35, bypassBlendR)
+          : THREE.MathUtils.lerp(slopedOuterY_R, pGrassFarRight.y - 0.06, bypassBlendR);
 
         const pEmbankMidRight = pGrassFarRight.clone().addScaledVector(hRight, 14.0 * scaleR);
-        pEmbankMidRight.y = THREE.MathUtils.lerp(pGrassFarRight.y, pEmbankOuterRight.y, 0.65);
+        pEmbankMidRight.y = hasSurveyedPit
+          ? THREE.MathUtils.lerp(THREE.MathUtils.lerp(pGrassFarRight.y, pEmbankOuterRight.y, 0.65), pGrassFarRight.y - 0.24, bypassBlendR)
+          : THREE.MathUtils.lerp(THREE.MathUtils.lerp(pGrassFarRight.y, pEmbankOuterRight.y, 0.65), pGrassFarRight.y - 0.04, bypassBlendR);
         const pEmbankNearRight = pGrassFarRight.clone().addScaledVector(hRight, 4.0 * scaleR);
-        pEmbankNearRight.y = THREE.MathUtils.lerp(pGrassFarRight.y, pEmbankOuterRight.y, 0.30);
+        pEmbankNearRight.y = hasSurveyedPit
+          ? THREE.MathUtils.lerp(THREE.MathUtils.lerp(pGrassFarRight.y, pEmbankOuterRight.y, 0.30), pGrassFarRight.y - 0.12, bypassBlendR)
+          : THREE.MathUtils.lerp(THREE.MathUtils.lerp(pGrassFarRight.y, pEmbankOuterRight.y, 0.30), pGrassFarRight.y - 0.02, bypassBlendR);
 
         // Authentic FIA Start/Finish line transverse stripe at grid origin
         const isStartFinishLine = dist < 0.80 || dist > (samples[totalSamples - 1].distance - 0.80);
@@ -695,12 +794,31 @@ export class TrackMeshGenerator {
           (frac) => Math.abs(dist - totalCircuitLen * frac) < 0.50
         );
 
-        // Pit Exit Blend Line (driver right on first 160m): solid white line separating pit exit lane
-        const isPitExitBlend = dist >= 0.0 && dist <= 160.0;
+        // Pit Exit Blend Line & Pit Entry Chevrons honor explicit pitLane side when configured
+        const hasSurveyedPitRoadway = Boolean(features?.pitLane?.roadwayPoints?.length);
+        const pitMeshSide = pitMeshSideEarly;
+        const isPitExitBlend = hasSurveyedPitRoadway
+          ? false
+          : features?.pitLane
+            ? isDistanceInWrappedRange(
+                dist,
+                features.pitLane.wallEndM,
+                features.pitLane.exitEndM,
+                totalCircuitLen
+              )
+            : dist >= 0.0 && dist <= 160.0;
 
-        // Pit Entrance Chevrons (hazard V-lines on driver right before Start/Finish)
-        const isPitEntry = dist > (totalCircuitLen - 180.0);
-        const isChevronBar = isPitEntry && ((dist % 3.0 + 3.0) % 3.0) < 0.50;
+        const isPitEntry = hasSurveyedPitRoadway
+          ? false
+          : features?.pitLane
+            ? isDistanceInWrappedRange(
+                dist,
+                features.pitLane.entryStartM,
+                features.pitLane.wallStartM,
+                totalCircuitLen
+              )
+            : dist > totalCircuitLen - 180.0;
+        const isChevronBar = isPitEntry && (((dist % 3.0) + 3.0) % 3.0) < 0.50;
 
         // Concrete patches and Karussell concrete slab seams
         const isConcretePatch = isConcretePatchZone(config, dist);
@@ -746,10 +864,18 @@ export class TrackMeshGenerator {
           cGrooveRight = cPaintMatte;
         }
 
-        // Apply Pit Exit Blend Line (solid matte line along right asphalt edge)
-        let cRoadEdgeR = isPitExitBlend ? cPaintMatte : cRoadRight;
+        // Apply Pit Exit Blend Line (solid matte white line along pit-side asphalt edge)
+        const cRoadEdgeL = isPitExitBlend && pitMeshSide === 'left' ? cPaintMatte : cRoadLeft;
+        const cRoadEdgeR = isPitExitBlend && pitMeshSide === 'right' ? cPaintMatte : cRoadRight;
 
-        const cWhiteLine = cPaintMatte; // Matte weathered white track boundary line
+        const inPitOpenEdge = Boolean(
+          features?.pitLane?.openEdgeRanges?.some((r) =>
+            isDistanceInWrappedRange(dist, r.startM, r.endM, totalCircuitLen)
+          )
+        );
+        const cWhiteLine = hasExplicitKerbs ? [0.76, 0.78, 0.80] : cPaintMatte; // Matte weathered white track boundary line
+        const cWhiteLineL = inPitOpenEdge && pitMeshSide === 'left' ? cRoadLeft : cWhiteLine;
+        const cWhiteLineR = inPitOpenEdge && pitMeshSide === 'right' ? cRoadRight : cWhiteLine;
 
         // Verges & Embankments: Biome-aware turf / sand / urban runoff palettes
         const cGravelNear = [0.44, 0.40, 0.32]; // Coarse quarry gravel
@@ -849,10 +975,10 @@ export class TrackMeshGenerator {
 
         const roL = getRunoffColors(surfCodeL);
         const roR = getRunoffColors(surfCodeR);
-        const cVergeNearL = roL.near;
-        const cVergeFarL = roL.far;
-        const cVergeNearR = isChevronBar ? cPaintMatte : roR.near;
-        const cVergeFarR = isChevronBar ? cPaintMatte : roR.far;
+        const cVergeNearL = isChevronBar && pitMeshSide === 'left' ? cPaintMatte : roL.near;
+        const cVergeFarL = isChevronBar && pitMeshSide === 'left' ? cPaintMatte : roL.far;
+        const cVergeNearR = isChevronBar && pitMeshSide === 'right' ? cPaintMatte : roR.near;
+        const cVergeFarR = isChevronBar && pitMeshSide === 'right' ? cPaintMatte : roR.far;
 
         const cKerbNeutral = [0.72, 0.72, 0.72]; // Neutral matte tint; detailMap carries exact circuit kerb palette
         const cKerbL = hasKerbL ? cKerbNeutral : cVergeNearL;
@@ -915,18 +1041,25 @@ export class TrackMeshGenerator {
             : cVergeFarR;
         const cBarrierBaseColorR = hasBarrierR ? cBarrierBaseColor : cVergeFarR;
 
-        // Embankments matching biome colors with baked canopy-edge AO behind Armco
+        // Embankments matching biome colors with baked canopy-edge AO behind Armco (or flat tarmac when pit bypass suppresses barrier)
         const embAo = 0.72 + 0.14 * (0.5 + 0.5 * Math.sin(dist * 0.14));
         const embMidAo = 0.64 + 0.14 * (0.5 + 0.5 * Math.cos(dist * 0.11));
         const cEmbankNear = [embBase[0] * embAo, embBase[1] * embAo, embBase[2] * embAo];
         const cEmbankMid = [embMidBase[0] * embMidAo, embMidBase[1] * embMidAo, embMidBase[2] * embMidAo];
         const cEmbankOuter = [embOuterBase[0] * embMidAo, embOuterBase[1] * embMidAo, embOuterBase[2] * embMidAo];
+        const cBypassTarmac = [0.14, 0.15, 0.17];
+        const cEmbankNearL = hasBarrierL ? cEmbankNear : cBypassTarmac;
+        const cEmbankMidL = hasBarrierL ? cEmbankMid : cBypassTarmac;
+        const cEmbankOuterL = hasBarrierL ? cEmbankOuter : cBypassTarmac;
+        const cEmbankNearR = hasBarrierR ? cEmbankNear : cBypassTarmac;
+        const cEmbankMidR = hasBarrierR ? cEmbankMid : cBypassTarmac;
+        const cEmbankOuterR = hasBarrierR ? cEmbankOuter : cBypassTarmac;
 
         // 32 Cross-Section Nodes strictly ordered Left-to-Right (-b to +b):
         const section = [
-          { p: pEmbankOuterLeft, u: 0.00, c: cEmbankOuter },
-          { p: pEmbankMidLeft, u: 0.04, c: cEmbankMid },
-          { p: pEmbankNearLeft, u: 0.08, c: cEmbankNear },
+          { p: pEmbankOuterLeft, u: 0.00, c: cEmbankOuterL },
+          { p: pEmbankMidLeft, u: 0.04, c: cEmbankMidL },
+          { p: pEmbankNearLeft, u: 0.08, c: cEmbankNearL },
           { p: pBarrierOuterBaseLeft, u: 0.10, c: cBarrierBaseColorL },
           { p: pBarrierTopLeft, u: 0.12, c: cBarrierTopL },
           { p: pBarrierMidLeft, u: 0.14, c: cBarrierMidL },
@@ -935,16 +1068,16 @@ export class TrackMeshGenerator {
           { p: pGrassNearLeft, u: 0.23, c: cVergeNearL },
           { p: pKerbOuterLeft, u: uKerbLeft, c: cKerbL },
           { p: pKerbInnerLeft, u: uKerbInnerLeft, c: cKerbL },
-          { p: pRoadLeft, u: 0.308, c: cWhiteLine }, // Left white line outer
-          { p: pWhiteLineInnerLeft, u: 0.332, c: cWhiteLine }, // Left white line inner
-          { p: pRoadEdgeLeft, u: 0.36, c: cRoadLeft }, // Left asphalt edge
+          { p: pRoadLeft, u: 0.308, c: cWhiteLineL }, // Left white line outer
+          { p: pWhiteLineInnerLeft, u: 0.332, c: cWhiteLineL }, // Left white line inner
+          { p: pRoadEdgeLeft, u: 0.36, c: cRoadEdgeL }, // Left asphalt edge (with pit blend line when left pit)
           { p: pRoadGrooveLeft, u: 0.42, c: cGrooveLeft }, // Left rubber racing groove / graffiti
           { p: pRoadCenterLeft, u: 0.48, c: cRoadCenter }, // Center left asphalt / graffiti
           { p: pRoadCenterRight, u: 0.52, c: cRoadCenter }, // Center right asphalt / graffiti
           { p: pRoadGrooveRight, u: 0.58, c: cGrooveRight }, // Right rubber racing groove / graffiti
           { p: pRoadEdgeRight, u: 0.64, c: cRoadEdgeR }, // Right asphalt edge (with pit blend line)
-          { p: pWhiteLineInnerRight, u: 0.668, c: cWhiteLine }, // Right white line inner
-          { p: pRoadRight, u: 0.692, c: cWhiteLine }, // Right white line outer
+          { p: pWhiteLineInnerRight, u: 0.668, c: cWhiteLineR }, // Right white line inner
+          { p: pRoadRight, u: 0.692, c: cWhiteLineR }, // Right white line outer
           { p: pKerbInnerRight, u: uKerbInnerRight, c: cKerbR },
           { p: pKerbOuterRight, u: uKerbRight, c: cKerbR },
           { p: pGrassNearRight, u: 0.77, c: cVergeNearR },
@@ -953,9 +1086,9 @@ export class TrackMeshGenerator {
           { p: pBarrierMidRight, u: 0.86, c: cBarrierMidR },
           { p: pBarrierTopRight, u: 0.88, c: cBarrierTopR },
           { p: pBarrierOuterBaseRight, u: 0.90, c: cBarrierBaseColorR },
-          { p: pEmbankNearRight, u: 0.92, c: cEmbankNear },
-          { p: pEmbankMidRight, u: 0.96, c: cEmbankMid },
-          { p: pEmbankOuterRight, u: 1.00, c: cEmbankOuter },
+          { p: pEmbankNearRight, u: 0.92, c: cEmbankNearR },
+          { p: pEmbankMidRight, u: 0.96, c: cEmbankMidR },
+          { p: pEmbankOuterRight, u: 1.00, c: cEmbankOuterR },
         ];
 
         for (const node of section) {
@@ -1030,11 +1163,9 @@ export class TrackMeshGenerator {
       const mWidth0 = 0.5 * (sp1.trackWidth - spPrev.trackWidth);
       const mWidth1 = 0.5 * (spNext.trackWidth - sp0.trackWidth);
 
-      const hasKerbCol =
-        hasSideKerbAt(idx0, 'left') ||
-        hasSideKerbAt(idx1, 'left') ||
-        hasSideKerbAt(idx0, 'right') ||
-        hasSideKerbAt(idx1, 'right');
+      const hasKerbColL = hasSideKerbAt(idx0, 'left') || hasSideKerbAt(idx1, 'left');
+      const hasKerbColR = hasSideKerbAt(idx0, 'right') || hasSideKerbAt(idx1, 'right');
+      const hasKerbCol = hasKerbColL || hasKerbColR;
       const colSubSteps = getAdaptiveSubSteps(samples, idxPrev, idx0, idx1, totalCircuitLen, hasKerbCol);
       const stepsForSample = (i === colCount - 1) ? 1 : colSubSteps;
 
@@ -1093,33 +1224,89 @@ export class TrackMeshGenerator {
         const kerbW = 1.25; // 1:1 match with visual 1.25m FIA kerb
 
         // Dynamic variable barrier setbacks bounded by same-level Voronoi
-        const vergeWidthL = THREE.MathUtils.lerp(
+        const hasSurveyedPitCol = Boolean(features?.pitLane?.roadwayPoints?.length);
+        const colPitMeshSide: 'left' | 'right' = features?.pitLane
+          ? features.pitLane.side === 'right'
+            ? 'left'
+            : 'right'
+          : 'right';
+        const nextColDist =
+          idx1 === 0 ? totalCircuitLen + sp0.position.distanceTo(sp1.position) : sp1.distance;
+        const colDist = THREE.MathUtils.lerp(sp0.distance, nextColDist, t);
+        const inPitOpenEdgeCol = Boolean(
+          features?.pitLane?.openEdgeRanges?.some((r) =>
+            isDistanceInWrappedRange(colDist, r.startM, r.endM, totalCircuitLen)
+          )
+        );
+        const bypassBlendCol = (side: 'left' | 'right'): number => {
+          const ranges = features?.pitLane?.barrierBypassRanges;
+          if (!ranges || colPitMeshSide !== side) return 0;
+          let best = 0;
+          for (const r of ranges) {
+            if (isDistanceInWrappedRange(colDist, r.startM, r.endM, totalCircuitLen)) return 1;
+            const dStart = ((r.startM - colDist) % totalCircuitLen + totalCircuitLen) % totalCircuitLen;
+            const dEnd = ((colDist - r.endM) % totalCircuitLen + totalCircuitLen) % totalCircuitLen;
+            const dEdge = Math.min(dStart, dEnd);
+            if (dEdge < 12) {
+              best = Math.max(best, 0.5 * (1 + Math.cos((Math.PI * dEdge) / 12)));
+            }
+          }
+          return best;
+        };
+        const colBypassL = bypassBlendCol('left');
+        const colBypassR = bypassBlendCol('right');
+
+        const rawColVergeL = THREE.MathUtils.lerp(
           getSampleVerge(idx0, 'left', smoothMaxSameL[idx0]),
           getSampleVerge(idx1, 'left', smoothMaxSameL[idx1]),
           t
         );
-        const vergeWidthR = THREE.MathUtils.lerp(
+        const rawColVergeR = THREE.MathUtils.lerp(
           getSampleVerge(idx0, 'right', smoothMaxSameR[idx0]),
           getSampleVerge(idx1, 'right', smoothMaxSameR[idx1]),
           t
         );
+        const vergeWidthL =
+          hasSurveyedPitCol && colBypassL > 0
+            ? THREE.MathUtils.lerp(
+                rawColVergeL,
+                inPitOpenEdgeCol && colPitMeshSide === 'left' ? 0.05 : 0.25,
+                colBypassL
+              )
+            : rawColVergeL;
+        const vergeWidthR =
+          hasSurveyedPitCol && colBypassR > 0
+            ? THREE.MathUtils.lerp(
+                rawColVergeR,
+                inPitOpenEdgeCol && colPitMeshSide === 'right' ? 0.05 : 0.25,
+                colBypassR
+              )
+            : rawColVergeR;
 
         const pRoadLeft = pCenter.clone().addScaledVector(b, -halfW);
         const pRoadGrooveLeft = pCenter.clone().addScaledVector(b, -halfW * 0.46);
         const pRoadGrooveRight = pCenter.clone().addScaledVector(b, halfW * 0.46);
         const pRoadRight = pCenter.clone().addScaledVector(b, halfW);
 
-        // Smooth continuous collision kerb flush with road level (0.0m step) to prevent vehicle flips
-        const pKerbLeft = pRoadLeft.clone().addScaledVector(b, -kerbW);
-        const pKerbRight = pRoadRight.clone().addScaledVector(b, kerbW);
+        // Subtle 1.8 cm ramped collision bevel on explicit FIA kerbs (flush 0.0 m on legacy tracks)
+        const kerbColHL = hasExplicitKerbs && hasKerbColL ? 0.018 : 0.0;
+        const kerbColHR = hasExplicitKerbs && hasKerbColR ? 0.018 : 0.0;
+        const colKerbWL = hasSurveyedPitCol && inPitOpenEdgeCol && colPitMeshSide === 'left' && !hasKerbColL ? 0.12 : kerbW;
+        const colKerbWR = hasSurveyedPitCol && inPitOpenEdgeCol && colPitMeshSide === 'right' && !hasKerbColR ? 0.12 : kerbW;
+        const pKerbLeft = pRoadLeft.clone().addScaledVector(b, -colKerbWL).addScaledVector(n, kerbColHL);
+        const pKerbRight = pRoadRight.clone().addScaledVector(b, colKerbWR).addScaledVector(n, kerbColHR);
 
         // Horizontal verges match visual mesh & never fold upward/downward on banked turns
         const pGrassLeft = pKerbLeft.clone().addScaledVector(hRight, -vergeWidthL);
         const pGrassRight = pKerbRight.clone().addScaledVector(hRight, vergeWidthR);
 
-        // Continuous safety guardrails lining both flanks
-        const hasBarrierL = true;
-        const hasBarrierR = true;
+        const inPitBarrierBypassCol = Boolean(
+          features?.pitLane?.barrierBypassRanges?.some((r) =>
+            isDistanceInWrappedRange(colDist, r.startM, r.endM, totalCircuitLen)
+          )
+        );
+        const hasBarrierL = !(inPitBarrierBypassCol && colPitMeshSide === 'left');
+        const hasBarrierR = !(inPitBarrierBypassCol && colPitMeshSide === 'right');
 
         const colBarrierHL = hasBarrierL ? 4.00 : 0.0;
         const colBarrierHR = hasBarrierR ? 4.00 : 0.0;
@@ -1133,16 +1320,22 @@ export class TrackMeshGenerator {
         const pBarrierBackTopRight = pBarrierTopRight.clone().addScaledVector(hRight, barrierDepth);
         const pGrassBackRight = pGrassRight.clone().addScaledVector(hRight, barrierDepth).addScaledVector(vUp, hasBarrierR ? -1.0 : 0.0);
 
-        // Clamp collision embankment horizontally by multi-level Voronoi so upper embankments never spill onto lower legs
-        const colMaxEmbL = Math.min(25.0, smoothMaxEmbankL[idx0]);
-        const colMaxEmbR = Math.min(25.0, smoothMaxEmbankR[idx0]);
+        // Clamp collision embankment horizontally by multi-level Voronoi and collapse beside surveyed pit lanes
+        const colMaxEmbL = Math.min(25.0, smoothMaxEmbankL[idx0]) * (hasSurveyedPitCol ? 1.0 - colBypassL : 1.0);
+        const colMaxEmbR = Math.min(25.0, smoothMaxEmbankR[idx0]) * (hasSurveyedPitCol ? 1.0 - colBypassR : 1.0);
         const colFloorL = Math.min(pGrassLeft.y, minNearbyYL[idx0]);
         const colFloorR = Math.min(pGrassRight.y, minNearbyYR[idx0]);
 
         const pEmbankOuterLeft = pGrassLeft.clone().addScaledVector(hRight, -colMaxEmbL);
-        pEmbankOuterLeft.y = Math.min(sampleGround(pEmbankOuterLeft.x, pEmbankOuterLeft.z, pGrassLeft.y - 0.35), colFloorL - 0.80);
+        const colSlopedL = Math.min(sampleGround(pEmbankOuterLeft.x, pEmbankOuterLeft.z, pGrassLeft.y - 0.35), colFloorL - 0.80);
+        pEmbankOuterLeft.y = hasSurveyedPitCol
+          ? THREE.MathUtils.lerp(colSlopedL, pGrassLeft.y - 0.35, colBypassL)
+          : THREE.MathUtils.lerp(colSlopedL, pGrassLeft.y - 0.06, colBypassL);
         const pEmbankOuterRight = pGrassRight.clone().addScaledVector(hRight, colMaxEmbR);
-        pEmbankOuterRight.y = Math.min(sampleGround(pEmbankOuterRight.x, pEmbankOuterRight.z, pGrassRight.y - 0.35), colFloorR - 0.80);
+        const colSlopedR = Math.min(sampleGround(pEmbankOuterRight.x, pEmbankOuterRight.z, pGrassRight.y - 0.35), colFloorR - 0.80);
+        pEmbankOuterRight.y = hasSurveyedPitCol
+          ? THREE.MathUtils.lerp(colSlopedR, pGrassRight.y - 0.35, colBypassR)
+          : THREE.MathUtils.lerp(colSlopedR, pGrassRight.y - 0.06, colBypassR);
 
         const colSection = [
           pEmbankOuterLeft,

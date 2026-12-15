@@ -3,6 +3,12 @@ import { clamp } from '../../common/math';
 import { getDefaultRideHeightsForClass } from '../../common/car-setup';
 import { SlipstreamState } from './multiplayer-physics';
 
+export interface ActiveAeroOverride {
+  dragReduction: number;
+  downforceReduction: number;
+  aeroBalanceDelta?: number;
+}
+
 export interface AeroForces {
   downforceFrontN: number;
   downforceRearN: number;
@@ -25,6 +31,11 @@ export class Aerodynamics {
     const baseHeights = getDefaultRideHeightsForClass(profile.class);
     this.baseFrontHeightMm = baseHeights.frontMm;
     this.baseRearHeightMm = baseHeights.rearMm;
+  }
+
+  private isFormulaClass(): boolean {
+    const cls = (this.profile.class || '').toUpperCase();
+    return cls.includes('F1') || cls.includes('FORMULA') || Boolean(this.profile.activeAero);
   }
 
   /**
@@ -55,7 +66,8 @@ export class Aerodynamics {
     forwardSpeedMs: number,
     drsActive = false,
     slipstream?: SlipstreamState,
-    rideState?: { frontHeightMm: number; rearHeightMm: number }
+    rideState?: { frontHeightMm: number; rearHeightMm: number },
+    activeAero?: ActiveAeroOverride
   ): AeroForces {
     const v2 = forwardSpeedMs * forwardSpeedMs;
     const dynamicPressure = 0.5 * this.airDensity * v2;
@@ -80,22 +92,50 @@ export class Aerodynamics {
       clA *= 1.0 - this.profile.aero.drs.downforceReduction;
     }
 
+    if (activeAero) {
+      cdA *= 1.0 - clamp(activeAero.dragReduction, 0, 0.75);
+      clA *= 1.0 - clamp(activeAero.downforceReduction, 0, 0.75);
+    }
+
+    const isF1 = this.isFormulaClass();
+    const speedKmh = Math.abs(forwardSpeedMs) * 3.6;
+    const activeFlapFrac = clamp(activeAero?.downforceReduction ?? 0, 0, 1);
+    const cornerModeFactor = drsActive ? 0 : clamp(1.0 - activeFlapFrac / 0.25, 0, 1);
+    let lowSpeedGainN = 0;
+    if (isF1 && cornerModeFactor > 0.001) {
+      // Strong non-linear + low/medium-speed F1 Corner Mode aero gain tapering cleanly to 0 in X-Mode/DRS:
+      // +35% low/mid-speed ClA boost (60 -> 240 km/h) plus a progressive suction gain ramping 18 -> 70 km/h
+      // and tapering out 200 -> 350 km/h so high-speed v^2 takes over monotonically.
+      const lowMidClBoost = 1.0 + 0.28 * cornerModeFactor * clamp(1.0 - (speedKmh - 60) / 180, 0, 1);
+      clA *= lowMidClBoost;
+
+      const rampIn = clamp((speedKmh - 18) / 52, 0, 1);
+      const rampOut = clamp(1.0 - (speedKmh - 200) / 150, 0, 1);
+      lowSpeedGainN =
+        this.profile.chassis.massKg * 9.81 * 0.64 * rampIn * rampOut * clamp(wingClFactor, 0.7, 1.4) * cornerModeFactor;
+    }
+
     if (slipstream && slipstream.strength > 0.001) {
       cdA *= Math.max(0.5, 1.0 - slipstream.dragReduction);
     }
 
-    const totalDownforce = dynamicPressure * clA;
+    const totalDownforce = dynamicPressure * clA + lowSpeedGainN;
     const totalDrag = dynamicPressure * cdA;
 
     // Wing shifts balance rearward; splitter & rake shift aero balance forward
     const rawFrontFrac = clamp(
-      this.profile.aero.aeroBalanceFront - wingDelta * 0.003 + splitterDelta * 0.008 + rakeDeltaMm * 0.003,
+      this.profile.aero.aeroBalanceFront - wingDelta * 0.003 + splitterDelta * 0.008 + rakeDeltaMm * 0.003 + (activeAero?.aeroBalanceDelta ?? 0),
       0.34,
       0.54
     );
 
-    // Front diffuser stall guard when nose runs extremely low (< 40 mm)
-    const frontStallFactor = frontHeightMm < 40 ? clamp(0.78 + ((frontHeightMm - 28) / 12) * 0.22, 0.78, 1.0) : 1.0;
+    // Front diffuser stall guard: ground-effect F1 floors run cleanly down to 26 mm before stalling
+    const stallStartMm = isF1 ? 26 : 40;
+    const stallFloorMm = isF1 ? 18 : 28;
+    const frontStallFactor =
+      frontHeightMm < stallStartMm
+        ? clamp(0.78 + ((frontHeightMm - stallFloorMm) / Math.max(1, stallStartMm - stallFloorMm)) * 0.22, 0.78, 1.0)
+        : 1.0;
 
     const frontFrac = clamp(rawFrontFrac * frontStallFactor, 0.30, 0.54);
     const rearFrac = 1.0 - frontFrac;

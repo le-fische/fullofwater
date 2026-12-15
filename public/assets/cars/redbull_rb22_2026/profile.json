@@ -1,0 +1,218 @@
+{
+  "id": "redbull_rb22_2026",
+  "name": "Oracle Red Bull Racing RB22",
+  "class": "Formula 1",
+  "category": "f1",
+  "trim": "race",
+  "year": 2026,
+  "description": "2026 Oracle Red Bull Racing RB22 powered by Red Bull Ford 1.6L V6 Turbo-Hybrid (400 kW ICE + 350 kW MGU-K) with FIA X/Z-Mode Active Aero and Boost Overtake.",
+  "modelPath": "/assets/cars/redbull_rb22_2026/model.glb",
+  "modelOffset": [
+    0,
+    -0.41,
+    0.153
+  ],
+  "wrapBounds": {
+    "zMin": -2.46,
+    "zMax": 2.94,
+    "yMin": 0.03,
+    "yMax": 1.18,
+    "xMin": -0.96,
+    "xMax": 0.96,
+    "frontBumperZ": 2.25,
+    "frontBumperYMax": 0.45
+  },
+  "cockpitType": "f1",
+  "cockpitEyeOffset": [
+    0,
+    0.37,
+    0.4
+  ],
+  "audioProfile": {
+    "architecture": "v6turbo",
+    "baseFreqHz": 255,
+    "cylinders": 6,
+    "turboBoost": 1.85,
+    "redlineRpm": 15000
+  },
+  "specs": {
+    "engine": "1.6L Red Bull Ford V6 Turbo-Hybrid (400 kW ICE + 350 kW MGU-K)",
+    "powerPS": 1020,
+    "torqueNm": 680,
+    "weightKg": 768,
+    "topSpeedKmh": 340,
+    "topSpeedDrsKmh": 372
+  },
+  "chassis": {
+    "massKg": 768,
+    "cgHeightM": 0.27,
+    "frontWeightFraction": 0.455,
+    "wheelbaseM": 3.402,
+    "trackFrontM": 1.55,
+    "trackRearM": 1.472,
+    "inertiaTensor": [
+      760,
+      215,
+      860
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 88000,
+      "bumpNsPerM": 9400,
+      "reboundNsPerM": 11000,
+      "travelM": 0.082,
+      "antiRollNmPerRad": 68000
+    },
+    "rear": {
+      "springNPerM": 102000,
+      "bumpNsPerM": 10800,
+      "reboundNsPerM": 12600,
+      "travelM": 0.082,
+      "antiRollNmPerRad": 74000
+    }
+  },
+  "tires": {
+    "compound": "slick_soft",
+    "front": {
+      "radiusM": 0.354,
+      "widthM": 0.28,
+      "pacejkaLat": {
+        "B": 15.2,
+        "C": 1.9,
+        "D": 1.92,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 16.2,
+        "C": 1.72,
+        "D": 1.95,
+        "E": 0.95
+      }
+    },
+    "rear": {
+      "radiusM": 0.354,
+      "widthM": 0.375,
+      "pacejkaLat": {
+        "B": 15.2,
+        "C": 1.9,
+        "D": 2.22,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 16.2,
+        "C": 1.72,
+        "D": 2.28,
+        "E": 0.95
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 18.5,
+    "maxRateDegPerS": 420,
+    "highSpeedLockFraction": 0.26,
+    "speedSensitivityStartKmh": 30
+  },
+  "engine": {
+    "type": "hybrid",
+    "idleRpm": 4200,
+    "redlineRpm": 15000,
+    "limiterRpm": 15300,
+    "inertiaKgM2": 0.052,
+    "engineBrakeNm": 55,
+    "regenBrakeNm": 260,
+    "torqueCurve": [
+      [
+        4200,
+        225
+      ],
+      [
+        7000,
+        325
+      ],
+      [
+        10000,
+        385
+      ],
+      [
+        11500,
+        365
+      ],
+      [
+        13000,
+        330
+      ],
+      [
+        14500,
+        295
+      ],
+      [
+        15300,
+        255
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "sequential",
+    "auto": true,
+    "ratios": [
+      3.18,
+      2.5,
+      2.02,
+      1.68,
+      1.44,
+      1.26,
+      1.13,
+      1.03
+    ],
+    "reverse": -3.45,
+    "finalDrive": 4.82,
+    "shiftTimeS": 0.015,
+    "upshiftRpm": 14600,
+    "downshiftRpm": 10200
+  },
+  "brakes": {
+    "maxTorqueNm": 8800,
+    "frontBias": 0.56,
+    "padFrictionCoeff": 0.58,
+    "initialTempC": 360
+  },
+  "aero": {
+    "dragCdA": 0.88,
+    "downforceClA": 4.65,
+    "aeroBalanceFront": 0.445,
+    "drs": {
+      "dragReduction": 0.4,
+      "downforceReduction": 0.44
+    }
+  },
+  "activeAero": {
+    "straightlineDragReduction": 0.4,
+    "straightlineDownforceReduction": 0.44,
+    "aeroBalanceDelta": -0.005,
+    "minSpeedKmh": 80,
+    "maxSteerDeg": 3.2,
+    "maxLateralG": 1.85,
+    "openTimeS": 0.22,
+    "closeTimeS": 0.12
+  },
+  "ers": {
+    "batteryCapacityMj": 4,
+    "maxLapHarvestMj": 8.5,
+    "maxDeployKw": 350,
+    "maxHarvestKw": 350,
+    "standardTaperStartKmh": 290,
+    "standardTaperEndKmh": 355,
+    "overtakeHoldKmh": 337,
+    "overtakeTaperEndKmh": 368,
+    "maxMgukWheelTorqueNm": 3800
+  },
+  "assists": {
+    "tractionControl": 0,
+    "abs": false,
+    "stability": 0.18,
+    "counterSteer": 0.25,
+    "throttleRampS": 0.06,
+    "brakeRampS": 0.05
+  }
+}

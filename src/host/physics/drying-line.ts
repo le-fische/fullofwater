@@ -184,13 +184,13 @@ export class TrackDryingLine {
     distanceM: number,
     lateralOffsetM: number,
     speedKmh: number,
-    tireCompound: 'slick_soft' | 'slick_medium' | 'slick_hard' | 'wet' = 'slick_medium'
+    tireCompound: 'slick_soft' | 'slick_medium' | 'slick_hard' | 'intermediate' | 'wet' = 'slick_medium'
   ): WetGripEvaluation {
     const waterDepth = this.getWaterDepthAt(distanceM, lateralOffsetM);
 
     if (waterDepth <= 0.001) {
-      // Bone-dry surface: wet treaded tires are slightly softer/squirmier on dry tarmac (0.91x)
-      const dryCompoundScale = tireCompound === 'wet' ? 0.91 : 1.0;
+      // Bone-dry surface: grooved rain/inter tires have slightly softer/squirmier blocks on dry tarmac
+      const dryCompoundScale = tireCompound === 'wet' ? 0.91 : tireCompound === 'intermediate' ? 0.95 : 1.0;
       return {
         effectiveFrictionMultiplier: baseDryFriction * dryCompoundScale,
         localWaterDepth: 0.0,
@@ -202,14 +202,28 @@ export class TrackDryingLine {
     // 1. Baseline 40% surface friction reduction at full wetness (1.0 -> 0.60)
     const wetSurfaceMultiplier = 1.0 - 0.40 * waterDepth;
 
-    // 2. Slick-tire hydroplaning vs grooved wet-tire water evacuation
+    // 2. Slick-tire hydroplaning vs Intermediate vs Full Wet water evacuation
     let hydroplaningFactor = 0.0;
     let isHydroplaning = false;
     let compoundWetScale = 1.0;
 
     if (tireCompound === 'wet') {
-      // Grooved Michelin rain tires channel standing water and boost wet grip
+      // Deep monsoon grooved rain tires channel heavy standing water and eliminate aquaplaning
       compoundWetScale = lerp(0.91, 1.24, waterDepth);
+    } else if (tireCompound === 'intermediate') {
+      // Intermediate chevron grooves excel in damp / light-to-medium rain (waterDepth <= 0.55)
+      if (waterDepth <= 0.55) {
+        compoundWetScale = lerp(0.95, 1.18, clamp(waterDepth / 0.45, 0, 1));
+      } else {
+        compoundWetScale = lerp(1.18, 1.05, clamp((waterDepth - 0.55) / 0.45, 0, 1));
+      }
+      const absSpeed = Math.abs(speedKmh);
+      if (waterDepth > 0.58 && absSpeed > 175.0) {
+        const waterExcess = (waterDepth - 0.58) / 0.42;
+        const speedExcess = clamp((absSpeed - 175.0) / 85.0, 0.0, 1.0);
+        hydroplaningFactor = clamp(waterExcess * speedExcess * 0.28, 0.0, 0.28);
+        isHydroplaning = hydroplaningFactor > 0.08;
+      }
     } else {
       // Slick tires suffer severe aquaplaning when water depth > 0.25 and speed > 145 km/h
       const absSpeed = Math.abs(speedKmh);

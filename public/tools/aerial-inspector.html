@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Full of Water — Aerial Track &amp; Satellite Overlay Inspector</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      crossorigin=""
+    />
+    <style>
+      html, body, #map {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #090d16;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: #e2e8f0;
+      }
+      .panel {
+        position: absolute;
+        top: 12px;
+        left: 12px;
+        z-index: 1000;
+        background: rgba(15, 23, 42, 0.92);
+        border: 1px solid #334155;
+        border-radius: 8px;
+        padding: 12px 14px;
+        width: 280px;
+        font-size: 12px;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      }
+      .panel h1 {
+        font-size: 13px;
+        margin: 0 0 8px 0;
+        color: #facc15;
+      }
+      .panel select, .panel input[type="range"] {
+        width: 100%;
+        margin: 4px 0 8px 0;
+        background: #1e293b;
+        color: #f8fafc;
+        border: 1px solid #475569;
+        border-radius: 4px;
+        padding: 4px 6px;
+      }
+      .toggles label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 3px 0;
+        cursor: pointer;
+      }
+      .readout {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid #334155;
+        line-height: 1.5;
+        color: #94a3b8;
+      }
+      .readout b {
+        color: #f8fafc;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+    <div class="panel">
+      <h1>AERIAL SATELLITE INSPECTOR</h1>
+      <label>Circuit:
+        <select id="circuit-select"></select>
+      </label>
+      <label>Overlay Opacity:
+        <input id="opacity-slider" type="range" min="0.1" max="1" step="0.05" value="0.75" />
+      </label>
+      <div class="toggles">
+        <label><input type="checkbox" id="lyr-track" checked /> Main Track Surface</label>
+        <label><input type="checkbox" id="lyr-lines" checked /> Track White Edges</label>
+        <label><input type="checkbox" id="lyr-kerbs" checked /> FIA Kerb Zones</label>
+        <label><input type="checkbox" id="lyr-pit" checked /> Surveyed Pit Roadway &amp; Teal Zones</label>
+        <label><input type="checkbox" id="lyr-walls" checked /> Pit Walls &amp; Barriers</label>
+        <label><input type="checkbox" id="lyr-buildings" checked /> Buildings &amp; Pit Building</label>
+      </div>
+      <div class="readout" id="readout">
+        Move cursor over track to inspect distance <b>s</b> and Driver-Right offset.
+      </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+    <script type="module">
+      const CIRCUITS = [
+        'spa_francorchamps', 'nordschleife', 'gp_strecke', '24h', 'monza', 'le_mans',
+        'imola', 'bathurst', 'laguna_seca', 'silverstone', 'barcelona', 'paul_ricard',
+        'brands_hatch', 'watkins_glen', 'road_america', 'road_atlanta', 'sebring',
+        'cota', 'interlagos', 'fuji', 'bahrain', 'lusail', 'yas_marina',
+        'daytona', 'suzuka', 'monaco',
+      ];
+
+      const map = L.map('map', { maxZoom: 21 }).setView([50.437, 5.971], 15);
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 20, attribution: 'Esri World Imagery' }
+      ).addTo(map);
+
+      const groups = {
+        track: L.layerGroup().addTo(map),
+        lines: L.layerGroup().addTo(map),
+        kerbs: L.layerGroup().addTo(map),
+        pit: L.layerGroup().addTo(map),
+        walls: L.layerGroup().addTo(map),
+        buildings: L.layerGroup().addTo(map),
+      };
+
+      const select = document.getElementById('circuit-select');
+      for (const id of CIRCUITS) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = id;
+        select.appendChild(opt);
+      }
+      const params = new URLSearchParams(window.location.search);
+      const initialCircuit = CIRCUITS.includes(params.get('circuit')) ? params.get('circuit') : 'spa_francorchamps';
+      select.value = initialCircuit;
+
+      let activeSamples = [];
+      let originLat = 50.437;
+      let originLon = 5.971;
+      let cosLat = Math.cos((originLat * Math.PI) / 180);
+
+      function toLatLng(x, z) {
+        return [originLat - z / 111320, originLon + x / (111320 * cosLat)];
+      }
+
+      function toLocal(lat, lon) {
+        return [(lon - originLon) * 111320 * cosLat, -(lat - originLat) * 111320];
+      }
+
+      async function loadCircuit(id) {
+        for (const g of Object.values(groups)) g.clearLayers();
+        const osmRes = await fetch(`/tracks/${id}/osm_${id}.json`);
+        const osm = await osmRes.json();
+        const cfg = await fetch(`/tracks/${id}/circuit-config.json`).then((r) => r.ok ? r.json() : { trackWidthM: 12 });
+        const feat = await fetch(`/tracks/${id}/features.json`).then((r) => r.ok ? r.json() : null);
+
+        originLat = osm.origin?.lat ?? 50.437;
+        originLon = osm.origin?.lon ?? 5.971;
+        cosLat = Math.cos((originLat * Math.PI) / 180);
+
+        const pts = osm.points;
+        const N = pts.length;
+        const step = osm.step || 5;
+        const total = osm.total || N * step;
+        activeSamples = [];
+
+        const inWrapped = (d, s, e) => {
+          const dw = ((d % total) + total) % total;
+          const sw = ((s % total) + total) % total;
+          const ew = ((e % total) + total) % total;
+          return sw <= ew ? dw >= sw && dw <= ew : dw >= sw || dw <= ew;
+        };
+
+        const leftEdge = [];
+        const rightEdge = [];
+        for (let i = 0; i < N; i++) {
+          const p = pts[i];
+          const p0 = pts[(i - 1 + N) % N];
+          const p1 = pts[(i + 1) % N];
+          let tx = p1[0] - p0[0];
+          let tz = p1[2] - p0[2];
+          const tl = Math.hypot(tx, tz) || 1;
+          tx /= tl; tz /= tl;
+          const drx = -tz;
+          const drz = tx;
+          const distM = i * step;
+          let w = cfg.trackWidthM || 12;
+          for (const wz of cfg.widthZones || []) {
+            if (distM >= wz.start && distM <= wz.end) w = wz.widthM;
+          }
+          const hw = w * 0.5;
+          activeSamples.push({ x: p[0], z: p[2], drx, drz, halfW: hw, distM });
+          leftEdge.push(toLatLng(p[0] - drx * hw, p[2] - drz * hw));
+          rightEdge.push(toLatLng(p[0] + drx * hw, p[2] + drz * hw));
+        }
+
+        const opacity = Number(document.getElementById('opacity-slider').value);
+        L.polygon([...leftEdge, ...[...rightEdge].reverse()], {
+          color: '#38bdf8',
+          weight: 1,
+          fillColor: '#0284c7',
+          fillOpacity: opacity * 0.45,
+        }).addTo(groups.track);
+
+        const pit = feat?.pitLane;
+        const openR = pit?.openEdgeRanges || [];
+        const isOpenR = (d) => (pit?.side || 'right') === 'right' && openR.some((r) => inWrapped(d, r.startM, r.endM));
+        const isOpenL = (d) => (pit?.side || 'right') === 'left' && openR.some((r) => inWrapped(d, r.startM, r.endM));
+
+        let runL = [], runR = [];
+        const flushLine = (arr) => {
+          if (arr.length >= 2) L.polyline(arr, { color: '#ffffff', weight: 2, opacity }).addTo(groups.lines);
+        };
+        for (let i = 0; i <= N; i++) {
+          const idx = i % N;
+          const s = activeSamples[idx];
+          if (!isOpenL(s.distM)) runL.push(leftEdge[idx]);
+          else { flushLine(runL); runL = []; }
+          if (!isOpenR(s.distM)) runR.push(rightEdge[idx]);
+          else { flushLine(runR); runR = []; }
+        }
+        flushLine(runL);
+        flushLine(runR);
+
+        if (pit?.roadwayPoints?.length) {
+          const rp = pit.roadwayPoints;
+          const iPts = [], oPts = [], bPts = [];
+          for (let i = 0; i < rp.length; i++) {
+            const p0 = rp[Math.max(0, i - 1)];
+            const p1 = rp[Math.min(rp.length - 1, i + 1)];
+            let tx = p1.x - p0.x, tz = p1.z - p0.z;
+            const tl = Math.hypot(tx, tz) || 1;
+            tx /= tl; tz /= tl;
+            const drx = -tz, drz = tx;
+            const hw = rp[i].widthM * 0.5;
+            iPts.push(toLatLng(rp[i].x - drx * hw, rp[i].z - drz * hw));
+            oPts.push(toLatLng(rp[i].x + drx * hw, rp[i].z + drz * hw));
+            if (rp[i].hasBlendLine) bPts.push(toLatLng(rp[i].x - drx * hw, rp[i].z - drz * hw));
+            else if (bPts.length >= 2) {
+              L.polyline(bPts, { color: '#fef08a', weight: 3, opacity }).addTo(groups.pit);
+              bPts.length = 0;
+            } else bPts.length = 0;
+          }
+          if (bPts.length >= 2) L.polyline(bPts, { color: '#fef08a', weight: 3, opacity }).addTo(groups.pit);
+
+          L.polygon([...iPts, ...[...oPts].reverse()], {
+            color: '#22c55e',
+            weight: 1.5,
+            fillColor: '#22c55e',
+            fillOpacity: opacity * 0.45,
+          }).addTo(groups.pit);
+
+          // Track-side pit dividing wall
+          const wallPts = [];
+          const span = ((pit.wallEndM - pit.wallStartM) % total + total) % total;
+          for (let ds = 0; ds <= span; ds += 5) {
+            const wd = ((pit.wallStartM + ds) % total + total) % total;
+            const s = activeSamples[Math.floor(wd / step) % N];
+            wallPts.push(toLatLng(s.x + s.drx * (s.halfW + 1.45), s.z + s.drz * (s.halfW + 1.45)));
+          }
+          L.polyline(wallPts, { color: '#f97316', weight: 3, opacity }).addTo(groups.walls);
+        }
+
+        for (const kz of feat?.kerbZones || []) {
+          const ptsK = [];
+          const span = ((kz.endM - kz.startM) % total + total) % total;
+          const sign = kz.driverSide === 'left' ? -1 : 1;
+          for (let ds = 0; ds <= span; ds += 5) {
+            const wd = ((kz.startM + ds) % total + total) % total;
+            const s = activeSamples[Math.floor(wd / step) % N];
+            ptsK.push(toLatLng(s.x + s.drx * (s.halfW + 0.6) * sign, s.z + s.drz * (s.halfW + 0.6) * sign));
+          }
+          L.polyline(ptsK, { color: '#ef4444', weight: 3, opacity }).addTo(groups.kerbs);
+        }
+
+        for (const b of feat?.buildings || []) {
+          const cy = Math.cos(b.yawRad || 0), sy = Math.sin(b.yawRad || 0);
+          const hw = (b.widthM || 10) * 0.5, hl = (b.lengthM || 10) * 0.5;
+          const corners = [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl]].map(([lx, lz]) =>
+            toLatLng(b.x + lx * cy + lz * sy, b.z - lx * sy + lz * cy)
+          );
+          L.polygon(corners, { color: '#94a3b8', weight: 1, fillOpacity: 0.45 }).addTo(groups.buildings);
+        }
+
+        map.fitBounds(L.latLngBounds(leftEdge), { padding: [30, 30] });
+      }
+
+      for (const [key, grp] of Object.entries(groups)) {
+        document.getElementById(`lyr-${key}`).addEventListener('change', (e) => {
+          if (e.target.checked) grp.addTo(map);
+          else map.removeLayer(grp);
+        });
+      }
+      document.getElementById('opacity-slider').addEventListener('change', () => loadCircuit(select.value));
+      select.addEventListener('change', () => loadCircuit(select.value));
+
+      map.on('mousemove', (e) => {
+        if (!activeSamples.length) return;
+        const [x, z] = toLocal(e.latlng.lat, e.latlng.lng);
+        let best = activeSamples[0], minD = Infinity;
+        for (const s of activeSamples) {
+          const d = (s.x - x) ** 2 + (s.z - z) ** 2;
+          if (d < minD) { minD = d; best = s; }
+        }
+        const latDr = (x - best.x) * best.drx + (z - best.z) * best.drz;
+        document.getElementById('readout').innerHTML =
+          `Track s: <b>${best.distM.toFixed(0)} m</b> | Driver-Right: <b>${latDr >= 0 ? '+' : ''}${latDr.toFixed(1)} m</b> | halfW: ${best.halfW.toFixed(2)} m`;
+      });
+
+      loadCircuit(initialCircuit);
+    </script>
+  </body>
+</html>

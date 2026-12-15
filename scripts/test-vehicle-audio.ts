@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { CAR_CONTENT } from '../src/common/content-registry';
 import { VEHICLE_DATABASE, VehicleRegistry } from '../src/common/vehicle-registry';
 import {
+  buildWorkletVehicleConfig,
   computeRpmBandWeights,
   mergeVehicleAudioManifest,
   resolveVehicleAudioManifest,
@@ -36,7 +38,7 @@ async function runVehicleAudioSuite(): Promise<void> {
   }
 
   const allVehicles = VehicleRegistry.getAllVehicles();
-  assert(allVehicles.length === 23, `Race-only roster contains exactly 23 cars (got ${allVehicles.length})`);
+  assert(allVehicles.length === 24, `Race-only roster contains exactly 24 cars (got ${allVehicles.length})`);
   assert(
     allVehicles.every((v) => v.trim === 'race' && (v.category === 'gt' || v.category === 'f1' || v.category === 'prototype')),
     'Every remaining vehicle is a dedicated GT / F1 / Prototype racecar'
@@ -126,8 +128,219 @@ async function runVehicleAudioSuite(): Promise<void> {
 
   const synth = new EngineAudioSynth();
   synth.setVehicleProfile(VehicleRegistry.getVehicle('porsche_911_rsr_19_992'));
-  assert(synth.getManifest().vehicleId === 'porsche_911_rsr_19_992',
-    'EngineAudioSynth exposes per-car manifest cleanly before Web Audio context init');
+  const rsrManifest = synth.getManifest();
+  assert(
+    rsrManifest.vehicleId === 'porsche_911_rsr_19_992' &&
+      rsrManifest.engine.fallback.harmonicMultipliers[1] === 1.5 &&
+      rsrManifest.drivetrain.lowPassCutoffHz >= 5000,
+    'Porsche 911 RSR-19 exposes calibrated 4.2L flat-6 boxer harmonics and wide transaxle whine headroom'
+  );
+
+  const cockpitMix = synth.getCameraAudioMix(true);
+  const chaseMix = synth.getCameraAudioMix(false);
+  assert(
+    cockpitMix.engineScale === 1.0 &&
+      cockpitMix.subBassScale === 1.0 &&
+      cockpitMix.transmissionScale === 1.0 &&
+      cockpitMix.windMix === 0.0 &&
+      chaseMix.engineScale === 1.0 &&
+      chaseMix.subBassScale === 1.0 &&
+      chaseMix.transmissionScale === 1.0 &&
+      chaseMix.windMix === 1.0,
+    'Chase camera preserves 100% of onboard engine & gearbox audio while adding exterior aerodynamic wind'
+  );
+
+  // 6. Verify 23-car AudioWorklet physical engine & waveguide topology configs
+  for (const vehicle of allVehicles) {
+    const manifest = resolveVehicleAudioManifest(vehicle);
+    const wCfg = buildWorkletVehicleConfig(manifest, vehicle.audioProfile);
+    assert(
+      wCfg.firingAnglesDeg.length === wCfg.cylinders &&
+        wCfg.cylinderBanks.length === wCfg.cylinders &&
+        wCfg.firingAnglesDeg.every((a) => a >= 0 && a < 720) &&
+        Math.abs(wCfg.headerFeedback) <= 0.42 &&
+        Math.abs(wCfg.collectorFeedback) <= 0.46 &&
+        wCfg.headerLeftMs > 1.0 &&
+        wCfg.headerRightMs > 1.0 &&
+        wCfg.collectorMs > 1.5,
+      `${vehicle.id}: valid physical firing table (${wCfg.cylinders} cyl) & stable waveguide feedback`
+    );
+  }
+
+  const rsrWorkletCfg = buildWorkletVehicleConfig(
+    rsrManifest,
+    VehicleRegistry.getVehicle('porsche_911_rsr_19_992').audioProfile
+  );
+  assert(
+    rsrWorkletCfg.cylinders === 6 &&
+      rsrWorkletCfg.cylinderBanks.join(',') === '0,1,0,1,0,1' &&
+      rsrWorkletCfg.turboFactor === 0 &&
+      rsrWorkletCfg.micCrunchDrive >= 1.4,
+    'Porsche 911 RSR-19 worklet config uses flat-6 alternating banks, zero turbo, and Driver\'s Eye preamp crunch'
+  );
+
+  const amgWorkletCfg = buildWorkletVehicleConfig(
+    amgGt3,
+    VehicleRegistry.getVehicle('mercedes_amg_gt3_evo').audioProfile
+  );
+  const z06WorkletCfg = buildWorkletVehicleConfig(
+    corvetteZ06,
+    VehicleRegistry.getVehicle('corvette_z06_gt3_r').audioProfile
+  );
+  const r8WorkletCfg = buildWorkletVehicleConfig(
+    resolveVehicleAudioManifest(VehicleRegistry.getVehicle('audi_r8_lms_gt3_evo2')),
+    VehicleRegistry.getVehicle('audi_r8_lms_gt3_evo2').audioProfile
+  );
+  assert(
+    amgWorkletCfg.cylinderBanks.join(',') !== z06WorkletCfg.cylinderBanks.join(',') &&
+      r8WorkletCfg.cylinders === 10 &&
+      r8WorkletCfg.firingAnglesDeg.length === 10,
+    'Cross-plane V8 (AMG GT3), flat-plane V8 (Corvette Z06), and odd-fire V10 (Audi R8) retain distinct crank/bank topologies'
+  );
+
+  // 7. Headless AudioWorklet DSP smoke & stability test (public/audio/engine-worklet.js)
+  const workletPath = path.resolve(process.cwd(), 'public/audio/engine-worklet.js');
+  assert(fs.existsSync(workletPath), 'AudioWorklet DSP module exists at public/audio/engine-worklet.js');
+  const workletSource = fs.readFileSync(workletPath, 'utf8');
+
+  let RegisteredProcessorCtor: any = null;
+  const mockSandbox: Record<string, any> = {
+    Math,
+    Float32Array,
+    Array,
+    Number,
+    Boolean,
+    sampleRate: 48000,
+    AudioWorkletProcessor: class {
+      port = {
+        onmessage: null as ((ev: { data: any }) => void) | null,
+        postMessage: () => {},
+      };
+    },
+    registerProcessor: (name: string, ctor: any) => {
+      if (name === 'engine-physics-processor') {
+        RegisteredProcessorCtor = ctor;
+      }
+    },
+  };
+  vm.runInNewContext(workletSource, mockSandbox, { filename: 'engine-worklet.js' });
+  assert(RegisteredProcessorCtor !== null, 'Registered engine-physics-processor class in AudioWorklet sandbox');
+
+  const proc = new RegisteredProcessorCtor();
+  proc.port.onmessage?.({ data: { type: 'configure', config: rsrWorkletCfg } });
+
+  const renderCondition = (
+    blocks: number,
+    params: {
+      rpm: number;
+      throttle: number;
+      speedKmh: number;
+      gear: number;
+      gearMeshMultiplier: number;
+      slipAmount: number;
+      clutchInput: number;
+      engineGain: number;
+      transGain: number;
+      fxGain: number;
+      isShifting: number;
+      isDownshiftBlip: number;
+      useExternalEngineSamples: number;
+    }
+  ): { rms: number; peak: number; lowRms: number } => {
+    const paramArrays: Record<string, Float32Array> = {
+      rpm: new Float32Array([params.rpm]),
+      throttle: new Float32Array([params.throttle]),
+      speedKmh: new Float32Array([params.speedKmh]),
+      gear: new Float32Array([params.gear]),
+      gearMeshMultiplier: new Float32Array([params.gearMeshMultiplier]),
+      slipAmount: new Float32Array([params.slipAmount]),
+      clutchInput: new Float32Array([params.clutchInput]),
+      engineGain: new Float32Array([params.engineGain]),
+      transGain: new Float32Array([params.transGain]),
+      fxGain: new Float32Array([params.fxGain]),
+      isShifting: new Float32Array([params.isShifting]),
+      isDownshiftBlip: new Float32Array([params.isDownshiftBlip]),
+      useExternalEngineSamples: new Float32Array([params.useExternalEngineSamples]),
+    };
+
+    const lpAlpha = 1.0 - Math.exp((-2 * Math.PI * 500) / 48000);
+    let lpState = 0;
+    let sumSq = 0;
+    let lowSumSq = 0;
+    let count = 0;
+    let peak = 0;
+    for (let b = 0; b < blocks; b++) {
+      const outL = new Float32Array(128);
+      const outR = new Float32Array(128);
+      proc.process([], [[outL, outR]], paramArrays);
+      for (let i = 0; i < 128; i++) {
+        const sL = outL[i];
+        const sR = outR[i];
+        if (!Number.isFinite(sL) || !Number.isFinite(sR) || Math.abs(sL) > 1.0 || Math.abs(sR) > 1.0) {
+          throw new Error(`Invalid DSP sample (${sL}, ${sR}) at block ${b}, idx ${i}`);
+        }
+        peak = Math.max(peak, Math.abs(sL), Math.abs(sR));
+        const mono = 0.5 * (sL + sR);
+        lpState += (mono - lpState) * lpAlpha;
+        lowSumSq += lpState * lpState;
+        sumSq += sL * sL + sR * sR;
+        count += 2;
+      }
+    }
+    return {
+      rms: Math.sqrt(sumSq / Math.max(1, count)),
+      lowRms: Math.sqrt(lowSumSq / Math.max(1, count / 2)),
+      peak,
+    };
+  };
+
+  const idleStats = renderCondition(30, {
+    rpm: 1800, throttle: 0.05, speedKmh: 0, gear: 0, gearMeshMultiplier: 1.0,
+    slipAmount: 0, clutchInput: 0, engineGain: 0.8, transGain: 0.5, fxGain: 0.7,
+    isShifting: 0, isDownshiftBlip: 0, useExternalEngineSamples: 0,
+  });
+  const wotStats = renderCondition(40, {
+    rpm: 8600, throttle: 1.0, speedKmh: 220, gear: 4, gearMeshMultiplier: 1.22,
+    slipAmount: 0.1, clutchInput: 0, engineGain: 0.8, transGain: 0.5, fxGain: 0.7,
+    isShifting: 0, isDownshiftBlip: 0, useExternalEngineSamples: 0,
+  });
+  const wotWarmthRatio = wotStats.lowRms / Math.max(1e-6, wotStats.rms);
+  proc.port.onmessage?.({
+    data: {
+      type: 'shift', isDownshift: false, cutMs: 42, upshiftPopGain: 0.38,
+      downshiftBlipGain: 0.44, dogRingClashHz: 2450, pneumaticHissGain: 0.24,
+      fxScale: 0.7, playedSample: false,
+    },
+  });
+  const shiftStats = renderCondition(20, {
+    rpm: 7100, throttle: 1.0, speedKmh: 225, gear: 5, gearMeshMultiplier: 1.30,
+    slipAmount: 0.05, clutchInput: 0, engineGain: 0.8, transGain: 0.5, fxGain: 0.7,
+    isShifting: 1, isDownshiftBlip: 0, useExternalEngineSamples: 0,
+  });
+  // Throttle-lift overrun gargle transition (1.0 -> 0.0 at 5400 RPM)
+  renderCondition(8, {
+    rpm: 5400, throttle: 1.0, speedKmh: 140, gear: 3, gearMeshMultiplier: 1.15,
+    slipAmount: 0.0, clutchInput: 0, engineGain: 0.8, transGain: 0.5, fxGain: 0.7,
+    isShifting: 0, isDownshiftBlip: 0, useExternalEngineSamples: 0,
+  });
+  const gargleLiftStats = renderCondition(45, {
+    rpm: 5300, throttle: 0.0, speedKmh: 140, gear: 3, gearMeshMultiplier: 1.15,
+    slipAmount: 0.02, clutchInput: 0, engineGain: 0.8, transGain: 0.5, fxGain: 0.7,
+    isShifting: 0, isDownshiftBlip: 0, useExternalEngineSamples: 0,
+  });
+  const overrunStats = renderCondition(40, {
+    rpm: 7200, throttle: 0.0, speedKmh: 180, gear: 4, gearMeshMultiplier: 1.22,
+    slipAmount: 0.05, clutchInput: 0, engineGain: 0.8, transGain: 0.5, fxGain: 0.7,
+    isShifting: 0, isDownshiftBlip: 0, useExternalEngineSamples: 0,
+  });
+
+  assert(
+    idleStats.rms > 0.005 && wotStats.rms > 0.02 && wotStats.rms <= 0.45 && shiftStats.rms > 0.01 &&
+      overrunStats.rms > 0.015 && gargleLiftStats.rms > 0.02 &&
+      wotStats.rms > idleStats.rms &&
+      wotWarmthRatio >= 0.35,
+    `Headless AudioWorklet DSP stable, weighty & gargly (Idle=${idleStats.rms.toFixed(4)}, WOT=${wotStats.rms.toFixed(4)}, WarmthRatio(<500Hz)=${wotWarmthRatio.toFixed(3)}, LiftGargle=${gargleLiftStats.rms.toFixed(4)}, Overrun=${overrunStats.rms.toFixed(4)})`
+  );
 
   console.log('\n==========================================================');
   console.log('✅ ALL PER-CAR AUDIO & RACE ROSTER TESTS PASSED (100%)');

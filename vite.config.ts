@@ -5,7 +5,6 @@ import { IncomingMessage } from 'http';
 import { Socket } from 'net';
 import os from 'os';
 import { handleApiRequest } from './src/server/api-dispatcher';
-import { globalDriverDatabase } from './src/server/db/driver-database';
 
 function getLocalIpAddress(): string {
   const interfaces = os.networkInterfaces();
@@ -88,20 +87,6 @@ function webSocketBridgePlugin(): Plugin {
         next();
       });
 
-      // Serve network info dynamically for Host HUD and QR code (updates when switching Wi-Fi/Hotspot)
-      server.middlewares.use('/api/network-info', (_req, res) => {
-        const ip = getLocalIpAddress();
-        const hostname = os.hostname();
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({
-          ip,
-          hostname,
-          port: 5173,
-          controllerUrl: `https://${ip}:5173/controller.html`,
-          mdnsUrl: `https://${hostname}:5173/controller.html`,
-        }));
-      });
-
       // Phase 4: Allocate a unique 4-digit private lobby code [1000, 9999]
       server.middlewares.use('/api/create-room', (_req, res) => {
         res.setHeader('Content-Type', 'application/json');
@@ -118,9 +103,6 @@ function webSocketBridgePlugin(): Plugin {
       });
 
       const wss = new WebSocketServer({ noServer: true });
-      // Strict 1:1 pairing: one host and one controller per token.
-      const hostsByToken = new Map<string, WebSocket>();
-      const controllersByToken = new Map<string, WebSocket>();
       // WebRTC P2P Signaling rooms: roomId -> Map<peerId, WebSocket>
       const peerRooms = new Map<string, Map<string, WebSocket>>();
       const roomStages = new Map<string, string>();
@@ -138,91 +120,7 @@ function webSocketBridgePlugin(): Plugin {
         const url = new URL(req.url || '', `http://${req.headers.host}`);
         const role = url.searchParams.get('role');
 
-        const rejectPairing = (reason: string, message: string) => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'pair_rejected', reason, message }));
-          }
-          setTimeout(() => {
-            try { ws.close(); } catch {}
-          }, 50);
-        };
-
-        if (role === 'host' || role === 'controller') {
-          const pairToken = (url.searchParams.get('pairToken') || '').trim();
-          const driverTag = url.searchParams.get('driverTag') || undefined;
-          if (!pairToken || pairToken === 'default') {
-            rejectPairing('missing_token', 'A pairing code is required.');
-            return;
-          }
-
-          const verification = globalDriverDatabase.verifyPairingSession(pairToken, driverTag);
-          if (!verification.success) {
-            rejectPairing('invalid_pairing', verification.message || 'Invalid pairing code.');
-            return;
-          }
-
-          if (role === 'host') {
-            if (hostsByToken.has(pairToken)) {
-              rejectPairing('host_in_use', 'This pairing code already has a host.');
-              return;
-            }
-            hostsByToken.set(pairToken, ws);
-            console.log(`[WebSocket Bridge] Host connected for token "${pairToken}"`);
-
-            const controller = controllersByToken.get(pairToken);
-            if (controller && controller.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ type: 'controller_connected' }));
-            }
-
-            ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
-              const target = controllersByToken.get(pairToken);
-              if (target && target.readyState === WebSocket.OPEN) {
-                target.send(data, { binary: isBinary });
-              }
-            });
-
-            ws.on('close', () => {
-              if (hostsByToken.get(pairToken) === ws) {
-                hostsByToken.delete(pairToken);
-                const target = controllersByToken.get(pairToken);
-                if (target && target.readyState === WebSocket.OPEN) {
-                  target.send(JSON.stringify({ type: 'controller_disconnected' }));
-                }
-              }
-              console.log(`[WebSocket Bridge] Host disconnected for token "${pairToken}"`);
-            });
-          } else {
-            if (controllersByToken.has(pairToken)) {
-              rejectPairing('controller_in_use', 'This pairing code already has a controller.');
-              return;
-            }
-            controllersByToken.set(pairToken, ws);
-            console.log(`[WebSocket Bridge] Controller connected for token "${pairToken}"`);
-
-            const host = hostsByToken.get(pairToken);
-            if (host && host.readyState === WebSocket.OPEN) {
-              host.send(JSON.stringify({ type: 'controller_connected' }));
-            }
-
-            ws.on('message', (data: Buffer | ArrayBuffer, isBinary: boolean) => {
-              const target = hostsByToken.get(pairToken);
-              if (target && target.readyState === WebSocket.OPEN) {
-                target.send(data, { binary: isBinary });
-              }
-            });
-
-            ws.on('close', () => {
-              if (controllersByToken.get(pairToken) === ws) {
-                controllersByToken.delete(pairToken);
-                const target = hostsByToken.get(pairToken);
-                if (target && target.readyState === WebSocket.OPEN) {
-                  target.send(JSON.stringify({ type: 'controller_disconnected' }));
-                }
-              }
-              console.log(`[WebSocket Bridge] Controller disconnected for token "${pairToken}"`);
-            });
-          }
-        } else if (role === 'peer') {
+        if (role === 'peer') {
           const roomId = (url.searchParams.get('room') || 'NORDSCHLEIFE-1').toUpperCase();
           const peerId = url.searchParams.get('peerId') || `peer-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -351,8 +249,7 @@ function webSocketBridgePlugin(): Plugin {
       const currentIp = getLocalIpAddress();
       console.log('\n======================================================');
       console.log('🏎️  FULL OF WATER READY');
-      console.log(`🖥️  Host Screen:       https://${currentIp}:5173/`);
-      console.log(`📱 iPhone Controller: https://${currentIp}:5173/controller.html`);
+      console.log(`🖥️  Host Screen: https://${currentIp}:5173/`);
       console.log('======================================================\n');
     },
   };
@@ -374,7 +271,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: './index.html',
-        controller: './controller.html',
       },
       output: {
         manualChunks(id) {

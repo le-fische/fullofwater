@@ -22,6 +22,12 @@ export interface KerbPalette {
   }>;
 }
 
+export type GrandstandStyle =
+  | 'cantilever_modern'
+  | 'historic_covered'
+  | 'tiered_terrace'
+  | 'standard';
+
 export interface CircuitGrandstand {
   x: number;
   z: number;
@@ -33,6 +39,7 @@ export interface CircuitGrandstand {
   roofColorHex?: number;
   seatColorHex?: number;
   label?: string;
+  style?: GrandstandStyle;
 }
 
 export interface CircuitBuilding {
@@ -97,11 +104,113 @@ export interface CircuitLandmark {
   yawRad?: number;
 }
 
+export type KerbProfileStyle = 'sawtooth_fia' | 'flat_modern' | 'high_sausage';
+
+export type BarrierAssetStyle =
+  | 'armco'
+  | 'concrete_wall'
+  | 'concrete_catch_fence'
+  | 'tyre_wall'
+  | 'pit_wall_fia';
+
+export interface CircuitBarrierZone {
+  startM: number;
+  endM: number;
+  driverSide: 'left' | 'right' | 'both';
+  style: BarrierAssetStyle;
+  /** Offset from centerline in meters; if omitted, uses circuit leftBarrierM/rightBarrierM */
+  offsetM?: number;
+  /** Optional catch-fence or tyre-wall height override in meters */
+  heightM?: number;
+}
+
+export interface CircuitKerbZone {
+  startM: number;
+  endM: number;
+  /** Driver-perspective side: 'left' = driver left (+b / rightSurface), 'right' = driver right (-b / leftSurface), 'both' = both sides */
+  driverSide: 'left' | 'right' | 'both';
+  widthM?: number;
+  heightM?: number;
+  style?: KerbProfileStyle;
+}
+
+export interface CircuitPitRoadwayNode {
+  x: number;
+  y: number;
+  z: number;
+  widthM: number;
+  trackDistM: number;
+  hasInnerWall: boolean;
+  hasOuterWall: boolean;
+  hasWhiteEdges: boolean;
+  hasBlendLine?: boolean;
+}
+
+export interface CircuitPitLaneConfig {
+  /** Driver-perspective side of main straight where pit lane sits ('right' for Spa F1 pits) */
+  side: 'left' | 'right';
+  /** Track distance where pit entry taper/chevrons begin (may wrap across S/F) */
+  entryStartM: number;
+  /** Track distance where dividing concrete pit wall starts */
+  wallStartM: number;
+  /** Track distance where dividing concrete pit wall ends */
+  wallEndM: number;
+  /** Track distance where pit exit blend line ends */
+  exitEndM: number;
+  /** Lateral offset from track centerline to the concrete pit wall centerline (m) */
+  wallOffsetM: number;
+  /** Optional wall offset along an extended post-hairpin exit corridor (e.g. Spa Endurance -> Raidillon) */
+  exitWallOffsetM?: number;
+  /** Total drivable pit lane width (fast lane + working stalls) beyond pit wall (m) */
+  laneWidthM: number;
+  /** Pit speed limit displayed on entry/exit marker boards (km/h) */
+  speedLimitKmh: number;
+  /** Number of team pit boxes (stalls) painted along working lane */
+  stallCount: number;
+  /** Number of numbered garage bays in the pit building behind the stalls */
+  garageCount: number;
+  /** Track distance where stall #1 begins */
+  firstStallM: number;
+  /** Longitudinal spacing between pit boxes (m) */
+  stallSpacingM: number;
+  /** Build stylized pit building + race control tower behind stalls */
+  buildPitBuilding?: boolean;
+  /** Optional track name / pit building signage text */
+  buildingLabel?: string;
+  /** Sections where the main track's outer Armco wall is suppressed on the pit side so a curved pit deck can bypass a hairpin */
+  barrierBypassRanges?: Array<{ startM: number; endM: number }>;
+  /** Optional dedicated curved pit-exit connector deck bypassing a tight hairpin between two spline distances */
+  hairpinBypass?: {
+    fromDistM: number;
+    fromLatM: number;
+    toDistM: number;
+    toLatM: number;
+    laneWidthM: number;
+  };
+  /** Optional surveyed non-parallel pit roadway spline points */
+  roadwayPoints?: CircuitPitRoadwayNode[];
+  /** Main-track distances where the pit-side white boundary line is omitted (entry/exit openings) */
+  openEdgeRanges?: Array<{ startM: number; endM: number }>;
+  /** Exact wrapped track distances for speed-limit start and end markers/bars */
+  speedLimitStartM?: number;
+  speedLimitEndM?: number;
+  /** Painted FIA teal/cyan runoff accent zones inside pit-to-track wedge islands */
+  tealRunoffZones?: Array<{ startM: number; endM: number }>;
+  /** Modular pit garage bay interior depth and width (meters) */
+  garageBayDepthM?: number;
+  garageBayWidthM?: number;
+  /** Whether to place modular FIA team timing stands along pitwall openings */
+  pitWallStands?: boolean;
+}
+
 export interface CircuitFeatures {
   circuitId: string;
   nightLighting: NightLightingMode;
   nightLitRanges?: Array<[number, number]>;
   kerbPalette: KerbPalette;
+  kerbZones?: CircuitKerbZone[];
+  barrierZones?: CircuitBarrierZone[];
+  pitLane?: CircuitPitLaneConfig;
   defaultRunoffSurface: RunoffSurfaceCode;
   leftBarrierM: number[];
   rightBarrierM: number[];
@@ -115,6 +224,66 @@ export interface CircuitFeatures {
   tunnels: CircuitTunnel[];
   bridges: CircuitBridge[];
   landmarks: CircuitLandmark[];
+}
+
+export function isDistanceInWrappedRange(
+  distM: number,
+  startM: number,
+  endM: number,
+  totalLengthM: number
+): boolean {
+  if (totalLengthM <= 0) return distM >= startM && distM <= endM;
+  const d = ((distM % totalLengthM) + totalLengthM) % totalLengthM;
+  const s = ((startM % totalLengthM) + totalLengthM) % totalLengthM;
+  const e = ((endM % totalLengthM) + totalLengthM) % totalLengthM;
+  if (s <= e) {
+    return d >= s && d <= e;
+  }
+  return d >= s || d <= e;
+}
+
+/**
+ * Resolves explicit kerb placement for a mesh-space side ('left' = -b = driver right,
+ * 'right' = +b = driver left). Returns null when features.kerbZones is not defined so
+ * callers can fall back to curvature heuristics.
+ */
+export function hasExplicitKerbAt(
+  features: CircuitFeatures | undefined,
+  distM: number,
+  meshSide: 'left' | 'right',
+  totalLengthM: number
+): boolean | null {
+  const zones = features?.kerbZones;
+  if (!zones || zones.length === 0) return null;
+  const targetDriverSide = meshSide === 'left' ? 'right' : 'left';
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    if (z.driverSide !== targetDriverSide && z.driverSide !== 'both') continue;
+    if (isDistanceInWrappedRange(distM, z.startM, z.endM, totalLengthM)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function mapRunoffCodeToSurface(
+  code: RunoffSurfaceCode
+): 'grass' | 'gravel' | 'asphalt' | 'concrete_kerb' {
+  switch (code) {
+    case 1:
+      return 'gravel';
+    case 2:
+    case 5:
+    case 6:
+    case 7:
+      return 'asphalt';
+    case 4:
+      return 'concrete_kerb';
+    case 0:
+    case 3:
+    default:
+      return 'grass';
+  }
 }
 
 export interface PolygonWithBounds {

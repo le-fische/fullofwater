@@ -103,6 +103,46 @@ export class CircuitArchitecture {
     return this.nearestTrackSample(x, z, samples).distSq;
   }
 
+  private isFootprintClearOfRoadways(
+    cx: number,
+    cz: number,
+    widthM: number,
+    lengthM: number,
+    yawRad: number,
+    samples: SplinePoint[],
+    features: CircuitFeatures,
+    minTrackClearM: number,
+    minPitMarginM: number
+  ): boolean {
+    const cy = Math.cos(yawRad);
+    const sy = Math.sin(yawRad);
+    const hw = widthM * 0.5;
+    const hl = lengthM * 0.5;
+    const pitNodes = features.pitLane?.roadwayPoints;
+    const minTrkSq = minTrackClearM * minTrackClearM;
+    for (const fx of [-hw, 0, hw]) {
+      for (const fz of [-hl, -hl * 0.5, 0, hl * 0.5, hl]) {
+        const wx = cx + fx * cy + fz * sy;
+        const wz = cz - fx * sy + fz * cy;
+        if (this.minDistSqToTrack(wx, wz, samples) < minTrkSq) {
+          return false;
+        }
+        if (pitNodes) {
+          for (let p = 0; p < pitNodes.length; p++) {
+            const wp = pitNodes[p];
+            const minClear = wp.widthM * 0.5 + minPitMarginM;
+            const dx = wx - wp.x;
+            const dz = wz - wp.z;
+            if (dx * dx + dz * dz < minClear * minClear) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   private sampleFootprintRangeY(
     cx: number,
     cz: number,
@@ -233,15 +273,17 @@ export class CircuitArchitecture {
     const isFullNight = features.nightLighting === 'full';
     const concreteMat = new THREE.MeshStandardMaterial({
       color: 0xb8c4d0,
-      roughness: 0.85,
+      roughness: 0.90,
       metalness: 0.02,
+      envMapIntensity: 0.05,
       emissive: 0x94a3b8,
       emissiveIntensity: 0.34,
     });
     const backWallMat = new THREE.MeshStandardMaterial({
       color: 0xdbe4ee,
-      roughness: 0.78,
-      metalness: 0.05,
+      roughness: 0.86,
+      metalness: 0.02,
+      envMapIntensity: 0.06,
       emissive: 0xb0becd,
       emissiveIntensity: 0.30,
     });
@@ -249,22 +291,25 @@ export class CircuitArchitecture {
     const crowdMat = new THREE.MeshStandardMaterial({
       ...(crowdTex ? { map: crowdTex, emissiveMap: crowdTex } : {}),
       color: crowdTex ? 0xffffff : 0xd4d4d8,
-      roughness: 0.72,
-      metalness: 0.02,
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.04,
       emissive: crowdTex ? 0xffffff : 0xcbd5e1,
       emissiveIntensity: 0.44,
     });
     const roofMat = new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
-      roughness: 0.42,
-      metalness: 0.25,
+      color: 0xe2e8f0,
+      roughness: 0.78,
+      metalness: 0.08,
+      envMapIntensity: 0.08,
       emissive: 0x94a3b8,
       emissiveIntensity: 0.25,
     });
     const fasciaMat = new THREE.MeshStandardMaterial({
       color: features.kerbPalette.primaryHex,
-      roughness: 0.45,
-      metalness: 0.15,
+      roughness: 0.82,
+      metalness: 0.04,
+      envMapIntensity: 0.05,
       emissive: features.kerbPalette.primaryHex,
       emissiveIntensity: 0.32,
     });
@@ -279,6 +324,28 @@ export class CircuitArchitecture {
 
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     const pillarGeo = new THREE.CylinderGeometry(0.24, 0.28, 1, 8);
+    const aisleMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.88,
+      metalness: 0.04,
+      envMapIntensity: 0.04,
+      name: 'Grandstand_Aisles',
+    });
+    const balustradeMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.45,
+      metalness: 0.35,
+      envMapIntensity: 0.08,
+      name: 'Grandstand_Balustrade',
+    });
+    const trussMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.65,
+      metalness: 0.42,
+      envMapIntensity: 0.08,
+      name: 'Grandstand_Trusses',
+    });
+    this.materials.push(aisleMat, balustradeMat, trussMat);
     this.geometries.push(boxGeo, pillarGeo);
 
     for (const gs of features.grandstands) {
@@ -318,11 +385,28 @@ export class CircuitArchitecture {
         nearTrack.position.y,
         sampleGround
       );
+      if (
+        !this.isFootprintClearOfRoadways(
+          gs.x,
+          gs.z,
+          widthM * 1.04,
+          lengthM,
+          yaw,
+          samples,
+          features,
+          12.5,
+          4.5
+        )
+      ) {
+        continue;
+      }
 
       const deckBaseY = Math.max(maxY - 0.1, nearTrack.position.y - 1.5);
       const plinthDepth = Math.max(4.0, deckBaseY - minY + 9.0);
+      const style = gs.style ?? (gs.heightM >= 7.5 ? 'cantilever_modern' : 'standard');
 
       const g = new THREE.Group();
+      g.name = `Grandstand_${style}`;
       g.position.set(gs.x, deckBaseY, gs.z);
       g.rotation.y = yaw;
 
@@ -333,41 +417,93 @@ export class CircuitArchitecture {
       g.add(plinth);
 
       // Sloped seating bowl facing local -X toward track
-      const tiers = Math.max(4, Math.min(8, gs.tiers || 6));
+      const tiers = Math.max(4, Math.min(10, gs.tiers || 6));
       const tierH = gs.heightM / tiers;
       const tierW = widthM / tiers;
       for (let t = 0; t < tiers; t++) {
         const h = (t + 1) * tierH;
         const xOff = (t - (tiers - 1) * 0.5) * tierW;
+        const riser = new THREE.Mesh(boxGeo, concreteMat);
+        riser.scale.set(tierW * 0.99, tierH * 0.68, lengthM * 0.99);
+        riser.position.set(xOff, h - tierH * 0.66, 0);
+        g.add(riser);
+
         const step = new THREE.Mesh(boxGeo, crowdMat);
-        step.scale.set(tierW * 0.98, tierH * 1.05, lengthM * 0.98);
-        step.position.set(xOff, h - tierH * 0.5, 0);
+        step.scale.set(tierW * 0.96, tierH * 0.38, lengthM * 0.98);
+        step.position.set(xOff, h - tierH * 0.22, 0);
         g.add(step);
       }
 
-      // Bright back wall cladding
-      const backWall = new THREE.Mesh(boxGeo, backWallMat);
-      backWall.scale.set(0.55, gs.heightM + 2.2, lengthM);
-      backWall.position.set(widthM * 0.48, (gs.heightM + 2.2) * 0.5, 0);
-      g.add(backWall);
+      // Stepped vertical concourse stair aisles every ~18m along length
+      const aisleCount = Math.max(2, Math.floor(lengthM / 18));
+      for (let a = 1; a <= aisleCount; a++) {
+        const zAisle = -lengthM * 0.46 + (a / (aisleCount + 1)) * (lengthM * 0.92);
+        const stair = new THREE.Mesh(boxGeo, aisleMat);
+        const slopeLen = Math.hypot(widthM * 0.96, gs.heightM * 0.92);
+        stair.scale.set(slopeLen, 0.22, 1.35);
+        stair.position.set(0, gs.heightM * 0.5 + 0.08, zAisle);
+        stair.rotation.z = Math.atan2(gs.heightM * 0.92, widthM * 0.96);
+        g.add(stair);
+      }
 
-      // Steel canopy roof + circuit accent trim fascia + back columns
-      const roof = new THREE.Mesh(boxGeo, roofMat);
-      roof.scale.set(widthM * 1.15, 0.42, lengthM * 1.03);
-      roof.position.set(-widthM * 0.05, gs.heightM + 2.5, 0);
-      roof.rotation.z = -0.09; // Cantilever downward gently toward track (-X)
-      g.add(roof);
+      // Front trackside concrete lip + safety balustrade rail
+      const frontLip = new THREE.Mesh(boxGeo, concreteMat);
+      frontLip.scale.set(0.45, 1.1, lengthM * 1.01);
+      frontLip.position.set(-widthM * 0.5 + 0.15, 0.55, 0);
+      g.add(frontLip);
 
-      const fascia = new THREE.Mesh(boxGeo, fasciaMat);
-      fascia.scale.set(0.32, 0.85, lengthM * 1.03);
-      fascia.position.set(-widthM * 0.61, gs.heightM + 1.9, 0);
-      g.add(fascia);
+      const frontRail = new THREE.Mesh(boxGeo, balustradeMat);
+      frontRail.scale.set(0.12, 0.72, lengthM * 1.01);
+      frontRail.position.set(-widthM * 0.5 + 0.15, 1.38, 0);
+      g.add(frontRail);
 
-      for (const lz of [-lengthM * 0.42, 0, lengthM * 0.42]) {
-        const post = new THREE.Mesh(pillarGeo, backWallMat);
-        post.scale.set(1, gs.heightM + 2.6, 1);
-        post.position.set(widthM * 0.46, (gs.heightM + 2.6) * 0.5, lz);
-        g.add(post);
+      if (style === 'tiered_terrace') {
+        // Open-air banked spectator terrace with upper walkway rail
+        const topWall = new THREE.Mesh(boxGeo, concreteMat);
+        topWall.scale.set(0.5, 1.4, lengthM);
+        topWall.position.set(widthM * 0.48, gs.heightM + 0.65, 0);
+        g.add(topWall);
+      } else {
+        // Back wall cladding (plus upper hospitality ribbon on modern cantilevers)
+        const backWall = new THREE.Mesh(boxGeo, backWallMat);
+        backWall.scale.set(0.55, gs.heightM + 2.2, lengthM);
+        backWall.position.set(widthM * 0.48, (gs.heightM + 2.2) * 0.5, 0);
+        g.add(backWall);
+
+        if (style === 'cantilever_modern') {
+          const suiteBand = new THREE.Mesh(boxGeo, balustradeMat);
+          suiteBand.scale.set(1.6, 1.65, lengthM * 0.96);
+          suiteBand.position.set(widthM * 0.36, gs.heightM + 0.95, 0);
+          g.add(suiteBand);
+        }
+
+        // Flush canopy roof + structural cantilever trusses (no front overhang into pit lanes or track runoffs)
+        const roofTilt = style === 'historic_covered' ? -0.10 : -0.05;
+        const roof = new THREE.Mesh(boxGeo, roofMat);
+        roof.scale.set(widthM * 1.04, 0.38, lengthM * 1.02);
+        roof.position.set(-widthM * 0.01, gs.heightM + 2.65, 0);
+        roof.rotation.z = roofTilt;
+        g.add(roof);
+
+        const trussCount = Math.max(3, Math.floor(lengthM / 14) + 1);
+        for (let r = 0; r < trussCount; r++) {
+          const lz = -lengthM * 0.47 + (r / Math.max(1, trussCount - 1)) * (lengthM * 0.94);
+          const rib = new THREE.Mesh(boxGeo, trussMat);
+          rib.scale.set(widthM * 1.02, 0.32, 0.36);
+          rib.position.set(-widthM * 0.01, gs.heightM + 2.42, lz);
+          rib.rotation.z = roofTilt;
+          g.add(rib);
+
+          const post = new THREE.Mesh(pillarGeo, backWallMat);
+          post.scale.set(1.1, gs.heightM + 2.8, 1.1);
+          post.position.set(widthM * 0.46, (gs.heightM + 2.8) * 0.5, lz);
+          g.add(post);
+        }
+
+        const fascia = new THREE.Mesh(boxGeo, fasciaMat);
+        fascia.scale.set(0.28, 0.78, lengthM * 1.02);
+        fascia.position.set(-widthM * 0.53, gs.heightM + (style === 'historic_covered' ? 1.85 : 2.15), 0);
+        g.add(fascia);
       }
 
       this.group.add(g);
@@ -379,7 +515,19 @@ export class CircuitArchitecture {
     sampleGround: (x: number, z: number, fb: number) => number,
     features: CircuitFeatures
   ): void {
-    const valid = features.buildings.filter((b) => this.minDistSqToTrack(b.x, b.z, samples) >= 12.5 * 12.5);
+    const valid = features.buildings.filter((b) =>
+      this.isFootprintClearOfRoadways(
+        b.x,
+        b.z,
+        b.widthM,
+        b.lengthM,
+        b.yawRad,
+        samples,
+        features,
+        14.5,
+        5.0
+      )
+    );
     if (!valid.length) return;
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -621,7 +769,7 @@ export class CircuitArchitecture {
           g.add(abut);
         }
 
-        if (def.label) {
+        if (def.label && def.label.trim().length > 0) {
           const mat = this.makeBannerMaterial(def);
           const fGeo = new THREE.PlaneGeometry(spanW * 0.72, 2.0);
           this.geometries.push(fGeo);
@@ -672,7 +820,7 @@ export class CircuitArchitecture {
         beam.position.set(0, hClear + 0.95, 0);
         g.add(leftP, rightP, beam);
 
-        if (def.label) {
+        if (def.label && def.label.trim().length > 0) {
           const mat = this.makeBannerMaterial(def);
           const fGeo = new THREE.PlaneGeometry(spanW * 0.9, 1.65);
           this.geometries.push(fGeo);
@@ -693,7 +841,7 @@ export class CircuitArchitecture {
     }
   }
 
-  private makeBannerMaterial(def: CircuitBridge): THREE.MeshStandardMaterial {
+  private makeBannerMaterial(def: CircuitBridge): THREE.MeshBasicMaterial {
     if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
       canvas.width = 1024;
@@ -710,12 +858,13 @@ export class CircuitArchitecture {
       ctx.textBaseline = 'middle';
       ctx.fillText(def.label ?? '', 512, 64);
       const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
       this.textures.push(tex);
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.2 });
+      const mat = new THREE.MeshBasicMaterial({ map: tex, color: 0xd8dee6, toneMapped: true });
       this.materials.push(mat);
       return mat;
     }
-    const mat = new THREE.MeshStandardMaterial({ color: def.colorHex ?? 0x18181b });
+    const mat = new THREE.MeshBasicMaterial({ color: def.colorHex ?? 0x18181b, toneMapped: true });
     this.materials.push(mat);
     return mat;
   }

@@ -1,9 +1,13 @@
-import { SectorSplit, VehicleTelemetry } from '../../common/types';
+import { CarSetup, SectorSplit, TireCompound, VehicleTelemetry } from '../../common/types';
 import { RaceTimingSnapshot } from '../../common/protocol';
 import { RaceStartState } from '../gameplay/race-start';
+import {
+  computeEstimatedServiceSec,
+  type PitLaneState,
+  type PitStopPlan,
+} from '../gameplay/pit-manager';
 import { buildRelativeStandings, formatRaceTimeMs } from '../gameplay/race-timing';
 import { DriverManager } from '../auth/driver-manager';
-import QRCode from 'qrcode';
 import { TrackSectorDefinition, getTrackSectorDefinitions } from '../../common/track-sectors';
 import { TRACK_CONTENT } from '../../common/content-registry';
 import { isDeveloperTag } from '../../common/auth/driver-types';
@@ -11,7 +15,6 @@ import { isDeveloperTag } from '../../common/auth/driver-types';
 export interface HudData {
   telemetry: VehicleTelemetry;
   fps: number;
-  phoneConnected: boolean;
   cameraMode: string;
   trackName: string;
   landmarkName?: string;
@@ -28,9 +31,11 @@ export interface HudData {
   weatherLabel?: string;
   timeOfDayLabel?: string;
   pitStatusLabel?: string;
+  pitState?: PitLaneState | null;
   ghostActive?: boolean;
   trackLengthM?: number;
   p2pPeerCount?: number;
+  netSummary?: string;
   raceTiming?: RaceTimingSnapshot | null;
   localPeerId?: string;
 }
@@ -90,7 +95,6 @@ export class HostHud {
   private rpmBar!: HTMLElement;
   private fpsDisplay!: HTMLElement;
   public rttDisplay!: HTMLElement;
-  private phoneStatusBadge!: HTMLElement;
   private distLabel!: HTMLElement;
   private distanceDisplay!: HTMLElement;
   private landmarkRow!: HTMLElement;
@@ -108,7 +112,6 @@ export class HostHud {
   private camModeDisplay!: HTMLElement;
   private driveModeDisplay!: HTMLElement;
   private transmissionHint!: HTMLElement;
-  private qrContainer!: HTMLElement;
   private paintButton: HTMLButtonElement | null = null;
   public onPaintCycle?: () => string;
 
@@ -136,6 +139,34 @@ export class HostHud {
   // Pit lane and service status
   private pitRow!: HTMLElement;
   private pitStatusDisplay!: HTMLElement;
+  public onPitPlanChange?: (partial: Partial<PitStopPlan>) => void;
+  public onOpenGarageSetup?: () => void;
+  public onTogglePitLimiter?: () => void;
+
+  // Stage 2 Racing HUD: Tyre Panel, LMU Proximity Radar, Pitstop MFD, Garage Banner
+  private tyreBoxes: HTMLElement[] = [];
+  private tyreCompoundBadge!: HTMLElement;
+  private fuelReadoutEl!: HTMLElement;
+  private limiterPillEl!: HTMLElement;
+  private penaltyPillEl!: HTMLElement;
+  private radarWrapEl!: HTMLElement;
+  private radarCanvas!: HTMLCanvasElement;
+  private radarCtx!: CanvasRenderingContext2D;
+  private pitMenuEl!: HTMLElement;
+  private pitMenuOpen = false;
+  private pitTiresBtn!: HTMLButtonElement;
+  private pitCompoundBtn!: HTMLButtonElement;
+  private pitFuelValEl!: HTMLElement;
+  private pitRepairBtn!: HTMLButtonElement;
+  private pitEstEl!: HTMLElement;
+  private garageBannerEl!: HTMLElement;
+  private garageBannerTitleEl!: HTMLElement;
+  private currentPitPlan: PitStopPlan = {
+    changeTires: true,
+    compound: 'slick_medium',
+    refuelLiters: 40,
+    repairAndCool: true,
+  };
 
   // Live multiplayer timing tower
   private timingTowerEl!: HTMLElement;
@@ -164,7 +195,6 @@ export class HostHud {
   // Track Menu Modal
   private trackModalBackdrop!: HTMLElement;
   private isTrackModalOpen = false;
-  private qrDismissed = false;
   private currentTrackId = 'nordschleife';
   private onSelectTrackCallback?: (trackId: string) => void;
   public driverManager?: DriverManager;
@@ -176,18 +206,24 @@ export class HostHud {
   private perfStatsTextEl: HTMLElement | null = null;
   private isPerfOverlayVisible = false;
   private chatButtonEl!: HTMLButtonElement;
+  private wrongWayBannerEl!: HTMLElement;
+  private f1StripEl!: HTMLElement;
+  private f1AeroBadgeEl!: HTMLElement;
+  private f1ErsModeEl!: HTMLElement;
+  private f1SocBarEl!: HTMLElement;
+  private f1SocValEl!: HTMLElement;
+  private f1PowerValEl!: HTMLElement;
+  private f1BoostBadgeEl!: HTMLElement;
 
   constructor(container: HTMLElement, onSelectTrack?: (trackId: string) => void) {
     this.container = container;
     this.onSelectTrackCallback = onSelectTrack;
     this.buildDOM();
-    this.generateQRCode();
     this.bindEvents();
   }
 
   public setDriverManager(dm: DriverManager): void {
     this.driverManager = dm;
-    void this.generateQRCode();
   }
 
   public setChatAvailable(available: boolean): void {
@@ -201,7 +237,6 @@ export class HostHud {
         <!-- Top Left Cluster: System Diagnostics, Distance & Performance -->
         <div class="hud-panel hud-top-left">
           <div class="hud-badge-row">
-            <span class="status-indicator" id="hud-phone-status">PHONE: WAITING</span>
             <span class="hud-tag" id="hud-cam-mode">CAM: COCKPIT</span>
             <span class="hud-tag" id="hud-drive-mode">AUTO</span>
             <button class="hud-tag hud-tag-action" id="hud-settings-btn" type="button" title="Universal Settings [ESC]">SETTINGS [ESC]</button>
@@ -268,6 +303,20 @@ export class HostHud {
               <span class="meta-val" id="hud-env-summary">CLEAR • 14:00</span>
             </div>
           </div>
+          <div id="hud-f1-strip" style="display: none; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.12); flex-direction: column; gap: 5px; font-family: monospace;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10px; font-weight: 800;">
+              <span id="hud-f1-aero" style="padding: 2px 6px; border-radius: 3px; background: rgba(30,41,59,0.9); color: #94a3b8; border: 1px solid rgba(148,163,184,0.35);">Z-MODE [TAB]</span>
+              <span id="hud-f1-ers-mode" style="padding: 2px 6px; border-radius: 3px; background: rgba(30,41,59,0.9); color: #38bdf8; border: 1px solid rgba(56,189,248,0.35);">ERS BAL [1-3]</span>
+              <span id="hud-f1-boost" style="padding: 2px 6px; border-radius: 3px; background: rgba(30,41,59,0.9); color: #64748b; border: 1px solid rgba(100,116,139,0.3);">OVERTAKE [ALT]</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <div style="flex: 1; height: 7px; background: rgba(15,23,42,0.95); border-radius: 4px; overflow: hidden; border: 1px solid rgba(255,255,255,0.12);">
+                <div id="hud-f1-soc-bar" style="width: 100%; height: 100%; background: #22c55e; transition: width 80ms linear;"></div>
+              </div>
+              <span id="hud-f1-soc-val" style="font-size: 11px; font-weight: 800; color: #f8fafc; min-width: 36px; text-align: right;">100%</span>
+              <span id="hud-f1-power-val" style="font-size: 11px; font-weight: 800; color: #38bdf8; min-width: 56px; text-align: right;">0 kW</span>
+            </div>
+          </div>
         </div>
 
         <div class="hud-timing-tower" id="hud-timing-tower" style="display: none;">
@@ -314,12 +363,86 @@ export class HostHud {
           <canvas id="hud-minimap-canvas" width="240" height="150"></canvas>
         </div>
 
+        <!-- Bottom Right: Motorsport 4-Corner Tyre, Fuel & Pit Limiter Telemetry Card -->
+        <div class="hud-tyre-panel" id="hud-tyre-panel">
+          <div class="hud-tyre-header">
+            <span class="hud-tyre-title">TYRES &amp; FUEL</span>
+            <span class="hud-compound-pill" id="hud-compound-pill">MED</span>
+            <span class="hud-fuel-pill" id="hud-fuel-readout">60.0 L</span>
+          </div>
+          <div class="hud-tyre-grid">
+            <div class="hud-tyre-cell" id="hud-tyre-0">
+              <span class="tyre-pos">FL</span>
+              <strong class="tyre-wear">100%</strong>
+              <span class="tyre-meta">80°C • 26.5</span>
+            </div>
+            <div class="hud-tyre-cell" id="hud-tyre-1">
+              <span class="tyre-pos">FR</span>
+              <strong class="tyre-wear">100%</strong>
+              <span class="tyre-meta">80°C • 26.5</span>
+            </div>
+            <div class="hud-tyre-cell" id="hud-tyre-2">
+              <span class="tyre-pos">RL</span>
+              <strong class="tyre-wear">100%</strong>
+              <span class="tyre-meta">80°C • 26.5</span>
+            </div>
+            <div class="hud-tyre-cell" id="hud-tyre-3">
+              <span class="tyre-pos">RR</span>
+              <strong class="tyre-wear">100%</strong>
+              <span class="tyre-meta">80°C • 26.5</span>
+            </div>
+          </div>
+          <div class="hud-pit-badges">
+            <button type="button" class="hud-limiter-pill" id="hud-limiter-pill" title="Toggle pit speed limiter [L]">LIM OFF</button>
+            <span class="hud-penalty-pill" id="hud-penalty-pill" style="display: none;">+0s</span>
+          </div>
+        </div>
+
+        <!-- Bottom Right Dock: Interactive Pitstop Strategy MFD ([F] Toggle) -->
+        <div class="hud-pit-menu" id="hud-pit-menu" style="display: none;">
+          <div class="hud-pit-menu-hdr">
+            <span>PIT STRATEGY MFD</span>
+            <span id="hud-pit-est">EST 4.5s</span>
+          </div>
+          <div class="hud-pit-menu-row">
+            <span>CHANGE TYRES</span>
+            <button type="button" class="hud-mfd-btn is-on" id="hud-mfd-tires">ON</button>
+          </div>
+          <div class="hud-pit-menu-row">
+            <span>COMPOUND</span>
+            <button type="button" class="hud-mfd-btn" id="hud-mfd-compound">MEDIUM</button>
+          </div>
+          <div class="hud-pit-menu-row">
+            <span>REFUEL LOAD</span>
+            <div class="hud-mfd-step">
+              <button type="button" class="hud-mfd-btn" id="hud-mfd-fuel-dec">-10L</button>
+              <span id="hud-mfd-fuel-val">40 L</span>
+              <button type="button" class="hud-mfd-btn" id="hud-mfd-fuel-inc">+10L</button>
+            </div>
+          </div>
+          <div class="hud-pit-menu-row">
+            <span>REPAIR / COOL</span>
+            <button type="button" class="hud-mfd-btn is-on" id="hud-mfd-repair">ON</button>
+          </div>
+        </div>
+
+        <!-- Bottom Center (Auto-fades in < 26m): LMU Car-Local Proximity Radar -->
+        <div class="hud-lmu-radar-wrap" id="hud-lmu-radar-wrap">
+          <canvas id="hud-lmu-radar" width="164" height="164"></canvas>
+        </div>
+
+        <!-- Top Center (Visible while parked inside Garage Bay): Qualifying/Practice Garage Prompt -->
+        <div class="hud-garage-banner" id="hud-garage-banner" style="display: none;">
+          <span id="hud-garage-title">GARAGE BAY 01 • DRIVE OUT FOR OUT-LAP</span>
+          <button type="button" class="hud-garage-setup-btn" id="hud-garage-setup-btn">[Y] CAR SETUP</button>
+        </div>
+
         <!-- Center Bottom: Grouped Keyboard Controls -->
         <div class="hud-footer-hints" aria-label="Driving controls">
           <div class="hud-control-group">
             <span class="hud-control-group-title">DRIVE</span>
             <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</span>
-            <span><kbd>SPACE</kbd> Handbrake</span>
+            <span id="hud-space-hint"><kbd>SPACE</kbd> Handbrake</span>
             <span><kbd>RMB</kbd> Free look</span>
             <span><kbd>X</kbd> Center</span>
           </div>
@@ -329,10 +452,10 @@ export class HostHud {
           </div>
           <div class="hud-control-group hud-control-group-system">
             <span class="hud-control-group-title">SYSTEM</span>
+            <span><kbd>L</kbd> Limiter</span>
+            <span><kbd>F</kbd> Pit MFD</span>
             <span><kbd>N</kbd> Map</span>
             <span><kbd>ESC</kbd> Settings</span>
-            <span><kbd>[</kbd><kbd>]</kbd> Scene</span>
-            <span><kbd>U</kbd> Weather</span>
             <span><kbd>C</kbd> Camera</span>
             <span><kbd>F4</kbd> Perf</span>
           </div>
@@ -346,18 +469,6 @@ export class HostHud {
           <span id="hud-perf-stats">FPS: -- | CALLS: -- | TRIS: -- | DPR: --</span>
         </div>
 
-        <!-- QR Code Connection Box (Dismissible) -->
-        <div class="hud-qr-box" id="hud-qr-box" role="group" aria-label="Phone controller pairing">
-          <div class="qr-kicker">CONTROLLER LINK</div>
-          <div class="qr-title">PAIR PHONE</div>
-          <div class="qr-code-frame">
-            <canvas id="qr-canvas"></canvas>
-          </div>
-          <div class="qr-pin-line">PAIR PIN <strong id="qr-pin-code">------</strong></div>
-          <div class="qr-url" id="qr-url-text">Loading link...</div>
-          <div class="qr-sub">Scan with camera or enter PIN on phone</div>
-        </div>
-
         <!-- Phase 4 Race Start Gantry Overlay (Top Center) -->
         <div class="hud-race-start-overlay" id="hud-race-start-overlay" style="display: none;">
           <div class="hud-lights-pod-row" id="hud-lights-pod-row"></div>
@@ -366,6 +477,12 @@ export class HostHud {
 
         <!-- Phase 4 Smart Near-Crash Track Recovery Notification Banner -->
         <div class="hud-notification-banner" id="hud-notification-banner" style="display: none;"></div>
+
+        <!-- Wrong-Way Alert Banner -->
+        <div class="hud-wrong-way-banner" id="hud-wrong-way-banner" style="display: none;" role="alert">
+          <span class="hud-wrong-way-title">WRONG WAY</span>
+          <span class="hud-wrong-way-sub">TURN AROUND OR PRESS [R] TO RECOVER</span>
+        </div>
       </div>
 
       <!-- Track Selection Modal -->
@@ -390,7 +507,6 @@ export class HostHud {
     this.rpmBar = this.container.querySelector('#hud-rpm')!;
     this.fpsDisplay = this.container.querySelector('#hud-fps')!;
     this.rttDisplay = this.container.querySelector('#hud-rtt')!;
-    this.phoneStatusBadge = this.container.querySelector('#hud-phone-status')!;
     this.paintButton = this.container.querySelector('#hud-paint-btn') as HTMLButtonElement | null;
     this.distLabel = this.container.querySelector('#hud-dist-label')!;
     this.distanceDisplay = this.container.querySelector('#hud-distance')!;
@@ -409,7 +525,6 @@ export class HostHud {
     this.camModeDisplay = this.container.querySelector('#hud-cam-mode')!;
     this.driveModeDisplay = this.container.querySelector('#hud-drive-mode')!;
     this.transmissionHint = this.container.querySelector('#hud-transmission-hint')!;
-    this.qrContainer = this.container.querySelector('#hud-qr-box')!;
     this.liveDeltaBadge = this.container.querySelector('#hud-live-delta')!;
     this.sectorStripEl = this.container.querySelector('#hud-sector-strip')!;
     this.envSummaryEl = this.container.querySelector('#hud-env-summary')!;
@@ -425,10 +540,32 @@ export class HostHud {
     this.startPodsRowEl = this.container.querySelector('#hud-lights-pod-row')!;
     this.startBannerEl = this.container.querySelector('#hud-start-banner')!;
     this.notificationBannerEl = this.container.querySelector('#hud-notification-banner')!;
+    this.wrongWayBannerEl = this.container.querySelector('#hud-wrong-way-banner')!;
 
     // Phase 5 Elements
     this.pitRow = this.container.querySelector('#hud-pit-row')!;
     this.pitStatusDisplay = this.container.querySelector('#hud-pit-status')!;
+    this.tyreBoxes = [
+      this.container.querySelector('#hud-tyre-0')!,
+      this.container.querySelector('#hud-tyre-1')!,
+      this.container.querySelector('#hud-tyre-2')!,
+      this.container.querySelector('#hud-tyre-3')!,
+    ];
+    this.tyreCompoundBadge = this.container.querySelector('#hud-compound-pill')!;
+    this.fuelReadoutEl = this.container.querySelector('#hud-fuel-readout')!;
+    this.limiterPillEl = this.container.querySelector('#hud-limiter-pill')!;
+    this.penaltyPillEl = this.container.querySelector('#hud-penalty-pill')!;
+    this.radarWrapEl = this.container.querySelector('#hud-lmu-radar-wrap')!;
+    this.radarCanvas = this.container.querySelector('#hud-lmu-radar')!;
+    this.radarCtx = this.radarCanvas.getContext('2d')!;
+    this.pitMenuEl = this.container.querySelector('#hud-pit-menu')!;
+    this.pitTiresBtn = this.container.querySelector('#hud-mfd-tires')!;
+    this.pitCompoundBtn = this.container.querySelector('#hud-mfd-compound')!;
+    this.pitFuelValEl = this.container.querySelector('#hud-mfd-fuel-val')!;
+    this.pitRepairBtn = this.container.querySelector('#hud-mfd-repair')!;
+    this.pitEstEl = this.container.querySelector('#hud-pit-est')!;
+    this.garageBannerEl = this.container.querySelector('#hud-garage-banner')!;
+    this.garageBannerTitleEl = this.container.querySelector('#hud-garage-title')!;
     this.timingTowerEl = this.container.querySelector('#hud-timing-tower')!;
     this.timingTowerRowsEl = this.container.querySelector('#hud-timing-rows')!;
     this.timingTowerModeEl = this.container.querySelector('#hud-timing-mode')!;
@@ -443,6 +580,13 @@ export class HostHud {
     this.perfOverlayEl = this.container.querySelector('#hud-perf-overlay');
     this.perfStatsTextEl = this.container.querySelector('#hud-perf-stats');
     this.chatButtonEl = this.container.querySelector<HTMLButtonElement>('#hud-chat-btn')!;
+    this.f1StripEl = this.container.querySelector('#hud-f1-strip')!;
+    this.f1AeroBadgeEl = this.container.querySelector('#hud-f1-aero')!;
+    this.f1ErsModeEl = this.container.querySelector('#hud-f1-ers-mode')!;
+    this.f1SocBarEl = this.container.querySelector('#hud-f1-soc-bar')!;
+    this.f1SocValEl = this.container.querySelector('#hud-f1-soc-val')!;
+    this.f1PowerValEl = this.container.querySelector('#hud-f1-power-val')!;
+    this.f1BoostBadgeEl = this.container.querySelector('#hud-f1-boost')!;
 
     // Modal
     this.trackModalBackdrop = this.container.querySelector('#track-menu-backdrop')!;
@@ -481,15 +625,56 @@ export class HostHud {
       this.onOpenMultiplayerLobby?.();
     });
 
+    this.limiterPillEl?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.onTogglePitLimiter?.();
+    });
+    this.container.querySelector('#hud-garage-setup-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.onOpenGarageSetup?.();
+    });
+    this.pitTiresBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = !this.currentPitPlan.changeTires;
+      this.currentPitPlan.changeTires = next;
+      this.syncPitMenuDom();
+      this.onPitPlanChange?.({ changeTires: next });
+    });
+    this.pitCompoundBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const order: CarSetup['tireCompound'][] = ['slick_soft', 'slick_medium', 'slick_hard', 'intermediate', 'wet'];
+      const idx = order.indexOf(this.currentPitPlan.compound);
+      const next = order[(idx + 1) % order.length];
+      this.currentPitPlan.compound = next;
+      this.syncPitMenuDom();
+      this.onPitPlanChange?.({ compound: next });
+    });
+    this.container.querySelector('#hud-mfd-fuel-dec')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = Math.max(0, this.currentPitPlan.refuelLiters - 10);
+      this.currentPitPlan.refuelLiters = next;
+      this.syncPitMenuDom();
+      this.onPitPlanChange?.({ refuelLiters: next });
+    });
+    this.container.querySelector('#hud-mfd-fuel-inc')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = Math.min(110, this.currentPitPlan.refuelLiters + 10);
+      this.currentPitPlan.refuelLiters = next;
+      this.syncPitMenuDom();
+      this.onPitPlanChange?.({ refuelLiters: next });
+    });
+    this.pitRepairBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = !this.currentPitPlan.repairAndCool;
+      this.currentPitPlan.repairAndCool = next;
+      this.syncPitMenuDom();
+      this.onPitPlanChange?.({ repairAndCool: next });
+    });
+
     // Minimap click toggle
     const minimapPanel = this.container.querySelector('#hud-minimap-panel');
     minimapPanel?.addEventListener('click', () => {
       this.toggleMinimapMode();
-    });
-
-    this.qrContainer.addEventListener('click', () => {
-      this.qrDismissed = true;
-      this.qrContainer.style.display = 'none';
     });
 
     const closeBtn = this.container.querySelector('#track-menu-close-btn');
@@ -531,7 +716,13 @@ export class HostHud {
 
   public hide(): void {
     this.isVisible = false;
+    this.setWrongWay(false);
     this.syncVisibility();
+  }
+
+  public setWrongWay(active: boolean): void {
+    if (!this.wrongWayBannerEl) return;
+    this.wrongWayBannerEl.style.display = active ? 'flex' : 'none';
   }
 
   public setCleanOnboardMode(enabled: boolean): void {
@@ -1327,62 +1518,6 @@ export class HostHud {
     ctx.fillText(flagText, cw - 59, 18);
   }
 
-  public async generateQRCode(): Promise<void> {
-    const canvas = this.container.querySelector('#qr-canvas') as HTMLCanvasElement;
-    const urlText = this.container.querySelector('#qr-url-text') as HTMLElement;
-    const pinEl = this.container.querySelector('#qr-pin-code') as HTMLElement;
-    if (!canvas) return;
-
-    let controllerUrl = `${window.location.origin}/controller.html`;
-    let hostIp = window.location.hostname;
-
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      try {
-        const resp = await fetch('/api/network-info');
-        if (resp.ok) {
-          const info = await resp.json();
-          if (info.controllerUrl) {
-            controllerUrl = info.controllerUrl;
-          }
-          if (info.ip) {
-            hostIp = info.ip;
-          }
-        }
-      } catch (e) {
-        console.warn('Failed to fetch network info for QR code', e);
-      }
-    }
-
-    let token = this.driverManager?.getActivePairToken() || null;
-    if (!token && this.driverManager) {
-      token = await this.driverManager.startPairingSession(hostIp);
-    }
-    const tag = this.driverManager?.getDriverTag() || 'RACER';
-
-    if (token) {
-      if (pinEl) pinEl.textContent = token;
-      const sep = controllerUrl.includes('?') ? '&' : '?';
-      controllerUrl += `${sep}pairToken=${token}&driverTag=${encodeURIComponent(tag)}`;
-    }
-
-    if (urlText) {
-      urlText.innerHTML = `<a class="qr-url-link" href="${controllerUrl}" target="_blank" rel="noopener">${controllerUrl}</a>`;
-    }
-
-    try {
-      await QRCode.toCanvas(canvas, controllerUrl, {
-        width: 140,
-        margin: 1,
-        color: {
-          dark: '#18181b',
-          light: '#ffffff',
-        },
-      });
-    } catch (err) {
-      console.error('Failed to generate QR code:', err);
-    }
-  }
-
   public update(data: HudData): void {
     const speedKmh = Math.abs(Math.round(data.telemetry.speedKmh));
     const speedMs = (Math.abs(data.telemetry.speedKmh) / 3.6).toFixed(1);
@@ -1408,20 +1543,7 @@ export class HostHud {
     }
 
     this.fpsDisplay.innerText = Math.round(data.fps).toString();
-
-    if (data.phoneConnected || this.qrDismissed) {
-      this.phoneStatusBadge.innerText = data.phoneConnected ? 'PHONE: CONNECTED' : 'KEYBOARD (WASD)';
-      this.phoneStatusBadge.className = data.phoneConnected ? 'status-indicator status-connected' : 'status-indicator';
-      this.qrContainer.style.display = 'none';
-      this.qrContainer.style.opacity = '0';
-      this.qrContainer.style.pointerEvents = 'none';
-    } else {
-      this.phoneStatusBadge.innerText = 'PHONE: WAITING';
-      this.phoneStatusBadge.className = 'status-indicator status-waiting';
-      this.qrContainer.style.display = 'flex';
-      this.qrContainer.style.opacity = '1';
-      this.qrContainer.style.pointerEvents = 'auto';
-    }
+    this.rttDisplay.innerText = data.netSummary ? data.netSummary : '-- ms';
 
     this.camModeDisplay.innerText = `CAM: ${data.cameraMode.toUpperCase()}`;
 
@@ -1526,13 +1648,18 @@ export class HostHud {
     this.envSummaryEl.style.color = data.telemetry.isHydroplaning ? '#ef4444' : '#f4f4f5';
 
     // Dedicated Pit Lane & Service Status Indicator
-    if (data.pitStatusLabel) {
+    const pitLabel = data.pitState?.statusLabel ?? data.pitStatusLabel;
+    if (pitLabel) {
       this.pitRow.style.display = 'flex';
-      this.pitStatusDisplay.innerText = data.pitStatusLabel;
-      if (data.pitStatusLabel.includes('COMPLETE') || data.pitStatusLabel.includes('GO GO GO')) {
+      this.pitStatusDisplay.innerText = pitLabel;
+      if (pitLabel.includes('COMPLETE') || pitLabel.includes('GO GO GO')) {
         this.pitStatusDisplay.style.background = 'rgba(34, 197, 94, 0.35)';
         this.pitStatusDisplay.style.borderColor = '#22c55e';
         this.pitStatusDisplay.style.color = '#86efac';
+      } else if (pitLabel.includes('SLOW DOWN')) {
+        this.pitStatusDisplay.style.background = 'rgba(220, 38, 38, 0.40)';
+        this.pitStatusDisplay.style.borderColor = '#ef4444';
+        this.pitStatusDisplay.style.color = '#fecaca';
       } else {
         this.pitStatusDisplay.style.background = 'rgba(234, 179, 8, 0.25)';
         this.pitStatusDisplay.style.borderColor = '#eab308';
@@ -1541,6 +1668,279 @@ export class HostHud {
     } else {
       this.pitRow.style.display = 'none';
     }
+
+    // Stage 2: 4-corner Tyre Wear, Temp, Pressure, Compound, Fuel & Pit Limiter Panel
+    this.updateTyreAndPitPanel(data.telemetry, data.pitState ?? null);
+    this.updateF1TelemetryStrip(data.telemetry);
+  }
+
+  private updateF1TelemetryStrip(telemetry: VehicleTelemetry): void {
+    if (!this.f1StripEl) return;
+    if (telemetry.ersBatterySoc === undefined) {
+      this.f1StripEl.style.display = 'none';
+      return;
+    }
+    this.f1StripEl.style.display = 'flex';
+
+    const isStraight = telemetry.activeAeroMode === 'straightline';
+    this.f1AeroBadgeEl.textContent = isStraight ? 'X-MODE [TAB]' : 'Z-MODE [TAB]';
+    this.f1AeroBadgeEl.style.background = isStraight ? 'rgba(16, 185, 129, 0.25)' : 'rgba(30, 41, 59, 0.9)';
+    this.f1AeroBadgeEl.style.color = isStraight ? '#6ee7b7' : '#94a3b8';
+    this.f1AeroBadgeEl.style.borderColor = isStraight ? '#10b981' : 'rgba(148, 163, 184, 0.35)';
+
+    const ersMode = telemetry.ersMode ?? 'balanced';
+    this.f1ErsModeEl.textContent =
+      ersMode === 'harvest' ? 'ERS HRV [1-3]' : ersMode === 'attack' ? 'ERS ATK [1-3]' : 'ERS BAL [1-3]';
+    this.f1ErsModeEl.style.color = ersMode === 'attack' ? '#facc15' : ersMode === 'harvest' ? '#4ade80' : '#38bdf8';
+
+    const boostOn = Boolean(telemetry.ersBoostActive);
+    this.f1BoostBadgeEl.textContent = boostOn ? 'OVERTAKE ON' : 'OVERTAKE [ALT]';
+    this.f1BoostBadgeEl.style.background = boostOn ? 'rgba(236, 72, 153, 0.32)' : 'rgba(30, 41, 59, 0.9)';
+    this.f1BoostBadgeEl.style.color = boostOn ? '#f9a8d4' : '#64748b';
+    this.f1BoostBadgeEl.style.borderColor = boostOn ? '#ec4899' : 'rgba(100, 116, 139, 0.3)';
+
+    const socPct = Math.round(Math.max(0, Math.min(1, telemetry.ersBatterySoc)) * 100);
+    this.f1SocBarEl.style.width = `${socPct}%`;
+    this.f1SocBarEl.style.background = socPct > 25 ? '#22c55e' : '#ef4444';
+    this.f1SocValEl.textContent = `${socPct}%`;
+
+    const deployKw = Math.round(telemetry.ersDeployKw ?? 0);
+    const harvestKw = Math.round(telemetry.ersHarvestKw ?? 0);
+    if (deployKw > 1) {
+      this.f1PowerValEl.textContent = `+${deployKw} kW`;
+      this.f1PowerValEl.style.color = boostOn ? '#f472b6' : '#38bdf8';
+    } else if (harvestKw > 1) {
+      this.f1PowerValEl.textContent = `-${harvestKw} kW`;
+      this.f1PowerValEl.style.color = '#facc15';
+    } else {
+      this.f1PowerValEl.textContent = '0 kW';
+      this.f1PowerValEl.style.color = '#64748b';
+    }
+  }
+
+  public setSpaceControlHint(isF1: boolean): void {
+    const el = this.container.querySelector('#hud-space-hint');
+    if (el) {
+      el.innerHTML = isF1 ? '<kbd>SPACE</kbd> Donuts' : '<kbd>SPACE</kbd> Handbrake';
+    }
+  }
+
+  public togglePitMenu(force?: boolean): boolean {
+    this.pitMenuOpen = force !== undefined ? force : !this.pitMenuOpen;
+    if (this.pitMenuEl) {
+      this.pitMenuEl.style.display = this.pitMenuOpen ? 'block' : 'none';
+    }
+    this.syncPitMenuDom();
+    return this.pitMenuOpen;
+  }
+
+  public isPitMenuOpen(): boolean {
+    return this.pitMenuOpen;
+  }
+
+  public setPitPlan(plan: PitStopPlan): void {
+    this.currentPitPlan = { ...plan };
+    this.syncPitMenuDom();
+  }
+
+  private formatCompoundTag(compound: TireCompound | undefined): string {
+    switch (compound) {
+      case 'slick_soft':
+        return 'SOFT';
+      case 'slick_hard':
+        return 'HARD';
+      case 'intermediate':
+        return 'INTER';
+      case 'wet':
+        return 'WET';
+      case 'slick_medium':
+      default:
+        return 'MED';
+    }
+  }
+
+  private syncPitMenuDom(): void {
+    if (!this.pitTiresBtn) return;
+    this.pitTiresBtn.textContent = this.currentPitPlan.changeTires ? 'ON' : 'OFF';
+    this.pitTiresBtn.classList.toggle('is-on', this.currentPitPlan.changeTires);
+    this.pitCompoundBtn.textContent = this.formatCompoundTag(this.currentPitPlan.compound);
+    this.pitFuelValEl.textContent = `${this.currentPitPlan.refuelLiters} L`;
+    this.pitRepairBtn.textContent = this.currentPitPlan.repairAndCool ? 'ON' : 'OFF';
+    this.pitRepairBtn.classList.toggle('is-on', this.currentPitPlan.repairAndCool);
+    this.pitEstEl.textContent = `EST ${computeEstimatedServiceSec(this.currentPitPlan).toFixed(1)}s`;
+  }
+
+  private updateTyreAndPitPanel(
+    telemetry: VehicleTelemetry,
+    pitState: PitLaneState | null
+  ): void {
+    if (!this.tyreBoxes.length) return;
+    const labels = ['FL', 'FR', 'RL', 'RR'];
+    const healthArr = telemetry.tireHealthPercent ?? [100, 100, 100, 100];
+    const tempArr = telemetry.tireTempsC ?? [80, 80, 80, 80];
+    const psiArr = telemetry.tireHotPressurePsi ?? [26.5, 26.5, 26.5, 26.5];
+
+    for (let i = 0; i < 4; i++) {
+      const cell = this.tyreBoxes[i];
+      if (!cell) continue;
+      const health = Math.max(0, Math.min(100, Math.round(healthArr[i] ?? 100)));
+      const tempC = Math.round(tempArr[i] ?? 80);
+      const psi = Number(psiArr[i] ?? 26.5).toFixed(1);
+
+      cell.classList.remove('temp-cold', 'temp-opt', 'temp-hot');
+      if (tempC < 65) cell.classList.add('temp-cold');
+      else if (tempC > 105) cell.classList.add('temp-hot');
+      else cell.classList.add('temp-opt');
+
+      const wearEl = cell.querySelector('.tyre-wear') as HTMLElement | null;
+      const metaEl = cell.querySelector('.tyre-meta') as HTMLElement | null;
+      const posEl = cell.querySelector('.tyre-pos') as HTMLElement | null;
+      if (posEl) posEl.textContent = labels[i];
+      if (wearEl) {
+        wearEl.textContent = `${health}%`;
+        wearEl.style.color = health > 65 ? '#f8fafc' : health > 35 ? '#facc15' : '#ef4444';
+      }
+      if (metaEl) metaEl.textContent = `${tempC}°C • ${psi}`;
+    }
+
+    const compTag = this.formatCompoundTag(telemetry.tireCompound);
+    this.tyreCompoundBadge.textContent = compTag;
+    this.tyreCompoundBadge.className = `hud-compound-pill compound-${compTag.toLowerCase()}`;
+    const fuelL = telemetry.fuelLiters ?? 60;
+    this.fuelReadoutEl.textContent = `${fuelL.toFixed(1)} L`;
+    this.fuelReadoutEl.style.color = fuelL < 8 ? '#ef4444' : '#e2e8f0';
+
+    const limOn = Boolean(pitState?.limiterActive ?? telemetry.pitLimiterActive);
+    const limSpeed = pitState?.speedLimitKmh ?? 60;
+    const isSpeeding = Boolean(pitState?.isSpeeding);
+    this.limiterPillEl.classList.remove('is-active', 'is-speeding');
+    if (isSpeeding) {
+      this.limiterPillEl.classList.add('is-speeding');
+      this.limiterPillEl.textContent = `SPEEDING >${limSpeed}`;
+    } else if (limOn) {
+      this.limiterPillEl.classList.add('is-active');
+      this.limiterPillEl.textContent = `PIT LIM ${limSpeed}`;
+    } else {
+      this.limiterPillEl.textContent = 'LIM [L] OFF';
+    }
+
+    const totalPen = pitState?.totalPenaltySec ?? 0;
+    if (totalPen > 0) {
+      this.penaltyPillEl.style.display = 'inline-block';
+      this.penaltyPillEl.textContent = `+${totalPen}s PEN`;
+    } else {
+      this.penaltyPillEl.style.display = 'none';
+    }
+
+    if (pitState?.inGarageBay && pitState.garageBayNumber !== null) {
+      this.garageBannerEl.style.display = 'flex';
+      this.garageBannerTitleEl.textContent = `GARAGE BAY ${String(pitState.garageBayNumber).padStart(2, '0')} • DRIVE OUT TO BEGIN LAP`;
+    } else {
+      this.garageBannerEl.style.display = 'none';
+    }
+  }
+
+  /**
+   * Renders LMU-style car-local 2D proximity radar (fades in automatically when an
+   * opponent or PB ghost approaches within 26 m, displaying amber <12 m / red <5.5 m proximity arcs).
+   */
+  public updateProximityRadar(
+    playerPos: { x: number; z: number },
+    playerYawRad: number,
+    opponents: Array<{ x: number; z: number; yawRad?: number; color?: string }>
+  ): void {
+    if (!this.radarWrapEl || !this.radarCtx) return;
+
+    const rangeM = 26.0;
+    let closestDistM = Infinity;
+    for (let i = 0; i < opponents.length; i++) {
+      const d = Math.hypot(opponents[i].x - playerPos.x, opponents[i].z - playerPos.z);
+      if (d < closestDistM) closestDistM = d;
+    }
+
+    if (closestDistM > rangeM) {
+      this.radarWrapEl.classList.remove('is-visible');
+      return;
+    }
+    this.radarWrapEl.classList.add('is-visible');
+
+    const ctx = this.radarCtx;
+    const cw = this.radarCanvas.width;
+    const ch = this.radarCanvas.height;
+    const cx = cw * 0.5;
+    const cy = ch * 0.5;
+    const pxPerM = 5.2; // ~15.5m radius inside 164px disc
+
+    ctx.clearRect(0, 0, cw, ch);
+
+    // Subtle dark cockpit disc & lane grid
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, cx - 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(9, 12, 18, 0.78)';
+    ctx.fill();
+    ctx.clip();
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 1;
+    for (const rM of [6, 12]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, rM * pxPerM, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx, 6);
+    ctx.lineTo(cx, ch - 6);
+    ctx.moveTo(6, cy);
+    ctx.lineTo(cw - 6, cy);
+    ctx.stroke();
+
+    const sinY = Math.sin(playerYawRad);
+    const cosY = Math.cos(playerYawRad);
+
+    // Player car footprint (centered, pointing straight up)
+    const carW = 2.0 * pxPerM;
+    const carL = 4.6 * pxPerM;
+    ctx.fillStyle = '#22c55e';
+    ctx.strokeStyle = '#dcfce7';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(cx - carW * 0.5, cy - carL * 0.5, carW, carL);
+    ctx.strokeRect(cx - carW * 0.5, cy - carL * 0.5, carW, carL);
+
+    // Nearby opponents & proximity arcs
+    for (const opp of opponents) {
+      const dx = opp.x - playerPos.x;
+      const dz = opp.z - playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > rangeM) continue;
+
+      const relFwd = dx * sinY + dz * cosY;
+      const relRight = dx * -cosY + dz * sinY;
+      const sx = cx + relRight * pxPerM;
+      const sy = cy - relFwd * pxPerM;
+
+      const relYaw = (opp.yawRad ?? playerYawRad) - playerYawRad;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(-relYaw);
+      ctx.fillStyle = opp.color || '#ef4444';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.fillRect(-carW * 0.5, -carL * 0.5, carW, carL);
+      ctx.strokeRect(-carW * 0.5, -carL * 0.5, carW, carL);
+      ctx.restore();
+
+      if (dist < 12.0) {
+        const bearing = Math.atan2(-relFwd, relRight);
+        const arcColor = dist < 5.5 ? 'rgba(239, 68, 68, 0.92)' : 'rgba(250, 204, 21, 0.85)';
+        ctx.strokeStyle = arcColor;
+        ctx.lineWidth = dist < 5.5 ? 5 : 3.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, cx - 5, bearing - 0.55, bearing + 0.55);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   private updateTimingTower(
@@ -1735,10 +2135,12 @@ export class HostHud {
     dpr: number;
     preset: string;
     sceneName: string;
+    netSummary?: string;
   }): void {
     if (!this.isPerfOverlayVisible || !this.perfStatsTextEl) return;
+    const netPart = stats.netSummary ? ` | NET: ${stats.netSummary}` : '';
     this.perfStatsTextEl.textContent =
-      `FPS: ${Math.round(stats.fps)} (${stats.frameMs.toFixed(1)}ms) | CALLS: ${stats.drawCalls} | TRIS: ${(stats.triangles / 1000).toFixed(0)}k | DPR: ${stats.dpr.toFixed(2)} | ${stats.preset.toUpperCase()} | ${stats.sceneName}`;
+      `FPS: ${Math.round(stats.fps)} (${stats.frameMs.toFixed(1)}ms) | CALLS: ${stats.drawCalls} | TRIS: ${(stats.triangles / 1000).toFixed(0)}k | DPR: ${stats.dpr.toFixed(2)} | ${stats.preset.toUpperCase()} | ${stats.sceneName}${netPart}`;
   }
 
   public setPaintName(name: string): void {

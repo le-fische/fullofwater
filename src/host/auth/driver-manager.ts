@@ -81,17 +81,6 @@ export class DriverManager {
   private currentSocial: SocialAccountState | null = null;
   private sessionToken: string | null = null;
 
-  // Active Pairing Session
-  private activePairToken: string | null = null;
-  private activePairExpiresAt = 0;
-  private activePairDriverTag: string | null = null;
-  private activePairServerConfirmed = false;
-  private activePairHostIp = 'localhost';
-  private pairingSessionPromise: Promise<string | null> | null = null;
-  private initSessionPromise: Promise<void>;
-  private isPhonePairingVerified = false;
-  private pairingPollTimer: ReturnType<typeof setInterval> | null = null;
-
   // Live session telemetry accumulation
   private sessionDistanceMeters = 0;
   private sessionFlightTimeSeconds = 0;
@@ -101,11 +90,9 @@ export class DriverManager {
   // Event callbacks
   public onAuthChange?: (account: UserAccount | null, stats: DriverStats | null) => void;
   public onSocialChange?: (social: SocialAccountState | null) => void;
-  public onPairingStatusChange?: (isPaired: boolean, pairToken: string) => void;
-  public onPairTokenCreated?: (pairToken: string) => void;
 
   constructor() {
-    this.initSessionPromise = this.initSession();
+    void this.initSession();
   }
 
   private async initSession(): Promise<void> {
@@ -566,10 +553,6 @@ export class DriverManager {
     if (this.onAuthChange) {
       this.onAuthChange(this.currentAccount, this.currentStats);
     }
-    const currentTag = this.getDriverTag().trim().toUpperCase();
-    if (this.activePairToken && this.activePairDriverTag && this.activePairDriverTag !== currentTag) {
-      this.activePairServerConfirmed = false;
-    }
   }
 
   // ==========================================
@@ -721,167 +704,6 @@ export class DriverManager {
     this.currentRecords = [];
     this.applySocialState(null);
     this.initSession();
-  }
-
-  // ==========================================
-  // AUTOMATED PHONE CONTROLLER PAIRING
-  // ==========================================
-
-  public async startPairingSession(hostIp: string, forceNew: boolean = false): Promise<string | null> {
-    if (hostIp) {
-      this.activePairHostIp = hostIp;
-    }
-    const tag = this.getDriverTag().trim().toUpperCase();
-    if (
-      !forceNew &&
-      this.activePairToken &&
-      this.activePairServerConfirmed &&
-      Date.now() < this.activePairExpiresAt - 60_000 &&
-      this.activePairDriverTag === tag
-    ) {
-      return this.activePairToken;
-    }
-    if (!forceNew && this.pairingSessionPromise) {
-      return this.pairingSessionPromise;
-    }
-
-    const preferredToken = !forceNew && this.activePairToken ? this.activePairToken : undefined;
-    this.pairingSessionPromise = (async () => {
-      this.stopPairingPoll();
-
-      // Wait briefly for initial session/cookie hydration so the server records the real driverTag.
-      let initTimer: ReturnType<typeof setTimeout> | null = null;
-      try {
-        await Promise.race([
-          this.initSessionPromise,
-          new Promise<void>((resolve) => {
-            initTimer = setTimeout(resolve, 250);
-          }),
-        ]);
-      } finally {
-        if (initTimer !== null) clearTimeout(initTimer);
-      }
-
-      const resolvedTag = this.getDriverTag().trim().toUpperCase();
-      try {
-        const res = await fetch('/api/pair/create', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            driverTag: resolvedTag,
-            hostIp: this.activePairHostIp,
-            ...(preferredToken ? { preferredToken } : {}),
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && data.pairing) {
-            this.activePairToken = data.pairing.pairToken;
-            this.activePairExpiresAt = data.pairing.expiresAt || Date.now() + 15 * 60 * 1000;
-            this.activePairDriverTag = resolvedTag;
-            this.activePairServerConfirmed = true;
-            this.isPhonePairingVerified = Boolean(data.pairing.paired);
-            this.startPairingPoll();
-            if (this.onPairTokenCreated && this.activePairToken) {
-              this.onPairTokenCreated(this.activePairToken);
-            }
-            return this.activePairToken;
-          }
-        }
-      } catch {
-        // Fallback local 6-digit PIN
-      }
-
-      if (forceNew || !this.activePairToken) {
-        this.activePairToken = Math.floor(100000 + Math.random() * 900000).toString();
-      }
-      this.activePairExpiresAt = Date.now() + 15 * 60 * 1000;
-      this.activePairDriverTag = resolvedTag;
-      this.activePairServerConfirmed = false;
-      this.isPhonePairingVerified = false;
-      this.startPairingPoll();
-      if (this.onPairTokenCreated && this.activePairToken) {
-        this.onPairTokenCreated(this.activePairToken);
-      }
-      return this.activePairToken;
-    })().finally(() => {
-      this.pairingSessionPromise = null;
-    });
-
-    return this.pairingSessionPromise;
-  }
-
-  public getActivePairToken(): string | null {
-    return this.activePairToken;
-  }
-
-  public isPhonePaired(): boolean {
-    return this.isPhonePairingVerified;
-  }
-
-  private async ensureServerPairingAlive(): Promise<void> {
-    if (!this.activePairToken) return;
-    const tag = this.getDriverTag().trim().toUpperCase();
-    try {
-      const res = await fetch('/api/pair/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          driverTag: tag,
-          hostIp: this.activePairHostIp,
-          preferredToken: this.activePairToken,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.pairing) {
-          const prevToken = this.activePairToken;
-          this.activePairToken = data.pairing.pairToken;
-          this.activePairExpiresAt = data.pairing.expiresAt || Date.now() + 15 * 60 * 1000;
-          this.activePairDriverTag = tag;
-          this.activePairServerConfirmed = true;
-          if (this.activePairToken !== prevToken && this.onPairTokenCreated && this.activePairToken) {
-            this.onPairTokenCreated(this.activePairToken);
-          }
-        }
-      }
-    } catch {
-      // Retry on next poll
-    }
-  }
-
-  private startPairingPoll(): void {
-    if (this.pairingPollTimer !== null) return;
-    this.pairingPollTimer = setInterval(async () => {
-      if (!this.activePairToken || this.isPhonePairingVerified) return;
-      try {
-        const res = await fetch(`/api/pair/status?token=${encodeURIComponent(this.activePairToken)}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.paired && !this.isPhonePairingVerified) {
-            this.isPhonePairingVerified = true;
-            if (this.onPairingStatusChange) {
-              this.onPairingStatusChange(true, this.activePairToken!);
-            }
-          } else if (
-            data.known === false ||
-            !this.activePairServerConfirmed ||
-            Date.now() >= this.activePairExpiresAt - 120_000
-          ) {
-            await this.ensureServerPairingAlive();
-          }
-        }
-      } catch {
-        // Silently retry
-      }
-    }, 3000);
-  }
-
-  public stopPairingPoll(): void {
-    if (this.pairingPollTimer !== null) {
-      clearInterval(this.pairingPollTimer);
-      this.pairingPollTimer = null;
-    }
   }
 
   // ==========================================

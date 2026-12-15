@@ -209,8 +209,13 @@ export class DrivingAssists {
       const w = clamp((absSpeed - 35.0) / 40.0, 0, 1) * assistStrength;
       if (w > 0) {
         const thetaDeg = clamp(radToDeg(frontAxleVelAngleRad), -maxWheelAngleDeg, maxWheelAngleDeg);
-        // At high speeds (>= 140 km/h) taper peak slip request to avoid excessive front-tire scrub drag
-        const highSpeedScrubTaper = lerp(1.0, 0.68, clamp((absSpeed - 140.0) / 100.0, 0, 1));
+        // At high speeds (>= 140 km/h) taper peak slip request to avoid scrub drag while
+        // preserving ~90% front bite on F1 cars for flat-out high-speed sweepers.
+        const isF1 =
+          (this.profile.class || '').toUpperCase().includes('F1') ||
+          (this.profile.class || '').toUpperCase().includes('FORMULA') ||
+          Boolean(this.profile.activeAero);
+        const highSpeedScrubTaper = lerp(1.0, isF1 ? 0.90 : 0.68, clamp((absSpeed - 140.0) / 100.0, 0, 1));
         const effectiveFrontSlipLimitDeg = this.frontSlipLimitDeg * highSpeedScrubTaper;
         const slipLimitDeg = lerp(maxWheelAngleDeg * 2.0, effectiveFrontSlipLimitDeg, w);
         const desiredDeg = w * thetaDeg + baseTargetAngleDeg;
@@ -256,9 +261,14 @@ export class DrivingAssists {
       (wheelbase * (1.0 + 0.00015 * forwardSpeedMs * forwardSpeedMs));
 
     // Clamp kinematic target yaw rate to what the tires and aerodynamic downforce can physically generate
-    // Mechanical grip (mu ~ 1.85) + aerodynamic downforce (ClA * 0.5 * rho * v^2 / m)
+    // Uses actual vehicle Pacejka peak grip (so high-grip F1 cars are never clamped to GT limits) + aero downforce
     const aeroGripMs2 = (this.profile.aero?.downforceClA ?? 3.42) * 0.5 * 1.225 * forwardSpeedMs * forwardSpeedMs / (this.profile.chassis.massKg || 1245);
-    const maxPhysicalAy = 9.81 * 1.85 + aeroGripMs2;
+    const avgTireD =
+      ((this.profile.tires?.front?.pacejkaLat?.D ?? 1.8) +
+        (this.profile.tires?.rear?.pacejkaLat?.D ?? 1.8)) *
+      0.5;
+    const mechMu = Math.max(1.85, avgTireD * 1.05);
+    const maxPhysicalAy = 9.81 * mechMu + aeroGripMs2;
     const maxPhysicalYawRate = maxPhysicalAy / Math.max(4.0, Math.abs(forwardSpeedMs));
     const clampedTargetYawRate = clamp(targetYawRate, -maxPhysicalYawRate, maxPhysicalYawRate);
 

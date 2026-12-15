@@ -1,6 +1,5 @@
 import { ControllerPacketEncoder, ControllerPacketDecoder, TelemetryPacketEncoder, TelemetryPacketDecoder } from '../src/common/protocol';
 import { OneEuroFilter } from '../src/common/math';
-import { DeviceOrientationManager } from '../src/controller/sensors/orientation';
 import { PacejkaTireModel } from '../src/host/physics/tire-model';
 import { PhysicsWorld } from '../src/host/physics/world';
 import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
@@ -177,66 +176,6 @@ async function runValidationTests() {
   console.log('  ✅ Return to Neutral after stopping from reverse verified.');
 
   console.log('  ✅ Vehicle acceleration, gearbox shifting, ABS braking, and automatic reverse verified in 240 Hz Rapier loop.\n');
-
-  // Test 5: Absolute Truth Horizontal Neutral & Steering Orientation
-  console.log('Test 5: Absolute Truth Horizontal Neutral & Dual-Landscape Orientation...');
-  const orientMgr = new DeviceOrientationManager();
-  const handleMotionPrivate = (orientMgr as unknown as { handleMotion: (e: unknown) => void }).handleMotion.bind(orientMgr);
-
-  // 1. Landscape-Primary Level (gx = 9.8, gy = 0.0) -> must be 0.0 deg
-  for (let i = 0; i < 30; i++) {
-    handleMotionPrivate({ accelerationIncludingGravity: { x: 9.8, y: 0.0, z: 0.0 } });
-  }
-  const telLevelPrimary = orientMgr.getTelemetry();
-  if (Math.abs(telLevelPrimary.angleDeg) > 0.1 || Math.abs(telLevelPrimary.steer) > 0.01) {
-    throw new Error(`Landscape-Primary level angle is ${telLevelPrimary.angleDeg.toFixed(2)} deg, expected 0.0`);
-  }
-
-  // 2. Landscape-Primary Tilt Right (gx = 9.2, gy = 3.35, +20 deg) -> must be +20 deg, steer > 0
-  orientMgr.calibrate();
-  for (let i = 0; i < 30; i++) {
-    handleMotionPrivate({ accelerationIncludingGravity: { x: 9.2, y: 3.35, z: 0.0 } });
-  }
-  const telRightPrimary = orientMgr.getTelemetry();
-  if (Math.abs(telRightPrimary.angleDeg - 20.0) > 1.0 || telRightPrimary.steer <= 0) {
-    throw new Error(`Landscape-Primary right steer failed: angle=${telRightPrimary.angleDeg.toFixed(1)} deg, steer=${telRightPrimary.steer}`);
-  }
-
-  // 3. Landscape-Primary Tilt Left (gx = 9.2, gy = -3.35, -20 deg) -> must be -20 deg, steer < 0
-  orientMgr.calibrate();
-  for (let i = 0; i < 30; i++) {
-    handleMotionPrivate({ accelerationIncludingGravity: { x: 9.2, y: -3.35, z: 0.0 } });
-  }
-  const telLeftPrimary = orientMgr.getTelemetry();
-  if (Math.abs(telLeftPrimary.angleDeg - (-20.0)) > 1.0 || telLeftPrimary.steer >= 0) {
-    throw new Error(`Landscape-Primary left steer failed: angle=${telLeftPrimary.angleDeg.toFixed(1)} deg, steer=${telLeftPrimary.steer}`);
-  }
-
-  // 4. Landscape-Secondary Level (gx = -9.8, gy = 0.0) -> must be 0.0 deg
-  orientMgr.calibrate();
-  for (let i = 0; i < 30; i++) {
-    handleMotionPrivate({ accelerationIncludingGravity: { x: -9.8, y: 0.0, z: 0.0 } });
-  }
-  const telLevelSecondary = orientMgr.getTelemetry();
-  if (Math.abs(telLevelSecondary.angleDeg) > 0.1 || Math.abs(telLevelSecondary.steer) > 0.01) {
-    throw new Error(`Landscape-Secondary level angle is ${telLevelSecondary.angleDeg.toFixed(2)} deg, expected 0.0`);
-  }
-
-  // 5. Vertical Portrait Mode after landscape latch (gx = 0.0, gy = 9.8) -> must be ~90 deg
-  orientMgr.calibrate();
-  for (let i = 0; i < 30; i++) {
-    handleMotionPrivate({ accelerationIncludingGravity: { x: 9.8, y: 0.0, z: 0.0 } });
-  }
-  for (let i = 0; i < 30; i++) {
-    handleMotionPrivate({ accelerationIncludingGravity: { x: 0.0, y: 9.8, z: 0.0 } });
-  }
-  const telPortrait = orientMgr.getTelemetry();
-  if (Math.abs(telPortrait.angleDeg - 90.0) > 2.0) {
-    throw new Error(`Vertical portrait should measure ~90 deg, got ${telPortrait.angleDeg.toFixed(1)} deg`);
-  }
-  console.log(`  ✅ Landscape-Primary: Level = ${telLevelPrimary.angleDeg.toFixed(1)}°, Tilt Right = +${telRightPrimary.angleDeg.toFixed(1)}°, Tilt Left = ${telLeftPrimary.angleDeg.toFixed(1)}°`);
-  console.log(`  ✅ Landscape-Secondary: Level = ${telLevelSecondary.angleDeg.toFixed(1)}°`);
-  console.log(`  ✅ Vertical Portrait correctly identifies as non-flat (${telPortrait.angleDeg.toFixed(1)}°).\n`);
 
   console.log('🎉 All Phase 1 Validation Tests Passed Successfully!');
 }

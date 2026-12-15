@@ -1469,6 +1469,172 @@ function buildSpecVehicle(opts) {
   };
 }
 
+// src/vehicles/redbull-rb22/rb22-profile.ts
+var RB22_VEHICLE_ID = "redbull_rb22_2026";
+var RB22_WRAP_BOUNDS = {
+  zMin: -2.46,
+  zMax: 2.94,
+  yMin: 0.03,
+  yMax: 1.18,
+  xMin: -0.96,
+  xMax: 0.96,
+  frontBumperZ: 2.25,
+  frontBumperYMax: 0.45
+};
+var RB22_CAMERA_OFFSETS = {
+  cockpitEye: [0, 0.37, 0.4],
+  tcamEye: [0, 0.78, -0.03],
+  tcamLookPitchOffset: -2.2,
+  steeringWheelPos: [0, 0.2, 0.876]
+};
+var REDBULL_RB22_2026 = {
+  id: RB22_VEHICLE_ID,
+  name: "Oracle Red Bull Racing RB22",
+  class: "Formula 1",
+  category: "f1",
+  trim: "race",
+  year: 2026,
+  description: "2026 Oracle Red Bull Racing RB22 powered by Red Bull Ford 1.6L V6 Turbo-Hybrid (400 kW ICE + 350 kW MGU-K) with FIA X/Z-Mode Active Aero and Boost Overtake.",
+  modelPath: "/assets/cars/redbull_rb22_2026/model.glb",
+  modelOffset: [0, -0.41, 0.153],
+  wrapBounds: RB22_WRAP_BOUNDS,
+  cockpitType: "f1",
+  cockpitEyeOffset: RB22_CAMERA_OFFSETS.cockpitEye,
+  audioProfile: {
+    architecture: "v6turbo",
+    baseFreqHz: 255,
+    cylinders: 6,
+    turboBoost: 1.85,
+    redlineRpm: 15e3
+  },
+  specs: {
+    engine: "1.6L Red Bull Ford V6 Turbo-Hybrid (400 kW ICE + 350 kW MGU-K)",
+    powerPS: 1020,
+    torqueNm: 680,
+    weightKg: 768,
+    topSpeedKmh: 340,
+    topSpeedDrsKmh: 372
+  },
+  chassis: {
+    massKg: 768,
+    cgHeightM: 0.27,
+    frontWeightFraction: 0.455,
+    wheelbaseM: 3.402,
+    trackFrontM: 1.55,
+    trackRearM: 1.472,
+    inertiaTensor: [980, 235, 1180]
+  },
+  suspension: {
+    front: {
+      springNPerM: 148e3,
+      bumpNsPerM: 12800,
+      reboundNsPerM: 15e3,
+      travelM: 0.082,
+      antiRollNmPerRad: 138e3
+    },
+    rear: {
+      springNPerM: 168e3,
+      bumpNsPerM: 14200,
+      reboundNsPerM: 16600,
+      travelM: 0.082,
+      antiRollNmPerRad: 148e3
+    }
+  },
+  tires: {
+    compound: "slick_soft",
+    front: {
+      radiusM: 0.354,
+      widthM: 0.28,
+      pacejkaLat: { B: 15.8, C: 1.9, D: 2.52, E: 0.95 },
+      pacejkaLong: { B: 16.5, C: 1.72, D: 2.46, E: 0.95 }
+    },
+    rear: {
+      radiusM: 0.354,
+      widthM: 0.375,
+      pacejkaLat: { B: 15.8, C: 1.9, D: 2.66, E: 0.95 },
+      pacejkaLong: { B: 16.5, C: 1.72, D: 2.6, E: 0.95 }
+    }
+  },
+  steering: {
+    maxWheelAngleDeg: 23,
+    maxRateDegPerS: 480,
+    highSpeedLockFraction: 0.44,
+    speedSensitivityStartKmh: 60
+  },
+  engine: {
+    type: "hybrid",
+    idleRpm: 4200,
+    redlineRpm: 15e3,
+    limiterRpm: 15300,
+    inertiaKgM2: 0.052,
+    engineBrakeNm: 38,
+    regenBrakeNm: 0,
+    torqueCurve: [
+      [4200, 225],
+      [7e3, 325],
+      [1e4, 385],
+      [11500, 365],
+      [13e3, 330],
+      [14500, 295],
+      [15300, 255]
+    ]
+  },
+  transmission: {
+    type: "sequential",
+    auto: true,
+    ratios: [3.18, 2.5, 2.02, 1.68, 1.44, 1.26, 1.13, 1.03],
+    reverse: -3.45,
+    finalDrive: 4.82,
+    shiftTimeS: 0.015,
+    upshiftRpm: 14600,
+    downshiftRpm: 10200
+  },
+  brakes: {
+    maxTorqueNm: 8600,
+    frontBias: 0.595,
+    padFrictionCoeff: 0.58,
+    initialTempC: 360
+  },
+  aero: {
+    dragCdA: 0.91,
+    downforceClA: 6.55,
+    aeroBalanceFront: 0.476,
+    drs: {
+      dragReduction: 0.44,
+      downforceReduction: 0.44
+    }
+  },
+  activeAero: {
+    straightlineDragReduction: 0.44,
+    straightlineDownforceReduction: 0.44,
+    aeroBalanceDelta: -5e-3,
+    minSpeedKmh: 80,
+    maxSteerDeg: 3.2,
+    maxLateralG: 1.85,
+    openTimeS: 0.22,
+    closeTimeS: 0.12
+  },
+  ers: {
+    batteryCapacityMj: 4,
+    maxLapHarvestMj: 8.5,
+    maxDeployKw: 350,
+    maxHarvestKw: 350,
+    standardTaperStartKmh: 290,
+    standardTaperEndKmh: 355,
+    overtakeHoldKmh: 337,
+    overtakeTaperEndKmh: 368,
+    maxMgukWheelTorqueNm: 3800
+  },
+  assists: {
+    tractionControl: 0,
+    abs: false,
+    stability: 0.3,
+    counterSteer: 0.28,
+    throttleRampS: 0.07,
+    brakeRampS: 0.06
+  }
+};
+
 // src/common/vehicle-registry.ts
 var PORSCHE_WRAP_BOUNDS = {
   zMin: -2.36,
@@ -2419,6 +2585,7 @@ var TOYOTA_GR_SUPRA_GT4_EVO = buildSpecVehicle({
 });
 var VEHICLE_DATABASE = {
   porsche_911_rsr_19_992: PORSCHE_992_RSR,
+  redbull_rb22_2026: REDBULL_RB22_2026,
   formula_apex_2026: FORMULA_APEX_2026,
   porsche_963_lmdh: PORSCHE_963_LMDH,
   oreca_07_gibson: ORECA_07_GIBSON,
@@ -2473,6 +2640,7 @@ var VALID_COMPOUNDS = /* @__PURE__ */ new Set([
   "slick_soft",
   "slick_medium",
   "slick_hard",
+  "intermediate",
   "wet"
 ]);
 var VALID_GEAR_SETS = /* @__PURE__ */ new Set(["short", "standard", "long"]);
@@ -4731,299 +4899,8 @@ var DriverDatabase = class {
 };
 var globalDriverDatabase = new DriverDatabase({ enablePersistence: true });
 
-// src/server/pair-signal-store.ts
-import { getCache } from "@vercel/functions";
-var cachedNamespace = null;
-function isRuntimeCacheEnabled() {
-  return typeof process !== "undefined" && process.env?.VERCEL === "1";
-}
-function getPairCache() {
-  if (!isRuntimeCacheEnabled()) return null;
-  if (cachedNamespace) return cachedNamespace;
-  try {
-    cachedNamespace = getCache({ namespace: "fow-pair" });
-    return cachedNamespace;
-  } catch {
-    return null;
-  }
-}
-function iceKey(candidate) {
-  if (!candidate) return "";
-  if (typeof candidate.candidate === "string" && candidate.candidate.length > 0) {
-    return candidate.candidate;
-  }
-  try {
-    return JSON.stringify(candidate);
-  } catch {
-    return String(candidate);
-  }
-}
-async function savePairingSession(tokenObj) {
-  const cache = getPairCache();
-  if (!cache) return;
-  try {
-    await cache.set(`sess:${tokenObj.pairToken}`, tokenObj, { ttl: 900 });
-  } catch {
-  }
-}
-async function markPairVerified(pairToken, driverTag, db) {
-  const cleanToken = (pairToken || "").replace(/[\s-]+/g, "").trim();
-  const localRes = db.verifyPairingSession(cleanToken, driverTag);
-  const cache = getPairCache();
-  if (!localRes.success && localRes.message && localRes.message !== "Invalid pairing token.") {
-    return localRes;
-  }
-  let resolvedToken = localRes.tokenObj;
-  if (!resolvedToken && cache) {
-    try {
-      const cachedSess = await cache.get(`sess:${cleanToken}`);
-      if (cachedSess) {
-        if (Date.now() > cachedSess.expiresAt) {
-          return { success: false, message: "Pairing token has expired." };
-        }
-        if (driverTag && cachedSess.driverTag !== driverTag.trim().toUpperCase()) {
-          return { success: false, message: "Driver tag does not match host pairing session." };
-        }
-        cachedSess.paired = true;
-        resolvedToken = cachedSess;
-        db.upsertPairingSession(cachedSess);
-        await cache.set(`sess:${cleanToken}`, cachedSess, { ttl: 900 });
-      }
-    } catch {
-    }
-  }
-  if (!resolvedToken && isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken)) {
-    const now = Date.now();
-    const resolvedTag2 = (driverTag || "RACER").trim().toUpperCase();
-    resolvedToken = {
-      pairToken: cleanToken,
-      driverTag: resolvedTag2,
-      hostIp: "vercel",
-      createdAt: now,
-      expiresAt: now + 15 * 60 * 1e3,
-      paired: true
-    };
-    db.upsertPairingSession(resolvedToken);
-    if (cache) {
-      try {
-        await cache.set(`sess:${cleanToken}`, resolvedToken, { ttl: 900 });
-      } catch {
-      }
-    }
-  }
-  const resolvedTag = (driverTag || resolvedToken?.driverTag || "RACER").trim().toUpperCase();
-  if (resolvedToken) {
-    if (cache) {
-      try {
-        await cache.set(`sess:${cleanToken}`, resolvedToken, { ttl: 900 });
-        const verifySlot = {
-          paired: true,
-          driverTag: resolvedTag,
-          verifiedAt: Date.now()
-        };
-        await cache.set(`verify:${cleanToken}`, verifySlot, { ttl: 300 });
-      } catch {
-      }
-    }
-    return { success: true, tokenObj: resolvedToken };
-  }
-  return localRes;
-}
-async function checkPairVerified(pairToken, db) {
-  const cleanToken = (pairToken || "").replace(/[\s-]+/g, "").trim();
-  const localStatus = db.checkPairingStatus(cleanToken);
-  if (localStatus.paired) {
-    return localStatus;
-  }
-  const cache = getPairCache();
-  if (!cache) {
-    return localStatus;
-  }
-  try {
-    const verifySlot = await cache.get(`verify:${cleanToken}`);
-    if (verifySlot && verifySlot.paired) {
-      return {
-        known: true,
-        paired: true,
-        driverTag: verifySlot.driverTag || localStatus.driverTag,
-        expiresAt: localStatus.expiresAt
-      };
-    }
-    if (!localStatus.known) {
-      const cachedSess = await cache.get(`sess:${cleanToken}`);
-      if (cachedSess && Date.now() <= cachedSess.expiresAt) {
-        db.upsertPairingSession(cachedSess);
-        return {
-          known: true,
-          paired: Boolean(cachedSess.paired),
-          driverTag: cachedSess.driverTag,
-          expiresAt: cachedSess.expiresAt
-        };
-      }
-    }
-  } catch {
-  }
-  return localStatus;
-}
-async function pushPairSignal(pairToken, from, type, payload, db) {
-  const cleanToken = (pairToken || "").replace(/[\s-]+/g, "").trim();
-  const pairing = await checkPairVerified(cleanToken, db);
-  if (!pairing.paired && !(isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken))) {
-    return { success: false, message: "Pairing token has not been verified." };
-  }
-  const localRes = db.sendPairSignal(cleanToken, from, type, payload);
-  if (!localRes.success) {
-    return localRes;
-  }
-  const cache = getPairCache();
-  if (!cache) {
-    return localRes;
-  }
-  const now = Date.now();
-  try {
-    if (from === "controller") {
-      const key = `ctrl:${cleanToken}`;
-      const existing = await cache.get(key) || null;
-      if (type === "offer" && payload) {
-        const nextSdp = typeof payload.sdp === "string" ? payload.sdp : "";
-        const sdpChanged = Boolean(existing && existing.offerSdp && existing.offerSdp !== nextSdp);
-        const nextSlot = {
-          offerSdp: nextSdp,
-          offer: payload,
-          ice: sdpChanged ? [] : existing?.ice || [],
-          updatedAt: now
-        };
-        await cache.set(key, nextSlot, { ttl: 300 });
-      } else if (type === "ice" && payload) {
-        const nextSlot = existing || {
-          offerSdp: "",
-          offer: null,
-          ice: [],
-          updatedAt: now
-        };
-        const candidateKey = iceKey(payload);
-        if (candidateKey && !nextSlot.ice.some((item) => iceKey(item) === candidateKey)) {
-          nextSlot.ice.push(payload);
-          if (nextSlot.ice.length > 40) {
-            nextSlot.ice.splice(0, nextSlot.ice.length - 40);
-          }
-        }
-        nextSlot.updatedAt = now;
-        await cache.set(key, nextSlot, { ttl: 300 });
-      }
-    } else {
-      const key = `host:${cleanToken}`;
-      const existing = await cache.get(key) || null;
-      if (type === "answer" && payload) {
-        const nextSdp = typeof payload.sdp === "string" ? payload.sdp : "";
-        const sdpChanged = Boolean(existing && existing.answerSdp && existing.answerSdp !== nextSdp);
-        const nextSlot = {
-          answerSdp: nextSdp,
-          answer: payload,
-          ice: sdpChanged ? [] : existing?.ice || [],
-          updatedAt: now
-        };
-        await cache.set(key, nextSlot, { ttl: 300 });
-      } else if (type === "ice" && payload) {
-        const nextSlot = existing || {
-          answerSdp: "",
-          answer: null,
-          ice: [],
-          updatedAt: now
-        };
-        const candidateKey = iceKey(payload);
-        if (candidateKey && !nextSlot.ice.some((item) => iceKey(item) === candidateKey)) {
-          nextSlot.ice.push(payload);
-          if (nextSlot.ice.length > 40) {
-            nextSlot.ice.splice(0, nextSlot.ice.length - 40);
-          }
-        }
-        nextSlot.updatedAt = now;
-        await cache.set(key, nextSlot, { ttl: 300 });
-      }
-    }
-  } catch {
-  }
-  return localRes;
-}
-async function readPairSignals(pairToken, role, db) {
-  const cleanToken = (pairToken || "").replace(/[\s-]+/g, "").trim();
-  const pairing = await checkPairVerified(cleanToken, db);
-  if (!pairing.paired && !(isRuntimeCacheEnabled() && /^\d{6}$/.test(cleanToken))) {
-    return { success: false, messages: [] };
-  }
-  const localRes = db.pollPairSignal(cleanToken, role);
-  const cache = getPairCache();
-  if (!cache || !cleanToken) {
-    return localRes;
-  }
-  const messages = [...localRes.messages];
-  const seenIce = new Set(
-    messages.filter((m) => m.type === "ice").map((m) => iceKey(m.payload))
-  );
-  try {
-    if (role === "host") {
-      const ctrlSlot = await cache.get(`ctrl:${cleanToken}`);
-      if (ctrlSlot?.offer) {
-        const hasOfferInLocal = messages.some(
-          (m) => m.type === "offer" && m.payload?.sdp === ctrlSlot.offerSdp
-        );
-        if (!hasOfferInLocal) {
-          messages.push({
-            type: "offer",
-            payload: ctrlSlot.offer,
-            timestamp: ctrlSlot.updatedAt || Date.now()
-          });
-        }
-      }
-      if (Array.isArray(ctrlSlot?.ice)) {
-        for (const cand of ctrlSlot.ice) {
-          const k = iceKey(cand);
-          if (k && !seenIce.has(k)) {
-            seenIce.add(k);
-            messages.push({
-              type: "ice",
-              payload: cand,
-              timestamp: ctrlSlot.updatedAt || Date.now()
-            });
-          }
-        }
-      }
-    } else {
-      const hostSlot = await cache.get(`host:${cleanToken}`);
-      if (hostSlot?.answer) {
-        const hasAnswerInLocal = messages.some(
-          (m) => m.type === "answer" && m.payload?.sdp === hostSlot.answerSdp
-        );
-        if (!hasAnswerInLocal) {
-          messages.push({
-            type: "answer",
-            payload: hostSlot.answer,
-            timestamp: hostSlot.updatedAt || Date.now()
-          });
-        }
-      }
-      if (Array.isArray(hostSlot?.ice)) {
-        for (const cand of hostSlot.ice) {
-          const k = iceKey(cand);
-          if (k && !seenIce.has(k)) {
-            seenIce.add(k);
-            messages.push({
-              type: "ice",
-              payload: cand,
-              timestamp: hostSlot.updatedAt || Date.now()
-            });
-          }
-        }
-      }
-    }
-  } catch {
-  }
-  return { success: true, messages };
-}
-
 // src/server/signal-room-store.ts
-import { getCache as getCache2 } from "@vercel/functions";
+import { getCache } from "@vercel/functions";
 var PEER_TTL_SEC = 60;
 var ROOM_TTL_SEC = 90;
 var MESSAGE_TTL_SEC = 60;
@@ -5501,7 +5378,7 @@ function getSharedSignalStore() {
   if (!isSharedSignalStoreEnabled()) return null;
   if (cachedStore) return cachedStore;
   try {
-    cachedStore = new SharedSignalRoomStore(getCache2({ namespace: "fow-signal" }));
+    cachedStore = new SharedSignalRoomStore(getCache({ namespace: "fow-signal" }));
     return cachedStore;
   } catch {
     return null;
@@ -5554,7 +5431,7 @@ async function listSharedPublicSignalRooms() {
 }
 
 // src/server/leaderboard-store.ts
-import { getCache as getCache3 } from "@vercel/functions";
+import { getCache as getCache2 } from "@vercel/functions";
 var BOARD_TTL_SEC = 60 * 60 * 24 * 7;
 var MAX_SHARED_BOARD_ENTRIES = 50;
 var cachedLeaderboardNamespace = null;
@@ -5565,7 +5442,7 @@ function getLeaderboardCache() {
   if (!isSharedLeaderboardEnabled()) return null;
   if (cachedLeaderboardNamespace) return cachedLeaderboardNamespace;
   try {
-    cachedLeaderboardNamespace = getCache3({ namespace: "fow-leaderboard" });
+    cachedLeaderboardNamespace = getCache2({ namespace: "fow-leaderboard" });
     return cachedLeaderboardNamespace;
   } catch {
     return null;
@@ -5775,7 +5652,7 @@ async function resolveServerIceServers(env = process.env, fetchImpl = globalThis
 }
 
 // src/server/setup-store.ts
-import { getCache as getCache4 } from "@vercel/functions";
+import { getCache as getCache3 } from "@vercel/functions";
 var SETUP_TTL_SEC = 60 * 60 * 24 * 30;
 var cachedSetupNamespace = null;
 function isSharedSetupStoreEnabled() {
@@ -5785,7 +5662,7 @@ function getSetupCache() {
   if (!isSharedSetupStoreEnabled()) return null;
   if (cachedSetupNamespace) return cachedSetupNamespace;
   try {
-    cachedSetupNamespace = getCache4({ namespace: "fow-car-setups" });
+    cachedSetupNamespace = getCache3({ namespace: "fow-car-setups" });
     return cachedSetupNamespace;
   } catch {
     return null;
@@ -5966,7 +5843,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       success: true,
       ok: true,
       vercel: process.env.VERCEL === "1",
-      hasRuntimeCache: isRuntimeCacheEnabled(),
+      hasRuntimeCache: isSharedSignalStoreEnabled(),
       timestamp: Date.now()
     });
     return true;
@@ -6456,37 +6333,6 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
     sendJson(res, 200, { success: true, ghost });
     return true;
   }
-  if (pathname === "/api/pair/create" && req.method === "POST") {
-    const body = await readJsonBody(req);
-    if (!body || !body.driverTag) {
-      sendJson(res, 400, { success: false, message: "Missing driverTag." });
-      return true;
-    }
-    const tokenObj = db.createPairingSession(body.driverTag, body.hostIp, body.preferredToken);
-    await savePairingSession(tokenObj);
-    sendJson(res, 200, { success: true, pairing: tokenObj });
-    return true;
-  }
-  if (pathname === "/api/pair/verify" && req.method === "POST") {
-    const body = await readJsonBody(req);
-    if (!body || !body.pairToken) {
-      sendJson(res, 400, { success: false, message: "Missing pairToken." });
-      return true;
-    }
-    const resVerify = await markPairVerified(body.pairToken, body.driverTag, db);
-    sendJson(res, resVerify.success ? 200 : 400, resVerify);
-    return true;
-  }
-  if (pathname === "/api/pair/status" && req.method === "GET") {
-    const pairToken = url.searchParams.get("token") || "";
-    if (!pairToken) {
-      sendJson(res, 400, { success: false, message: "Missing token parameter." });
-      return true;
-    }
-    const status = await checkPairVerified(pairToken, db);
-    sendJson(res, 200, { success: true, ...status });
-    return true;
-  }
   if (pathname === "/api/signal/rooms" && req.method === "GET") {
     const sharedRooms = await listSharedPublicSignalRooms();
     sendJson(res, 200, { success: true, rooms: sharedRooms ?? db.listPublicSignalRooms() });
@@ -6530,27 +6376,6 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       return true;
     }
     const result = await pollSharedSignalMessages(room, peerId) ?? db.pollSignalMessages(room, peerId);
-    sendJson(res, 200, result);
-    return true;
-  }
-  if (pathname === "/api/pair/signal/send" && req.method === "POST") {
-    const body = await readJsonBody(req);
-    if (!body || !body.pairToken || !body.from || !body.type) {
-      sendJson(res, 400, { success: false, message: "Missing pairToken, from, or type." });
-      return true;
-    }
-    const result = await pushPairSignal(body.pairToken, body.from, body.type, body.payload, db);
-    sendJson(res, result.success ? 200 : 400, result);
-    return true;
-  }
-  if (pathname === "/api/pair/signal/poll" && req.method === "GET") {
-    const token = url.searchParams.get("token") || "";
-    const role = url.searchParams.get("role") || "controller";
-    if (!token) {
-      sendJson(res, 400, { success: false, message: "Missing token parameter." });
-      return true;
-    }
-    const result = await readPairSignals(token, role, db);
     sendJson(res, 200, result);
     return true;
   }

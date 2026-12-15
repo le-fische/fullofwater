@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { VehicleRegistry } from '../../common/vehicle-registry';
 import { RaycastVehicle } from '../physics/raycast-vehicle';
 import { CockpitRig } from './cockpit/types';
+import { RB22_CAMERA_OFFSETS } from '../../vehicles/redbull-rb22/rb22-profile';
 
 export enum CameraViewMode {
   COCKPIT = 'cockpit',
+  TCAM = 'tcam',
   CHASE = 'chase',
 }
 
@@ -24,6 +26,7 @@ export class DynamicCameraController {
 
   // Driver eye offset in chassis coordinate space (left-hand drive Porsche cockpit: +X is Left)
   private driverEyeOffset = new THREE.Vector3(0.35, 0.72, -0.28);
+  private tcamOffset = new THREE.Vector3(...RB22_CAMERA_OFFSETS.tcamEye);
 
   // Chase camera parameters
   private chaseOffset = new THREE.Vector3(0, 1.8, -5.5);
@@ -99,13 +102,27 @@ export class DynamicCameraController {
   }
 
   cycleView(): void {
-    this.mode =
-      this.mode === CameraViewMode.COCKPIT
-        ? CameraViewMode.CHASE
-        : CameraViewMode.COCKPIT;
+    const isF1 = this.cockpit?.type === 'f1';
+    if (isF1) {
+      this.mode =
+        this.mode === CameraViewMode.COCKPIT
+          ? CameraViewMode.TCAM
+          : this.mode === CameraViewMode.TCAM
+            ? CameraViewMode.CHASE
+            : CameraViewMode.COCKPIT;
+    } else {
+      this.mode =
+        this.mode === CameraViewMode.COCKPIT
+          ? CameraViewMode.CHASE
+          : CameraViewMode.COCKPIT;
+    }
 
     this.camera.fov =
-      this.mode === CameraViewMode.COCKPIT ? (this.cockpit?.verticalFov ?? 82) : 60;
+      this.mode === CameraViewMode.COCKPIT
+        ? (this.cockpit?.verticalFov ?? 82)
+        : this.mode === CameraViewMode.TCAM
+          ? 74
+          : 60;
     this.camera.updateProjectionMatrix();
     this.recenterFreeLook();
   }
@@ -130,6 +147,8 @@ export class DynamicCameraController {
 
     if (this.mode === CameraViewMode.COCKPIT) {
       this.updateCockpitView(dt, this.scratchCarPos, this.scratchCarQuat, telemetry.longitudinalG, speedKmh);
+    } else if (this.mode === CameraViewMode.TCAM) {
+      this.updateTcamView(dt, this.scratchCarPos, this.scratchCarQuat);
     } else {
       this.updateChaseView(dt, this.scratchCarPos, this.scratchCarQuat, speedKmh);
     }
@@ -176,6 +195,39 @@ export class DynamicCameraController {
         .addScaledVector(this.scratchFwd, 40.0)
         .addScaledVector(this.scratchCarUp, -1.5);
 
+      this.camera.lookAt(this.currentCameraLookAt);
+    }
+  }
+
+  private updateTcamView(
+    _dt: number,
+    carPos: THREE.Vector3,
+    carQuat: THREE.Quaternion
+  ): void {
+    const tcamFov = 74;
+    if (Math.abs(this.camera.fov - tcamFov) > 0.05) {
+      this.camera.fov = tcamFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.scratchEyeWorld.copy(this.tcamOffset).applyQuaternion(carQuat).add(carPos);
+    this.scratchCarUp.set(0, 1, 0).applyQuaternion(carQuat);
+
+    if (this.isRearViewActive) {
+      this.scratchRearMount.set(0, 1.0, -0.35).applyQuaternion(carQuat).add(carPos);
+      this.camera.position.copy(this.scratchRearMount);
+      this.camera.up.copy(this.scratchCarUp);
+      this.scratchRearLook.set(0, -0.1, -50).applyQuaternion(carQuat).add(this.scratchRearMount);
+      this.camera.lookAt(this.scratchRearLook);
+    } else {
+      this.currentCameraPos.copy(this.scratchEyeWorld);
+      this.camera.position.copy(this.currentCameraPos);
+      this.camera.up.copy(this.scratchCarUp);
+      this.scratchFwd.set(0, 0, 1).applyQuaternion(carQuat);
+      this.currentCameraLookAt
+        .copy(this.scratchEyeWorld)
+        .addScaledVector(this.scratchFwd, 40.0)
+        .addScaledVector(this.scratchCarUp, RB22_CAMERA_OFFSETS.tcamLookPitchOffset);
       this.camera.lookAt(this.currentCameraLookAt);
     }
   }

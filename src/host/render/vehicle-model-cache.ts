@@ -4,6 +4,8 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
 import { VehicleModelAdapter } from './livery-system';
 import { StandardWrapMapper } from './standard-wrap-mapper';
+import { backupOriginalModelState } from '../../vehicles/redbull-rb22/rb22-livery';
+import { RB22_VEHICLE_ID } from '../../vehicles/redbull-rb22/rb22-profile';
 
 const templates = new Map<string, THREE.Group>();
 const loading = new Map<string, Promise<THREE.Group>>();
@@ -29,7 +31,10 @@ export async function loadVehicleTemplate(vehicleId: string): Promise<THREE.Grou
       template.rotation.set(0, 0, 0);
       template.scale.set(1, 1, 1);
       VehicleModelAdapter.sanitizeModel(template);
-      StandardWrapMapper.applyToModel(template, entry.wrapBounds);
+      backupOriginalModelState(template);
+      if (vehicleId !== RB22_VEHICLE_ID) {
+        StandardWrapMapper.applyToModel(template, entry.wrapBounds);
+      }
       template.updateMatrixWorld(true);
       templates.set(vehicleId, template);
       loading.delete(vehicleId);
@@ -60,6 +65,7 @@ export function cloneVehicleModel(vehicleId: string, sourceTemplate?: THREE.Grou
       if (vehicleId === 'porsche_911_rsr_19_992') child.userData.sharedPorscheGeometry = true;
     }
   });
+  backupOriginalModelState(clone);
   return clone;
 }
 

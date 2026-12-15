@@ -23,6 +23,7 @@ export class Drivetrain {
   private manualMode = false;
   private clutchInput = 0;
   private pendingGearCommand: 'up' | 'down' | 'neutral' | 'reverse' | null = null;
+  private donutLimiterPhase = 0;
 
   constructor(profile: CarProfile) {
     this.profile = profile;
@@ -146,7 +147,8 @@ export class Drivetrain {
     rearWheelAvgSpeed: number,
     carSpeedKmh: number,
     tcTorqueFactor = 1.0,
-    clutchInput = 0
+    clutchInput = 0,
+    donutMode = false
   ): {
     wheelTorqueNm: number;
     rpm: number;
@@ -225,12 +227,17 @@ export class Drivetrain {
       }
     }
 
-    // Direction & Neutral/Reverse transition logic:
+    // Direction & Neutral/Reverse transition logic (bypassed cleanly when holding F1 Donuts mode):
     // Standstill threshold: < 0.6 km/h (~0.16 m/s) is true standstill.
     // While rolling forward (>= 0.6 km/h), vehicle stays in 1st gear (1), never prematurely dropping to Neutral.
     // At true standstill (< 0.6 km/h), vehicle sits in Neutral (N = 0) with clutch open.
     // Pressing throttle drops into 1st gear (1) to launch; holding brake engages Reverse (-1).
-    if (!this.manualMode) {
+    if (donutMode) {
+      this.currentGear = 1;
+      this.isShifting = false;
+      this.isDownshiftBlip = false;
+      this.reverseHoldTimer = 0;
+    } else if (!this.manualMode) {
       if (Math.abs(carSpeedKmh) < 0.6) {
         if (this.currentGear === -1) {
           // Was reversing and now stopped at standstill (< 0.6 km/h):
@@ -319,8 +326,18 @@ export class Drivetrain {
       targetRpm = limiterRpm;
     }
 
-    // Smooth engine RPM response (rev-matching blip on downshifts overrides normal deceleration)
-    if (this.isShifting && this.isDownshiftBlip) {
+    // Smooth engine RPM response (burnout limiter bounce in donutMode, or rev-matching blip on downshifts)
+    if (donutMode) {
+      let burnoutTargetRpm =
+        idleRpm + Math.max(0.25, effectiveThrottle) * (redlineRpm * 0.96 - idleRpm);
+      if (effectiveThrottle > 0.85 && this.currentRpm > redlineRpm * 0.91) {
+        this.donutLimiterPhase = (this.donutLimiterPhase + dt * 14.0) % 1.0;
+        burnoutTargetRpm += this.donutLimiterPhase < 0.5 ? 240 : -240;
+      } else {
+        this.donutLimiterPhase = 0;
+      }
+      this.currentRpm = lerp(this.currentRpm, burnoutTargetRpm, 1 - Math.exp(-36.0 * dt));
+    } else if (this.isShifting && this.isDownshiftBlip) {
       this.currentRpm = lerp(this.currentRpm, this.targetBlipRpm, 1 - Math.exp(-42.0 * dt));
     } else {
       const rpmBlendSpeed = targetRpm > this.currentRpm ? 28.0 : 18.0;
@@ -335,8 +352,8 @@ export class Drivetrain {
       return (rpm / totRatio) * ((2 * Math.PI * rearRadius) / 60) * 3.6;
     };
 
-    // Automatic sequential shifting logic (when not already shifting)
-    if (!this.manualMode && !this.isShifting && this.currentGear > 0) {
+    // Automatic sequential shifting logic (when not already shifting and not in donut mode)
+    if (!donutMode && !this.manualMode && !this.isShifting && this.currentGear > 0) {
       const currentRatio = ratios[this.currentGear - 1];
       const speedAtUpshift = speedAtRpm(upshiftRpm, currentRatio);
 
@@ -453,7 +470,8 @@ export class Drivetrain {
 
           if (pType === 'hybrid') {
             // ICE compression drag + MGU-K regen generator harvesting
-            const regenNm = this.profile.engine.regenBrakeNm ?? 120;
+            // Cars with dedicated ERS controllers (e.g. 2026 F1 MGU-K + BBW) supply regen via f1Systems instead of stacking here.
+            const regenNm = this.profile.ers ? 0 : (this.profile.engine.regenBrakeNm ?? 120);
             // Electrical regeneration fades below 20 km/h
             const regenFactor = clamp(Math.abs(carSpeedKmh) / 20.0, 0, 1);
             totalRetardationNm = compressionDragNm + regenNm * regenFactor;

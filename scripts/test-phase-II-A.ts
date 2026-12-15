@@ -34,15 +34,9 @@ import {
   PEER_POSE_V4_SIZE,
 } from '../src/host/net/webrtc-lobby';
 import {
-  ControllerPacketEncoder,
-  ControllerPacketDecoder,
-  TelemetryPacketEncoder,
-  TelemetryPacketDecoder,
-  ControllerButtons,
   isSequenceNewer,
   DriverRaceTimingUpdate,
 } from '../src/common/protocol';
-import { HostNetworkBridge } from '../src/host/net/host-server';
 import {
   RemoteCarRig,
   REMOTE_FLAG_BRAKE_LIGHTS,
@@ -221,79 +215,6 @@ async function runPhaseIIASuite(): Promise<void> {
 
     const hostPoll2 = await mockFetchApi(`/api/signal/poll?room=${roomCode}&peerId=${hostPeerId}`, 'GET', undefined, {}, db);
     assert(hostPoll2.data.messages.some((m: any) => m.type === 'webrtc_answer'), 'Host received SDP Answer from Peer 2');
-  }
-
-  // =========================================================================
-  // MII-A.2: DIRECT PHONE-TO-DESKTOP WEBRTC PAIRING (/api/pair/signal/*)
-  // =========================================================================
-  console.log('\n--- Step II-A.2: Direct Phone-to-Desktop WebRTC Pairing Signaling ---');
-  {
-    // 1. Host creates ephemeral 6-digit pair token
-    const pairCreate = await mockFetchApi('/api/pair/create', 'POST', {
-      driverTag: 'LE_DEV',
-      hostIp: '192.168.1.150',
-    }, {}, db);
-    assert(pairCreate.status === 200 && pairCreate.data.pairing, 'Host generated 6-digit session pair token');
-    const pairToken = pairCreate.data.pairing.pairToken;
-    assert(/^\d{6}$/.test(pairToken), `Session pairing token "${pairToken}" is valid 6-digit numeric PIN`);
-
-    const pairVerify = await mockFetchApi('/api/pair/verify', 'POST', {
-      pairToken,
-      driverTag: 'LE_DEV',
-    }, {}, db);
-    assert(pairVerify.status === 200 && pairVerify.data.success,
-      'Pairing token verifies before signaling');
-
-    // 2. Controller posts SDP offer to host over /api/pair/signal/send
-    const ctrlOffer = { type: 'offer', sdp: 'v=0\r\no=MOBILE-CONTROLLER 9999...' };
-    const sendCtrlOffer = await mockFetchApi('/api/pair/signal/send', 'POST', {
-      pairToken,
-      from: 'controller',
-      type: 'offer',
-      payload: ctrlOffer,
-    }, {}, db);
-    assert(sendCtrlOffer.status === 200 && sendCtrlOffer.data.success, 'Controller posted WebRTC offer via pair signal broker');
-
-    // 3. Desktop Host polls offer
-    const hostPairPoll = await mockFetchApi(`/api/pair/signal/poll?token=${pairToken}&role=host`, 'GET', undefined, {}, db);
-    assert(hostPairPoll.data.messages.length === 1 && hostPairPoll.data.messages[0].type === 'offer',
-      'Host retrieved mobile controller WebRTC offer');
-
-    // 4. Desktop Host posts SDP answer
-    const hostAnswer = { type: 'answer', sdp: 'v=0\r\no=DESKTOP-HOST 8888...' };
-    await mockFetchApi('/api/pair/signal/send', 'POST', {
-      pairToken,
-      from: 'host',
-      type: 'answer',
-      payload: hostAnswer,
-    }, {}, db);
-
-    // 5. Controller polls answer
-    const ctrlPairPoll = await mockFetchApi(`/api/pair/signal/poll?token=${pairToken}&role=controller`, 'GET', undefined, {}, db);
-    assert(ctrlPairPoll.data.messages.length === 1 && ctrlPairPoll.data.messages[0].type === 'answer',
-      'Mobile controller retrieved desktop Host WebRTC answer');
-
-    // 6. Direct binary packets round-trip verification (8-byte phone input & 6-byte host telemetry)
-    const ctrlEncoder = new ControllerPacketEncoder();
-    const ctrlDecoder = new ControllerPacketDecoder();
-    const inputBuf = ctrlEncoder.encode(42, -0.425, 0.88, 0.0, ControllerButtons.START_ENGINE);
-    assert(inputBuf.byteLength === 8, 'Phone controller packet is exactly 8 bytes');
-    const decodedInput = ctrlDecoder.decode(inputBuf);
-    assert(decodedInput.seq === 42, 'Input sequence 42 decoded');
-    assertApprox(decodedInput.steer, -0.425, 0.01, 'Steering -0.425 rad decoded');
-    assertApprox(decodedInput.throttle, 0.88, 0.01, 'Throttle 88% decoded');
-    assert((decodedInput.buttons & ControllerButtons.START_ENGINE) !== 0, 'START_ENGINE button decoded');
-
-    const telEncoder = new TelemetryPacketEncoder();
-    const telDecoder = new TelemetryPacketDecoder();
-    const telBuf = telEncoder.encode(0.92, 4, 274, true, true, false, 42);
-    assert(telBuf.byteLength === 6, 'Host telemetry packet is exactly 6 bytes');
-    const decodedTel = telDecoder.decode(telBuf);
-    assertApprox(decodedTel.rpmRatio, 0.92, 0.01, 'RPM ratio 92% decoded');
-    assert(decodedTel.gear === 4, 'Gear 4 decoded');
-    assert(decodedTel.speedKmh === 274, 'Speed 274 km/h decoded');
-    assert(decodedTel.shiftLight === true, 'Shift light active decoded');
-    assert(decodedTel.abs === true, 'ABS flag active decoded');
   }
 
   // =========================================================================
@@ -584,20 +505,6 @@ async function runPhaseIIASuite(): Promise<void> {
     assert(
       !isSequenceNewer(0xffffffff, 0, 32) && !isSequenceNewer(5, 5, 32),
       'Wrap-aware sequence comparison rejects stale and duplicate packets'
-    );
-
-    const received: number[] = [];
-    const bridge = new HostNetworkBridge({
-      onControllerInput: (input) => received.push(input.seq),
-    }) as any;
-    const encoder = new ControllerPacketEncoder();
-    bridge.processIncomingControllerBuffer(encoder.encode(0xffff, 0.1, 0.2, 0, 0));
-    bridge.processIncomingControllerBuffer(encoder.encode(0, 0.3, 0.4, 0, 0));
-    bridge.processIncomingControllerBuffer(encoder.encode(0, 0.5, 0.6, 0, 0));
-    bridge.processIncomingControllerBuffer(encoder.encode(0xffff, 0.7, 0.8, 0, 0));
-    assert(
-      received.length === 2 && received[0] === 0xffff && received[1] === 0,
-      'Phone input rejects duplicate and stale packets across 16-bit sequence rollover'
     );
   }
 

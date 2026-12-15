@@ -37,17 +37,17 @@ export const SURFACE_CATALOG: Record<SurfaceType, SurfaceProperties> = {
   grass: {
     type: 'grass',
     name: 'Trackside Grass',
-    frictionMultiplier: 0.35,
-    rollingResistanceCoeff: 0.040,
-    bumpAmplitudeM: 0.012,
+    frictionMultiplier: 0.34,
+    rollingResistanceCoeff: 0.065,
+    bumpAmplitudeM: 0.016,
     bumpFrequencyHz: 12.0,
   },
   gravel: {
     type: 'gravel',
     name: 'Gravel Runoff Trap',
-    frictionMultiplier: 0.45,
-    rollingResistanceCoeff: 0.280, // Heavy displacement drag that stops runaway cars
-    bumpAmplitudeM: 0.025,
+    frictionMultiplier: 0.42,
+    rollingResistanceCoeff: 0.420, // Heavy displacement drag that stops runaway cars
+    bumpAmplitudeM: 0.028,
     bumpFrequencyHz: 16.0,
   },
 };

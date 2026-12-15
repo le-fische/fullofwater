@@ -1,8 +1,22 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { SplinePoint } from '../streaming/centerline';
-import type { NightLightingMode } from '../../common/circuit-features';
+import {
+  isDistanceInWrappedRange,
+  type CircuitFeatures,
+  type CircuitPitLaneConfig,
+  type NightLightingMode,
+} from '../../common/circuit-features';
 import { mergeStaticGroupByMaterial } from './geometry-batching';
+import {
+  assignPlayerGarageIndex,
+  buildModularBarrierZones,
+  buildModularPitComplex,
+  createAtlasNumberPlaneGeometry,
+  createNumberPlateAtlasMaterial,
+  type GarageBaySpec,
+  type ModularOrientationAudit,
+} from './modular-trackside-assets';
 
 export interface SponsorBridgeDef {
   name: string;
@@ -129,6 +143,29 @@ function isDistanceInAllowedRanges(
   return ranges.some(([startM, endM]) => distanceM >= startM && distanceM <= endM);
 }
 
+export interface ExplicitBrakingZoneSpec {
+  apexDistM: number;
+  turnInDistM: number;
+  side: -1 | 1; // -1 = driver left outside, +1 = driver right outside
+  labels: number[];
+  cornerSpeedMs: number;
+  approachSpeedMs: number;
+}
+
+const EXPLICIT_BRAKING_ZONES: Record<string, ExplicitBrakingZoneSpec[]> = {
+  // 1:1 FIA Grade 1 braking zones for Circuit de Spa-Francorchamps (zero boards at flat-out Eau Rouge, Raidillon, Blanchimont)
+  spa_francorchamps: [
+    { apexDistM: 400, turnInDistM: 355, side: -1, labels: [150, 100, 50], cornerSpeedMs: 18, approachSpeedMs: 72 },   // T1 La Source
+    { apexDistM: 2435, turnInDistM: 2385, side: -1, labels: [200, 150, 100, 50], cornerSpeedMs: 28, approachSpeedMs: 88 }, // T5 Les Combes
+    { apexDistM: 3060, turnInDistM: 2980, side: -1, labels: [150, 100, 50], cornerSpeedMs: 24, approachSpeedMs: 68 }, // T8 Bruxelles / Rivage
+    { apexDistM: 3305, turnInDistM: 3255, side: 1, labels: [100, 50], cornerSpeedMs: 34, approachSpeedMs: 58 },      // T9 Speaker's Corner / No-Name
+    { apexDistM: 3815, turnInDistM: 3770, side: 1, labels: [150, 100, 50], cornerSpeedMs: 42, approachSpeedMs: 74 }, // T10 Pouhon
+    { apexDistM: 4505, turnInDistM: 4445, side: -1, labels: [150, 100, 50], cornerSpeedMs: 32, approachSpeedMs: 71 }, // T12 Campus / Fagnes
+    { apexDistM: 4965, turnInDistM: 4905, side: -1, labels: [150, 100, 50], cornerSpeedMs: 30, approachSpeedMs: 68 }, // T14 Stavelot
+    { apexDistM: 6745, turnInDistM: 6710, side: -1, labels: [200, 150, 100, 50], cornerSpeedMs: 17, approachSpeedMs: 85 }, // T18 Bus Stop Chicane
+  ],
+};
+
 /**
  * Curvature + deceleration solver that locates authentic braking zones on any closed circuit spline
  * and places distance boards strictly on the outside edge of the upcoming turn.
@@ -148,11 +185,36 @@ export function detectBrakingZones(
     samples[n - 1].distance +
       samples[n - 1].position.distanceTo(samples[0].position)
   );
+  const wrapDist = (d: number) => ((d % totalLengthM) + totalLengthM) % totalLengthM;
+
+  const explicitZones = EXPLICIT_BRAKING_ZONES[(circuitId || '').toLowerCase()];
+  if (explicitZones) {
+    const unitScaleM = profile.unit === 'ft' ? 0.3048 : 1.0;
+    const explicitPlacements: BrakingMarkerPlacement[] = [];
+    for (let zoneIndex = 0; zoneIndex < explicitZones.length; zoneIndex++) {
+      const z = explicitZones[zoneIndex];
+      for (const label of z.labels) {
+        const boardDistM = wrapDist(z.turnInDistM - label * unitScaleM);
+        explicitPlacements.push({
+          zoneIndex,
+          cornerApexDistM: z.apexDistM,
+          turnInDistM: z.turnInDistM,
+          boardDistM,
+          distanceLabelM: label,
+          unit: profile.unit,
+          side: z.side,
+          cornerSpeedMs: z.cornerSpeedMs,
+          approachSpeedMs: z.approachSpeedMs,
+        });
+      }
+    }
+    return explicitPlacements;
+  }
+
   const avgStepM = totalLengthM / n;
   const winSteps = Math.max(2, Math.round(15.0 / Math.max(1.0, avgStepM)));
 
   const wrapIdx = (idx: number) => ((idx % n) + n) % n;
-  const wrapDist = (d: number) => ((d % totalLengthM) + totalLengthM) % totalLengthM;
   const loopDistBetween = (a: number, b: number) => {
     const diff = Math.abs(a - b);
     return Math.min(diff, totalLengthM - diff);
@@ -395,7 +457,10 @@ export class TracksideAssetsManager {
   private rapierWorld: RAPIER.World;
   private materials: THREE.Material[] = [];
   private textures: THREE.Texture[] = [];
-  private brakingBoardMaterials: THREE.MeshStandardMaterial[] = [];
+  private brakingBoardMaterials: THREE.MeshBasicMaterial[] = [];
+  private signMaterials: THREE.MeshBasicMaterial[] = [];
+  private pitCorridorPoints: THREE.Vector3[] = [];
+  private pitCorridorHalfWidths: number[] = [];
   private brakingMarkerCount = 0;
   private colliders: RAPIER.Collider[] = [];
 
@@ -416,6 +481,16 @@ export class TracksideAssetsManager {
 
   // Dedicated Pit Lane State
   public pitBoxes: PitBox[] = [];
+  public garageBays: GarageBaySpec[] = [];
+  public pitOuterWallJunctions: { entryGapM: number; exitGapM: number } | null = null;
+  public orientationAudit: ModularOrientationAudit = {
+    negativeDetCount: 0,
+    garageBaysChecked: 0,
+    garageMinDot: 1,
+    pitWallStandsChecked: 0,
+    pitWallMinDot: 1,
+  };
+  public assignedGarageIndex = 0;
   public pitEntryDistanceM = 20420;
   public pitExitDistanceM = 250;
   public activePitBoxIndex = 0; // Driver's designated pit stall (Box 1)
@@ -464,17 +539,34 @@ export class TracksideAssetsManager {
   ];
 
   private circuitId: string;
+  private features?: CircuitFeatures;
 
   constructor(
     scene: THREE.Scene,
     rapierWorld: RAPIER.World,
     samples: SplinePoint[],
     circuitId = 'nordschleife',
-    options?: { skipGenericBridges?: boolean; nightLighting?: NightLightingMode }
+    options?: {
+      skipGenericBridges?: boolean;
+      nightLighting?: NightLightingMode;
+      features?: CircuitFeatures;
+      assignedPeerId?: string;
+      assignedGarageIndex?: number;
+    }
   ) {
     this.scene = scene;
     this.rapierWorld = rapierWorld;
     this.circuitId = circuitId;
+    this.features = options?.features;
+    const totalGarages = Math.max(
+      1,
+      this.features?.pitLane?.garageCount ?? this.features?.pitLane?.stallCount ?? 1
+    );
+    this.assignedGarageIndex =
+      options?.assignedGarageIndex !== undefined
+        ? Math.max(0, Math.min(totalGarages - 1, options.assignedGarageIndex))
+        : assignPlayerGarageIndex(options?.assignedPeerId, totalGarages);
+    this.activePitBoxIndex = this.assignedGarageIndex;
     this.nightLightingMode = options?.nightLighting ?? 'none';
     this.maxPooledFloodlights = this.nightLightingMode === 'full' ? 6 : 3;
     this.group = new THREE.Group();
@@ -489,10 +581,54 @@ export class TracksideAssetsManager {
         this.buildSponsorBridges(samples);
       }
       this.buildBrakingMarkers(samples);
-      // Catch fences and tire barriers removed per user directive (clean basic Armco guardrails only)
       this.buildDedicatedPitLane(samples);
+      if (this.features?.barrierZones && this.features.barrierZones.length > 0) {
+        const totalLengthM = Math.max(
+          1,
+          samples[samples.length - 1].distance +
+            samples[samples.length - 1].position.distanceTo(samples[0].position)
+        );
+        buildModularBarrierZones(
+          {
+            group: this.group,
+            rapierWorld: this.rapierWorld,
+            colliders: this.colliders,
+            materials: this.materials,
+            textures: this.textures,
+            samples,
+            totalLengthM,
+            orientationAudit: this.orientationAudit,
+            samplePoseAtWrappedDistance: (s, d, t) =>
+              this.samplePoseAtWrappedDistance(s, d, t),
+            makeSignMaterial: (k, draw, hex) => this.makePitSignMaterial(k, draw, hex),
+          },
+          this.features
+        );
+      }
       mergeStaticGroupByMaterial(this.group, { namePrefix: 'Trackside_Merged' });
     }
+  }
+
+  public assignGarage(peerId?: string, occupiedIndices?: Set<number>): GarageBaySpec | null {
+    if (this.garageBays.length === 0) return null;
+    const preferred = assignPlayerGarageIndex(peerId, this.garageBays.length, occupiedIndices);
+    if (this.garageBays[preferred]?.isOpen) {
+      this.assignedGarageIndex = preferred;
+      this.activePitBoxIndex = preferred;
+      return this.garageBays[preferred];
+    }
+    const fallbackOpen = this.garageBays.find((b) => b.isOpen);
+    if (fallbackOpen) {
+      this.assignedGarageIndex = fallbackOpen.bayNumber - 1;
+      this.activePitBoxIndex = this.assignedGarageIndex;
+      return fallbackOpen;
+    }
+    return this.garageBays[this.assignedGarageIndex] ?? this.garageBays[0] ?? null;
+  }
+
+  public getAssignedGarage(): GarageBaySpec | null {
+    if (this.garageBays.length === 0) return null;
+    return this.garageBays[this.assignedGarageIndex] ?? this.garageBays[0] ?? null;
   }
 
   private initFloodlightPool(): void {
@@ -533,14 +669,16 @@ export class TracksideAssetsManager {
   private buildSponsorBridges(samples: SplinePoint[]): void {
     const steelMat = new THREE.MeshStandardMaterial({
       color: 0x52525b,
-      metalness: 0.85,
-      roughness: 0.35,
+      metalness: 0.72,
+      roughness: 0.52,
+      envMapIntensity: 0.16,
       name: 'Bridge_Truss_Steel',
     });
     const housingMat = new THREE.MeshStandardMaterial({
       color: 0x18181b,
-      roughness: 0.5,
-      metalness: 0.7,
+      roughness: 0.65,
+      metalness: 0.45,
+      envMapIntensity: 0.12,
       name: 'Bridge_Floodlight_Housing',
     });
     this.materials.push(steelMat, housingMat);
@@ -603,7 +741,7 @@ export class TracksideAssetsManager {
       bridgeGroup.add(beamMesh);
 
       // 3. Branded Sponsor Fascia Board
-      let bannerMat: THREE.Material;
+      let bannerMat: THREE.MeshBasicMaterial;
       if (typeof document !== 'undefined') {
         const canvas = document.createElement('canvas');
         canvas.width = 1024;
@@ -627,18 +765,19 @@ export class TracksideAssetsManager {
         ctx.fillText(def.sponsorText, 512, 64);
 
         const bannerTex = new THREE.CanvasTexture(canvas);
+        bannerTex.colorSpace = THREE.SRGBColorSpace;
         bannerTex.anisotropy = 4;
         this.textures.push(bannerTex);
-        bannerMat = new THREE.MeshStandardMaterial({
+        bannerMat = new THREE.MeshBasicMaterial({
           map: bannerTex,
-          roughness: 0.3,
-          metalness: 0.2,
+          color: 0xd8dee6,
+          toneMapped: true,
         });
+        this.signMaterials.push(bannerMat);
       } else {
-        bannerMat = new THREE.MeshStandardMaterial({
+        bannerMat = new THREE.MeshBasicMaterial({
           color: def.brandColor,
-          roughness: 0.3,
-          metalness: 0.2,
+          toneMapped: true,
         });
       }
       this.materials.push(bannerMat);
@@ -816,6 +955,10 @@ export class TracksideAssetsManager {
    * overhead lollipop rigs, deceleration entry taper, and acceleration exit blend lane.
    */
   private buildDedicatedPitLane(samples: SplinePoint[]): void {
+    if (this.features?.pitLane) {
+      this.buildConfiguredPitLane(samples, this.features.pitLane);
+      return;
+    }
     const totalSamples = samples.length;
     const totalLengthM = samples[totalSamples - 1].distance || 20832.0;
 
@@ -991,10 +1134,1931 @@ export class TracksideAssetsManager {
     }
   }
 
+  private samplePoseAtWrappedDistance(
+    samples: SplinePoint[],
+    rawDistM: number,
+    totalLengthM: number
+  ): { position: THREE.Vector3; tangent: THREE.Vector3; trackWidth: number } {
+    const wrapped = ((rawDistM % totalLengthM) + totalLengthM) % totalLengthM;
+    let lo = 0;
+    let hi = samples.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (samples[mid].distance <= wrapped) lo = mid;
+      else hi = mid - 1;
+    }
+    const i0 = lo;
+    const i1 = (lo + 1) % samples.length;
+    const d0 = samples[i0].distance;
+    const d1 = i1 === 0 ? totalLengthM : samples[i1].distance;
+    const span = Math.max(0.001, d1 - d0);
+    const alpha = Math.max(0, Math.min(1, (wrapped - d0) / span));
+
+    const position = new THREE.Vector3().lerpVectors(
+      samples[i0].position,
+      samples[i1].position,
+      alpha
+    );
+    const tangent = new THREE.Vector3()
+      .lerpVectors(samples[i0].tangent, samples[i1].tangent, alpha)
+      .normalize();
+    const trackWidth = THREE.MathUtils.lerp(samples[i0].trackWidth, samples[i1].trackWidth, alpha);
+    return { position, tangent, trackWidth };
+  }
+
+  private makePitSignMaterial(
+    key: string,
+    draw: (ctx: CanvasRenderingContext2D) => void,
+    fallbackHex: number
+  ): THREE.MeshBasicMaterial {
+    if (typeof document === 'undefined') {
+      const mat = new THREE.MeshBasicMaterial({
+        color: fallbackHex,
+        toneMapped: true,
+        name: `Pit_Sign_${key}`,
+      });
+      this.materials.push(mat);
+      return mat;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 192;
+    const ctx = canvas.getContext('2d')!;
+    draw(ctx);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    this.textures.push(tex);
+    // Use reflection-free matte MeshBasicMaterial so signage never washes out with glare under sun, dusk, or headlights
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: 0xdce2e8,
+      toneMapped: true,
+      name: `Pit_Sign_${key}`,
+    });
+    this.materials.push(mat);
+    this.signMaterials.push(mat);
+    return mat;
+  }
+
+  private buildConfiguredPitLane(samples: SplinePoint[], pit: CircuitPitLaneConfig): void {
+    const totalSamples = samples.length;
+    const totalLengthM = Math.max(
+      1,
+      samples[totalSamples - 1].distance +
+        samples[totalSamples - 1].position.distanceTo(samples[0].position)
+    );
+
+    this.pitEntryDistanceM = pit.entryStartM;
+    this.pitExitDistanceM = pit.exitEndM;
+    this.pitBoxes = [];
+    this.pitCorridorPoints = [];
+    this.pitCorridorHalfWidths = [];
+
+    const unwrapRelativeTo = (d: number, anchor: number): number => {
+      let val = d;
+      if (val < anchor - 50) val += totalLengthM;
+      return val;
+    };
+
+    const wallStartUnwrapped = pit.wallStartM;
+    const wallEndUnwrapped = unwrapRelativeTo(pit.wallEndM, wallStartUnwrapped);
+    const exitEndUnwrapped = unwrapRelativeTo(pit.exitEndM, wallStartUnwrapped);
+
+    // Precompute drivable pit corridor centerline points for fast O(N) isInPitLane checks across entry + exit
+    const entryAnchor = wallStartUnwrapped - Math.max(0, ((wallStartUnwrapped - pit.entryStartM + totalLengthM) % totalLengthM));
+    for (let d = entryAnchor; d <= exitEndUnwrapped; d += 15.0) {
+      if (pit.hairpinBypass && d > pit.hairpinBypass.fromDistM && d < pit.hairpinBypass.toDistM) {
+        continue; // Populated accurately from Hermite bypass curve below
+      }
+      const pose = this.samplePoseAtWrappedDistance(samples, d, totalLengthM);
+      const fwd = pose.tangent;
+      const driverRight = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+      const pitDir = pit.side === 'right' ? driverRight : driverRight.negate();
+      const offset =
+        d >= 450 && d <= 2000 && pit.exitWallOffsetM !== undefined
+          ? pit.exitWallOffsetM + 3.0
+          : pit.wallOffsetM + 5.2;
+      this.pitCorridorPoints.push(pose.position.clone().addScaledVector(pitDir, offset));
+      this.pitCorridorHalfWidths.push(pit.laneWidthM * 0.5);
+    }
+
+    const pitWallMat = new THREE.MeshStandardMaterial({
+      color: 0x9ca3af,
+      roughness: 0.90,
+      metalness: 0.02,
+      envMapIntensity: 0.04,
+      name: 'Pit_Wall_Concrete',
+    });
+    const pitDeckMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0.15, 0.16, 0.18),
+      roughness: 0.92,
+      metalness: 0.02,
+      envMapIntensity: 0.05,
+      name: 'Pit_Bypass_Asphalt',
+    });
+    const pitTealMat = new THREE.MeshStandardMaterial({
+      color: 0x1b8f8c,
+      roughness: 0.90,
+      metalness: 0.02,
+      envMapIntensity: 0.04,
+      name: 'Pit_Teal_Runoff',
+    });
+    const whiteLineMat = new THREE.MeshBasicMaterial({
+      color: 0xd8dee6,
+      name: 'Pit_Lane_White_Line',
+    });
+    const pitStopLineMat = new THREE.MeshBasicMaterial({
+      color: 0xd92626,
+      name: 'Pit_Speed_Threshold_Line',
+    });
+    const lollipopMat = new THREE.MeshStandardMaterial({
+      color: 0xeab308,
+      roughness: 0.55,
+      metalness: 0.35,
+      envMapIntensity: 0.12,
+      name: 'Pit_Lollipop_Steel',
+    });
+    const activeMarkMat = new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.72,
+      name: 'Pit_Box_Active_Mark',
+    });
+    const otherMarkMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.62,
+      name: 'Pit_Box_Mark',
+    });
+    const activeSignMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      name: 'Pit_Lollipop_Active_Sign',
+    });
+    const otherSignMat = new THREE.MeshBasicMaterial({
+      color: 0x71717a,
+      name: 'Pit_Lollipop_Sign',
+    });
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.85,
+      metalness: 0.15,
+      envMapIntensity: 0.08,
+      name: 'Pit_Marker_Post',
+    });
+    const signBackMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.0,
+      name: 'Pit_Sign_Back',
+    });
+    this.materials.push(
+      pitWallMat,
+      pitDeckMat,
+      pitTealMat,
+      whiteLineMat,
+      pitStopLineMat,
+      lollipopMat,
+      activeMarkMat,
+      otherMarkMat,
+      activeSignMat,
+      otherSignMat,
+      postMat,
+      signBackMat
+    );
+
+    const up = new THREE.Vector3(0, 1, 0);
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const faceGeo = new THREE.PlaneGeometry(1, 1);
+
+    const sideSign = pit.side === 'right' ? 1 : -1;
+    const buildTangentBasis = (fwd: THREE.Vector3, targetMat: THREE.Matrix4): void => {
+      const zAxis = fwd.clone().normalize();
+      const xAxis = new THREE.Vector3().crossVectors(up, zAxis).normalize(); // driver left
+      const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+      targetMat.makeBasis(xAxis, yAxis, zAxis);
+    };
+
+    const getPitDir = (fwd: THREE.Vector3): THREE.Vector3 => {
+      const driverRight = new THREE.Vector3().crossVectors(fwd, up).normalize();
+      return pit.side === 'right' ? driverRight : driverRight.negate();
+    };
+
+    const rotMat = new THREE.Matrix4();
+    const wallHeightM = 1.10;
+    const wallThicknessM = 0.45;
+
+    // Helper: build indexed continuous extruded concrete wall along spine pts (matches BoxGeometry attributes for batching)
+    const buildContinuousWallGeometry = (
+      pts: THREE.Vector3[],
+      heightM: number,
+      thicknessM: number
+    ): THREE.BufferGeometry => {
+      const n = pts.length;
+      const hw = thicknessM * 0.5;
+      const rightDirs: THREE.Vector3[] = [];
+      let accumDist = 0;
+      const cumDist: number[] = [0];
+      for (let i = 0; i < n; i++) {
+        if (i > 0) {
+          accumDist += pts[i].distanceTo(pts[i - 1]);
+          cumDist.push(accumDist);
+        }
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(n - 1, i + 1)];
+        const tan = new THREE.Vector3(next.x - prev.x, 0, next.z - prev.z);
+        if (tan.lengthSq() < 1e-6) tan.set(0, 0, 1);
+        tan.normalize();
+        const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+        rightDirs.push(right);
+      }
+
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+
+      const pushQuadStrip = (getPair: (i: number) => [THREE.Vector3, THREE.Vector3], flip = false): void => {
+        const base = positions.length / 3;
+        for (let i = 0; i < n; i++) {
+          const [a, b] = getPair(i);
+          positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+          const uCoord = cumDist[i] * 0.25;
+          uvs.push(uCoord, 0, uCoord, 1);
+        }
+        for (let i = 0; i < n - 1; i++) {
+          const i0 = base + i * 2;
+          const i1 = i0 + 1;
+          const i2 = i0 + 2;
+          const i3 = i0 + 3;
+          if (!flip) {
+            indices.push(i0, i1, i2, i1, i3, i2);
+          } else {
+            indices.push(i0, i2, i1, i1, i2, i3);
+          }
+        }
+      };
+
+      const pAt = (i: number, side: -1 | 1, dy: number): THREE.Vector3 => {
+        const p = pts[i];
+        const r = rightDirs[i];
+        return new THREE.Vector3(p.x + r.x * side * hw, p.y + dy, p.z + r.z * side * hw);
+      };
+      const yBot = -0.05;
+      const yTop = heightM - 0.05;
+
+      // Left face (-r), Right face (+r), Top face (+up)
+      pushQuadStrip((i) => [pAt(i, -1, yBot), pAt(i, -1, yTop)], false);
+      pushQuadStrip((i) => [pAt(i, 1, yTop), pAt(i, 1, yBot)], false);
+      pushQuadStrip((i) => [pAt(i, -1, yTop), pAt(i, 1, yTop)], false);
+
+      // Start & end caps
+      const addCap = (idx: number, reverse: boolean): void => {
+        const base = positions.length / 3;
+        const lb = pAt(idx, -1, yBot);
+        const lt = pAt(idx, -1, yTop);
+        const rt = pAt(idx, 1, yTop);
+        const rb = pAt(idx, 1, yBot);
+        positions.push(lb.x, lb.y, lb.z, lt.x, lt.y, lt.z, rt.x, rt.y, rt.z, rb.x, rb.y, rb.z);
+        uvs.push(0, 0, 0, 1, 1, 1, 1, 0);
+        if (!reverse) {
+          indices.push(base, base + 3, base + 1, base + 1, base + 3, base + 2);
+        } else {
+          indices.push(base, base + 1, base + 3, base + 1, base + 2, base + 3);
+        }
+      };
+      addCap(0, false);
+      addCap(n - 1, true);
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // Helper: build indexed continuous ground ribbon along spine pts
+    const buildContinuousRibbonGeometry = (
+      pts: THREE.Vector3[],
+      widthM: number,
+      yOffsetM: number
+    ): THREE.BufferGeometry => {
+      const n = pts.length;
+      const hw = widthM * 0.5;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      let accumDist = 0;
+
+      for (let i = 0; i < n; i++) {
+        if (i > 0) accumDist += pts[i].distanceTo(pts[i - 1]);
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(n - 1, i + 1)];
+        const tan = new THREE.Vector3(next.x - prev.x, 0, next.z - prev.z);
+        if (tan.lengthSq() < 1e-6) tan.set(0, 0, 1);
+        tan.normalize();
+        const r = new THREE.Vector3().crossVectors(tan, up).normalize();
+        const p = pts[i];
+        positions.push(
+          p.x - r.x * hw, p.y + yOffsetM, p.z - r.z * hw,
+          p.x + r.x * hw, p.y + yOffsetM, p.z + r.z * hw
+        );
+        const vCoord = accumDist * 0.1;
+        uvs.push(0, vCoord, 1, vCoord);
+      }
+
+      for (let i = 0; i < n - 1; i++) {
+        const i0 = i * 2;
+        const i1 = i0 + 1;
+        const i2 = i0 + 2;
+        const i3 = i0 + 3;
+        indices.push(i0, i1, i2, i1, i3, i2);
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // Helper: build indexed continuous variable-width ribbon between leftPts and rightPts
+    const buildVariableRibbonGeometry = (
+      leftPts: THREE.Vector3[],
+      rightPts: THREE.Vector3[],
+      yOffsetL: number | number[],
+      yOffsetR: number | number[] = yOffsetL
+    ): THREE.BufferGeometry => {
+      const n = Math.min(leftPts.length, rightPts.length);
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      let accumDist = 0;
+
+      for (let i = 0; i < n; i++) {
+        if (i > 0) {
+          accumDist += leftPts[i].distanceTo(leftPts[i - 1]);
+        }
+        const l = leftPts[i];
+        const r = rightPts[i];
+        const yL = Array.isArray(yOffsetL) ? (yOffsetL[i] ?? 0) : yOffsetL;
+        const yR = Array.isArray(yOffsetR) ? (yOffsetR[i] ?? 0) : yOffsetR;
+        positions.push(l.x, l.y + yL, l.z, r.x, r.y + yR, r.z);
+        const vCoord = accumDist * 0.1;
+        uvs.push(0, vCoord, 1, vCoord);
+      }
+
+      for (let i = 0; i < n - 1; i++) {
+        const i0 = i * 2;
+        const i1 = i0 + 1;
+        const i2 = i0 + 2;
+        const i3 = i0 + 3;
+        indices.push(i0, i1, i2, i1, i3, i2);
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // Helper: triangulate closed strip between two ordered 3D boundaries with guaranteed +up normals
+    const buildTriangulatedStripGeometry = (
+      sideAPts: THREE.Vector3[],
+      sideBPts: THREE.Vector3[],
+      yOffA: number,
+      yOffB: number
+    ): THREE.BufferGeometry | null => {
+      if (sideAPts.length < 2 || sideBPts.length < 2) return null;
+      const ring3D: THREE.Vector3[] = [];
+      const pushFiltered = (pt: THREE.Vector3, yOff: number) => {
+        const cand = new THREE.Vector3(pt.x, pt.y + yOff, pt.z);
+        const prev = ring3D[ring3D.length - 1];
+        if (!prev || Math.hypot(cand.x - prev.x, cand.z - prev.z) > 0.08) {
+          ring3D.push(cand);
+        }
+      };
+      for (const p of sideAPts) pushFiltered(p, yOffA);
+      for (let i = sideBPts.length - 1; i >= 0; i--) pushFiltered(sideBPts[i], yOffB);
+      if (ring3D.length > 2) {
+        const first = ring3D[0];
+        const last = ring3D[ring3D.length - 1];
+        if (Math.hypot(first.x - last.x, first.z - last.z) <= 0.08) ring3D.pop();
+      }
+      if (ring3D.length < 3) return null;
+
+      const contour2D = ring3D.map((p) => new THREE.Vector2(p.x, p.z));
+      const tris = THREE.ShapeUtils.triangulateShape(contour2D, []);
+      if (!tris.length) return null;
+
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      for (const p of ring3D) {
+        positions.push(p.x, p.y, p.z);
+        uvs.push(p.x * 0.05, p.z * 0.05);
+      }
+      const indices: number[] = [];
+      for (const [ia, ib, ic] of tris) {
+        const a = ring3D[ia];
+        const b = ring3D[ib];
+        const c = ring3D[ic];
+        const nx = (b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y);
+        const ny = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+        const nz = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (nx * nx + ny * ny + nz * nz < 1e-8) continue;
+        if (ny < 0) {
+          indices.push(ia, ic, ib);
+        } else {
+          indices.push(ia, ib, ic);
+        }
+      }
+      if (indices.length === 0) return null;
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // Helper: build continuous concrete dividing pit wall + painted white lane lines over [startUnw .. endUnw]
+    const buildWallAndLinesSegment = (
+      startUnw: number,
+      endUnw: number,
+      wallOffsetM: number,
+      includeFastDivider: boolean,
+      fastDividerEndUnw?: number
+    ): void => {
+      const span = Math.max(8, endUnw - startUnw);
+      const count = Math.max(2, Math.round(span / 8.0));
+      const fastDivOffsetM = wallOffsetM + 5.2;
+      const innerEdgeOffsetM = wallOffsetM + 0.50;
+
+      for (let s = 0; s < count; s++) {
+        const d0 = startUnw + (s / count) * span;
+        const d1 = startUnw + ((s + 1) / count) * span;
+        const dMid = 0.5 * (d0 + d1);
+        const p0 = this.samplePoseAtWrappedDistance(samples, d0, totalLengthM);
+        const p1 = this.samplePoseAtWrappedDistance(samples, d1, totalLengthM);
+        const pMid = this.samplePoseAtWrappedDistance(samples, dMid, totalLengthM);
+
+        const segFwd = new THREE.Vector3().subVectors(p1.position, p0.position);
+        const segLen = Math.max(1.0, segFwd.length());
+        segFwd.normalize();
+        const pitDirMid = getPitDir(pMid.tangent);
+        const wallCenter = new THREE.Vector3()
+          .lerpVectors(p0.position, p1.position, 0.5)
+          .addScaledVector(pitDirMid, wallOffsetM);
+
+        buildTangentBasis(segFwd, rotMat);
+
+        const wallSeg = new THREE.Mesh(boxGeo, pitWallMat);
+        wallSeg.name = `Pit_Wall_Seg_${Math.round(dMid)}`;
+        wallSeg.scale.set(wallThicknessM, wallHeightM, segLen * 1.02);
+        wallSeg.position.set(wallCenter.x, wallCenter.y + wallHeightM * 0.5 - 0.05, wallCenter.z);
+        wallSeg.quaternion.setFromRotationMatrix(rotMat);
+        wallSeg.castShadow = true;
+        wallSeg.receiveShadow = true;
+        this.group.add(wallSeg);
+
+        if (includeFastDivider && (fastDividerEndUnw === undefined || dMid <= fastDividerEndUnw)) {
+          const divLine = new THREE.Mesh(boxGeo, whiteLineMat);
+          divLine.scale.set(0.18, 0.02, segLen * 1.02);
+          const divCenter = new THREE.Vector3()
+            .lerpVectors(p0.position, p1.position, 0.5)
+            .addScaledVector(pitDirMid, fastDivOffsetM);
+          divLine.position.set(divCenter.x, divCenter.y + 0.025, divCenter.z);
+          divLine.quaternion.setFromRotationMatrix(rotMat);
+          this.group.add(divLine);
+        }
+
+        const edgeLine = new THREE.Mesh(boxGeo, whiteLineMat);
+        edgeLine.scale.set(0.16, 0.02, segLen * 1.02);
+        const edgeCenter = new THREE.Vector3()
+          .lerpVectors(p0.position, p1.position, 0.5)
+          .addScaledVector(pitDirMid, innerEdgeOffsetM);
+        edgeLine.position.set(edgeCenter.x, edgeCenter.y + 0.025, edgeCenter.z);
+        edgeLine.quaternion.setFromRotationMatrix(rotMat);
+        this.group.add(edgeLine);
+
+        if (s % 2 === 0 || s === count - 1) {
+          const yaw = Math.atan2(segFwd.x, segFwd.z);
+          const bodyDesc = RAPIER.RigidBodyDesc.fixed()
+            .setTranslation(wallCenter.x, wallCenter.y + wallHeightM * 0.5, wallCenter.z)
+            .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) });
+          const rb = this.rapierWorld.createRigidBody(bodyDesc);
+          const colDesc = RAPIER.ColliderDesc.cuboid(wallThicknessM * 0.5, wallHeightM * 0.55, segLen * 0.55)
+            .setFriction(0.6);
+          this.colliders.push(this.rapierWorld.createCollider(colDesc, rb));
+        }
+      }
+    };
+
+    const roadway = pit.roadwayPoints;
+    const hasSurveyedRoadway = Boolean(roadway && roadway.length >= 2);
+
+    const pitSideSignVal = pit.side === 'right' ? 1 : -1;
+    const getSurveyedPoseAtDist = (
+      wrappedDistM: number
+    ): { position: THREE.Vector3; tangent: THREE.Vector3; rDir: THREE.Vector3; widthM: number } | null => {
+      if (!roadway || roadway.length < 2) return null;
+      const rnLocal = roadway.length;
+      const unw: number[] = [];
+      let prevU = roadway[0].trackDistM;
+      for (let i = 0; i < rnLocal; i++) {
+        let u = roadway[i].trackDistM;
+        while (u < prevU - 500) u += totalLengthM;
+        prevU = u;
+        unw.push(u);
+      }
+      let targetU = wrappedDistM;
+      while (targetU < unw[0] - 50) targetU += totalLengthM;
+      if (targetU <= unw[0]) {
+        const tan = new THREE.Vector3(
+          roadway[1].x - roadway[0].x,
+          roadway[1].y - roadway[0].y,
+          roadway[1].z - roadway[0].z
+        ).normalize();
+        const hTan = new THREE.Vector3(tan.x, 0, tan.z).normalize();
+        const rDir = new THREE.Vector3().crossVectors(hTan, up).normalize().multiplyScalar(pitSideSignVal);
+        return {
+          position: new THREE.Vector3(roadway[0].x, roadway[0].y, roadway[0].z),
+          tangent: tan,
+          rDir,
+          widthM: roadway[0].widthM,
+        };
+      }
+      if (targetU >= unw[rnLocal - 1]) {
+        const tan = new THREE.Vector3(
+          roadway[rnLocal - 1].x - roadway[rnLocal - 2].x,
+          roadway[rnLocal - 1].y - roadway[rnLocal - 2].y,
+          roadway[rnLocal - 1].z - roadway[rnLocal - 2].z
+        ).normalize();
+        const hTan = new THREE.Vector3(tan.x, 0, tan.z).normalize();
+        const rDir = new THREE.Vector3().crossVectors(hTan, up).normalize().multiplyScalar(pitSideSignVal);
+        return {
+          position: new THREE.Vector3(
+            roadway[rnLocal - 1].x,
+            roadway[rnLocal - 1].y,
+            roadway[rnLocal - 1].z
+          ),
+          tangent: tan,
+          rDir,
+          widthM: roadway[rnLocal - 1].widthM,
+        };
+      }
+      let idx = 0;
+      for (let i = 0; i < rnLocal - 1; i++) {
+        if (targetU >= unw[i] && targetU <= unw[i + 1]) {
+          idx = i;
+          break;
+        }
+      }
+      const spanU = Math.max(1e-4, unw[idx + 1] - unw[idx]);
+      const frac = Math.max(0, Math.min(1, (targetU - unw[idx]) / spanU));
+      const a = roadway[idx];
+      const b = roadway[idx + 1];
+      const pos = new THREE.Vector3(
+        THREE.MathUtils.lerp(a.x, b.x, frac),
+        THREE.MathUtils.lerp(a.y, b.y, frac),
+        THREE.MathUtils.lerp(a.z, b.z, frac)
+      );
+      const tan = new THREE.Vector3(b.x - a.x, b.y - a.y, b.z - a.z).normalize();
+      const hTan = new THREE.Vector3(tan.x, 0, tan.z).normalize();
+      const rDir = new THREE.Vector3().crossVectors(hTan, up).normalize().multiplyScalar(pitSideSignVal);
+      return {
+        position: pos,
+        tangent: tan,
+        rDir,
+        widthM: THREE.MathUtils.lerp(a.widthM, b.widthM, frac),
+      };
+    };
+
+    // 1. Concrete Dividing Pit Wall + Smooth 1.25m C1 Catmull-Rom Trimesh Deck + White Lines + Island Infills
+    if (hasSurveyedRoadway && roadway) {
+      const rp = roadway;
+      const rn = rp.length;
+      this.pitCorridorPoints = [];
+      this.pitCorridorHalfWidths = [];
+
+      const rawUnwDists: number[] = [];
+      let lastUnw = rp[0].trackDistM;
+      for (let i = 0; i < rn; i++) {
+        let uDist = rp[i].trackDistM;
+        while (uDist < lastUnw - 500) uDist += totalLengthM;
+        lastUnw = uDist;
+        rawUnwDists.push(uDist);
+      }
+
+      // C1 Catmull-Rom upsampling (subSteps = 4 -> ~1.25m spacing matching TrackMeshGenerator)
+      const catmullScalar = (v0: number, v1: number, v2: number, v3: number, t: number): number => {
+        const t2 = t * t;
+        const t3 = t2 * t;
+        return (
+          0.5 *
+          (2 * v1 +
+            (-v0 + v2) * t +
+            (2 * v0 - 5 * v1 + 4 * v2 - v3) * t2 +
+            (-v0 + 3 * v1 - 3 * v2 + v3) * t3)
+        );
+      };
+      const ghostStart = {
+        x: 2 * rp[0].x - rp[1].x,
+        y: 2 * rp[0].y - rp[1].y,
+        z: 2 * rp[0].z - rp[1].z,
+        widthM: rp[0].widthM,
+      };
+      const ghostEnd = {
+        x: 2 * rp[rn - 1].x - rp[rn - 2].x,
+        y: 2 * rp[rn - 1].y - rp[rn - 2].y,
+        z: 2 * rp[rn - 1].z - rp[rn - 2].z,
+        widthM: rp[rn - 1].widthM,
+      };
+      const getNode = (idx: number) => (idx < 0 ? ghostStart : idx >= rn ? ghostEnd : rp[idx]);
+
+      const subSteps = 4;
+      const denseSpinePts: THREE.Vector3[] = [];
+      const denseWidths: number[] = [];
+      const denseUnwDists: number[] = [];
+      const denseWrappedDists: number[] = [];
+      const denseHasInnerWall: boolean[] = [];
+      const denseHasBlendLine: boolean[] = [];
+
+      for (let i = 0; i < rn - 1; i++) {
+        const n0 = getNode(i - 1);
+        const n1 = rp[i];
+        const n2 = rp[i + 1];
+        const n3 = getNode(i + 2);
+        const sCount = i === rn - 2 ? subSteps + 1 : subSteps;
+        for (let s = 0; s < sCount; s++) {
+          const t = Math.min(1, s / subSteps);
+          const x = catmullScalar(n0.x, n1.x, n2.x, n3.x, t);
+          const y = catmullScalar(n0.y, n1.y, n2.y, n3.y, t);
+          const z = catmullScalar(n0.z, n1.z, n2.z, n3.z, t);
+          const widthM = Math.max(0.6, catmullScalar(n0.widthM, n1.widthM, n2.widthM, n3.widthM, t));
+          const uDist = rawUnwDists[i] + (rawUnwDists[i + 1] - rawUnwDists[i]) * t;
+          const wDist = ((uDist % totalLengthM) + totalLengthM) % totalLengthM;
+
+          denseSpinePts.push(new THREE.Vector3(x, y, z));
+          denseWidths.push(widthM);
+          denseUnwDists.push(uDist);
+          denseWrappedDists.push(wDist);
+          denseHasInnerWall.push(t < 0.5 ? n1.hasInnerWall : n2.hasInnerWall);
+          denseHasBlendLine.push(t < 0.5 ? Boolean(n1.hasBlendLine) : Boolean(n2.hasBlendLine));
+        }
+      }
+
+      const dn = denseSpinePts.length;
+      const pitSideSign = pit.side === 'right' ? 1 : -1;
+      const denseTanDirs: THREE.Vector3[] = [];
+      const denseRightDirs: THREE.Vector3[] = [];
+      const denseInnerEdgePts: THREE.Vector3[] = [];
+      const denseOuterEdgePts: THREE.Vector3[] = [];
+      const denseDeckYOff: number[] = [];
+
+      for (let k = 0; k < dn; k++) {
+        const prev = denseSpinePts[Math.max(0, k - 1)];
+        const next = denseSpinePts[Math.min(dn - 1, k + 1)];
+        const tan = new THREE.Vector3(next.x - prev.x, 0, next.z - prev.z);
+        if (tan.lengthSq() < 1e-6) tan.set(0, 0, 1);
+        tan.normalize();
+        const rDir = new THREE.Vector3().crossVectors(tan, up).normalize().multiplyScalar(pitSideSign);
+        denseTanDirs.push(tan);
+        denseRightDirs.push(rDir);
+
+        const hw = denseWidths[k] * 0.5;
+        denseInnerEdgePts.push(denseSpinePts[k].clone().addScaledVector(rDir, -hw));
+        denseOuterEdgePts.push(denseSpinePts[k].clone().addScaledVector(rDir, hw));
+
+        // 0.000m vertical entry & exit seams ramping smoothly over 15m (12 substeps) to +0.012m separated deck
+        const rampIn = Math.min(1, k / 12);
+        const rampOut = Math.min(1, (dn - 1 - k) / 12);
+        const rMin = Math.min(rampIn, rampOut);
+        denseDeckYOff.push(0.012 * 0.5 * (1 - Math.cos(Math.PI * rMin)));
+
+        if (k % 2 === 0 || k === dn - 1) {
+          this.pitCorridorPoints.push(denseSpinePts[k].clone());
+          this.pitCorridorHalfWidths.push(hw);
+        }
+      }
+
+      // Main Smooth Continuous Visual Pit Roadway Deck (1.25m C1 stations)
+      const roadwayDeckMesh = new THREE.Mesh(
+        buildVariableRibbonGeometry(denseInnerEdgePts, denseOuterEdgePts, denseDeckYOff),
+        pitDeckMat
+      );
+      roadwayDeckMesh.name = 'Pit_Roadway_Deck';
+      roadwayDeckMesh.receiveShadow = true;
+      this.group.add(roadwayDeckMesh);
+
+      // Single Continuous Rapier Trimesh Collider for Pit Roadway (1.25m C1 cross-sections, zero unpitched steps)
+      {
+        const colVerts = new Float32Array(dn * 2 * 3);
+        const colIdxList: number[] = [];
+        for (let k = 0; k < dn; k++) {
+          const hwCol = denseWidths[k] * 0.5 + 1.0;
+          const rDir = denseRightDirs[k];
+          const p = denseSpinePts[k];
+          const yCol = p.y + denseDeckYOff[k] - 0.002;
+          colVerts[k * 6] = p.x - rDir.x * hwCol;
+          colVerts[k * 6 + 1] = yCol;
+          colVerts[k * 6 + 2] = p.z - rDir.z * hwCol;
+          colVerts[k * 6 + 3] = p.x + rDir.x * hwCol;
+          colVerts[k * 6 + 4] = yCol;
+          colVerts[k * 6 + 5] = p.z + rDir.z * hwCol;
+        }
+        for (let k = 0; k < dn - 1; k++) {
+          const i0 = k * 2;
+          const i1 = i0 + 1;
+          const i2 = i0 + 2;
+          const i3 = i0 + 3;
+          colIdxList.push(i0, i1, i2, i1, i3, i2);
+        }
+        const deckColDesc = RAPIER.ColliderDesc.trimesh(colVerts, new Uint32Array(colIdxList))
+          .setFriction(1.0)
+          .setRestitution(0.0);
+        const createdDeckCol = this.rapierWorld.createCollider(deckColDesc);
+        (createdDeckCol as any).userData = { surface: 'asphalt' };
+        this.colliders.push(createdDeckCol);
+      }
+
+      // Extract smooth 2.5m-spaced stations (stride 2) for walls, painted white lines, and infill strips
+      const wStep = 2;
+      const smoothIndices: number[] = [];
+      for (let k = 0; k < dn; k += wStep) smoothIndices.push(k);
+      if (smoothIndices[smoothIndices.length - 1] !== dn - 1) smoothIndices.push(dn - 1);
+
+      const outerLinePts: THREE.Vector3[] = [];
+      const innerSepPts: THREE.Vector3[] = [];
+      for (const k of smoothIndices) {
+        const hw = denseWidths[k] * 0.5;
+        const inset = Math.min(0.22, hw * 0.35);
+        outerLinePts.push(denseOuterEdgePts[k].clone().addScaledVector(denseRightDirs[k], -inset));
+        if (denseHasInnerWall[k] || denseHasBlendLine[k]) {
+          innerSepPts.push(denseInnerEdgePts[k].clone().addScaledVector(denseRightDirs[k], inset));
+        }
+      }
+
+      // Compute continuous Outer Perimeter Wall strictly outside pit tarmac edge
+      // Anchored flush to main-track Armco at barrierBypassRanges start/end (zero pinch or jump)
+      const bypassStartM = pit.barrierBypassRanges?.[0]?.startM;
+      const bypassEndM = pit.barrierBypassRanges?.[0]?.endM;
+      const entryUnwStart =
+        bypassStartM !== undefined
+          ? Math.min(denseUnwDists[0] - 2.0, unwrapRelativeTo(bypassStartM, wallStartUnwrapped))
+          : denseUnwDists[0] - 20;
+      const exitUnwEnd =
+        bypassEndM !== undefined
+          ? Math.max(denseUnwDists[dn - 1] + 2.0, unwrapRelativeTo(bypassEndM, wallStartUnwrapped))
+          : Math.max(denseUnwDists[dn - 1] + 15, exitEndUnwrapped + 15);
+      const outerWallPts: THREE.Vector3[] = [];
+      const outerWallUnw: number[] = [];
+      const outerWallRefEdge: THREE.Vector3[] = [];
+      const outerWallRefDir: THREE.Vector3[] = [];
+
+      const getMainArmcoInfoAtUnw = (dU: number) => {
+        const pose = this.samplePoseAtWrappedDistance(samples, dU, totalLengthM);
+        const dir = getPitDir(pose.tangent);
+        const halfW = (pose.trackWidth || 12.5) * 0.5;
+        const wrapped = ((dU % totalLengthM) + totalLengthM) % totalLengthM;
+        const idx = Math.round((wrapped / totalLengthM) * (samples.length - 1)) % samples.length;
+        const barArr = pit.side === 'right' ? this.features?.leftBarrierM : this.features?.rightBarrierM;
+        const barSetback = barArr?.[idx] ?? 4.6;
+        const lat = halfW + 1.25 + barSetback;
+        return {
+          pose,
+          dir,
+          halfW,
+          lat,
+          pt: pose.position.clone().addScaledVector(dir, lat),
+        };
+      };
+
+      const entryArmco = getMainArmcoInfoAtUnw(entryUnwStart);
+      const exitArmco = getMainArmcoInfoAtUnw(exitUnwEnd);
+      const entryStartEdgeLat =
+        (denseOuterEdgePts[0].x - entryArmco.pose.position.x) * entryArmco.dir.x +
+        (denseOuterEdgePts[0].z - entryArmco.pose.position.z) * entryArmco.dir.z;
+      const preEntrySpan = Math.max(2.5, denseUnwDists[0] - entryUnwStart);
+      const preEntrySteps = Math.max(1, Math.round(preEntrySpan / 2.5));
+      for (let step = 0; step < preEntrySteps; step++) {
+        const frac = step / preEntrySteps;
+        const dU = entryUnwStart + frac * preEntrySpan;
+        const info = getMainArmcoInfoAtUnw(dU);
+        const targetLat = THREE.MathUtils.lerp(
+          info.lat,
+          Math.max(info.lat, entryStartEdgeLat + 0.48),
+          0.5 * (1 - Math.cos(Math.PI * frac))
+        );
+        const p = info.pose.position.clone().addScaledVector(info.dir, targetLat);
+        p.y = THREE.MathUtils.lerp(entryArmco.pt.y, denseOuterEdgePts[0].y, frac);
+        outerWallPts.push(p);
+        outerWallUnw.push(dU);
+        outerWallRefEdge.push(p);
+        outerWallRefDir.push(info.dir);
+      }
+
+      const entryThroatEndUnw = denseUnwDists[0] + 24.0;
+      const exitMergeStartUnw = denseUnwDists[dn - 1] - 135.0;
+      for (const k of smoothIndices) {
+        const uD = denseUnwDists[k];
+        const edgePt = denseOuterEdgePts[k].clone().addScaledVector(denseRightDirs[k], 0.48);
+        if (uD <= entryThroatEndUnw) {
+          const info = getMainArmcoInfoAtUnw(uD);
+          const edgeLat =
+            (edgePt.x - info.pose.position.x) * info.dir.x +
+            (edgePt.z - info.pose.position.z) * info.dir.z;
+          const fadeOut = 1.0 - Math.max(0, Math.min(1, (uD - denseUnwDists[0]) / 24.0));
+          const minEnvLat = info.lat * (0.5 * (1 - Math.cos(Math.PI * fadeOut)));
+          if (edgeLat < minEnvLat) {
+            edgePt.copy(info.pose.position).addScaledVector(info.dir, minEnvLat);
+            edgePt.y = denseOuterEdgePts[k].y;
+          }
+        } else if (uD >= exitMergeStartUnw) {
+          const info = getMainArmcoInfoAtUnw(uD);
+          const edgeLat =
+            (edgePt.x - info.pose.position.x) * info.dir.x +
+            (edgePt.z - info.pose.position.z) * info.dir.z;
+          const rampIn = Math.max(0, Math.min(1, (uD - exitMergeStartUnw) / 65.0));
+          const smoothWeight = 0.5 * (1 - Math.cos(Math.PI * rampIn));
+          const targetLat = THREE.MathUtils.lerp(edgeLat, Math.max(edgeLat, info.lat), smoothWeight);
+          edgePt.copy(info.pose.position).addScaledVector(info.dir, targetLat);
+          edgePt.y = denseOuterEdgePts[k].y;
+        }
+        outerWallPts.push(edgePt);
+        outerWallUnw.push(uD);
+        outerWallRefEdge.push(denseOuterEdgePts[k]);
+        outerWallRefDir.push(denseRightDirs[k]);
+      }
+
+      const lastOuterPt = outerWallPts[outerWallPts.length - 1].clone();
+      const postExitSpan = Math.max(2.5, exitUnwEnd - denseUnwDists[dn - 1]);
+      const postExitSteps = Math.max(1, Math.round(postExitSpan / 2.5));
+      for (let step = 1; step <= postExitSteps; step++) {
+        const frac = step / postExitSteps;
+        const dU = denseUnwDists[dn - 1] + frac * postExitSpan;
+        const info = getMainArmcoInfoAtUnw(dU);
+        const lastLat =
+          (lastOuterPt.x - exitArmco.pose.position.x) * exitArmco.dir.x +
+          (lastOuterPt.z - exitArmco.pose.position.z) * exitArmco.dir.z;
+        const targetLat = THREE.MathUtils.lerp(
+          lastLat,
+          info.lat,
+          0.5 * (1 - Math.cos(Math.PI * frac))
+        );
+        const p = info.pose.position.clone().addScaledVector(info.dir, targetLat);
+        p.y = THREE.MathUtils.lerp(lastOuterPt.y, exitArmco.pt.y, frac);
+        outerWallPts.push(p);
+        outerWallUnw.push(dU);
+        outerWallRefEdge.push(p);
+        outerWallRefDir.push(info.dir);
+      }
+
+      // Smooth outerWallPts cleanly across entry/exit curves without pulling any node inside pit tarmac
+      for (let pass = 0; pass < 5; pass++) {
+        const snap = outerWallPts.map((p) => p.clone());
+        for (let m = 1; m < outerWallPts.length - 1; m++) {
+          const uD = outerWallUnw[m];
+          const nearGarage =
+            pit.buildPitBuilding &&
+            uD >= unwrapRelativeTo(pit.firstStallM - 10, denseUnwDists[0]) &&
+            uD <= unwrapRelativeTo(pit.firstStallM, denseUnwDists[0]) +
+              Math.max(pit.stallCount, pit.garageCount) * pit.stallSpacingM +
+              14;
+          if (nearGarage) continue;
+          const sx = snap[m - 1].x * 0.25 + snap[m].x * 0.5 + snap[m + 1].x * 0.25;
+          const sy = snap[m - 1].y * 0.25 + snap[m].y * 0.5 + snap[m + 1].y * 0.25;
+          const sz = snap[m - 1].z * 0.25 + snap[m].z * 0.5 + snap[m + 1].z * 0.25;
+          outerWallPts[m].set(sx, sy, sz);
+          const refPt = outerWallRefEdge[m];
+          const rDir = outerWallRefDir[m];
+          const outProj = (outerWallPts[m].x - refPt.x) * rDir.x + (outerWallPts[m].z - refPt.z) * rDir.z;
+          if (outProj < 0.45) {
+            outerWallPts[m].addScaledVector(rDir, 0.45 - outProj);
+          }
+        }
+      }
+
+      if (outerWallPts.length >= 2) {
+        this.pitOuterWallJunctions = {
+          entryGapM: Math.hypot(
+            outerWallPts[0].x - entryArmco.pt.x,
+            outerWallPts[0].z - entryArmco.pt.z
+          ),
+          exitGapM: Math.hypot(
+            outerWallPts[outerWallPts.length - 1].x - exitArmco.pt.x,
+            outerWallPts[outerWallPts.length - 1].z - exitArmco.pt.z
+          ),
+        };
+      }
+
+      // Split Pit_Outer_Wall around pit building frontage so every garage opening has clear access to the pit lane
+      const firstBldgUnw = pit.buildPitBuilding
+        ? unwrapRelativeTo(pit.firstStallM - 6.0, denseUnwDists[0])
+        : Infinity;
+      const lastBldgUnw = pit.buildPitBuilding
+        ? firstBldgUnw + Math.max(pit.stallCount, pit.garageCount) * pit.stallSpacingM + 12.0
+        : -Infinity;
+
+      const outerWallSegments: THREE.Vector3[][] = [];
+      let curWallSeg: THREE.Vector3[] = [];
+      for (let m = 0; m < outerWallPts.length; m++) {
+        const uD = outerWallUnw[m];
+        const insideBuildingFront = pit.buildPitBuilding && uD >= firstBldgUnw && uD <= lastBldgUnw;
+        if (!insideBuildingFront) {
+          curWallSeg.push(outerWallPts[m]);
+        } else {
+          if (curWallSeg.length >= 2) outerWallSegments.push(curWallSeg);
+          curWallSeg = [];
+        }
+      }
+      if (curWallSeg.length >= 2) outerWallSegments.push(curWallSeg);
+
+      outerWallSegments.forEach((segPts, sIdx) => {
+        const wMesh = new THREE.Mesh(
+          buildContinuousWallGeometry(segPts, 1.25, wallThicknessM),
+          pitWallMat
+        );
+        wMesh.name = sIdx === 0 ? 'Pit_Outer_Wall' : `Pit_Outer_Wall_${sIdx}`;
+        wMesh.castShadow = true;
+        wMesh.receiveShadow = true;
+        this.group.add(wMesh);
+      });
+
+      // Flush Pit Outer Apron (0.00m drop along garage frontage, smoothly spanning out to Pit_Outer_Wall)
+      const apronInnerPts: THREE.Vector3[] = [];
+      const apronOuterPts: THREE.Vector3[] = [];
+      for (let si = 0; si < smoothIndices.length; si++) {
+        const k = smoothIndices[si];
+        const pIn = denseOuterEdgePts[k].clone();
+        const uD = denseUnwDists[k];
+        const nearBldg = pit.buildPitBuilding && uD >= firstBldgUnw - 15 && uD <= lastBldgUnw + 15;
+        let apronW = nearBldg ? 3.5 : 8.5;
+        const wallIdx = preEntrySteps + si;
+        if (wallIdx >= 0 && wallIdx < outerWallPts.length) {
+          const wpOut = outerWallPts[wallIdx];
+          const dWall =
+            (wpOut.x - pIn.x) * denseRightDirs[k].x +
+            (wpOut.z - pIn.z) * denseRightDirs[k].z;
+          if (!nearBldg) apronW = Math.max(4.5, Math.min(10.0, dWall + 0.8));
+        }
+        const pOut = denseOuterEdgePts[k].clone().addScaledVector(denseRightDirs[k], apronW);
+        pIn.y += denseDeckYOff[k] - 0.004;
+        pOut.y += nearBldg ? denseDeckYOff[k] - 0.004 : -0.25;
+        apronInnerPts.push(pIn);
+        apronOuterPts.push(pOut);
+      }
+      const outerApronMesh = new THREE.Mesh(
+        buildVariableRibbonGeometry(apronInnerPts, apronOuterPts, 0, 0),
+        pitDeckMat
+      );
+      outerApronMesh.name = 'Pit_Outer_Apron';
+      outerApronMesh.receiveShadow = true;
+      this.group.add(outerApronMesh);
+
+      // Dense main-track edge curve covering [entryUnwStart .. exitUnwEnd] for Pit_Track_Infill
+      const trackEdgePts: THREE.Vector3[] = [];
+      const trackEdgeUnw: number[] = [];
+      const spanM = Math.max(10, exitUnwEnd - entryUnwStart);
+      const trackEdgeSteps = Math.max(40, Math.round(spanM / 2.5));
+      for (let j = 0; j <= trackEdgeSteps; j++) {
+        const dU = entryUnwStart + (j / trackEdgeSteps) * spanM;
+        const pose = this.samplePoseAtWrappedDistance(samples, dU, totalLengthM);
+        const tDir = getPitDir(pose.tangent);
+        const halfW = (pose.trackWidth || 13.0) * 0.5;
+        trackEdgePts.push(pose.position.clone().addScaledVector(tDir, Math.max(2.0, halfW - 0.15)));
+        trackEdgeUnw.push(dU);
+      }
+
+      // Track-to-Pit-Inner-Edge Flush Paved Infill (NEVER spans over or under Pit_Roadway_Deck!)
+      const infillPitPts = smoothIndices.map((k) => {
+        const p = denseInnerEdgePts[k].clone();
+        p.y += denseDeckYOff[k];
+        return p;
+      });
+      const infillPitUnw = smoothIndices.map((k) => denseUnwDists[k]);
+      const sliceCount = 24;
+      const pitStep = Math.ceil((infillPitPts.length - 1) / sliceCount);
+      let prevP = 0;
+      let prevT = 0;
+      while (prevT < trackEdgeUnw.length - 1 && trackEdgeUnw[prevT] < infillPitUnw[0] - 2.0) prevT++;
+      for (let c = 0; c < sliceCount && prevP < infillPitPts.length - 1; c++) {
+        const nextP =
+          c === sliceCount - 1 ? infillPitPts.length - 1 : Math.min(infillPitPts.length - 1, (c + 1) * pitStep);
+        const targetUnw = infillPitUnw[nextP];
+        let nextT = prevT;
+        while (nextT < trackEdgePts.length - 1 && trackEdgeUnw[nextT] < targetUnw) nextT++;
+        if (nextT <= prevT && nextT < trackEdgePts.length - 1) nextT = prevT + 1;
+
+        // Only emit island infill where pit inner edge stands separate from track edge (avoids overlap along flush entry/exit throats)
+        const midPit = infillPitPts[Math.floor((prevP + nextP) * 0.5)];
+        const midTrk = trackEdgePts[Math.floor((prevT + nextT) * 0.5)];
+        const midGap = Math.hypot(midPit.x - midTrk.x, midPit.z - midTrk.z);
+        if (midGap > 0.65) {
+          const infillGeo = buildTriangulatedStripGeometry(
+            trackEdgePts.slice(prevT, nextT + 1),
+            infillPitPts.slice(prevP, nextP + 1),
+            -0.010,
+            -0.004
+          );
+          if (infillGeo) {
+            const infillMesh = new THREE.Mesh(infillGeo, pitDeckMat);
+            infillMesh.name = c === 0 ? 'Pit_Track_Infill' : `Pit_Track_Infill_${c}`;
+            infillMesh.receiveShadow = true;
+            this.group.add(infillMesh);
+
+            const posAttr = infillGeo.getAttribute('position');
+            const idxAttr = infillGeo.getIndex();
+            if (posAttr && idxAttr && idxAttr.count >= 3) {
+              const colDesc = RAPIER.ColliderDesc.trimesh(
+                new Float32Array(posAttr.array as Float32Array),
+                new Uint32Array(idxAttr.array)
+              )
+                .setFriction(1.0)
+                .setRestitution(0.0);
+              const col = this.rapierWorld.createCollider(colDesc);
+              (col as any).userData = { surface: 'asphalt' };
+              this.colliders.push(col);
+            }
+          }
+        }
+        prevP = nextP;
+        prevT = nextT;
+      }
+
+      // Track-side concrete dividing wall (6828m -> 1335m Raidillon crest, leaving Raidillon right runoff open)
+      const divStartUnw = wallStartUnwrapped;
+      const divEndUnw = wallEndUnwrapped;
+      const divSteps = Math.max(40, Math.round((divEndUnw - divStartUnw) / 2.5));
+      const trackWallPts: THREE.Vector3[] = [];
+      for (let j = 0; j <= divSteps; j++) {
+        const dU = divStartUnw + (j / divSteps) * (divEndUnw - divStartUnw);
+        const pose = this.samplePoseAtWrappedDistance(samples, dU, totalLengthM);
+        const tDir = getPitDir(pose.tangent);
+        const halfW = (pose.trackWidth || 13.0) * 0.5;
+        trackWallPts.push(pose.position.clone().addScaledVector(tDir, halfW + 1.45));
+      }
+      const trackSideWallMesh = new THREE.Mesh(
+        buildContinuousWallGeometry(trackWallPts, wallHeightM, wallThicknessM),
+        pitWallMat
+      );
+      trackSideWallMesh.name = 'Pit_Track_Side_Wall';
+      trackSideWallMesh.castShadow = true;
+      trackSideWallMesh.receiveShadow = true;
+      this.group.add(trackSideWallMesh);
+
+      // Island inner walls wherever surveyed pit innerEdge diverges > 1.25m from trackSideWall (stopping cleanly at wallEndM)
+      const findClosestTrackWallPt = (pt: THREE.Vector3): { pt: THREE.Vector3; dist: number } => {
+        let bestDistSq = Infinity;
+        let bestPt = trackWallPts[0];
+        for (const tp of trackWallPts) {
+          const d2 = (pt.x - tp.x) * (pt.x - tp.x) + (pt.z - tp.z) * (pt.z - tp.z);
+          if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            bestPt = tp;
+          }
+        }
+        return { pt: bestPt.clone(), dist: Math.sqrt(bestDistSq) };
+      };
+
+      let islandRun: THREE.Vector3[] = [];
+      let islandCount = 0;
+      const flushIslandWall = () => {
+        if (islandRun.length >= 2) {
+          const startAnchor = findClosestTrackWallPt(islandRun[0]);
+          const endAnchor = findClosestTrackWallPt(islandRun[islandRun.length - 1]);
+          const fullRun = [
+            ...(startAnchor.dist <= 4.0 ? [startAnchor.pt] : []),
+            ...islandRun,
+            ...(endAnchor.dist <= 4.0 ? [endAnchor.pt] : []),
+          ];
+          const islandWallMesh = new THREE.Mesh(
+            buildContinuousWallGeometry(fullRun, wallHeightM, wallThicknessM),
+            pitWallMat
+          );
+          islandWallMesh.name = `Pit_Island_Inner_Wall_${islandCount++}`;
+          islandWallMesh.castShadow = true;
+          islandWallMesh.receiveShadow = true;
+          this.group.add(islandWallMesh);
+
+          const colSteps = fullRun.length - 1;
+          for (let k = 0; k < colSteps; k++) {
+            const w0 = fullRun[k];
+            const w1 = fullRun[k + 1];
+            const segFwd = new THREE.Vector3().subVectors(w1, w0);
+            const segLen = Math.max(0.6, segFwd.length());
+            segFwd.normalize();
+            const mid = new THREE.Vector3().lerpVectors(w0, w1, 0.5);
+            const yaw = Math.atan2(segFwd.x, segFwd.z);
+            const rb = this.rapierWorld.createRigidBody(
+              RAPIER.RigidBodyDesc.fixed()
+                .setTranslation(mid.x, mid.y + 0.9, mid.z)
+                .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) })
+            );
+            const col = RAPIER.ColliderDesc.cuboid(0.35, 1.0, segLen * 0.52).setFriction(0.6);
+            this.colliders.push(this.rapierWorld.createCollider(col, rb));
+          }
+        }
+        islandRun = [];
+      };
+
+      for (const k of smoothIndices) {
+        if (denseHasInnerWall[k] && findClosestTrackWallPt(denseInnerEdgePts[k]).dist > 1.35) {
+          // Shift wall spine -0.45m onto the island side so wall half-thickness (0.35m) never enters Pit_Roadway_Deck
+          islandRun.push(denseInnerEdgePts[k].clone().addScaledVector(denseRightDirs[k], -0.45));
+        } else {
+          flushIslandWall();
+        }
+      }
+      flushIslandWall();
+
+      // Teal / cyan FIA runoff infill overlays inside Bus Stop T19 wedge & La Source teardrop nose
+      if (pit.tealRunoffZones?.length) {
+        for (const [zIdx, zone] of pit.tealRunoffZones.entries()) {
+          const zStartUnw = unwrapRelativeTo(zone.startM, wallStartUnwrapped);
+          const zEndUnw = unwrapRelativeTo(zone.endM, wallStartUnwrapped);
+          const zTrackPts: THREE.Vector3[] = [];
+          const zPitPts: THREE.Vector3[] = [];
+          const steps = Math.max(6, Math.round((zEndUnw - zStartUnw) / 2.5));
+          for (let s = 0; s <= steps; s++) {
+            const dU = zStartUnw + (s / steps) * (zEndUnw - zStartUnw);
+            const pose = this.samplePoseAtWrappedDistance(samples, dU, totalLengthM);
+            const tDir = getPitDir(pose.tangent);
+            const halfW = (pose.trackWidth || 13.0) * 0.5;
+            zTrackPts.push(pose.position.clone().addScaledVector(tDir, halfW + 1.65));
+          }
+          const addedK = new Set<number>();
+          for (let k = 0; k < dn - 1; k += wStep) {
+            const kNext = Math.min(dn - 1, k + wStep);
+            if (denseUnwDists[kNext] >= zStartUnw && denseUnwDists[k] <= zEndUnw) {
+              if (!addedK.has(k)) {
+                addedK.add(k);
+                zPitPts.push(denseInnerEdgePts[k].clone());
+              }
+              if (!addedK.has(kNext)) {
+                addedK.add(kNext);
+                zPitPts.push(denseInnerEdgePts[kNext].clone());
+              }
+            }
+          }
+          if (zTrackPts.length >= 2 && zPitPts.length >= 2) {
+            const tealGeo = buildTriangulatedStripGeometry(zTrackPts, zPitPts, 0.004, 0.004);
+            if (tealGeo) {
+              const tealMesh = new THREE.Mesh(tealGeo, pitTealMat);
+              tealMesh.name = `Pit_Teal_Runoff_${zIdx}`;
+              tealMesh.receiveShadow = true;
+              this.group.add(tealMesh);
+            }
+          }
+        }
+      }
+
+      // Smooth Continuous Painted White Lines (outer edge, inner edge, Bus Stop / Kemmel blend lines, F1 fast-lane divider)
+      const outerEdgeLineMesh = new THREE.Mesh(
+        buildContinuousRibbonGeometry(outerLinePts, 0.16, 0.026),
+        whiteLineMat
+      );
+      outerEdgeLineMesh.name = 'Pit_Outer_Edge_Line';
+      this.group.add(outerEdgeLineMesh);
+
+      if (innerSepPts.length >= 2) {
+        const innerEdgeLineMesh = new THREE.Mesh(
+          buildContinuousRibbonGeometry(innerSepPts, 0.16, 0.026),
+          whiteLineMat
+        );
+        innerEdgeLineMesh.name = 'Pit_Inner_Edge_Line';
+        this.group.add(innerEdgeLineMesh);
+      }
+
+      // Bold blend lines (Bus Stop T19 peel-off & Kemmel Straight merge blend line)
+      // Outer pit edge merges flush with main track boundary while the inner white line
+      // extends cleanly across onto main track asphalt like real Spa-Francorchamps.
+      let blendRun: THREE.Vector3[] = [];
+      const blendSegments: THREE.Vector3[][] = [];
+      for (const k of smoothIndices) {
+        if (denseHasBlendLine[k]) {
+          blendRun.push(denseInnerEdgePts[k].clone());
+        } else {
+          if (blendRun.length >= 2) blendSegments.push(blendRun);
+          blendRun = [];
+        }
+      }
+      if (blendRun.length >= 2) blendSegments.push(blendRun);
+
+      // 1) Extend Bus Stop entry inner peel-off line back onto main-track asphalt (-18m before rw[0])
+      if (blendSegments.length >= 1 && denseHasBlendLine[0]) {
+        const firstSeg = blendSegments[0];
+        const firstInfo = getMainArmcoInfoAtUnw(denseUnwDists[0]);
+        const endLat =
+          (firstSeg[0].x - firstInfo.pose.position.x) * firstInfo.dir.x +
+          (firstSeg[0].z - firstInfo.pose.position.z) * firstInfo.dir.z;
+        const extPts: THREE.Vector3[] = [];
+        for (let s = 7; s >= 1; s--) {
+          const dU = denseUnwDists[0] - s * 2.5;
+          const frac = 1 - s / 7; // 0 at -17.5m (on track), 1 at denseUnwDists[0]
+          const pose = this.samplePoseAtWrappedDistance(samples, dU, totalLengthM);
+          const dir = getPitDir(pose.tangent);
+          const hw = (pose.trackWidth || 14.0) * 0.5;
+          const startOnTrackLat = hw - 1.55;
+          const lat = THREE.MathUtils.lerp(
+            startOnTrackLat,
+            endLat,
+            0.5 * (1 - Math.cos(Math.PI * frac))
+          );
+          const pt = pose.position.clone().addScaledVector(dir, lat);
+          pt.y = pose.position.y + 0.004;
+          extPts.push(pt);
+        }
+        blendSegments[0] = [...extPts, ...firstSeg];
+      }
+
+      // 2) Extend Kemmel pit exit inner blend line onto right side of racing asphalt (1515..1648m)
+      if (blendSegments.length >= 2) {
+        const exitSeg = blendSegments[blendSegments.length - 1];
+        const mergeEndUnw = denseUnwDists[dn - 1] + 20.0;
+        const mergeStartUnw = denseUnwDists[dn - 1] - 110.0;
+        const remappedExit: THREE.Vector3[] = [];
+        let segIdx = 0;
+        for (const k of smoothIndices) {
+          if (!denseHasBlendLine[k]) continue;
+          const uD = denseUnwDists[k];
+          if (uD < mergeStartUnw) {
+            remappedExit.push(denseInnerEdgePts[k].clone());
+          } else {
+            const pose = this.samplePoseAtWrappedDistance(samples, uD, totalLengthM);
+            const dir = getPitDir(pose.tangent);
+            const hw = (pose.trackWidth || 12.5) * 0.5;
+            const origLat =
+              (denseInnerEdgePts[k].x - pose.position.x) * dir.x +
+              (denseInnerEdgePts[k].z - pose.position.z) * dir.z;
+            // Smoothly sweep inward across white edge line (-1.65m inside track) then curve back to edge by 1648m
+            const tIn = Math.max(0, Math.min(1, (uD - mergeStartUnw) / 75.0));
+            const sweepFrac = 0.5 * (1 - Math.cos(Math.PI * tIn));
+            const targetInnerTrackLat = hw - 1.55;
+            const lat = THREE.MathUtils.lerp(origLat, Math.min(origLat, targetInnerTrackLat), sweepFrac);
+            const pt = pose.position.clone().addScaledVector(dir, lat);
+            pt.y = Math.max(pose.position.y, denseInnerEdgePts[k].y) + 0.004;
+            remappedExit.push(pt);
+          }
+          segIdx++;
+        }
+        void exitSeg;
+        void segIdx;
+        for (let s = 1; s <= 8; s++) {
+          const dU = denseUnwDists[dn - 1] + (s / 8) * (mergeEndUnw - denseUnwDists[dn - 1]);
+          const frac = s / 8;
+          const pose = this.samplePoseAtWrappedDistance(samples, dU, totalLengthM);
+          const dir = getPitDir(pose.tangent);
+          const hw = (pose.trackWidth || 12.5) * 0.5;
+          const lat = THREE.MathUtils.lerp(
+            hw - 1.55,
+            hw - 0.16,
+            0.5 * (1 - Math.cos(Math.PI * frac))
+          );
+          const pt = pose.position.clone().addScaledVector(dir, lat);
+          pt.y = pose.position.y + 0.004;
+          remappedExit.push(pt);
+        }
+        blendSegments[blendSegments.length - 1] = remappedExit;
+      }
+
+      blendSegments.forEach((seg, idx) => {
+        if (seg.length >= 2) {
+          const blendMesh = new THREE.Mesh(
+            buildContinuousRibbonGeometry(seg, 0.22, 0.028),
+            whiteLineMat
+          );
+          blendMesh.name = `Pit_Blend_Line_${idx}`;
+          this.group.add(blendMesh);
+        }
+      });
+
+      // F1 Fast-Lane / Working-Lane Divider (6970m -> 235m)
+      const fastDivPts: THREE.Vector3[] = [];
+      const divEndD = Math.min(235, pit.firstStallM + pit.stallCount * pit.stallSpacingM - totalLengthM + 20);
+      for (const k of smoothIndices) {
+        if (isDistanceInWrappedRange(denseWrappedDists[k], pit.speedLimitStartM ?? 6970, divEndD, totalLengthM)) {
+          fastDivPts.push(denseInnerEdgePts[k].clone().addScaledVector(denseRightDirs[k], 5.0));
+        }
+      }
+      if (fastDivPts.length >= 2) {
+        const fastDivMesh = new THREE.Mesh(
+          buildContinuousRibbonGeometry(fastDivPts, 0.18, 0.026),
+          whiteLineMat
+        );
+        fastDivMesh.name = 'Pit_Fast_Lane_Divider';
+        this.group.add(fastDivMesh);
+      }
+
+      // Outer Wall & Track-Side Wall Rapier Colliders (outer wall splits cleanly around pit building)
+      const colWallHalfH = 1.0;
+      const colWallHalfT = 0.35;
+      for (const wallCurve of [...outerWallSegments, trackWallPts]) {
+        for (let k = 0; k < wallCurve.length - 1; k++) {
+          const w0 = wallCurve[k];
+          const w1 = wallCurve[k + 1];
+          const segFwd = new THREE.Vector3().subVectors(w1, w0);
+          const segLen = Math.max(0.6, segFwd.length());
+          segFwd.normalize();
+          const mid = new THREE.Vector3().lerpVectors(w0, w1, 0.5);
+          const yaw = Math.atan2(segFwd.x, segFwd.z);
+          const rb = this.rapierWorld.createRigidBody(
+            RAPIER.RigidBodyDesc.fixed()
+              .setTranslation(mid.x, mid.y + colWallHalfH, mid.z)
+              .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) })
+          );
+          const col = RAPIER.ColliderDesc.cuboid(colWallHalfT, colWallHalfH, segLen * 0.62).setFriction(0.6);
+          this.colliders.push(this.rapierWorld.createCollider(col, rb));
+        }
+      }
+
+      // Junction seal colliders locking Pit_Outer_Wall into TrackMeshGenerator Armco at entry & exit
+      for (const sealPt of [outerWallPts[0], outerWallPts[outerWallPts.length - 1]]) {
+        const sealRb = this.rapierWorld.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed().setTranslation(sealPt.x, sealPt.y + 1.0, sealPt.z)
+        );
+        const sealCol = RAPIER.ColliderDesc.cuboid(1.1, 1.2, 2.5).setFriction(0.6);
+        this.colliders.push(this.rapierWorld.createCollider(sealCol, sealRb));
+      }
+
+      // Transverse red speed-limit bars cleanly across surveyed roadway width
+      for (const speedDist of [pit.speedLimitStartM ?? 6970, pit.speedLimitEndM ?? 315]) {
+        const sPose = getSurveyedPoseAtDist(speedDist);
+        if (!sPose) continue;
+        buildTangentBasis(sPose.tangent, rotMat);
+        const bar = new THREE.Mesh(boxGeo, pitStopLineMat);
+        bar.scale.set(Math.max(4.0, sPose.widthM - 0.35), 0.026, 0.38);
+        bar.position.set(sPose.position.x, sPose.position.y + 0.028, sPose.position.z);
+        bar.quaternion.setFromRotationMatrix(rotMat);
+        this.group.add(bar);
+      }
+    } else if (pit.hairpinBypass) {
+      const bypass = pit.hairpinBypass;
+      const bypassFromUnw = unwrapRelativeTo(bypass.fromDistM, wallStartUnwrapped);
+      const bypassToUnw = unwrapRelativeTo(bypass.toDistM, wallStartUnwrapped);
+      const fastDivStopUnw = unwrapRelativeTo(225, wallStartUnwrapped);
+
+      // Segment A: Main F1 pit straight (pit entry -> La Source bypass start)
+      buildWallAndLinesSegment(wallStartUnwrapped, bypassFromUnw, pit.wallOffsetM, true, fastDivStopUnw);
+
+      // Segment B: Smooth cubic Hermite curved bypass deck around inside of hairpin (e.g. La Source)
+      const pStart = this.samplePoseAtWrappedDistance(samples, bypassFromUnw, totalLengthM);
+      const pEnd = this.samplePoseAtWrappedDistance(samples, bypassToUnw, totalLengthM);
+      const dir0 = getPitDir(pStart.tangent);
+      const dir1 = getPitDir(pEnd.tangent);
+      const P0 = pStart.position.clone().addScaledVector(dir0, bypass.fromLatM);
+      const P1 = pEnd.position.clone().addScaledVector(dir1, bypass.toLatM);
+      const chordLen = Math.max(20, P0.distanceTo(P1));
+      const T0 = pStart.tangent.clone().multiplyScalar(chordLen * 0.9);
+      const T1 = pEnd.tangent.clone().multiplyScalar(chordLen * 0.9);
+
+      const evalBypass = (t: number): THREE.Vector3 => {
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const h00 = 2 * t3 - 3 * t2 + 1;
+        const h10 = t3 - 2 * t2 + t;
+        const h01 = -2 * t3 + 3 * t2;
+        const h11 = t3 - t2;
+        return new THREE.Vector3()
+          .addScaledVector(P0, h00)
+          .addScaledVector(T0, h10)
+          .addScaledVector(P1, h01)
+          .addScaledVector(T1, h11);
+      };
+
+      const curveSegs = 24;
+      const bypassPts: THREE.Vector3[] = [];
+      const bypassInnerEdgePts: THREE.Vector3[] = [];
+      const bypassOuterEdgePts: THREE.Vector3[] = [];
+      for (let k = 0; k <= curveSegs; k++) {
+        bypassPts.push(evalBypass(k / curveSegs));
+      }
+      for (let k = 0; k <= curveSegs; k++) {
+        const prev = bypassPts[Math.max(0, k - 1)];
+        const next = bypassPts[Math.min(curveSegs, k + 1)];
+        const segTan = new THREE.Vector3(next.x - prev.x, 0, next.z - prev.z).normalize();
+        const sideDir = getPitDir(segTan);
+        bypassInnerEdgePts.push(bypassPts[k].clone().addScaledVector(sideDir, -bypass.laneWidthM * 0.5));
+        bypassOuterEdgePts.push(bypassPts[k].clone().addScaledVector(sideDir, bypass.laneWidthM * 0.5));
+        if (k < curveSegs) {
+          this.pitCorridorPoints.push(new THREE.Vector3().lerpVectors(bypassPts[k], bypassPts[k + 1], 0.5));
+        }
+      }
+
+      // Smooth continuous asphalt ribbon & center white guide line
+      const bypassDeckMesh = new THREE.Mesh(
+        buildContinuousRibbonGeometry(bypassPts, bypass.laneWidthM, 0.025),
+        pitDeckMat
+      );
+      bypassDeckMesh.name = 'Pit_Bypass_Deck';
+      bypassDeckMesh.receiveShadow = true;
+      this.group.add(bypassDeckMesh);
+
+      const bypassGuideMesh = new THREE.Mesh(
+        buildContinuousRibbonGeometry(bypassPts, 0.16, 0.042),
+        whiteLineMat
+      );
+      bypassGuideMesh.name = 'Pit_Bypass_GuideLine';
+      this.group.add(bypassGuideMesh);
+
+      // Continuous extruded inner & outer safety walls bounding the bypass chute
+      const bypassInnerWallMesh = new THREE.Mesh(
+        buildContinuousWallGeometry(bypassInnerEdgePts, wallHeightM, wallThicknessM),
+        pitWallMat
+      );
+      bypassInnerWallMesh.name = 'Pit_Bypass_InnerWall';
+      bypassInnerWallMesh.castShadow = true;
+      bypassInnerWallMesh.receiveShadow = true;
+      this.group.add(bypassInnerWallMesh);
+
+      const bypassOuterWallMesh = new THREE.Mesh(
+        buildContinuousWallGeometry(bypassOuterEdgePts, 1.25, wallThicknessM),
+        pitWallMat
+      );
+      bypassOuterWallMesh.name = 'Pit_Bypass_OuterWall';
+      bypassOuterWallMesh.castShadow = true;
+      bypassOuterWallMesh.receiveShadow = true;
+      this.group.add(bypassOuterWallMesh);
+
+      // Dense overlapping floor & barrier colliders over t in [-0.04 .. 1.04] to seal both junctions
+      const colSteps = 26;
+      const colWallHeight = 1.60;
+      const colWallThick = 0.65;
+      for (let k = 0; k < colSteps; k++) {
+        const t0 = -0.04 + (k / colSteps) * 1.08;
+        const t1 = -0.04 + ((k + 1) / colSteps) * 1.08;
+        const a = evalBypass(t0);
+        const b = evalBypass(t1);
+        const segFwd = new THREE.Vector3().subVectors(b, a);
+        const segLen = Math.max(0.8, segFwd.length());
+        segFwd.normalize();
+        const mid = new THREE.Vector3().lerpVectors(a, b, 0.5);
+        const sideDir = getPitDir(segFwd);
+        const yaw = Math.atan2(segFwd.x, segFwd.z);
+
+        for (const wSign of [-1, 1] as const) {
+          const wPos = mid.clone().addScaledVector(sideDir, wSign * (bypass.laneWidthM * 0.5));
+          const wallRb = this.rapierWorld.createRigidBody(
+            RAPIER.RigidBodyDesc.fixed()
+              .setTranslation(wPos.x, wPos.y + colWallHeight * 0.5, wPos.z)
+              .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) })
+          );
+          const wallCol = RAPIER.ColliderDesc.cuboid(colWallThick * 0.5, colWallHeight * 0.55, segLen * 0.62)
+            .setFriction(0.6);
+          this.colliders.push(this.rapierWorld.createCollider(wallCol, wallRb));
+        }
+
+        const floorRb = this.rapierWorld.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed()
+            .setTranslation(mid.x, mid.y - 0.25 + 0.02, mid.z)
+            .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) })
+        );
+        const floorCol = RAPIER.ColliderDesc.cuboid((bypass.laneWidthM + 1.2) * 0.5, 0.25, segLen * 0.62)
+          .setFriction(1.0);
+        const createdFloorCol = this.rapierWorld.createCollider(floorCol, floorRb);
+        (createdFloorCol as any).userData = { surface: 'asphalt' };
+        this.colliders.push(createdFloorCol);
+      }
+
+      // Dedicated junction seal colliders locking TrackMeshGenerator outer Armco <-> bypass outer wall
+      for (const seam of [
+        { dist: bypass.fromDistM - 2, lat: bypass.fromLatM + bypass.laneWidthM * 0.5 },
+        { dist: bypass.toDistM + 2, lat: bypass.toLatM + bypass.laneWidthM * 0.5 },
+      ]) {
+        const sPose = this.samplePoseAtWrappedDistance(samples, seam.dist, totalLengthM);
+        const sPitDir = getPitDir(sPose.tangent);
+        const sPos = sPose.position.clone().addScaledVector(sPitDir, seam.lat);
+        const yaw = Math.atan2(sPose.tangent.x, sPose.tangent.z);
+        const sealRb = this.rapierWorld.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed()
+            .setTranslation(sPos.x, sPos.y + colWallHeight * 0.5, sPos.z)
+            .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) })
+        );
+        const sealCol = RAPIER.ColliderDesc.cuboid(0.85, colWallHeight * 0.6, 5.0).setFriction(0.6);
+        this.colliders.push(this.rapierWorld.createCollider(sealCol, sealRb));
+      }
+
+      // Continuous inside concrete wall hugging the hairpin apex (8.0m offset: 0.75m outside kerb)
+      // plus flush tarmac island fill bridging cleanly to the bypass chute
+      const exitWallOff = pit.exitWallOffsetM ?? pit.wallOffsetM;
+      const laSourceWallPts: THREE.Vector3[] = [];
+      for (let k = 0; k <= curveSegs; k++) {
+        const u = k / curveSegs;
+        const d = bypassFromUnw + u * (bypassToUnw - bypassFromUnw);
+        const pose = this.samplePoseAtWrappedDistance(samples, d, totalLengthM);
+        const pitDir = getPitDir(pose.tangent);
+        const latOff = u < 0.15 ? pit.wallOffsetM + ((exitWallOff - pit.wallOffsetM) * u) / 0.15 : exitWallOff;
+        laSourceWallPts.push(pose.position.clone().addScaledVector(pitDir, latOff));
+      }
+
+      const hairpinWallMesh = new THREE.Mesh(
+        buildContinuousWallGeometry(laSourceWallPts, wallHeightM, wallThicknessM),
+        pitWallMat
+      );
+      hairpinWallMesh.name = 'Pit_Hairpin_InnerWall';
+      hairpinWallMesh.castShadow = true;
+      hairpinWallMesh.receiveShadow = true;
+      this.group.add(hairpinWallMesh);
+
+      for (let k = 0; k < curveSegs; k += 2) {
+        const w0 = laSourceWallPts[k];
+        const w1 = laSourceWallPts[Math.min(curveSegs, k + 2)];
+        const segFwd = new THREE.Vector3().subVectors(w1, w0);
+        const segLen = Math.max(0.8, segFwd.length());
+        segFwd.normalize();
+        const mid = new THREE.Vector3().lerpVectors(w0, w1, 0.5);
+        const yaw = Math.atan2(segFwd.x, segFwd.z);
+        const rb = this.rapierWorld.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed()
+            .setTranslation(mid.x, mid.y + wallHeightM * 0.5, mid.z)
+            .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) })
+        );
+        const col = RAPIER.ColliderDesc.cuboid(colWallThick * 0.5, colWallHeight * 0.55, segLen * 0.58).setFriction(0.6);
+        this.colliders.push(this.rapierWorld.createCollider(col, rb));
+      }
+
+      // Flush paved island triangle bridging inside hairpin wall -> bypass inner wall (+up normal)
+      const islandVerts: number[] = [];
+      const islandUvs: number[] = [];
+      const islandIndices: number[] = [];
+      for (let k = 0; k <= curveSegs; k++) {
+        const lw = laSourceWallPts[k];
+        const bw = bypassInnerEdgePts[k];
+        islandVerts.push(lw.x, lw.y + 0.012, lw.z);
+        islandVerts.push(bw.x, bw.y + 0.012, bw.z);
+        islandUvs.push(0, k / curveSegs, 1, k / curveSegs);
+      }
+      for (let k = 0; k < curveSegs; k++) {
+        const i0 = k * 2;
+        const i1 = i0 + 1;
+        const i2 = i0 + 2;
+        const i3 = i0 + 3;
+        islandIndices.push(i0, i1, i2, i1, i3, i2);
+      }
+      const islandGeo = new THREE.BufferGeometry();
+      islandGeo.setAttribute('position', new THREE.Float32BufferAttribute(islandVerts, 3));
+      islandGeo.setAttribute('uv', new THREE.Float32BufferAttribute(islandUvs, 2));
+      islandGeo.setIndex(islandIndices);
+      islandGeo.computeVertexNormals();
+      const islandMesh = new THREE.Mesh(islandGeo, pitDeckMat);
+      islandMesh.name = 'Pit_Hairpin_Island_Fill';
+      islandMesh.receiveShadow = true;
+      this.group.add(islandMesh);
+
+      // Segment C: Extended pit-exit wall (after La Source -> down Endurance -> up Eau Rouge & Raidillon)
+      buildWallAndLinesSegment(
+        bypassToUnw,
+        wallEndUnwrapped,
+        pit.exitWallOffsetM ?? pit.wallOffsetM,
+        false
+      );
+    } else {
+      buildWallAndLinesSegment(wallStartUnwrapped, wallEndUnwrapped, pit.wallOffsetM, true);
+    }
+
+    // Pit entry & exit transverse speed-limit lines across non-surveyed pit lanes
+    if (!hasSurveyedRoadway) {
+      const speedEndDist = pit.hairpinBypass
+        ? unwrapRelativeTo(pit.hairpinBypass.fromDistM - 6.0, wallStartUnwrapped)
+        : wallEndUnwrapped - 5.0;
+      for (const [idx, thresholdDist] of [pit.wallStartM + 5.0, speedEndDist].entries()) {
+        const pose = this.samplePoseAtWrappedDistance(samples, thresholdDist, totalLengthM);
+        const pitDir = getPitDir(pose.tangent);
+        buildTangentBasis(pose.tangent, rotMat);
+        const isBypassEnd = idx === 1 && Boolean(pit.hairpinBypass);
+        const barCenterLat = isBypassEnd
+          ? pit.hairpinBypass!.fromLatM
+          : pit.wallOffsetM + pit.laneWidthM * 0.5;
+        const barWidthM = isBypassEnd
+          ? Math.max(4.0, pit.hairpinBypass!.laneWidthM - 0.2)
+          : pit.laneWidthM * 0.92;
+        const lineCenter = pose.position.clone().addScaledVector(pitDir, barCenterLat);
+        const bar = new THREE.Mesh(boxGeo, pitStopLineMat);
+        bar.scale.set(barWidthM, 0.024, 0.38);
+        bar.position.set(lineCenter.x, lineCenter.y + 0.028, lineCenter.z);
+        bar.quaternion.setFromRotationMatrix(rotMat);
+        this.group.add(bar);
+      }
+    }
+
+    // 2. Numbered Team Pit Boxes (1..stallCount) — clean flush ground markings without in-lane posts
+    const pitBoxLengthM = 6.5;
+    const pitBoxWidthM = 3.2;
+    const stallLatM = pit.wallOffsetM + 7.1;
+    const stallNumAtlasStandardMat = createNumberPlateAtlasMaterial(
+      this.materials,
+      this.textures,
+      false,
+      'Pit_Sign_StallAtlas'
+    );
+    const stallNumAtlasActiveMat = createNumberPlateAtlasMaterial(
+      this.materials,
+      this.textures,
+      true,
+      'Pit_Sign_StallAtlas'
+    );
+    this.signMaterials.push(stallNumAtlasStandardMat, stallNumAtlasActiveMat);
+
+    for (let b = 0; b < pit.stallCount; b++) {
+      const stallDist = pit.firstStallM + b * pit.stallSpacingM;
+      const surveyedStall = hasSurveyedRoadway ? getSurveyedPoseAtDist(stallDist) : null;
+      const trkPose = this.samplePoseAtWrappedDistance(samples, stallDist, totalLengthM);
+      const stallPosTan = surveyedStall ? surveyedStall.tangent : trkPose.tangent;
+      const pitDir = surveyedStall ? surveyedStall.rDir : getPitDir(trkPose.tangent);
+      buildTangentBasis(stallPosTan, rotMat);
+
+      const boxCenter = surveyedStall
+        ? surveyedStall.position.clone().addScaledVector(pitDir, surveyedStall.widthM * 0.5 - 1.9)
+        : trkPose.position.clone().addScaledVector(pitDir, stallLatM);
+      const stallNum = b + 1;
+      this.pitBoxes.push({
+        id: b,
+        name: `Pit Box ${stallNum}`,
+        centerPos: boxCenter,
+        widthM: pitBoxWidthM,
+        lengthM: pitBoxLengthM,
+        stallNumber: stallNum,
+      });
+
+      const isActive = b === this.activePitBoxIndex;
+      const markMat = isActive ? activeMarkMat : otherMarkMat;
+      const frameThickness = 0.14;
+
+      // Crisp rectangular stall boundary frame (painted bars flush on working lane — zero in-pit posts or overhangs)
+      const frontBar = new THREE.Mesh(boxGeo, markMat);
+      frontBar.scale.set(pitBoxWidthM, 0.022, frameThickness);
+      const frontPos = boxCenter.clone().addScaledVector(stallPosTan, pitBoxLengthM * 0.5);
+      frontBar.position.set(frontPos.x, frontPos.y + 0.026, frontPos.z);
+      frontBar.quaternion.setFromRotationMatrix(rotMat);
+      this.group.add(frontBar);
+
+      const rearBar = new THREE.Mesh(boxGeo, markMat);
+      rearBar.scale.set(pitBoxWidthM, 0.022, frameThickness);
+      const rearPos = boxCenter.clone().addScaledVector(stallPosTan, -pitBoxLengthM * 0.5);
+      rearBar.position.set(rearPos.x, rearPos.y + 0.026, rearPos.z);
+      rearBar.quaternion.setFromRotationMatrix(rotMat);
+      this.group.add(rearBar);
+
+      const innerBar = new THREE.Mesh(boxGeo, markMat);
+      innerBar.scale.set(frameThickness, 0.022, pitBoxLengthM);
+      const innerPos = boxCenter.clone().addScaledVector(pitDir, -pitBoxWidthM * 0.5);
+      innerBar.position.set(innerPos.x, innerPos.y + 0.026, innerPos.z);
+      innerBar.quaternion.setFromRotationMatrix(rotMat);
+      this.group.add(innerBar);
+
+      // Painted pit stall number decal on asphalt (batched via 8x4 texture atlas)
+      const stallNumMat = isActive ? stallNumAtlasActiveMat : stallNumAtlasStandardMat;
+      const numPlate = new THREE.Mesh(createAtlasNumberPlaneGeometry(stallNum), stallNumMat);
+      numPlate.scale.set(2.2, 1.8, 1);
+      numPlate.position.set(boxCenter.x, boxCenter.y + 0.032, boxCenter.z);
+      numPlate.rotation.order = 'YXZ';
+      numPlate.rotation.y = Math.atan2(stallPosTan.x, stallPosTan.z);
+      numPlate.rotation.x = -Math.PI * 0.5;
+      this.group.add(numPlate);
+    }
+
+    // 3. High-contrast Pit Marker Boards (PIT IN, 60 Speed Limit, PIT OUT / END 60)
+    const addPitMarkerSign = (
+      distM: number,
+      latOffsetM: number,
+      signMat: THREE.MeshBasicMaterial,
+      signName: string,
+      w = 1.05,
+      h = 0.85,
+      baseHeight = 0.85
+    ): void => {
+      const pose = this.samplePoseAtWrappedDistance(samples, distM, totalLengthM);
+      const pitDir = getPitDir(pose.tangent);
+      const pos = pose.position.clone().addScaledVector(pitDir, latOffsetM);
+      const signGroup = new THREE.Group();
+      signGroup.name = signName;
+      signGroup.position.copy(pos);
+
+      const signFwd = pose.tangent.clone().negate().normalize();
+      const signRight = new THREE.Vector3().crossVectors(up, signFwd).normalize();
+      const signRot = new THREE.Matrix4().makeBasis(signRight, up, signFwd);
+      signGroup.quaternion.setFromRotationMatrix(signRot);
+
+      const backing = new THREE.Mesh(boxGeo, signBackMat);
+      backing.scale.set(w, h, 0.05);
+      backing.position.set(0, baseHeight + h * 0.5, 0);
+      signGroup.add(backing);
+
+      const front = new THREE.Mesh(faceGeo, signMat);
+      front.scale.set(w * 0.96, h * 0.94, 1);
+      front.position.set(0, baseHeight + h * 0.5, 0.03);
+      signGroup.add(front);
+
+      const post = new THREE.Mesh(boxGeo, postMat);
+      post.scale.set(0.06, baseHeight + h + 0.5, 0.06);
+      post.position.set(0, (baseHeight + h - 0.5) * 0.5, -0.02);
+      signGroup.add(post);
+
+      this.group.add(signGroup);
+    };
+
+    const speedLimitMat = this.makePitSignMaterial(
+      `LIMIT_${pit.speedLimitKmh}`,
+      (ctx) => {
+        ctx.fillStyle = '#dce2e8';
+        ctx.fillRect(0, 0, 256, 192);
+        ctx.beginPath();
+        ctx.arc(128, 96, 78, 0, Math.PI * 2);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fill();
+        ctx.lineWidth = 18;
+        ctx.strokeStyle = '#dc2626';
+        ctx.stroke();
+        ctx.fillStyle = '#09090b';
+        ctx.font = '900 84px "Arial Narrow", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(pit.speedLimitKmh), 128, 102);
+      },
+      0xdc2626
+    );
+    const endLimitMat = this.makePitSignMaterial(
+      `END_${pit.speedLimitKmh}`,
+      (ctx) => {
+        ctx.fillStyle = '#dce2e8';
+        ctx.fillRect(0, 0, 256, 192);
+        ctx.beginPath();
+        ctx.arc(128, 96, 76, 0, Math.PI * 2);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fill();
+        ctx.lineWidth = 12;
+        ctx.strokeStyle = '#0f172a';
+        ctx.stroke();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 14;
+        ctx.beginPath();
+        ctx.moveTo(76, 148);
+        ctx.lineTo(180, 44);
+        ctx.stroke();
+        ctx.fillStyle = '#334155';
+        ctx.font = '900 72px "Arial Narrow", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(pit.speedLimitKmh), 128, 102);
+      },
+      0x22c55e
+    );
+
+    // Place only authentic FIA speed-limit roundels (60 / END 60) without fabricated text signs
+    if (hasSurveyedRoadway && roadway) {
+      const addWorldPitSign = (
+        pos: THREE.Vector3,
+        tan: THREE.Vector3,
+        signMat: THREE.MeshBasicMaterial,
+        signName: string,
+        w = 1.05,
+        h = 0.85,
+        baseHeight = 0.95
+      ): void => {
+        const sg = new THREE.Group();
+        sg.name = signName;
+        sg.position.copy(pos);
+        const signFwd = tan.clone().negate().normalize();
+        const signRight = new THREE.Vector3().crossVectors(up, signFwd).normalize();
+        sg.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(signRight, up, signFwd));
+        const backing = new THREE.Mesh(boxGeo, signBackMat);
+        backing.scale.set(w, h, 0.05);
+        backing.position.set(0, baseHeight + h * 0.5, 0);
+        sg.add(backing);
+        const front = new THREE.Mesh(faceGeo, signMat);
+        front.scale.set(w * 0.96, h * 0.94, 1);
+        front.position.set(0, baseHeight + h * 0.5, 0.03);
+        sg.add(front);
+        const post = new THREE.Mesh(boxGeo, postMat);
+        post.scale.set(0.06, baseHeight + h + 0.5, 0.06);
+        post.position.set(0, (baseHeight + h - 0.5) * 0.5, -0.02);
+        sg.add(post);
+        this.group.add(sg);
+      };
+
+      const sStartPose = getSurveyedPoseAtDist(pit.speedLimitStartM ?? 6970);
+      if (sStartPose) {
+        addWorldPitSign(
+          sStartPose.position.clone().addScaledVector(sStartPose.rDir, -sStartPose.widthM * 0.5 - 0.15),
+          sStartPose.tangent,
+          speedLimitMat,
+          'Pit_Marker_Speed_Wall',
+          1.0,
+          0.85,
+          1.15
+        );
+        addWorldPitSign(
+          sStartPose.position.clone().addScaledVector(sStartPose.rDir, sStartPose.widthM * 0.5 + 0.15),
+          sStartPose.tangent,
+          speedLimitMat,
+          'Pit_Marker_Speed_Garage',
+          1.0,
+          0.85,
+          1.15
+        );
+      }
+      const sEndPose = getSurveyedPoseAtDist(pit.speedLimitEndM ?? 315);
+      if (sEndPose) {
+        addWorldPitSign(
+          sEndPose.position.clone().addScaledVector(sEndPose.rDir, -sEndPose.widthM * 0.5 - 0.15),
+          sEndPose.tangent,
+          endLimitMat,
+          'Pit_Marker_End_Speed',
+          1.05,
+          0.85,
+          1.15
+        );
+      }
+    } else {
+      addPitMarkerSign(pit.wallStartM + 5, pit.wallOffsetM, speedLimitMat, 'Pit_Marker_Speed_Wall', 1.0, 0.85, 1.15);
+      addPitMarkerSign(pit.wallStartM + 5, pit.wallOffsetM + pit.laneWidthM - 0.5, speedLimitMat, 'Pit_Marker_Speed_Garage', 1.0, 0.85, 1.15);
+      if (pit.hairpinBypass) {
+        addPitMarkerSign(pit.hairpinBypass.fromDistM - 6, pit.wallOffsetM, endLimitMat, 'Pit_Marker_End_Speed', 1.05, 0.85, 1.15);
+      } else {
+        addPitMarkerSign(wallEndUnwrapped - 5, pit.wallOffsetM, endLimitMat, 'Pit_Marker_End_Speed', 1.05, 0.85, 1.15);
+      }
+    }
+
+    // 4. Modular F1/GT3 Pit Building & Open Drive-Out Garages + Minimalist Race Control Tower
+    if (pit.buildPitBuilding) {
+      this.garageBays = buildModularPitComplex(
+        {
+          group: this.group,
+          rapierWorld: this.rapierWorld,
+          colliders: this.colliders,
+          materials: this.materials,
+          textures: this.textures,
+          samples,
+          totalLengthM,
+          orientationAudit: this.orientationAudit,
+          samplePoseAtWrappedDistance: (s, d, t) => this.samplePoseAtWrappedDistance(s, d, t),
+          makeSignMaterial: (k, draw, hex) => this.makePitSignMaterial(k, draw, hex),
+        },
+        pit,
+        {
+          hasSurveyedRoadway,
+          assignedBayIndex: this.assignedGarageIndex,
+          additionalOpenIndices: [0, 1],
+          samplePitRoadwayAtDist: hasSurveyedRoadway ? getSurveyedPoseAtDist : undefined,
+        }
+      );
+    }
+
+    // Cleanup temporary primitive template geometries if unreferenced (keep boxGeo/faceGeo/cylinderGeo for merged disposal tracking)
+    void sideSign;
+  }
+
   /**
-   * Checks whether a 3D vehicle position falls inside the dedicated pit lane boundary.
+   * Checks whether a 3D vehicle position falls strictly inside the dedicated pit lane roadway
+   * (isolated from adjacent main-track racing lines even on tight circuits like Monaco or Spa).
    */
   public isInPitLane(carPos: THREE.Vector3, currentTrackDistM: number): boolean {
+    if (this.features?.pitLane) {
+      const pit = this.features.pitLane;
+      const d = currentTrackDistM;
+      const inDistRange =
+        pit.entryStartM > pit.exitEndM
+          ? d >= pit.entryStartM || d <= pit.exitEndM
+          : d >= pit.entryStartM && d <= pit.exitEndM;
+      if (!inDistRange) return false;
+
+      if (this.pitCorridorPoints.length >= 2) {
+        const hasWidths = this.pitCorridorHalfWidths.length === this.pitCorridorPoints.length;
+        for (let i = 0; i < this.pitCorridorPoints.length - 1; i++) {
+          const a = this.pitCorridorPoints[i];
+          const b = this.pitCorridorPoints[i + 1];
+          const vx = b.x - a.x;
+          const vz = b.z - a.z;
+          const lenSq = vx * vx + vz * vz;
+          const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((carPos.x - a.x) * vx + (carPos.z - a.z) * vz) / lenSq)) : 0;
+          const px = a.x + t * vx;
+          const pz = a.z + t * vz;
+          const dx = carPos.x - px;
+          const dz = carPos.z - pz;
+          const hw = hasWidths
+            ? this.pitCorridorHalfWidths[i] + (this.pitCorridorHalfWidths[i + 1] - this.pitCorridorHalfWidths[i]) * t + 0.45
+            : 5.8;
+          if (dx * dx + dz * dz <= hw * hw) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      for (const box of this.pitBoxes) {
+        if (carPos.distanceTo(box.centerPos) <= 3.8) return true;
+      }
+      for (const bay of this.garageBays) {
+        if (bay.isOpen && carPos.distanceTo(bay.bayCenterPos) <= 8.5) return true;
+      }
+      return false;
+    }
+
     // Pit lane corridor runs along distance range [pitEntryDistanceM .. 20832] and [0 .. pitExitDistanceM]
     const inDistRange =
       currentTrackDistM >= this.pitEntryDistanceM || currentTrackDistM <= this.pitExitDistanceM;
@@ -1003,10 +3067,48 @@ export class TracksideAssetsManager {
     // Check lateral distance to any pit stall center
     for (const box of this.pitBoxes) {
       const d = carPos.distanceTo(box.centerPos);
-      if (d <= 14.0) return true;
+      if (d <= 6.5) return true;
     }
 
     return false;
+  }
+
+  /**
+   * Computes a safe in-pit-lane recovery respawn pose (~6m behind current pit location)
+   * so cars resetting from inside the pit lane stay inside the pit lane.
+   */
+  public getPitRespawnPose(
+    carPos: THREE.Vector3
+  ): { position: THREE.Vector3; yaw: number; normal: THREE.Vector3 } | null {
+    if (this.pitCorridorPoints.length < 2) return null;
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.pitCorridorPoints.length; i++) {
+      const dx = carPos.x - this.pitCorridorPoints[i].x;
+      const dz = carPos.z - this.pitCorridorPoints[i].z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = i;
+      }
+    }
+    let targetIdx = bestIdx;
+    let backDist = 0;
+    while (targetIdx > 0 && backDist < 6.0) {
+      backDist += this.pitCorridorPoints[targetIdx].distanceTo(this.pitCorridorPoints[targetIdx - 1]);
+      targetIdx--;
+    }
+    const p0 = this.pitCorridorPoints[targetIdx];
+    const pA = this.pitCorridorPoints[Math.max(0, targetIdx - 1)];
+    const pB = this.pitCorridorPoints[Math.min(this.pitCorridorPoints.length - 1, targetIdx + 1)];
+    const dir = new THREE.Vector3(pB.x - pA.x, 0, pB.z - pA.z);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+    dir.normalize();
+    return {
+      position: new THREE.Vector3(p0.x, p0.y + 0.55, p0.z),
+      yaw: Math.atan2(dir.x, dir.z),
+      normal: new THREE.Vector3(0, 1, 0),
+    };
   }
 
   /**
@@ -1078,8 +3180,13 @@ export class TracksideAssetsManager {
     headlightsOn: boolean,
     maxActiveLights = this.maxPooledFloodlights
   ): number {
+    // Keep braking boards and trackside/pit signage matte and glare-free across every lighting preset
+    const signTintHex = headlightsOn ? 0xb0b8c4 : 0xe0e5ec;
     for (const boardMat of this.brakingBoardMaterials) {
-      boardMat.emissiveIntensity = headlightsOn ? 0.42 : 0.08;
+      boardMat.color.setHex(signTintHex);
+    }
+    for (const signMat of this.signMaterials) {
+      signMat.color.setHex(signTintHex);
     }
 
     if (!headlightsOn) {
@@ -1165,14 +3272,16 @@ export class TracksideAssetsManager {
 
     const postMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      roughness: 0.7,
-      metalness: 0.5,
+      roughness: 0.85,
+      metalness: 0.15,
+      envMapIntensity: 0.08,
       name: 'Braking_Marker_Post',
     });
     const backMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
-      roughness: 0.85,
-      metalness: 0.1,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.0,
       name: 'Braking_Marker_Back',
     });
     this.materials.push(postMat, backMat);
@@ -1184,21 +3293,21 @@ export class TracksideAssetsManager {
     const faceGeo = new THREE.PlaneGeometry(boardW * 0.98, boardH * 0.96);
     const postGeo = new THREE.BoxGeometry(0.05, postHeight, 0.05);
 
-    const frontMatCache = new Map<string, THREE.MeshStandardMaterial>();
-    const getFrontMaterial = (label: number, unit: 'm' | 'ft'): THREE.MeshStandardMaterial => {
+    const frontMatCache = new Map<string, THREE.MeshBasicMaterial>();
+    const getFrontMaterial = (label: number, unit: 'm' | 'ft'): THREE.MeshBasicMaterial => {
       const key = `${label}_${unit}`;
       const cached = frontMatCache.get(key);
       if (cached) return cached;
 
-      let mat: THREE.MeshStandardMaterial;
+      let mat: THREE.MeshBasicMaterial;
       if (typeof document !== 'undefined') {
         const canvas = document.createElement('canvas');
         canvas.width = 256;
         canvas.height = 192;
         const ctx = canvas.getContext('2d')!;
 
-        // Crisp matte white sign background + dark frame
-        ctx.fillStyle = '#f8fafc';
+        // Crisp matte off-white sign background + dark frame (zero HDR bloom clipping or reflection glare)
+        ctx.fillStyle = '#dce2e8';
         ctx.fillRect(0, 0, 256, 192);
         ctx.strokeStyle = '#0f172a';
         ctx.lineWidth = 8;
@@ -1245,22 +3354,17 @@ export class TracksideAssetsManager {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = 8;
         this.textures.push(tex);
-        mat = new THREE.MeshStandardMaterial({
+        // Matte unlit MeshBasicMaterial eliminates specular glare & headlight whiteout across all lighting presets
+        mat = new THREE.MeshBasicMaterial({
           map: tex,
-          roughness: 0.42,
-          metalness: 0.04,
-          emissive: 0x334155,
-          emissiveMap: tex,
-          emissiveIntensity: 0.08,
+          color: 0xe0e5ec,
+          toneMapped: true,
           name: `Braking_Board_${key}`,
         });
       } else {
-        mat = new THREE.MeshStandardMaterial({
-          color: 0xf8fafc,
-          roughness: 0.42,
-          metalness: 0.04,
-          emissive: 0x334155,
-          emissiveIntensity: 0.08,
+        mat = new THREE.MeshBasicMaterial({
+          color: 0xe0e5ec,
+          toneMapped: true,
           name: `Braking_Board_${key}`,
         });
       }

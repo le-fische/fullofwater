@@ -50,6 +50,7 @@ const VALID_COMPOUNDS = new Set<CarSetup['tireCompound']>([
   'slick_soft',
   'slick_medium',
   'slick_hard',
+  'intermediate',
   'wet',
 ]);
 const VALID_GEAR_SETS = new Set<CarSetup['gearRatioSet']>(['short', 'standard', 'long']);
@@ -555,9 +556,9 @@ export const SETUP_PARAMETER_HINTS: Record<string, SetupParameterHint> = {
   tireCompound: {
     key: 'tireCompound',
     label: 'Tyre Compound',
-    summary: 'Matches rubber compound to session length and weather.',
-    lowerEffect: 'Softslick warms fastest with peak 1-lap grip but wears rapidly.',
-    higherEffect: 'Harder slick extends long-stint life; Wet clears standing water.',
+    summary: 'Matches rubber compound and tread geometry to stint length and rain.',
+    lowerEffect: 'Soft warms fastest with peak 1-lap grip; Inter drains damp tarmac.',
+    higherEffect: 'Hard extends long-stint life; Wet clears heavy standing water.',
   },
   tirePressureBarFront: {
     key: 'tirePressureBarFront',

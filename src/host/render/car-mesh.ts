@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { TireCompound } from '../../common/types';
 import { RaycastVehicle } from '../physics/raycast-vehicle';
 import { CockpitRig } from './cockpit/types';
 import { CockpitFactory } from './cockpit/cockpit-factory';
@@ -10,9 +11,12 @@ import {
   getDefaultLiveryIndexForVehicle,
   isLiveryCompatibleWithVehicle,
 } from './livery-system';
+import { applyCompoundToWheelRig } from './tyre-visuals';
 import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
 import { cloneVehicleModel, loadVehicleTemplate } from './vehicle-model-cache';
 import type { RemoteWheelVisualState } from './remote-car-rig';
+import { Rb22VisualController } from '../../vehicles/redbull-rb22/rb22-visuals';
+import { RB22_VEHICLE_ID } from '../../vehicles/redbull-rb22/rb22-profile';
 
 export class CarMeshRig {
   public rootGroup = new THREE.Group();
@@ -54,16 +58,25 @@ export class CarMeshRig {
   private ghostAnimTime = 0;
 
   private currentLiveryIndex = 0;
+  private customLiveryOverride: LiveryTheme | null = null;
+  private currentTireCompound: TireCompound = 'slick_medium';
   private activeCarNumber: string = PRESET_LIVERIES[0]?.carNumber || '80';
   private isModelLoaded = false;
   private vehicle: RaycastVehicle;
   private scene: THREE.Scene;
   private catalogEntry: VehicleCatalogEntry;
+  private rb22Visuals: Rb22VisualController | null = null;
 
   constructor(scene: THREE.Scene, vehicle: RaycastVehicle) {
     this.scene = scene;
     this.vehicle = vehicle;
     this.catalogEntry = VehicleRegistry.getVehicle(vehicle.profile.id);
+    this.currentTireCompound = vehicle.getSetup().tireCompound;
+    this.currentLiveryIndex = getDefaultLiveryIndexForVehicle(
+      this.catalogEntry.id,
+      this.catalogEntry.class
+    );
+    this.activeCarNumber = PRESET_LIVERIES[this.currentLiveryIndex]?.carNumber || '1';
     this.rootGroup.add(this.chassisGroup);
     scene.add(this.rootGroup);
 
@@ -113,7 +126,8 @@ export class CarMeshRig {
     shadowTex.magFilter = THREE.LinearFilter;
     shadowTex.needsUpdate = true;
 
-    const shadowGeo = new THREE.PlaneGeometry(2.35, 4.95);
+    const isF1 = this.catalogEntry.category === 'f1';
+    const shadowGeo = new THREE.PlaneGeometry(isF1 ? 1.95 : 2.35, isF1 ? 5.15 : 4.95);
     shadowGeo.rotateX(-Math.PI / 2);
     const shadowMat = new THREE.MeshBasicMaterial({
       map: shadowTex,
@@ -124,7 +138,7 @@ export class CarMeshRig {
     });
     const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
     shadowMesh.name = 'Car_Ground_Contact_Shadow';
-    shadowMesh.position.set(0, -0.34, 0.14);
+    shadowMesh.position.set(0, isF1 ? this.catalogEntry.modelOffset[1] + 0.008 : -0.34, 0.14);
     shadowMesh.renderOrder = 2;
     this.chassisGroup.add(shadowMesh);
   }
@@ -238,12 +252,13 @@ export class CarMeshRig {
 
   public setHeadlightsEnabled(enabled: boolean): void {
     this.headlightsEnabled = enabled;
-    const mainBeamIntensity = enabled ? 24.0 : 0.0;
-    const floodIntensity = enabled ? 14.0 : 0.0;
+    const isF1 = this.catalogEntry.category === 'f1';
+    const mainBeamIntensity = enabled && !isF1 ? 24.0 : 0.0;
+    const floodIntensity = enabled && !isF1 ? 14.0 : 0.0;
     this.leftHeadlightSpot.intensity = mainBeamIntensity;
     this.rightHeadlightSpot.intensity = mainBeamIntensity;
     this.apronFloodSpot.intensity = floodIntensity;
-    this.headlightLensMaterial.emissiveIntensity = enabled ? 3.5 : 0.8;
+    this.headlightLensMaterial.emissiveIntensity = enabled && !isF1 ? 3.5 : 0.8;
   }
 
   public getHeadlightsEnabled(): boolean {
@@ -259,6 +274,7 @@ export class CarMeshRig {
    * Sets the standardized competition livery by index and optional custom car number.
    */
   public setLivery(index: number, customCarNumber?: string): string {
+    this.customLiveryOverride = null;
     const normalized = (index + PRESET_LIVERIES.length) % PRESET_LIVERIES.length;
     this.currentLiveryIndex = isLiveryCompatibleWithVehicle(normalized, this.catalogEntry.id, this.catalogEntry.class)
       ? normalized
@@ -296,9 +312,58 @@ export class CarMeshRig {
     return `${livery.name} #${this.activeCarNumber}`;
   }
 
+  public setCustomLivery(livery: LiveryTheme | null, customCarNumber?: string): string {
+    this.customLiveryOverride = livery;
+    if (!livery) {
+      return this.setLivery(this.currentLiveryIndex, customCarNumber);
+    }
+    if (customCarNumber !== undefined && customCarNumber.trim().length > 0) {
+      this.activeCarNumber = customCarNumber.trim();
+    }
+    const target = this.carModelRoot ?? this.proxyGroup;
+    VehicleModelAdapter.applyLivery(
+      target,
+      livery,
+      this.paintMaterial,
+      this.caliperMaterial,
+      this.rimMaterial,
+      this.wingEndplateMaterial,
+      this.activeCarNumber,
+      this.catalogEntry.wrapBounds
+    );
+    if (this.carModelRoot) {
+      this.bindRecessedLightMeshes(this.carModelRoot);
+    }
+    return `${livery.name} #${this.activeCarNumber}`;
+  }
+
+  public setTireCompound(compound: TireCompound): void {
+    this.currentTireCompound = compound;
+    this.applyCompoundToWheels();
+  }
+
+  private applyCompoundToWheels(): void {
+    for (let i = 0; i < this.spinGroups.length; i++) {
+      const spinGroup = this.spinGroups[i];
+      const wheel = this.vehicle.wheels[i];
+      if (!spinGroup || !wheel) continue;
+      applyCompoundToWheelRig(
+        spinGroup,
+        this.currentTireCompound,
+        i % 2 === 0,
+        wheel.radius,
+        wheel.width
+      );
+    }
+  }
+
   public setCarNumber(num: string): void {
     this.activeCarNumber = num.trim();
-    this.setLivery(this.currentLiveryIndex, this.activeCarNumber);
+    if (this.customLiveryOverride) {
+      this.setCustomLivery(this.customLiveryOverride, this.activeCarNumber);
+    } else {
+      this.setLivery(this.currentLiveryIndex, this.activeCarNumber);
+    }
   }
 
   /**
@@ -312,7 +377,7 @@ export class CarMeshRig {
   }
 
   public get currentLivery(): LiveryTheme {
-    return PRESET_LIVERIES[this.currentLiveryIndex];
+    return this.customLiveryOverride ?? PRESET_LIVERIES[this.currentLiveryIndex];
   }
 
   public get liveryIndex(): number {
@@ -324,12 +389,12 @@ export class CarMeshRig {
   }
 
   public getPaintName(): string {
-    const livery = PRESET_LIVERIES[this.currentLiveryIndex];
-    return `${livery.name} #${livery.carNumber}`;
+    const livery = this.currentLivery;
+    return `${livery.name} #${this.activeCarNumber || livery.carNumber}`;
   }
 
   private setupCockpit(): void {
-    this.cockpit = CockpitFactory.createCockpit(this.catalogEntry.cockpitType);
+    this.cockpit = CockpitFactory.createCockpit(this.catalogEntry.cockpitType, this.catalogEntry.id);
     this.cockpit.driverEyeOffset.fromArray(this.catalogEntry.cockpitEyeOffset);
     this.chassisGroup.add(this.cockpit.group);
   }
@@ -508,6 +573,7 @@ export class CarMeshRig {
       this.spinGroups.push(spinGroup);
       this.chassisGroup.add(wheelGroup);
     }
+    this.applyCompoundToWheels();
   }
 
   /**
@@ -541,13 +607,14 @@ export class CarMeshRig {
     // 1. Sanitize model: strip all civilian license plates, helper dummies, and cameras
     VehicleModelAdapter.sanitizeModel(carModel);
 
-    // 2. Extract authentic 3D wheels from the model
+    // 2. Extract authentic 3D wheels from the model and apply active tyre compound viewmodel
     this.extractAndAttachWheels(carModel);
+    this.applyCompoundToWheels();
 
-    // 3. Apply standardized competition livery with user car number
+    // 3. Apply standardized competition or custom livery with user car number
     VehicleModelAdapter.applyLivery(
       carModel,
-      PRESET_LIVERIES[this.currentLiveryIndex],
+      this.currentLivery,
       this.paintMaterial,
       this.caliperMaterial,
       this.rimMaterial,
@@ -568,6 +635,10 @@ export class CarMeshRig {
     // 6. Hide procedural proxy body
     this.proxyGroup.visible = false;
     this.isModelLoaded = true;
+    if (this.catalogEntry.id === RB22_VEHICLE_ID) {
+      this.rb22Visuals = new Rb22VisualController();
+      this.rb22Visuals.attachModel(carModel, this.taillightMaterial);
+    }
     console.log(`✅ ${this.catalogEntry.name} 3D model loaded and mapped into standardized livery system.`);
   }
 
@@ -576,7 +647,7 @@ export class CarMeshRig {
    * inside the Porsche 911 3D model directly to our live headlight and brake materials.
    */
   private bindRecessedLightMeshes(carModel: THREE.Object3D): void {
-    const livery = PRESET_LIVERIES[this.currentLiveryIndex];
+    const livery = this.currentLivery;
     const isRexy = livery?.decalType === 'rexy';
     this.headlightLensMaterial.color.set(isRexy ? 0xfef08a : 0xffffff);
     this.headlightLensMaterial.emissive.set(isRexy ? 0xfbbf24 : 0xe0f2fe);
@@ -725,6 +796,7 @@ export class CarMeshRig {
       this.leftBrakeLight.intensity = rearGlow;
       this.rightBrakeLight.intensity = rearGlow;
     }
+    this.rb22Visuals?.update(telemetry, dt);
     if (this.proxyWingMesh) {
       const wingDeg = this.vehicle.getSetup().rearWingAngleDeg;
       this.proxyWingMesh.rotation.x = -(wingDeg * Math.PI) / 180;

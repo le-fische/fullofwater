@@ -39,7 +39,7 @@ export interface ControllerInput {
   timestamp: number;
 }
 
-export type TireCompound = 'slick_soft' | 'slick_medium' | 'slick_hard' | 'wet' | 'street_sport';
+export type TireCompound = 'slick_soft' | 'slick_medium' | 'slick_hard' | 'intermediate' | 'wet' | 'street_sport';
 
 export interface VehicleTelemetry {
   speedKmh: number;
@@ -85,6 +85,16 @@ export interface VehicleTelemetry {
   isShifting?: boolean; // Pneumatic sequential shift actuator active
   isManual?: boolean; // Keyboard/desktop manual transmission mode
   clutchInput?: number; // 0.0 = engaged, 1.0 = fully disengaged
+  pitLimiterActive?: boolean;
+  activeAeroMode?: 'corner' | 'straightline';
+  activeAeroFlapOpen?: number;
+  ersBatterySoc?: number;
+  ersDeployKw?: number;
+  ersHarvestKw?: number;
+  ersHarvesting?: boolean;
+  ersMode?: 'harvest' | 'balanced' | 'attack';
+  ersBoostActive?: boolean;
+  ersLapHarvestRemainingMj?: number;
   rttMs: number;
 }
 
@@ -188,6 +198,27 @@ export interface CarProfile {
       downforceReduction: number;
     };
   };
+  activeAero?: {
+    straightlineDragReduction: number;
+    straightlineDownforceReduction: number;
+    aeroBalanceDelta?: number;
+    minSpeedKmh: number;
+    maxSteerDeg: number;
+    maxLateralG: number;
+    openTimeS: number;
+    closeTimeS: number;
+  };
+  ers?: {
+    batteryCapacityMj: number;
+    maxLapHarvestMj: number;
+    maxDeployKw: number;
+    maxHarvestKw: number;
+    standardTaperStartKmh: number;
+    standardTaperEndKmh: number;
+    overtakeHoldKmh: number;
+    overtakeTaperEndKmh: number;
+    maxMgukWheelTorqueNm: number;
+  };
   assists: {
     tractionControl: number;
     abs: boolean;
@@ -256,7 +287,7 @@ export interface CarSetup {
   brakeDuctRear: number;          // 0 (Closed) to 6 (Max Cooling)
 
   // Tires
-  tireCompound: 'slick_soft' | 'slick_medium' | 'slick_hard' | 'wet';
+  tireCompound: 'slick_soft' | 'slick_medium' | 'slick_hard' | 'intermediate' | 'wet';
   tirePressureBarFront: number;   // Cold tire pressure (1.4 - 2.2 bar)
   tirePressureBarRear: number;
 

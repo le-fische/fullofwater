@@ -21,7 +21,6 @@
     "test:keyboard": "tsx scripts/test-keyboard-steering.ts",
     "test:driving-controls": "tsx scripts/test-driving-controls.ts",
     "test:track-sectors": "tsx scripts/test-track-sectors.ts",
-    "test:mobile-steer": "tsx scripts/test-mobile-steering.ts",
     "test:paddock": "tsx scripts/test-paddock-lobby-flow.ts",
     "test:multiplayer-physics": "tsx scripts/test-multiplayer-physics.ts",
     "test:cookie-auth": "tsx scripts/test-cookie-auth.ts",
@@ -36,12 +35,10 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.14.0",
     "@vercel/functions": "^3.12.0",
-    "qrcode": "^1.5.4",
     "three": "^0.182.0",
     "ws": "^8.19.0"
   },
   "devDependencies": {
-    "@types/qrcode": "^1.5.5",
     "@types/three": "^0.182.0",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-basic-ssl": "^2.0.0",

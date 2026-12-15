@@ -1,6 +1,106 @@
 import * as THREE from 'three';
 import { VehicleWrapBounds } from '../../common/vehicle-registry';
 import { StandardWrapMapper } from './standard-wrap-mapper';
+import {
+  RB22_LIVERIES,
+  ensureUniqueGeometryForWrap,
+  restoreOriginalModelMaterials,
+  setFactoryDecalsVisible,
+} from '../../vehicles/redbull-rb22/rb22-livery';
+
+export type CustomLiveryPattern = 'stripes' | 'stealth' | 'weissach' | 'grello' | 'rothmans';
+
+export interface CustomLiveryConfig {
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  rimColor: string;
+  caliperColor: string;
+  carbonFinish: 'matte' | 'gloss';
+  decalType: CustomLiveryPattern;
+}
+
+const CUSTOM_LIVERY_STORAGE_PREFIX = 'fow_custom_livery_v1_';
+
+function safeHex(hex: string, fallback: string): string {
+  return /^#[0-9a-fA-F]{6}$/.test(hex.trim()) ? hex.trim().toLowerCase() : fallback;
+}
+
+export function customConfigFromLivery(livery: LiveryTheme): CustomLiveryConfig {
+  const validPatterns = new Set<CustomLiveryPattern>(['stripes', 'stealth', 'weissach', 'grello', 'rothmans']);
+  const pattern = validPatterns.has(livery.decalType as CustomLiveryPattern)
+    ? (livery.decalType as CustomLiveryPattern)
+    : 'stripes';
+  return {
+    primaryColor: safeHex(livery.primaryColor, '#13203d'),
+    secondaryColor: safeHex(livery.secondaryColor, '#dc2626'),
+    accentColor: safeHex(livery.accentColor, '#facc15'),
+    rimColor: safeHex(livery.rimColor, '#18181b'),
+    caliperColor: safeHex(livery.caliperColor, '#dc2626'),
+    carbonFinish: livery.carbonFinish === 'matte' ? 'matte' : 'gloss',
+    decalType: pattern,
+  };
+}
+
+export function buildCustomLiveryTheme(
+  config: CustomLiveryConfig,
+  vehicleId: string,
+  carNumber: string
+): LiveryTheme {
+  return {
+    id: `custom_${vehicleId}`,
+    name: 'Custom Studio Wrap',
+    team: 'Custom Livery Studio',
+    carNumber: carNumber || '1',
+    primaryColor: safeHex(config.primaryColor, '#13203d'),
+    secondaryColor: safeHex(config.secondaryColor, '#dc2626'),
+    accentColor: safeHex(config.accentColor, '#facc15'),
+    caliperColor: safeHex(config.caliperColor || config.accentColor, '#facc15'),
+    rimColor: safeHex(config.rimColor, '#18181b'),
+    carbonFinish: config.carbonFinish === 'matte' ? 'matte' : 'gloss',
+    decalType: config.decalType,
+    preserveOriginalTextures: false,
+    compatibleVehicles: [vehicleId],
+  };
+}
+
+export function loadSavedCustomLivery(vehicleId: string): CustomLiveryConfig | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(`${CUSTOM_LIVERY_STORAGE_PREFIX}${vehicleId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CustomLiveryConfig>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const validPatterns = new Set<CustomLiveryPattern>(['stripes', 'stealth', 'weissach', 'grello', 'rothmans']);
+    return {
+      primaryColor: safeHex(String(parsed.primaryColor ?? ''), '#13203d'),
+      secondaryColor: safeHex(String(parsed.secondaryColor ?? ''), '#dc2626'),
+      accentColor: safeHex(String(parsed.accentColor ?? ''), '#facc15'),
+      rimColor: safeHex(String(parsed.rimColor ?? ''), '#18181b'),
+      caliperColor: safeHex(String(parsed.caliperColor ?? ''), '#facc15'),
+      carbonFinish: parsed.carbonFinish === 'matte' ? 'matte' : 'gloss',
+      decalType: validPatterns.has(parsed.decalType as CustomLiveryPattern)
+        ? (parsed.decalType as CustomLiveryPattern)
+        : 'stripes',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCustomLivery(vehicleId: string, config: CustomLiveryConfig | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const key = `${CUSTOM_LIVERY_STORAGE_PREFIX}${vehicleId}`;
+    if (!config) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(config));
+    }
+  } catch {
+    // Storage disabled or headless environment
+  }
+}
 
 export interface LiveryTheme {
   id: string;
@@ -14,6 +114,7 @@ export interface LiveryTheme {
   rimColor: string;           // Centerlock rims (hex string)
   carbonFinish: 'matte' | 'gloss';
   decalType: 'rexy' | 'weissach' | 'manthey' | 'martini' | 'rothmans' | 'pinkpig' | 'grello' | 'stealth' | 'stripes';
+  preserveOriginalTextures?: boolean;
   compatibleVehicles?: string[];
   compatibleClasses?: string[];
 }
@@ -161,6 +262,7 @@ export const PRESET_LIVERIES: LiveryTheme[] = [
   { id: 'lmp_united_22', name: 'United Autosports #22', team: 'United Autosports', carNumber: '22', primaryColor: '#1d4ed8', secondaryColor: '#f97316', accentColor: '#f8fafc', caliperColor: '#f97316', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleClasses: ['LMP2', 'LMP3', 'Hypercar', 'GTP'] },
   { id: 'gt3_works_silver_59', name: 'Works Factory Carbon #59', team: 'Factory GT3 Motorsport', carNumber: '59', primaryColor: '#18181b', secondaryColor: '#f97316', accentColor: '#cbd5e1', caliperColor: '#f97316', rimColor: '#a1a1aa', carbonFinish: 'matte', decalType: 'stripes', compatibleClasses: ['GT3', 'GT4', 'GTE'] },
   { id: 'gt3_works_racing_green_23', name: 'Works British Green #23', team: 'Factory GT3 Motorsport', carNumber: '23', primaryColor: '#065f46', secondaryColor: '#84cc16', accentColor: '#f8fafc', caliperColor: '#84cc16', rimColor: '#18181b', carbonFinish: 'gloss', decalType: 'stripes', compatibleClasses: ['GT3', 'GT4'] },
+  ...RB22_LIVERIES,
 ];
 
 export function isLiveryCompatibleWithVehicle(
@@ -814,22 +916,53 @@ export class LiveryGenerator {
       }
 
       case 'rothmans': {
-        // Upper dark blue, lower pure white with gold separation pinstripes
-        ctx.fillStyle = '#f8fafc';
-        // Lower white half on left side
+        // Upper base coat, lower secondary split with accent separation pinstripes
+        ctx.fillStyle = livery.secondaryColor;
         ctx.fillRect(width * 0.03, height * 0.80, width * 0.94, height * 0.15);
-        // Lower white half on right side
         ctx.fillRect(width * 0.03, height * 0.38, width * 0.94, height * 0.14);
 
-        // Gold pinstripes
-        ctx.fillStyle = '#d97706';
-        ctx.fillRect(width * 0.03, height * 0.795, width * 0.94, 6);
-        ctx.fillRect(width * 0.03, height * 0.375, width * 0.94, 6);
+        ctx.fillStyle = livery.accentColor;
+        ctx.fillRect(width * 0.03, height * 0.793, width * 0.94, 8);
+        ctx.fillRect(width * 0.03, height * 0.373, width * 0.94, 8);
 
-        // Red pinstripes
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(width * 0.03, height * 0.805, width * 0.94, 4);
-        ctx.fillRect(width * 0.03, height * 0.385, width * 0.94, 4);
+        ctx.fillStyle = livery.secondaryColor;
+        ctx.fillRect(width * 0.27, height * 0.01, width * 0.06, height * 0.13);
+        ctx.fillStyle = livery.accentColor;
+        ctx.fillRect(width * 0.265, height * 0.01, 6, height * 0.13);
+        ctx.fillRect(width * 0.33, height * 0.01, 6, height * 0.13);
+        break;
+      }
+
+      case 'stealth': {
+        // Dynamic angular aero slashes across sidepods & engine cover
+        ctx.fillStyle = livery.secondaryColor;
+        ctx.beginPath();
+        ctx.moveTo(width * 0.12, height * 0.58);
+        ctx.lineTo(width * 0.44, height * 0.58);
+        ctx.lineTo(width * 0.62, height * 0.95);
+        ctx.lineTo(width * 0.30, height * 0.95);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(width * 0.88, height * 0.15);
+        ctx.lineTo(width * 0.56, height * 0.15);
+        ctx.lineTo(width * 0.38, height * 0.52);
+        ctx.lineTo(width * 0.70, height * 0.52);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = livery.accentColor;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(width * 0.45, height * 0.58);
+        ctx.lineTo(width * 0.63, height * 0.95);
+        ctx.moveTo(width * 0.55, height * 0.15);
+        ctx.lineTo(width * 0.37, height * 0.52);
+        ctx.stroke();
+
+        ctx.fillStyle = livery.accentColor;
+        ctx.fillRect(width * 0.285, height * 0.01, width * 0.03, height * 0.13);
         break;
       }
 
@@ -863,7 +996,7 @@ export class LiveryGenerator {
       case 'weissach':
       case 'stripes':
       default: {
-        // Dual longitudinal GT racing stripes with pinstripe margins over Top View
+        // Dual longitudinal racing stripes + flank accent belt across top & sidepods
         const topCx = width * 0.30;
         const stripeW = width * 0.055;
         const stripeGap = width * 0.015;
@@ -872,10 +1005,16 @@ export class LiveryGenerator {
         ctx.fillRect(topCx - stripeGap / 2 - stripeW, height * 0.01, stripeW, height * 0.13);
         ctx.fillRect(topCx + stripeGap / 2, height * 0.01, stripeW, height * 0.13);
 
+        // Horizontal belt line across both flanks so 3-4 colors stand out clearly in side view
+        ctx.fillRect(width * 0.04, height * 0.83, width * 0.92, height * 0.036);
+        ctx.fillRect(width * 0.04, height * 0.41, width * 0.92, height * 0.036);
+
         // Thin accent pinstripes
         ctx.fillStyle = livery.accentColor;
         ctx.fillRect(topCx - stripeGap / 2 - stripeW - 6, height * 0.01, 5, height * 0.13);
         ctx.fillRect(topCx + stripeGap / 2 + stripeW + 1, height * 0.01, 5, height * 0.13);
+        ctx.fillRect(width * 0.04, height * 0.822, width * 0.92, 7);
+        ctx.fillRect(width * 0.04, height * 0.402, width * 0.92, 7);
         break;
       }
     }
@@ -1016,10 +1155,12 @@ export class VehicleModelAdapter {
       // Plate & badge removal: strip any civilian license plate nodes, badges, rear lettering, logos, emblems
       // Also remove stock street-car steering wheel and column stalks (replaced by authentic RSR wheel)
       let matches = false;
+      const hasPlateWord = (s: string) =>
+        s.includes('plate') && !s.includes('endplate') && !s.includes('footplate') && !s.includes('skidplate');
       if (
         name.includes('licence') ||
         name.includes('license') ||
-        name.includes('plate') ||
+        hasPlateWord(name) ||
         name.includes('tag') ||
         name.includes('badge') ||
         name.includes('lettering') ||
@@ -1044,7 +1185,7 @@ export class VehicleModelAdapter {
           if (
             matName.includes('licence') ||
             matName.includes('license') ||
-            matName.includes('plate') ||
+            hasPlateWord(matName) ||
             matName.includes('badge') ||
             matName.includes('lettering') ||
             matName.includes('logo') ||
@@ -1081,6 +1222,13 @@ export class VehicleModelAdapter {
     customCarNumber?: string,
     wrapBounds?: VehicleWrapBounds
   ): void {
+    if (livery.preserveOriginalTextures) {
+      restoreOriginalModelMaterials(model, livery, rimMaterial, caliperMaterial, customCarNumber);
+      return;
+    }
+
+    ensureUniqueGeometryForWrap(model);
+    setFactoryDecalsVisible(model, false);
     StandardWrapMapper.applyToModel(model, wrapBounds);
 
     // 2. Synthesize dynamic wrap texture with user-chosen race number
@@ -1124,8 +1272,14 @@ export class VehicleModelAdapter {
         const name = child.name.toLowerCase();
         const matName = (child.material?.name || '').toLowerCase();
 
-        // License plates: permanent visibility guard
-        if (name.includes('licence') || name.includes('license') || name.includes('plate') || matName.includes('license')) {
+        // License plates: permanent visibility guard (preserve aerodynamic endplates/footplates/skidplates)
+        const isPlate =
+          (name.includes('plate') &&
+            !name.includes('endplate') &&
+            !name.includes('footplate') &&
+            !name.includes('skidplate')) ||
+          matName.includes('license');
+        if (name.includes('licence') || name.includes('license') || isPlate) {
           child.visible = false;
           return;
         }

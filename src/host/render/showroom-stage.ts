@@ -9,10 +9,11 @@ import {
 import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
 import { getCircuitDefinition, type RawCenterlineData } from '../../common/circuit-registry';
 import trackHologramPreviews from '../../common/track-hologram-previews.json';
-import type { WeatherCondition } from '../../common/types';
+import type { TireCompound, WeatherCondition } from '../../common/types';
 import { loadCircuitCenterlineData } from '../streaming/circuit-loader';
 import { buildTrackHologramAsset, TrackHologramAsset } from './track-hologram';
 import { cloneVehicleModel, loadVehicleTemplate } from './vehicle-model-cache';
+import { applyCompoundToWheelRig } from './tyre-visuals';
 
 export type ShowroomStageMode = 'car' | 'track' | 'mode' | 'conditions';
 
@@ -74,6 +75,9 @@ export class ShowroomStage {
   private carModel: THREE.Object3D | null = null;
   public isModelLoaded = false;
   private currentLiveryIndex = 0;
+  private customLiveryOverride: LiveryTheme | null = null;
+  private currentTireCompound: TireCompound = 'slick_medium';
+  private wheelSpinGroups: { spinGroup: THREE.Object3D; isLeft: boolean; radius: number; width: number }[] = [];
   private vehicleId = 'porsche_911_rsr_19_992';
   private catalogEntry: VehicleCatalogEntry = VehicleRegistry.getVehicle(this.vehicleId);
   private modelGeneration = 0;
@@ -194,7 +198,7 @@ export class ShowroomStage {
   }
 
   public get currentLivery(): LiveryTheme {
-    return PRESET_LIVERIES[this.currentLiveryIndex];
+    return this.customLiveryOverride ?? PRESET_LIVERIES[this.currentLiveryIndex];
   }
 
   public get liveryIndex(): number {
@@ -699,6 +703,7 @@ export class ShowroomStage {
     const generation = ++this.modelGeneration;
     const entry = this.catalogEntry;
     this.isModelLoaded = false;
+    this.wheelSpinGroups = [];
     this.carPivot.clear();
     loadVehicleTemplate(entry.id)
       .then((template) => {
@@ -709,7 +714,7 @@ export class ShowroomStage {
 
         VehicleModelAdapter.applyLivery(
           carModel,
-          PRESET_LIVERIES[this.currentLiveryIndex],
+          this.currentLivery,
           this.paintMaterial,
           this.caliperMaterial,
           this.rimMaterial,
@@ -719,6 +724,7 @@ export class ShowroomStage {
         );
 
         this.extractAndAttachWheels(carModel, entry);
+        this.applyCompoundToWheels();
 
         const isShared992 = entry.modelPath === '/assets/cars/porsche_992_rsr/model.glb';
         carModel.position.set(0, isShared992 ? 0.2144 : 0.166, 0);
@@ -753,6 +759,10 @@ export class ShowroomStage {
     const frontZ = (1.0 - entry.chassis.frontWeightFraction) * entry.chassis.wheelbaseM;
     const rearZ = -entry.chassis.frontWeightFraction * entry.chassis.wheelbaseM;
     const podiumTopY = 0.166;
+    const hasGlbHubPositions =
+      !isShared992 &&
+      wheelNodeFL.position.lengthSq() > 0.01 &&
+      wheelNodeRL.position.lengthSq() > 0.01;
     const wheelConfigs = isShared992
       ? [
         { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190, 1.1688) },
@@ -760,14 +770,23 @@ export class ShowroomStage {
         { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190, -1.2867) },
         { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(0.7701, 0.5190, -1.2867) },
       ]
+      : hasGlbHubPositions
+      ? [
+        { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(wheelNodeFL.position.x, podiumTopY + wheelNodeFL.position.y, wheelNodeFL.position.z) },
+        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(wheelNodeFR.position.x, podiumTopY + wheelNodeFR.position.y, wheelNodeFR.position.z) },
+        { node: wheelNodeRL, spinName: 'Spin_Node_RL', pos: new THREE.Vector3(wheelNodeRL.position.x, podiumTopY + wheelNodeRL.position.y, wheelNodeRL.position.z) },
+        { node: wheelNodeRR, spinName: 'Spin_Node_RR', pos: new THREE.Vector3(wheelNodeRR.position.x, podiumTopY + wheelNodeRR.position.y, wheelNodeRR.position.z) },
+      ]
       : [
         { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-entry.chassis.trackFrontM / 2, podiumTopY + entry.tires.front.radiusM, frontZ) },
         { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(entry.chassis.trackFrontM / 2, podiumTopY + entry.tires.front.radiusM, frontZ) },
-        { node: wheelNodeRL, spinName: wheelNodeRL === wheelNodeFL ? 'Spin_Node_FL' : 'Spin_Node_RL', pos: new THREE.Vector3(-entry.chassis.trackRearM / 2, podiumTopY + entry.tires.rear.radiusM, rearZ) },
-        { node: wheelNodeRR, spinName: wheelNodeRR === wheelNodeFR ? 'Spin_Node_FR' : 'Spin_Node_RR', pos: new THREE.Vector3(entry.chassis.trackRearM / 2, podiumTopY + entry.tires.rear.radiusM, rearZ) },
+        { node: wheelNodeRL, spinName: 'Spin_Node_RL', pos: new THREE.Vector3(-entry.chassis.trackRearM / 2, podiumTopY + entry.tires.rear.radiusM, rearZ) },
+        { node: wheelNodeRR, spinName: 'Spin_Node_RR', pos: new THREE.Vector3(entry.chassis.trackRearM / 2, podiumTopY + entry.tires.rear.radiusM, rearZ) },
       ];
 
-    for (const config of wheelConfigs) {
+    this.wheelSpinGroups = [];
+    for (let wi = 0; wi < wheelConfigs.length; wi++) {
+      const config = wheelConfigs[wi];
       const wheelAssembly = new THREE.Group();
       wheelAssembly.position.copy(config.pos);
 
@@ -783,6 +802,7 @@ export class ShowroomStage {
         config.node.getObjectByName(config.spinName) ??
         config.node.getObjectByName(config.spinName.endsWith('R') ? 'Spin_Node_FR' : 'Spin_Node_FL');
       if (spinNode) {
+        const spinGroup = new THREE.Group();
         const clonedSpin = spinNode.clone(true);
         clonedSpin.position.set(0, 0, 0);
         clonedSpin.traverse((child) => {
@@ -790,7 +810,15 @@ export class ShowroomStage {
             child.material = this.rimMaterial;
           }
         });
-        wheelAssembly.add(clonedSpin);
+        spinGroup.add(clonedSpin);
+        wheelAssembly.add(spinGroup);
+        const tireSpec = wi < 2 ? entry.tires.front : entry.tires.rear;
+        this.wheelSpinGroups.push({
+          spinGroup,
+          isLeft: wi % 2 === 0,
+          radius: tireSpec.radiusM,
+          width: tireSpec.widthM,
+        });
       }
 
       this.carPivot.add(wheelAssembly);
@@ -802,7 +830,25 @@ export class ShowroomStage {
     }
   }
 
+  public setTireCompound(compound: TireCompound): void {
+    this.currentTireCompound = compound;
+    this.applyCompoundToWheels();
+  }
+
+  private applyCompoundToWheels(): void {
+    for (const ref of this.wheelSpinGroups) {
+      applyCompoundToWheelRig(
+        ref.spinGroup,
+        this.currentTireCompound,
+        ref.isLeft,
+        ref.radius,
+        ref.width
+      );
+    }
+  }
+
   public setLivery(index: number): LiveryTheme {
+    this.customLiveryOverride = null;
     const normalized = (index + PRESET_LIVERIES.length) % PRESET_LIVERIES.length;
     this.currentLiveryIndex = isLiveryCompatibleWithVehicle(normalized, this.catalogEntry.id, this.catalogEntry.class)
       ? normalized
@@ -825,12 +871,32 @@ export class ShowroomStage {
     return livery;
   }
 
+  public setCustomLivery(livery: LiveryTheme | null): LiveryTheme {
+    this.customLiveryOverride = livery;
+    if (!livery) {
+      return this.setLivery(this.currentLiveryIndex);
+    }
+    if (this.carModel) {
+      VehicleModelAdapter.applyLivery(
+        this.carModel,
+        livery,
+        this.paintMaterial,
+        this.caliperMaterial,
+        this.rimMaterial,
+        this.wingEndplateMaterial,
+        this.selectedCarNumber,
+        this.catalogEntry.wrapBounds
+      );
+    }
+    return livery;
+  }
+
   public setCarNumber(num: string): void {
     this.selectedCarNumber = num.trim();
     if (this.carModel) {
       VehicleModelAdapter.applyLivery(
         this.carModel,
-        PRESET_LIVERIES[this.currentLiveryIndex],
+        this.currentLivery,
         this.paintMaterial,
         this.caliperMaterial,
         this.rimMaterial,

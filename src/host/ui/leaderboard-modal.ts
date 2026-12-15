@@ -129,7 +129,6 @@ export class LeaderboardModal {
               <span class="filter-label">INPUT DEVICE:</span>
               <div class="filter-pills" id="lb-input-pills">
                 <button class="filter-pill active" data-input="all">ALL INPUTS</button>
-                <button class="filter-pill" data-input="gyro">📱 PHONE GYRO</button>
                 <button class="filter-pill" data-input="keyboard">⌨️ KEYBOARD</button>
                 <button class="filter-pill" data-input="wheel">🏎️ WHEEL</button>
               </div>

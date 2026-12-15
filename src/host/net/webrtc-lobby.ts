@@ -106,6 +106,7 @@ export interface PaddockRosterEntry {
   isHost: boolean;
   isConnected: boolean;
   rttMs: number;
+  transportMode?: 'local' | 'p2p' | 'relay' | 'connecting';
 }
 
 export interface PublicRoomSummary {
@@ -672,6 +673,7 @@ interface RemotePeerSession {
   lastOfferRequestMs: number;
   offerEpoch: number;
   lastOfferSentMs: number;
+  lastPingSentMs: number;
   reconnectAttempts: number;
   transportMode: 'connecting' | 'p2p' | 'relay';
   stagedGridPose: StagedGridPose | null;
@@ -1267,8 +1269,10 @@ export class WebRTCMultiplayerLobby {
       isHost: this.isHost,
       isConnected: true,
       rttMs: 0,
+      transportMode: 'local',
     });
     for (const session of this.peers.values()) {
+      const isOpen = session.dc?.readyState === 'open';
       list.push({
         peerId: session.peerId,
         driverTag: session.driverTag || session.peerId,
@@ -1276,11 +1280,42 @@ export class WebRTCMultiplayerLobby {
         liveryIndex: session.liveryIndex ?? 0,
         isReady: session.isReady,
         isHost: session.isHost,
-        isConnected: session.dc?.readyState === 'open',
-        rttMs: 0,
+        isConnected: isOpen,
+        rttMs: isOpen ? Math.round(session.rttMs ?? 0) : 0,
+        transportMode: isOpen ? 'p2p' : session.transportMode,
       });
     }
     return list;
+  }
+
+  public getTransportSummary(): {
+    mode: 'solo' | 'p2p' | 'relay' | 'connecting';
+    peerCount: number;
+    avgRttMs: number;
+  } {
+    let realPeers = 0;
+    let openPeers = 0;
+    let relayPeers = 0;
+    let rttSum = 0;
+    let rttCount = 0;
+    for (const session of this.peers.values()) {
+      if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) continue;
+      realPeers++;
+      if (session.dc?.readyState === 'open') {
+        openPeers++;
+        if ((session.rttMs ?? 0) > 0) {
+          rttSum += session.rttMs!;
+          rttCount++;
+        }
+      } else if (session.transportMode === 'relay') {
+        relayPeers++;
+      }
+    }
+    if (realPeers === 0) return { mode: 'solo', peerCount: 0, avgRttMs: 0 };
+    const avgRttMs = rttCount > 0 ? Math.round(rttSum / rttCount) : 0;
+    if (openPeers === realPeers) return { mode: 'p2p', peerCount: realPeers, avgRttMs };
+    if (relayPeers > 0) return { mode: 'relay', peerCount: realPeers, avgRttMs };
+    return { mode: 'connecting', peerCount: realPeers, avgRttMs };
   }
 
   public toggleLocalReady(): boolean {
@@ -3107,6 +3142,7 @@ export class WebRTCMultiplayerLobby {
       lastOfferRequestMs: 0,
       offerEpoch: isInitiator ? 1 : 0,
       lastOfferSentMs: isInitiator ? nowMs : 0,
+      lastPingSentMs: 0,
       reconnectAttempts: 0,
       transportMode: 'connecting',
       stagedGridPose: null,
@@ -3223,6 +3259,10 @@ export class WebRTCMultiplayerLobby {
       this.refreshLobbyUI();
       this.onPaddockRosterUpdate?.(this.getPaddockRoster());
       this.syncLocalStateToPeer(session.peerId);
+      session.lastPingSentMs = performance.now();
+      try {
+        dc.send(JSON.stringify({ kind: '__ping', ts: session.lastPingSentMs }));
+      } catch (_e) {}
     };
 
     dc.onclose = () => {
@@ -3243,9 +3283,24 @@ export class WebRTCMultiplayerLobby {
           const message = JSON.parse(ev.data) as {
             kind?: string;
             peerId?: string;
+            ts?: number;
             holdDurationSec?: number;
             timingSessionId?: string;
           };
+          if (message.kind === '__ping' && typeof message.ts === 'number') {
+            try {
+              session.dc?.send(JSON.stringify({ kind: '__pong', ts: message.ts }));
+            } catch (_e) {}
+            return;
+          }
+          if (message.kind === '__pong' && typeof message.ts === 'number') {
+            const sampleRtt = Math.max(1, Math.min(2000, performance.now() - message.ts));
+            session.rttMs = session.rttMs && session.rttMs > 0
+              ? session.rttMs * 0.7 + sampleRtt * 0.3
+              : sampleRtt;
+            this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+            return;
+          }
           if (message.kind === 'race_timing_update' || message.kind === 'race_timing_snapshot') {
             this.handleTimingMessage(session, message as RaceTimingMessage);
           } else if (message.kind === 'race_grid_loaded') {
@@ -3625,6 +3680,12 @@ export class WebRTCMultiplayerLobby {
       if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) continue;
       if (session.dc && session.dc.readyState === 'open') {
         hasOpenPeer = true;
+        if (now - session.lastPingSentMs >= 2500) {
+          session.lastPingSentMs = now;
+          try {
+            session.dc.send(JSON.stringify({ kind: '__ping', ts: now }));
+          } catch (_e) {}
+        }
       } else {
         hasUnconnectedRealPeer = true;
       }

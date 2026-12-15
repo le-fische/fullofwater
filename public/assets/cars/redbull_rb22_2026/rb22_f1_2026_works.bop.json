@@ -1,0 +1,11 @@
+{
+  "id": "rb22_f1_2026_works",
+  "vehicleId": "redbull_rb22_2026",
+  "series": "FIA Formula 1 2026 (Red Bull Ford)",
+  "massKg": 768,
+  "torqueScale": 1,
+  "dragScale": 1,
+  "downforceScale": 1,
+  "aeroBalanceFront": 0.445,
+  "powerPS": 1020
+}

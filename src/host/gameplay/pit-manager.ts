@@ -1,0 +1,364 @@
+import * as THREE from 'three';
+import {
+  CircuitPitLaneConfig,
+  isDistanceInWrappedRange,
+} from '../../common/circuit-features';
+import type { CarSetup } from '../../common/types';
+import type { GarageBaySpec } from '../render/modular-trackside-assets';
+
+const AUTO_LIMITER_STORAGE_KEY = 'fow_auto_pit_limiter';
+
+export interface PitStopPlan {
+  changeTires: boolean;
+  compound: CarSetup['tireCompound'];
+  refuelLiters: number; // 0 = no refuel; >0 = target liters to add/fill up to tank capacity
+  repairAndCool: boolean;
+}
+
+export interface PitPenaltyEvent {
+  seconds: number;
+  overspeedKmh: number;
+  isQualifyingInvalidation: boolean;
+  message: string;
+}
+
+export interface PitLaneState {
+  inPitLane: boolean;
+  inSpeedZone: boolean;
+  inGarageBay: boolean;
+  garageBayNumber: number | null;
+  limiterActive: boolean;
+  autoLimiterEnabled: boolean;
+  speedLimitKmh: number;
+  isSpeeding: boolean;
+  overspeedKmh: number;
+  totalPenaltySec: number;
+  speedingInfractionCount: number;
+  pitStopActive: boolean;
+  pitStopRemainingSec: number;
+  pitStopTotalSec: number;
+  estimatedServiceSec: number;
+  servicedThisVisit: boolean;
+  plan: PitStopPlan;
+  statusLabel: string | undefined;
+  lastPenaltyMessage: string | null;
+}
+
+export interface PitLaneUpdateInput {
+  carPos: THREE.Vector3;
+  speedKmh: number;
+  trackDistM: number;
+  totalTrackLengthM: number;
+  inPitLane: boolean;
+  pitConfig?: CircuitPitLaneConfig;
+  assignedGarage?: GarageBaySpec | null;
+  assignedPitBoxPos?: THREE.Vector3 | null;
+  sessionMode?: string;
+}
+
+export interface PitLaneManagerOptions {
+  defaultCompound?: CarSetup['tireCompound'];
+  onPenalty?: (event: PitPenaltyEvent) => void;
+  onServiceComplete?: (plan: PitStopPlan) => void;
+}
+
+export function computeEstimatedServiceSec(plan: PitStopPlan): number {
+  let total = 0.8; // Jack & release overhead
+  if (plan.changeTires) total += 3.2;
+  if (plan.refuelLiters > 0) total += plan.refuelLiters * 0.08;
+  if (plan.repairAndCool) total += 2.0;
+  return Number(Math.max(2.5, total).toFixed(1));
+}
+
+export class PitLaneManager {
+  private autoLimiterEnabled = false;
+  private manualLimiterOn = false;
+  private plan: PitStopPlan;
+  private totalPenaltySec = 0;
+  private speedingInfractionCount = 0;
+  private lastPenaltyMessage: string | null = null;
+
+  private overspeedDurationSec = 0;
+  private visitSeverity: 'none' | 'mild' | 'severe' = 'none';
+  private servicedThisVisit = false;
+  private pitStopActive = false;
+  private pitStopRemainingSec = 0;
+  private pitStopTotalSec = 0;
+
+  private lastState: PitLaneState;
+  private onPenalty?: (event: PitPenaltyEvent) => void;
+  private onServiceComplete?: (plan: PitStopPlan) => void;
+
+  constructor(options: PitLaneManagerOptions = {}) {
+    this.onPenalty = options.onPenalty;
+    this.onServiceComplete = options.onServiceComplete;
+    this.plan = {
+      changeTires: true,
+      compound: options.defaultCompound ?? 'slick_medium',
+      refuelLiters: 40,
+      repairAndCool: true,
+    };
+
+    try {
+      const saved =
+        typeof localStorage !== 'undefined'
+          ? localStorage.getItem(AUTO_LIMITER_STORAGE_KEY)
+          : null;
+      this.autoLimiterEnabled = saved === 'true';
+    } catch {
+      this.autoLimiterEnabled = false;
+    }
+
+    this.lastState = this.buildState(false, false, false, null, 60, false, 0, undefined);
+  }
+
+  public isAutoPitLimiterEnabled(): boolean {
+    return this.autoLimiterEnabled;
+  }
+
+  public setAutoPitLimiter(enabled: boolean): void {
+    this.autoLimiterEnabled = Boolean(enabled);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(AUTO_LIMITER_STORAGE_KEY, this.autoLimiterEnabled ? 'true' : 'false');
+      }
+    } catch {
+      // Headless / restricted storage environment
+    }
+    this.lastState = {
+      ...this.lastState,
+      autoLimiterEnabled: this.autoLimiterEnabled,
+    };
+  }
+
+  public toggleAutoPitLimiter(): boolean {
+    this.setAutoPitLimiter(!this.autoLimiterEnabled);
+    return this.autoLimiterEnabled;
+  }
+
+  public setManualLimiter(active: boolean): void {
+    this.manualLimiterOn = Boolean(active);
+    if (!this.autoLimiterEnabled) {
+      this.lastState = {
+        ...this.lastState,
+        limiterActive: this.manualLimiterOn,
+      };
+    }
+  }
+
+  public toggleManualLimiter(): boolean {
+    if (this.autoLimiterEnabled) {
+      // Allow emergency manual override even when auto is preferred
+      this.autoLimiterEnabled = false;
+      this.manualLimiterOn = !this.lastState.limiterActive;
+    } else {
+      this.manualLimiterOn = !this.manualLimiterOn;
+    }
+    this.lastState = {
+      ...this.lastState,
+      limiterActive: this.manualLimiterOn,
+    };
+    return this.manualLimiterOn;
+  }
+
+  public getPlan(): PitStopPlan {
+    return { ...this.plan };
+  }
+
+  public updatePlan(partial: Partial<PitStopPlan>): PitStopPlan {
+    this.plan = {
+      ...this.plan,
+      ...partial,
+      refuelLiters: Math.max(0, Math.min(110, Math.round(partial.refuelLiters ?? this.plan.refuelLiters))),
+    };
+    this.lastState = {
+      ...this.lastState,
+      plan: { ...this.plan },
+      estimatedServiceSec: computeEstimatedServiceSec(this.plan),
+    };
+    return this.getPlan();
+  }
+
+  public resetSession(): void {
+    this.manualLimiterOn = false;
+    this.totalPenaltySec = 0;
+    this.speedingInfractionCount = 0;
+    this.lastPenaltyMessage = null;
+    this.overspeedDurationSec = 0;
+    this.visitSeverity = 'none';
+    this.servicedThisVisit = false;
+    this.pitStopActive = false;
+    this.pitStopRemainingSec = 0;
+    this.pitStopTotalSec = 0;
+    this.lastState = this.buildState(false, false, false, null, 60, false, 0, undefined);
+  }
+
+  public getState(): PitLaneState {
+    return {
+      ...this.lastState,
+      plan: { ...this.plan },
+    };
+  }
+
+  public update(dt: number, input: PitLaneUpdateInput): PitLaneState {
+    const pit = input.pitConfig;
+    const limitKmh = pit?.speedLimitKmh ?? 60;
+
+    let inSpeedZone = false;
+    if (input.inPitLane && pit) {
+      const startM = pit.speedLimitStartM ?? pit.wallStartM;
+      const endM = pit.speedLimitEndM ?? pit.wallEndM;
+      inSpeedZone = isDistanceInWrappedRange(
+        input.trackDistM,
+        startM,
+        endM,
+        input.totalTrackLengthM
+      );
+    }
+
+    const assignedGarage = input.assignedGarage ?? null;
+    const inGarageBay =
+      assignedGarage !== null && input.carPos.distanceTo(assignedGarage.bayCenterPos) <= 6.2;
+
+    if (!input.inPitLane && !inGarageBay) {
+      this.overspeedDurationSec = 0;
+      this.visitSeverity = 'none';
+      this.servicedThisVisit = false;
+      this.pitStopActive = false;
+      this.pitStopRemainingSec = 0;
+    }
+
+    const limiterActive = this.autoLimiterEnabled
+      ? inSpeedZone || inGarageBay
+      : this.manualLimiterOn;
+
+    // Speeding detection inside enforced speed zone (grace of +2.5 km/h & 0.25 s)
+    const overspeedKmh = inSpeedZone ? Math.max(0, input.speedKmh - limitKmh) : 0;
+    const isSpeeding = inSpeedZone && overspeedKmh > 2.5;
+    if (isSpeeding) {
+      this.overspeedDurationSec += Math.max(0, dt);
+      if (this.overspeedDurationSec >= 0.25) {
+        const nextSeverity: 'mild' | 'severe' = overspeedKmh > 20 ? 'severe' : 'mild';
+        if (this.visitSeverity === 'none') {
+          const penaltySec = nextSeverity === 'severe' ? 15 : 5;
+          this.visitSeverity = nextSeverity;
+          this.totalPenaltySec += penaltySec;
+          this.speedingInfractionCount++;
+          const isQuali = input.sessionMode === 'qualifying';
+          const msg = isQuali
+            ? `PIT SPEEDING (+${Math.round(overspeedKmh)} km/h) — LAP INVALIDATED`
+            : `PIT SPEEDING (+${Math.round(overspeedKmh)} km/h) — +${penaltySec}s PENALTY`;
+          this.lastPenaltyMessage = msg;
+          this.onPenalty?.({
+            seconds: penaltySec,
+            overspeedKmh,
+            isQualifyingInvalidation: isQuali,
+            message: msg,
+          });
+        } else if (this.visitSeverity === 'mild' && nextSeverity === 'severe') {
+          this.visitSeverity = 'severe';
+          this.totalPenaltySec += 10;
+          const isQuali = input.sessionMode === 'qualifying';
+          const msg = isQuali
+            ? `SEVERE PIT SPEEDING (+${Math.round(overspeedKmh)} km/h) — LAP INVALIDATED`
+            : `SEVERE PIT SPEEDING (+${Math.round(overspeedKmh)} km/h) — ESCALATED TO +15s`;
+          this.lastPenaltyMessage = msg;
+          this.onPenalty?.({
+            seconds: 10,
+            overspeedKmh,
+            isQualifyingInvalidation: isQuali,
+            message: msg,
+          });
+        }
+      }
+    } else {
+      this.overspeedDurationSec = 0;
+    }
+
+    // Stationary Pit Box Servicing
+    const serviceTarget = input.assignedPitBoxPos ?? assignedGarage?.pitStopPos ?? null;
+    const inPitBox =
+      serviceTarget !== null && input.carPos.distanceTo(serviceTarget) <= 4.5;
+    let statusLabel: string | undefined;
+
+    if (inPitBox && Math.abs(input.speedKmh) < 2.5 && !this.servicedThisVisit) {
+      if (!this.pitStopActive) {
+        this.pitStopTotalSec = computeEstimatedServiceSec(this.plan);
+        this.pitStopRemainingSec = this.pitStopTotalSec;
+        this.pitStopActive = true;
+      }
+      this.pitStopRemainingSec = Math.max(0, this.pitStopRemainingSec - Math.max(0, dt));
+      if (this.pitStopRemainingSec > 0.01) {
+        statusLabel = `PIT SERVICE: ${this.pitStopRemainingSec.toFixed(1)}s`;
+      } else {
+        this.pitStopActive = false;
+        this.servicedThisVisit = true;
+        statusLabel = 'PIT SERVICE COMPLETE — GO GO GO';
+        this.onServiceComplete?.({ ...this.plan });
+      }
+    } else {
+      if (!inPitBox) {
+        this.pitStopActive = false;
+      }
+      if (inGarageBay) {
+        statusLabel = `GARAGE BAY ${String(assignedGarage!.bayNumber).padStart(2, '0')} — DRIVE OUT`;
+      } else if (isSpeeding) {
+        statusLabel = `PIT LIMIT ${limitKmh} KM/H — SLOW DOWN`;
+      } else if (input.inPitLane) {
+        statusLabel = limiterActive
+          ? `PIT LIMITER ${limitKmh} KM/H`
+          : inSpeedZone
+            ? `ENGAGE PIT LIMITER [L] (${limitKmh} KM/H)`
+            : 'PIT LANE';
+      }
+    }
+
+    this.lastState = this.buildState(
+      input.inPitLane,
+      inSpeedZone,
+      inGarageBay,
+      assignedGarage ? assignedGarage.bayNumber : null,
+      limitKmh,
+      isSpeeding,
+      overspeedKmh,
+      statusLabel
+    );
+    return this.getState();
+  }
+
+  private buildState(
+    inPitLane: boolean,
+    inSpeedZone: boolean,
+    inGarageBay: boolean,
+    garageBayNumber: number | null,
+    speedLimitKmh: number,
+    isSpeeding: boolean,
+    overspeedKmh: number,
+    statusLabel: string | undefined
+  ): PitLaneState {
+    const limiterActive = this.autoLimiterEnabled
+      ? inSpeedZone || inGarageBay
+      : this.manualLimiterOn;
+    return {
+      inPitLane,
+      inSpeedZone,
+      inGarageBay,
+      garageBayNumber,
+      limiterActive,
+      autoLimiterEnabled: this.autoLimiterEnabled,
+      speedLimitKmh,
+      isSpeeding,
+      overspeedKmh,
+      totalPenaltySec: this.totalPenaltySec,
+      speedingInfractionCount: this.speedingInfractionCount,
+      pitStopActive: this.pitStopActive,
+      pitStopRemainingSec: Number(this.pitStopRemainingSec.toFixed(1)),
+      pitStopTotalSec: this.pitStopTotalSec,
+      estimatedServiceSec: computeEstimatedServiceSec(this.plan),
+      servicedThisVisit: this.servicedThisVisit,
+      plan: { ...this.plan },
+      statusLabel,
+      lastPenaltyMessage: this.lastPenaltyMessage,
+    };
+  }
+}

@@ -8,7 +8,6 @@ import { DynamicCameraController, CameraViewMode } from './render/cockpit-cam';
 import { RearViewMirrorRenderer } from './render/cockpit/rear-view-mirror';
 import { HostHud } from './render/hud';
 import { EngineAudioSynth } from './audio/engine-synth';
-import { HostNetworkBridge } from './net/host-server';
 import { CarProfile, CarSetup, SteeringInputMode, TrackMode, WeatherCondition } from '../common/types';
 import {
   computeSetupPerformanceMetrics,
@@ -20,10 +19,11 @@ import { CarSetupModal } from './ui/car-setup-modal';
 import { VehicleRegistry } from '../common/vehicle-registry';
 import { getCarContent, getTrackContent, isDevOnlyTrack } from '../common/content-registry';
 import { isDeveloperTag } from '../common/auth/driver-types';
-import { ControllerButtons, DriverRaceTimingUpdate, RaceTimingSnapshot } from '../common/protocol';
+import { DriverRaceTimingUpdate, RaceTimingSnapshot } from '../common/protocol';
 import { NordschleifeCenterline } from './streaming/centerline';
 import { NordschleifeChunkStreamer } from './streaming/chunk-streamer';
 import { TrackLapTimer, LapTelemetry } from './streaming/lap-timer';
+import { createTrackSurfaceResolver } from './streaming/track-surface-resolver';
 import { FloatingOriginManager } from './streaming/floating-origin';
 import { loadCircuitRuntimeAssets, loadEifelTerrainAssets } from './streaming/circuit-loader';
 import { CircuitTerrain } from './render/terrain';
@@ -32,10 +32,12 @@ import { ShowroomStage } from './render/showroom-stage';
 import { resolveVehicleProfile } from '../common/vehicle-bop';
 import { loadVehicleTemplate } from './render/vehicle-model-cache';
 import { MainMenu } from './ui/main-menu';
-import { PRESET_LIVERIES } from './render/livery-system';
+import { LiveryTheme, PRESET_LIVERIES } from './render/livery-system';
 import { StadiumAssets } from './render/stadium-assets';
 import { CircuitArchitecture } from './render/circuit-architecture';
 import { TracksideAssetsManager } from './render/trackside-assets';
+import { PitLaneManager } from './gameplay/pit-manager';
+import type { CircuitFeatures } from '../common/circuit-features';
 import { CompetitionField, RaceFlagStatus } from './gameplay/competition-field';
 import { TrackDryingLine } from './physics/drying-line';
 import { EnvironmentManager } from './render/environment-manager';
@@ -49,6 +51,7 @@ import {
   resolveGridSlotIndex,
   usesFlyingLapStart,
 } from './gameplay/race-start';
+import { WrongWayMonitor } from './gameplay/wrong-way';
 import {
   ZERO_SLIPSTREAM,
   computeMultiplayerSlipstream,
@@ -90,6 +93,7 @@ class HostApplication {
   private showroomStage!: ShowroomStage;
   private mainMenu!: MainMenu;
   private selectedLiveryIndex = 0;
+  private selectedCustomLivery: LiveryTheme | null = null;
   private selectedCarNumber = '80';
   private selectedVehicleId = 'porsche_911_rsr_19_992';
   private carProfile!: CarProfile;
@@ -103,7 +107,6 @@ class HostApplication {
   private cameraCtrl?: DynamicCameraController;
   private hud!: HostHud;
   private audio = new EngineAudioSynth();
-  private netBridge!: HostNetworkBridge;
   private rearViewMirror = new RearViewMirrorRenderer();
 
   // Track mode & Nordschleife streaming (Phase 2 default)
@@ -123,6 +126,8 @@ class HostApplication {
   private stadiumAssets?: StadiumAssets;
   private circuitArchitecture?: CircuitArchitecture;
   public tracksideAssets?: TracksideAssetsManager;
+  private activeCircuitFeatures?: CircuitFeatures;
+  public pitManager!: PitLaneManager;
 
   // Phase 3 Advanced Motorsport Subsystems
   public dryingLine = new TrackDryingLine(20832.0, 256, 7);
@@ -163,6 +168,9 @@ class HostApplication {
   private rolloverTimer = 0;
   private offTrackStuckTimer = 0;
   private spawnGraceTimer = 0;
+  private wrongWayMonitor = new WrongWayMonitor();
+  private isWrongWayActive = false;
+  private isCurrentlyInPitLane = false;
   private lastKnownCredits: number | null = null;
 
   // Reusable per-frame scratch vectors (zero heap allocations in render loop)
@@ -210,9 +218,6 @@ class HostApplication {
   // Physics fixed timestep accumulator (240 Hz)
   private physicsAccumulator = 0;
   private readonly fixedDt = 1.0 / 240.0;
-
-  // Telemetry loop (60 Hz)
-  private lastTelemetryTime = 0;
 
   // 0-100 & 0-200 km/h sprint & top speed tracking
   private sprintStartTime: number | null = null;
@@ -296,6 +301,26 @@ class HostApplication {
       this.mainMenu?.updateWalletUI();
     };
 
+    this.pitManager = new PitLaneManager({
+      onPenalty: (ev) => {
+        this.hud?.showNotification(ev.message);
+        if (ev.isQualifyingInvalidation) {
+          this.lapTimer?.invalidateCurrentLap();
+        }
+      },
+      onServiceComplete: (plan) => {
+        if (!this.vehicle) return;
+        this.vehicle.setTireCompound(plan.compound);
+        this.carMesh?.setTireCompound(plan.compound);
+        const targetFuel =
+          plan.refuelLiters > 0
+            ? Math.min(this.vehicle.fuelCapacityLiters, this.vehicle.fuelLiters + plan.refuelLiters)
+            : undefined;
+        this.vehicle.serviceCar(plan.changeTires, targetFuel);
+        this.hud?.showNotification('PIT SERVICE COMPLETE — GO GO GO');
+      },
+    });
+
     this.settingsModal = new SettingsModal(menuContainer, {
       audio: this.audio,
       graphicsSettings: this.graphicsSettings,
@@ -305,10 +330,15 @@ class HostApplication {
         absEnabled: this.vehicle?.assists.getAbsEnabled() ?? true,
         tcLevel: this.vehicle?.assists.getTcLevel() ?? 6,
         cameraMode: this.cameraCtrl?.mode.toUpperCase() ?? 'COCKPIT',
+        autoPitLimiter: this.pitManager.isAutoPitLimiterEnabled(),
       }),
       onToggleManualTransmission: () => this.toggleManualTransmission(),
       onSetAbsEnabled: (enabled) => this.vehicle?.assists.setAbsEnabled(enabled),
       onSetTcLevel: (level) => this.vehicle?.assists.setTcLevel(level),
+      onToggleAutoPitLimiter: () => {
+        const on = this.pitManager.toggleAutoPitLimiter();
+        this.hud?.showNotification(on ? 'AUTO PIT LIMITER: ON (THROTTLE CUT)' : 'AUTO PIT LIMITER: OFF (MANUAL [L])');
+      },
       onCycleCamera: () => this.cameraCtrl?.cycleView(),
       onRecenterCamera: () => this.cameraCtrl?.recenterFreeLook(),
       getSessionInfo: () => {
@@ -354,8 +384,12 @@ class HostApplication {
       onApplySetup: (setup, activeLabel) => {
         this.setActiveSetupForCar(this.selectedVehicleId, setup, activeLabel || 'CUSTOM');
         this.mainMenu?.updateCarSetupUI();
+        if (this.appState === AppState.SHOWROOM) {
+          this.showroomStage.setTireCompound(setup.tireCompound);
+        }
         if (this.appState === AppState.RACING && this.vehicle) {
           this.vehicle.applySetup(setup);
+          this.carMesh?.setTireCompound(setup.tireCompound);
           this.hud.showNotification(`SETUP APPLIED: ${(activeLabel || 'CUSTOM').toUpperCase()}`);
         }
       },
@@ -384,27 +418,6 @@ class HostApplication {
       },
     });
 
-    // 6b. Host Network Bridge (WebSocket & WebRTC DataChannel)
-    // Instantiated prior to driverManager pairing callbacks to ensure immediate listener availability
-    this.netBridge = new HostNetworkBridge({
-      onControllerStatusChange: (connected) => {
-        console.log(`Phone controller connected status: ${connected}`);
-        this.mainMenu?.setPhoneConnected(connected);
-      },
-      onButtonPress: (buttons) => {
-        if (this.appState !== AppState.RACING) return;
-        if ((buttons & ControllerButtons.RESET) !== 0) {
-          this.respawnCarNearCrash('manual');
-        }
-        if ((buttons & ControllerButtons.CYCLE_CAMERA) !== 0 && this.cameraCtrl) {
-          this.cameraCtrl.cycleView();
-        }
-        if ((buttons & ControllerButtons.START_ENGINE) !== 0) {
-          this.audio.startIgnition();
-        }
-      },
-    });
-
     this.driverManager.onAuthChange = () => {
       this.mainMenu.updateDriverUI();
       if (this.webrtcLobby) {
@@ -416,38 +429,46 @@ class HostApplication {
       }
     };
 
-    this.driverManager.onPairTokenCreated = (pairToken) => {
-      this.netBridge.listenForPairingWebRTC(pairToken);
-    };
-
-    this.driverManager.onPairingStatusChange = (_isPaired, pairToken) => {
-      console.log(`[Host] Phone paired via session token ${pairToken}`);
-      this.netBridge.listenForPairingWebRTC(pairToken);
-      this.hud.showNotification(`PHONE CONTROLLER LINKED VIA SESSION TOKEN`);
-    };
-
-    const initialPairToken = this.driverManager.getActivePairToken();
-    if (initialPairToken) {
-      this.netBridge.listenForPairingWebRTC(initialPairToken);
-    }
-
     this.mainMenu = new MainMenu(menuContainer, {
       onStartRace: (trackId, liveryIdx, carNumber, weather, timeOfDay, lapCount, mode, vehicleId) =>
         this.startRace(trackId, liveryIdx, carNumber, weather, timeOfDay, lapCount, mode, undefined, undefined, vehicleId),
       onLiveryChanged: (idx, carNumber) => {
+        this.selectedCustomLivery = null;
         this.selectedLiveryIndex = idx;
         this.selectedCarNumber = carNumber;
         this.showroomStage.setLivery(idx);
         this.showroomStage.setCarNumber(carNumber);
       },
+      onCustomLiveryChanged: (theme, carNumber) => {
+        this.selectedCustomLivery = theme;
+        this.selectedCarNumber = carNumber;
+        this.showroomStage.setCustomLivery(theme);
+        this.showroomStage.setCarNumber(carNumber);
+      },
+      onTireCompoundChanged: (compound, vehicleId) => {
+        const targetId = VehicleRegistry.getVehicle(vehicleId || this.selectedVehicleId).id;
+        const nextSetup: CarSetup = {
+          ...this.getActiveSetupForCar(targetId),
+          tireCompound: compound,
+        };
+        this.setActiveSetupForCar(targetId, nextSetup, this.activeSetupLabelsByCar.get(targetId) || 'CUSTOM');
+        this.showroomStage.setTireCompound(compound);
+        this.mainMenu?.updateCarSetupUI(targetId);
+      },
+      getActiveTireCompound: (vehicleId) =>
+        this.getActiveSetupForCar(vehicleId || this.selectedVehicleId).tireCompound,
       onCarChanged: (vehicleId) => {
         this.selectedVehicleId = VehicleRegistry.getVehicle(vehicleId).id;
         this.showroomStage.setVehicleId(this.selectedVehicleId);
+        this.showroomStage.setTireCompound(this.getActiveSetupForCar(this.selectedVehicleId).tireCompound);
         this.webrtcLobby.setVehicleId(this.selectedVehicleId);
         this.mainMenu.updateCarSetupUI();
       },
       onCarPreviewChanged: (vehicleId) => {
-        if (getCarContent(vehicleId).status === 'available') this.showroomStage.setVehicleId(vehicleId);
+        if (getCarContent(vehicleId).status === 'available') {
+          this.showroomStage.setVehicleId(vehicleId);
+          this.showroomStage.setTireCompound(this.getActiveSetupForCar(vehicleId).tireCompound);
+        }
       },
       onCarNumberChanged: (carNumber) => {
         this.selectedCarNumber = carNumber;
@@ -539,6 +560,7 @@ class HostApplication {
       this.mainMenu.getSelectedTimeOfDay()
     );
     this.showroomStage.setStageMode(this.mainMenu.getActiveStageMode());
+    this.showroomStage.setTireCompound(this.getActiveSetupForCar(this.selectedVehicleId).tireCompound);
 
     // 7. HUD with Minimap Radar (Hidden during Showroom mode)
     const hudContainer = document.getElementById('hud-root');
@@ -580,6 +602,13 @@ class HostApplication {
     this.hud.onOpenMultiplayerLobby = () => {
       this.webrtcLobby.toggleModal();
     };
+    this.hud.onPitPlanChange = (partial) => this.pitManager.updatePlan(partial);
+    this.hud.onTogglePitLimiter = () => {
+      const on = this.pitManager.toggleManualLimiter();
+      this.hud.showNotification(on ? 'PIT LIMITER: ENGAGED' : 'PIT LIMITER: OFF');
+    };
+    this.hud.onOpenGarageSetup = () => this.openInGarageSetup();
+    this.hud.setPitPlan(this.pitManager.getPlan());
     this.hud.hide();
 
     // 7b. Initialize Phase 3 & Phase 5B Subsystems (Environment, Ghost Car, WebRTC P2P)
@@ -651,10 +680,7 @@ class HostApplication {
       }
     }
 
-    // 8. Connect Menu Phone Status Indicator
-    this.mainMenu.setPhoneConnected(this.netBridge.isPhoneConnected());
-
-    // 9. Bind Keyboard & Gesture Events
+    // 8. Bind Keyboard & Gesture Events
     this.bindKeyboardEvents();
     this.setupAudioTrigger();
 
@@ -827,10 +853,6 @@ class HostApplication {
 
       // 1. Transition UI and Showroom stage
       this.hasPrevChassisPose = false;
-      const pairToken = this.driverManager.getActivePairToken();
-      if (pairToken) {
-        this.netBridge.listenForPairingWebRTC(pairToken);
-      }
 
     // Apply pre-configured conditions from wizard
     // For Time Trial / Hotlap mode, strictly enforce official homologated conditions: Sunny Noon (12:00) & Optimal Dry Asphalt
@@ -960,6 +982,9 @@ class HostApplication {
 
       // Phase 5 Trackside Realism: Sponsor bridges, catch fences, red/white barriers, dedicated pit lane
       this.tracksideAssets?.dispose();
+      this.activeCircuitFeatures = isEifelTrack ? undefined : circuitAssets.features;
+      this.pitManager.resetSession();
+      this.hud.setPitPlan(this.pitManager.getPlan());
       const useCustomArch = !isEifelTrack && Boolean(circuitAssets.features);
       this.tracksideAssets = new TracksideAssetsManager(
         this.stage.scene,
@@ -969,6 +994,8 @@ class HostApplication {
         {
           skipGenericBridges: useCustomArch && (circuitAssets.features?.bridges.length ?? 0) > 0,
           nightLighting: circuitAssets.features?.nightLighting ?? 'none',
+          features: circuitAssets.features,
+          assignedPeerId: this.webrtcLobby.getLocalPeerId() || 'solo',
         }
       );
 
@@ -990,9 +1017,44 @@ class HostApplication {
       }
 
       // Spawn vehicle on circuit:
-      // Qualifying and Time Trial spawn before Start/Finish with rolling momentum for a flying lap.
-      // Races spawn in the standing grid with a 5-light start.
-      if (usesFlyingLapStart(mode)) {
+      // Qualifying spawns inside the player's open assigned garage bay (if modular bays exist),
+      // Time Trial spawns before Start/Finish with rolling momentum for a flying lap,
+      // Races spawn in the standing staggered 2x2 FIA grid with a 5-light start.
+      const assignedGarage =
+        mode === 'qualifying' ? this.tracksideAssets.getAssignedGarage() : null;
+      if (assignedGarage && assignedGarage.isOpen) {
+        this.vehicle = new RaycastVehicle(
+          this.physicsWorld.world,
+          this.physicsWorld.rapier,
+          this.carProfile,
+          {
+            x: assignedGarage.spawnPos.x,
+            y: assignedGarage.spawnPos.y,
+            z: assignedGarage.spawnPos.z,
+          },
+          assignedGarage.spawnYaw
+        );
+        this.vehicle.setSurfaceResolver(
+          createTrackSurfaceResolver(
+            this.centerline,
+            circuitAssets.features,
+            circuitAssets.config,
+            () => ({
+              x: this.originManager?.globalOffset.x ?? 0,
+              z: this.originManager?.globalOffset.z ?? 0,
+            })
+          )
+        );
+        this.vehicle.setReverseLock(true);
+        this.streamer.update(0);
+        this.lastSampleIndex = 0;
+        this.raceDirector.setImmediateRacing();
+        this.pitManager.setManualLimiter(true);
+        this.vehicle.setPitLimiter(true, circuitAssets.features?.pitLane?.speedLimitKmh ?? 60);
+        this.hud.showNotification(
+          `GARAGE BAY ${String(assignedGarage.bayNumber).padStart(2, '0')} — PRESS [Y] FOR SETUP OR DRIVE OUT FOR OUT-LAP`
+        );
+      } else if (usesFlyingLapStart(mode)) {
         const fallbackPeers = this.isMultiplayerSession()
           ? this.webrtcLobby.getRemotePeers().map((p) => p.peerId)
           : undefined;
@@ -1013,6 +1075,17 @@ class HostApplication {
           { x: flyingSpawn.position.x, y: flyingSpawn.position.y, z: flyingSpawn.position.z },
           flyingSpawn.yawRad,
           flyingSpawn.normal
+        );
+        this.vehicle.setSurfaceResolver(
+          createTrackSurfaceResolver(
+            this.centerline,
+            circuitAssets.features,
+            circuitAssets.config,
+            () => ({
+              x: this.originManager?.globalOffset.x ?? 0,
+              z: this.originManager?.globalOffset.z ?? 0,
+            })
+          )
         );
         this.vehicle.setReverseLock(true);
 
@@ -1052,10 +1125,24 @@ class HostApplication {
           gridSpawn.yawRad,
           gridSpawn.normal
         );
+        this.vehicle.setSurfaceResolver(
+          createTrackSurfaceResolver(
+            this.centerline,
+            circuitAssets.features,
+            circuitAssets.config,
+            () => ({
+              x: this.originManager?.globalOffset.x ?? 0,
+              z: this.originManager?.globalOffset.z ?? 0,
+            })
+          )
+        );
         this.vehicle.setReverseLock(true);
         this.raceDirector.startProcedure(gridSpawn.position.clone(), startHoldDurationSec, waitForGridSync);
       }
     } else {
+      this.activeCircuitFeatures = undefined;
+      this.pitManager.resetSession();
+      this.hud.setPitPlan(this.pitManager.getPlan());
       const fallbackPeers = this.isMultiplayerSession()
         ? this.webrtcLobby.getRemotePeers().map((p) => p.peerId)
         : undefined;
@@ -1105,7 +1192,12 @@ class HostApplication {
     await this.yieldToBrowser();
     if (generation !== this.raceStartGeneration) return;
     this.carMesh = new CarMeshRig(this.stage.scene, this.vehicle);
-    this.carMesh.setLivery(liveryIndex, this.selectedCarNumber);
+    if (this.selectedCustomLivery) {
+      this.carMesh.setCustomLivery(this.selectedCustomLivery, this.selectedCarNumber);
+    } else {
+      this.carMesh.setLivery(liveryIndex, this.selectedCarNumber);
+    }
+    this.carMesh.setTireCompound(this.vehicle.getSetup().tireCompound);
 
     // 4. Dynamic Cockpit Camera
     this.cameraCtrl = new DynamicCameraController(this.stage.camera, this.vehicle, this.carMesh.cockpit);
@@ -1119,6 +1211,7 @@ class HostApplication {
     }
     this.hud.setCurrentTrack(this.currentTrack);
     this.hud.setPaintName(this.carMesh.getPaintName());
+    this.hud.setSpaceControlHint(VehicleRegistry.getVehicle(this.selectedVehicleId).category === 'f1');
 
     // 6. Ignite audio engine
     this.audio.startIgnition();
@@ -1165,6 +1258,10 @@ class HostApplication {
     if (generation !== this.raceStartGeneration) return;
 
     this.spawnGraceTimer = 3.0;
+    this.wrongWayMonitor.reset();
+    this.isWrongWayActive = false;
+    this.isCurrentlyInPitLane = false;
+    this.hud.setWrongWay(false);
     this.rolloverTimer = 0;
     this.offTrackStuckTimer = 0;
 
@@ -1217,9 +1314,13 @@ class HostApplication {
     this.showroomStage.setEnabled(true);
     this.showroomStage.setVehicleId(this.selectedVehicleId);
     this.showroomStage.setCarNumber(this.selectedCarNumber);
-    this.showroomStage.setLivery(this.selectedLiveryIndex);
+    if (this.selectedCustomLivery) {
+      this.showroomStage.setCustomLivery(this.selectedCustomLivery);
+    } else {
+      this.showroomStage.setLivery(this.selectedLiveryIndex);
+    }
+    this.showroomStage.setTireCompound(this.getActiveSetupForCar(this.selectedVehicleId).tireCompound);
     this.mainMenu.setLiveryIndex(this.selectedLiveryIndex);
-    this.mainMenu.setPhoneConnected(this.netBridge.isPhoneConnected());
     this.mainMenu.show();
 
     if (this.webrtcLobby.isConnectedToRoom() || this.webrtcLobby.getPaddockRoster().length > 1) {
@@ -1261,6 +1362,10 @@ class HostApplication {
     this.raceDirector = undefined;
     this.webrtcLobby.clearStagedGridPoses();
     this.ghostInvulnerableTimer = 0;
+    this.wrongWayMonitor.reset();
+    this.isWrongWayActive = false;
+    this.isCurrentlyInPitLane = false;
+    this.hud.setWrongWay(false);
     this.rolloverTimer = 0;
     this.offTrackStuckTimer = 0;
     this.spawnGraceTimer = 0;
@@ -1336,7 +1441,6 @@ class HostApplication {
       this.shopModal?.isModalOpen?.() ||
       this.adminDashboardModal?.isModalOpen?.() ||
       this.webrtcLobby?.isModalOpen?.() ||
-      this.mainMenu?.isQrModalActive?.() ||
       this.raceResultsModal?.isModalOpen?.()
     );
   }
@@ -1416,6 +1520,7 @@ class HostApplication {
     this.keyState.clutch = false;
     this.keyboardSteer = 0;
     this.keyboardSteeringFilter.reset();
+    this.vehicle?.setBoostOverride(false);
   }
 
   private clearFreeLookDrag(): void {
@@ -1516,10 +1621,9 @@ class HostApplication {
       const isShopOpen = this.shopModal?.isModalOpen?.() ?? false;
       const isAdminOpen = this.adminDashboardModal?.isModalOpen?.() ?? false;
       const isLobbyOpen = this.webrtcLobby?.isModalOpen?.() ?? false;
-      const isQrOpen = this.mainMenu?.isQrModalActive?.() ?? false;
       const isRaceResultsOpen = this.raceResultsModal?.isModalOpen?.() ?? false;
 
-      const isAnyModalOpen = isSettingsOpen || isCarSetupOpen || isLeaderboardOpen || isProfileOpen || isChatOpen || isCustomizationOpen || isShopOpen || isAdminOpen || isLobbyOpen || isQrOpen || isRaceResultsOpen;
+      const isAnyModalOpen = isSettingsOpen || isCarSetupOpen || isLeaderboardOpen || isProfileOpen || isChatOpen || isCustomizationOpen || isShopOpen || isAdminOpen || isLobbyOpen || isRaceResultsOpen;
 
       if (e.code === 'Escape' || e.key === 'Escape') {
         e.preventDefault();
@@ -1536,17 +1640,21 @@ class HostApplication {
           this.webrtcLobby.closeModal();
           this.webrtcLobby.closeGridModal();
         }
-        if (isQrOpen) this.mainMenu.closeQrModal();
         if (!isAnyModalOpen) {
           if (this.appState === AppState.SHOWROOM && this.mainMenu.handleEscapeBack()) {
             return;
           }
+          this.clearDrivingInput();
           this.settingsModal.open();
         }
         return;
       }
 
       if (isAnyModalOpen) {
+        if (e.code === 'KeyY' && isCarSetupOpen) {
+          this.carSetupModal.close();
+          return;
+        }
         if (e.code === 'KeyI' && isProfileOpen) {
           this.driverProfileModal.close();
           return;
@@ -1555,7 +1663,7 @@ class HostApplication {
           this.leaderboardModal.close();
           return;
         }
-        if (e.code === 'KeyV' && isSettingsOpen) {
+        if ((e.code === 'KeyV' || e.code === 'KeyM') && isSettingsOpen) {
           this.settingsModal.close();
           return;
         }
@@ -1683,8 +1791,21 @@ class HostApplication {
         case 'KeyB':
           this.keyState.rearView = true;
           break;
+        case 'KeyL':
+          if (!e.repeat) {
+            const limOn = this.pitManager.toggleManualLimiter();
+            this.hud.showNotification(limOn ? 'PIT LIMITER: ENGAGED' : 'PIT LIMITER: OFF');
+          }
+          break;
         case 'KeyF':
-          // Phase 5 Step 5.6: Placeholder yellow flag cycling decommissioned
+          if (!e.repeat) {
+            this.hud.togglePitMenu();
+          }
+          break;
+        case 'KeyY':
+          if (!e.repeat) {
+            this.openInGarageSetup();
+          }
           break;
         case 'KeyU': {
           const env = this.environmentManager.cycleWeather();
@@ -1720,6 +1841,40 @@ class HostApplication {
           } else {
             this.soloGhostPlaybackEnabled = !this.soloGhostPlaybackEnabled;
             this.ghostCarManager.setPlaybackEnabled(this.soloGhostPlaybackEnabled);
+          }
+          break;
+        case 'Tab':
+          if (this.vehicle?.hasActiveAero()) {
+            e.preventDefault();
+            if (!e.repeat) {
+              const active = this.vehicle.toggleStraightlineMode();
+              this.hud.showNotification(active ? 'ACTIVE AERO: X-MODE (STRAIGHTLINE)' : 'ACTIVE AERO: Z-MODE (CORNER)');
+            }
+          }
+          break;
+        case 'AltLeft':
+        case 'Backquote':
+          if (this.vehicle?.hasErs()) {
+            e.preventDefault();
+            this.vehicle.setBoostOverride(true);
+          }
+          break;
+        case 'Digit1':
+          if (!e.repeat && this.vehicle?.hasErs()) {
+            this.vehicle.setErsMode('harvest');
+            this.hud.showNotification('ERS MODE: HARVEST');
+          }
+          break;
+        case 'Digit2':
+          if (!e.repeat && this.vehicle?.hasErs()) {
+            this.vehicle.setErsMode('balanced');
+            this.hud.showNotification('ERS MODE: BALANCED');
+          }
+          break;
+        case 'Digit3':
+          if (!e.repeat && this.vehicle?.hasErs()) {
+            this.vehicle.setErsMode('attack');
+            this.hud.showNotification('ERS MODE: ATTACK');
           }
           break;
         case 'KeyO':
@@ -1795,6 +1950,10 @@ class HostApplication {
         case 'ShiftRight':
           this.keyState.clutch = false;
           break;
+        case 'AltLeft':
+        case 'Backquote':
+          this.vehicle?.setBoostOverride(false);
+          break;
       }
     });
 
@@ -1811,6 +1970,17 @@ class HostApplication {
     };
     window.addEventListener('click', trigger);
     window.addEventListener('touchstart', trigger);
+  }
+
+  private openInGarageSetup(): void {
+    const pitState = this.pitManager.getState();
+    const speedKmh = Math.abs(this.vehicle?.getTelemetry().speedKmh ?? 0);
+    if (pitState.inGarageBay && speedKmh < 3.0) {
+      this.clearDrivingInput();
+      this.carSetupModal.open();
+    } else {
+      this.hud.showNotification('STOP INSIDE YOUR GARAGE BAY TO EDIT CAR SETUP');
+    }
   }
 
   private getTrackDisplayName(track = this.currentTrack): string {
@@ -1834,26 +2004,43 @@ class HostApplication {
     const chassisPos = this.vehicle.chassisBody.translation();
     const currentPos = new THREE.Vector3(chassisPos.x, chassisPos.y, chassisPos.z);
 
+    let respawnedInPit = false;
     if (this.currentTrack !== TrackMode.PROVING_GROUND && this.centerline) {
       const proj = this.centerline.projectPosition(currentPos, this.lastSampleIndex);
-      const s_crash = proj.distanceMeters;
-      const totalLen = this.centerline.totalLengthM;
-      const s_respawn = (((s_crash - 8.0) % totalLen) + totalLen) % totalLen;
+      const inPit = this.tracksideAssets?.isInPitLane(currentPos, proj.distanceMeters) ?? false;
+      const pitPose = inPit ? this.tracksideAssets?.getPitRespawnPose(currentPos) : null;
+      if (inPit && pitPose) {
+        respawnedInPit = true;
+        this.vehicle.respawn(
+          pitPose.position.x,
+          pitPose.position.y,
+          pitPose.position.z,
+          pitPose.yaw,
+          pitPose.normal
+        );
+        const pitProj = this.centerline.projectPosition(pitPose.position, this.lastSampleIndex);
+        this.streamer?.update(pitProj.distanceMeters);
+        this.lastSampleIndex = Math.floor(pitProj.distanceMeters / this.centerline.sampleSpacingM);
+      } else {
+        const s_crash = proj.distanceMeters;
+        const totalLen = this.centerline.totalLengthM;
+        const s_respawn = (((s_crash - 8.0) % totalLen) + totalLen) % totalLen;
 
-      const sampleIdx = Math.min(
-        this.centerline.samples.length - 1,
-        Math.max(0, Math.floor(s_respawn / this.centerline.sampleSpacingM))
-      );
-      const sample = this.centerline.getSample(sampleIdx);
+        const sampleIdx = Math.min(
+          this.centerline.samples.length - 1,
+          Math.max(0, Math.floor(s_respawn / this.centerline.sampleSpacingM))
+        );
+        const sample = this.centerline.getSample(sampleIdx);
 
-      const normal = sample.normal.clone().normalize();
-      const spawnPos = sample.position.clone().addScaledVector(normal, 0.55);
-      const tangent = sample.tangent.clone().normalize();
-      const spawnYaw = Math.atan2(tangent.x, tangent.z);
+        const normal = sample.normal.clone().normalize();
+        const spawnPos = sample.position.clone().addScaledVector(normal, 0.55);
+        const tangent = sample.tangent.clone().normalize();
+        const spawnYaw = Math.atan2(tangent.x, tangent.z);
 
-      this.vehicle.respawn(spawnPos.x, spawnPos.y, spawnPos.z, spawnYaw, normal);
-      this.streamer?.update(s_respawn);
-      this.lastSampleIndex = sampleIdx;
+        this.vehicle.respawn(spawnPos.x, spawnPos.y, spawnPos.z, spawnYaw, normal);
+        this.streamer?.update(s_respawn);
+        this.lastSampleIndex = sampleIdx;
+      }
     } else {
       const s_crash = Math.max(0, chassisPos.z);
       const s_respawn = Math.max(0, s_crash - 8.0);
@@ -1866,6 +2053,10 @@ class HostApplication {
 
     // 3.0s Translucent Ghost Invulnerability with cyan shield aura
     this.ghostInvulnerableTimer = 3.0;
+    this.wrongWayMonitor.reset();
+    this.isWrongWayActive = false;
+    this.isCurrentlyInPitLane = respawnedInPit;
+    this.hud.setWrongWay(false);
     this.spawnGraceTimer = 3.0;
     this.rolloverTimer = 0;
     this.offTrackStuckTimer = 0;
@@ -1874,8 +2065,9 @@ class HostApplication {
     this.keyboardSteeringFilter.reset();
 
     this.cameraCtrl?.reset();
-    const triggerLabel =
-      reason === 'manual'
+    const triggerLabel = respawnedInPit
+      ? 'RESPAWNED IN PIT LANE (-6M)'
+      : reason === 'manual'
         ? 'RESPAWNED NEAR TRACK (-8M)'
         : reason === 'rollover'
           ? 'ROLLOVER RECOVERY (-8M)'
@@ -1889,10 +2081,7 @@ class HostApplication {
     brake: number;
     steeringMode: SteeringInputMode;
   } {
-    const phoneConnected = this.netBridge.isPhoneConnected();
-    const phoneInput = this.netBridge.getLatestInput();
-    const steeringMode: SteeringInputMode = phoneConnected ? 'wheel' : 'keyboard';
-
+    const steeringMode: SteeringInputMode = 'keyboard';
     if (steeringMode !== this.steeringInputMode) {
       this.steeringInputMode = steeringMode;
       this.keyboardSteer = 0;
@@ -1901,15 +2090,6 @@ class HostApplication {
 
     const keyThrottle = this.keyState.up ? 1.0 : 0.0;
     const keyBrake = this.keyState.down ? 1.0 : 0.0;
-
-    if (steeringMode === 'wheel') {
-      return {
-        steer: phoneInput.steer,
-        throttle: Math.max(phoneInput.throttle, keyThrottle),
-        brake: Math.max(phoneInput.brake, keyBrake),
-        steeringMode,
-      };
-    }
 
     const currentSpeedKmh = Math.abs(this.vehicle?.getTelemetry().speedKmh ?? 0);
     this.keyboardSteer = this.keyboardSteeringFilter.step(
@@ -1959,13 +2139,19 @@ class HostApplication {
     if (!this.vehicle || !this.carMesh || !this.cameraCtrl) return;
 
     const isSettingsOpen = this.settingsModal.isOpen() || this.carSetupModal.isOpen();
+    const isModalHoldActive =
+      this.localRaceFinished ||
+      this.raceResultsModal.isModalOpen() ||
+      this.webrtcLobby.isModalOpen() ||
+      isSettingsOpen ||
+      this.hasOpenModal();
     const isMultiplayerSession = this.webrtcLobby.isConnectedToRoom() ||
       this.webrtcLobby.getPaddockRoster().length > 1;
     if (isSettingsOpen) {
       this.clearDrivingInput();
       this.clearFreeLookDrag();
-      this.physicsAccumulator = 0;
       if (!isMultiplayerSession) {
+        this.physicsAccumulator = 0;
         this.stage.render();
         return;
       }
@@ -1981,9 +2167,9 @@ class HostApplication {
       ? this.raceDirector.filterInputs(rawInputs.throttle, rawInputs.brake, speedNow)
       : { throttle: rawInputs.throttle, brake: rawInputs.brake, isGoverned: false };
 
-    // Prevent vehicle from shifting into reverse during race start procedures (standing clamp / formation)
+    // Prevent vehicle from shifting into reverse during race start procedures or while any UI modal holds the car
     const isProcedureActive = Boolean(this.raceDirector?.isProcedureActive());
-    this.vehicle.setReverseLock(isProcedureActive);
+    this.vehicle.setReverseLock(isProcedureActive || isModalHoldActive);
     this.webrtcLobby.setGridStagingActive(isProcedureActive);
 
     const inputs = {
@@ -1991,10 +2177,14 @@ class HostApplication {
       throttle: governed.throttle,
       brake: governed.brake,
     };
-    if (this.localRaceFinished || this.raceResultsModal.isModalOpen() || this.webrtcLobby.isModalOpen() || isSettingsOpen) {
+    if (isModalHoldActive) {
+      inputs.steer = 0;
       inputs.throttle = 0;
-      inputs.brake = 1;
+      inputs.brake = speedNow > 0.4 ? 1 : 0;
     }
+    const isF1Category = VehicleRegistry.getVehicle(this.selectedVehicleId).category === 'f1';
+    const effectiveHandbrake =
+      this.keyState.handbrake || (isModalHoldActive && speedNow <= 0.4 && !isF1Category);
 
     // Step 2D dynamic drying line moisture & evaporation
     this.dryingLine.step(frameDelta);
@@ -2034,7 +2224,7 @@ class HostApplication {
         inputs.steer,
         inputs.throttle,
         inputs.brake,
-        this.keyState.handbrake,
+        effectiveHandbrake,
         rawInputs.steeringMode,
         this.manualTransmission && this.keyState.clutch ? 1 : 0
       );
@@ -2095,6 +2285,8 @@ class HostApplication {
           : -1;
       this.vehicle.currentTrackDistanceM = proj.distanceMeters;
       this.vehicle.currentLateralOffsetM = proj.distanceFromCenterlineMeters * latSign;
+      this.isCurrentlyInPitLane =
+        this.tracksideAssets?.isInPitLane(this.carPosScratch, proj.distanceMeters) ?? false;
 
       // Instant Safety Catch: If vehicle breached barrier/terrain or fell below road/terrain level
       const terrainY = this.activeDem
@@ -2106,13 +2298,31 @@ class HostApplication {
           )
         : proj.projectedPosition.y;
       const isFarOutsideRoadCut = Math.abs(this.vehicle.currentLateralOffsetM) > 16.0;
-      const isBreached =
-        (isFarOutsideRoadCut && this.carPosScratch.y < terrainY - 1.5) ||
-        this.carPosScratch.y < proj.projectedPosition.y - 3.2 ||
-        this.carPosScratch.y < this.activeMinTrackY - 30.0 ||
-        Math.abs(this.vehicle.currentLateralOffsetM) > 28.0;
+      const isBreached = this.isCurrentlyInPitLane
+        ? this.carPosScratch.y < proj.projectedPosition.y - 6.0 ||
+          this.carPosScratch.y < this.activeMinTrackY - 30.0
+        : (isFarOutsideRoadCut && this.carPosScratch.y < terrainY - 1.5) ||
+          this.carPosScratch.y < proj.projectedPosition.y - 3.2 ||
+          this.carPosScratch.y < this.activeMinTrackY - 30.0 ||
+          Math.abs(this.vehicle.currentLateralOffsetM) > 28.0;
       if (isBreached) {
         this.respawnCarNearCrash('offtrack');
+      }
+
+      // Wrong-way detection with spin hysteresis + lap invalidation + auto-ghost in multiplayer
+      const wwVel = this.vehicle.chassisBody.linvel();
+      this.carForwardScratch.set(0, 0, 1).applyQuaternion(this.currChassisQuat);
+      const ww = this.wrongWayMonitor.update(
+        frameDelta,
+        this.carForwardScratch,
+        proj.tangent,
+        wwVel,
+        isProcedureActive
+      );
+      this.isWrongWayActive = ww.isWrongWay;
+      this.hud.setWrongWay(ww.isWrongWay);
+      if (ww.justActivated) {
+        this.lapTimer.invalidateCurrentLap();
       }
 
       // Dynamic 3-chunk window streaming
@@ -2132,13 +2342,14 @@ class HostApplication {
       const completedLap = this.latestLapTelemetry.lastCompletedLap;
       if (completedLap && this.latestLapTelemetry.completedLapCount > this.lastLapCountForGhost) {
         this.lastLapCountForGhost = this.latestLapTelemetry.completedLapCount;
+        this.vehicle.onNewLap();
         this.completedLapTimesMs.push(completedLap.timeMs);
         this.ghostCarManager.onLapCompleted(completedLap.timeMs, completedLap.isValid);
 
         const sectorSplits = completedLap.sectorTimesMs.filter(
           (s): s is number => s !== null && isFinite(s)
         );
-        const inputCategory: InputCategory = this.netBridge.isPhoneConnected() ? 'gyro' : 'keyboard';
+        const inputCategory: InputCategory = 'keyboard';
         const ghostFrames = this.ghostCarManager.getBestRecording();
         const completedLapTimeMs = completedLap.timeMs;
 
@@ -2269,19 +2480,6 @@ class HostApplication {
       telemetry.distanceM = Math.max(0, chassisPos.z);
     }
 
-    // Send 60 Hz telemetry packet to phone
-    if (now - this.lastTelemetryTime >= 1000 / 60) {
-      this.lastTelemetryTime = now;
-      this.netBridge.sendTelemetry(
-        telemetry.rpmRatio,
-        telemetry.gear,
-        telemetry.speedKmh,
-        telemetry.isShiftLightActive,
-        telemetry.isAbsActive,
-        telemetry.isTcActive
-      );
-    }
-
     // Update 3D car mesh with accumulator-interpolated render pose
     this.carMesh.update(
       frameDelta,
@@ -2290,10 +2488,8 @@ class HostApplication {
       interpAlpha
     );
 
-    // Update Rear-View mirror look-behind state from phone controller or keyboard
-    const phoneInput = this.netBridge.getLatestInput();
-    const phoneRearView = (phoneInput.buttons & ControllerButtons.REAR_VIEW) !== 0;
-    this.cameraCtrl.setRearView(phoneRearView || this.keyState.rearView);
+    // Update Rear-View mirror look-behind state from keyboard
+    this.cameraCtrl.setRearView(this.keyState.rearView);
 
     // Update dynamic camera rig with accumulator-interpolated render pose
     this.cameraCtrl.update(frameDelta, this.renderChassisPos, this.renderChassisQuat);
@@ -2382,15 +2578,15 @@ class HostApplication {
       }
     }
 
-    // Step Phase 4.5 Ghost Invulnerability State
+    // Step Phase 4.5 Ghost Invulnerability & Wrong-Way Auto-Ghost State
     if (this.ghostInvulnerableTimer > 0) {
-      this.ghostInvulnerableTimer -= frameDelta;
-      if (this.ghostInvulnerableTimer <= 0) {
-        this.ghostInvulnerableTimer = 0;
-        this.carMesh.setGhostMode(false);
-        this.webrtcLobby.setLocalGhostInvulnerable(false);
-      }
+      this.ghostInvulnerableTimer = Math.max(0, this.ghostInvulnerableTimer - frameDelta);
     }
+    const shouldGhost =
+      this.ghostInvulnerableTimer > 0 ||
+      (this.isMultiplayerSession() && (this.isWrongWayActive || this.isCurrentlyInPitLane));
+    this.carMesh.setGhostMode(shouldGhost);
+    this.webrtcLobby.setLocalGhostInvulnerable(shouldGhost);
 
     if (this.spawnGraceTimer > 0) {
       this.spawnGraceTimer = Math.max(0, this.spawnGraceTimer - frameDelta);
@@ -2409,9 +2605,10 @@ class HostApplication {
         this.rolloverTimer = 0;
       }
 
-      // Step Phase 4.5 Barrier stuck detection (off-track stationary for >4.0s)
+      // Step Phase 4.5 Barrier stuck detection (off-track stationary for >4.0s, never inside pit lane)
       if (
         this.currentTrack !== TrackMode.PROVING_GROUND &&
+        !this.isCurrentlyInPitLane &&
         this.latestLapTelemetry &&
         !this.latestLapTelemetry.isLapValid &&
         speed < 2.0 &&
@@ -2482,20 +2679,23 @@ class HostApplication {
       }
     }
 
-    // Update Dedicated Pit Lane Manager & Stationary Service State
-    let pitStatusLabel: string | undefined;
-    if (this.tracksideAssets) {
-      const pitInfo = this.tracksideAssets.update(
-        frameDelta,
-        this.renderChassisPos,
-        speed,
-        telemetry.distanceM ?? 0
-      );
-      pitStatusLabel = pitInfo.pitStatusLabel;
-      if (pitInfo.triggerServiceComplete) {
-        this.vehicle.serviceCar(true, 60.0);
-      }
-    }
+    // Update Dedicated Pit Lane Manager, Realistic Ignition-Cut Limiter & Stationary Service
+    const pitState = this.pitManager.update(frameDelta, {
+      carPos: this.renderChassisPos,
+      speedKmh: speed,
+      trackDistM: telemetry.distanceM ?? 0,
+      totalTrackLengthM: this.centerline?.totalLengthM ?? 5000,
+      inPitLane: this.isCurrentlyInPitLane,
+      pitConfig: this.activeCircuitFeatures?.pitLane,
+      assignedGarage: this.tracksideAssets?.getAssignedGarage() ?? null,
+      assignedPitBoxPos:
+        this.tracksideAssets && this.tracksideAssets.pitBoxes.length > 0
+          ? this.tracksideAssets.pitBoxes[this.tracksideAssets.activePitBoxIndex]?.centerPos ?? null
+          : null,
+      sessionMode: this.sessionMode,
+    });
+    this.vehicle.setPitLimiter(pitState.limiterActive, pitState.speedLimitKmh);
+    const pitStatusLabel = pitState.statusLabel;
 
     // Update motorsport Web Audio synthesis
     const maxSlipAngle = Math.max(...telemetry.wheelSlipAngle.map(Math.abs));
@@ -2511,11 +2711,22 @@ class HostApplication {
       telemetry.clutchInput ?? 0
     );
 
+    const transportSummary = this.webrtcLobby.getTransportSummary();
+    const netSummary =
+      transportSummary.mode === 'p2p'
+        ? transportSummary.avgRttMs > 0
+          ? `P2P ${transportSummary.avgRttMs}ms`
+          : 'P2P'
+        : transportSummary.mode === 'relay'
+          ? 'RELAY'
+          : transportSummary.mode === 'connecting'
+            ? 'SYNC'
+            : undefined;
+
     // Update HUD overlay
     this.hud.update({
       telemetry,
       fps: this.currentFps,
-      phoneConnected: this.netBridge.isPhoneConnected(),
       cameraMode: this.cameraCtrl.mode,
       trackName: this.getTrackDisplayName(),
       landmarkName: this.currentLandmarkName,
@@ -2530,18 +2741,21 @@ class HostApplication {
       weatherLabel: envState.weather.replace('_', ' ').toUpperCase(),
       timeOfDayLabel: this.environmentManager.formatTimeOfDay(),
       pitStatusLabel,
+      pitState,
       ghostActive:
         !this.isMultiplayerSession() &&
         this.ghostCarManager.isPlaybackEnabled() &&
         this.ghostCarManager.hasBestGhost(),
       trackLengthM: this.centerline?.totalLengthM ?? 5000,
       p2pPeerCount: this.webrtcLobby.getConnectedPeerCount(),
+      netSummary,
       raceTiming: this.webrtcLobby.getRaceTimingSnapshot(),
       localPeerId: this.webrtcLobby.getLocalPeerId(),
     });
 
-    // Phase 5 Step 5.6: Update Live Circuit Radar Minimap retaining PB ghost car (solo only) and real WebRTC peers
+    // Phase 5 Step 5.6 & Stage 2: Update Live Circuit Radar Minimap + LMU Car-Local Proximity Radar
     const radarDots: Array<{ x: number; z: number; color: string; number: string }> = [];
+    const proximityOpponents: Array<{ x: number; z: number; yawRad?: number; color?: string }> = [];
     if (
       !this.isMultiplayerSession() &&
       this.ghostCarManager.isPlaybackEnabled() &&
@@ -2555,6 +2769,11 @@ class HostApplication {
           color: '#38bdf8', // Cyan PB Ghost
           number: 'PB',
         });
+        proximityOpponents.push({
+          x: gPos.x,
+          z: gPos.z,
+          color: '#38bdf8',
+        });
       }
     }
     for (const peer of this.webrtcLobby.getRemotePeers()) {
@@ -2564,7 +2783,21 @@ class HostApplication {
         color: '#e11d48',
         number: peer.peerId,
       });
+      proximityOpponents.push({
+        x: peer.pos[0],
+        z: peer.pos[2],
+        color: '#e11d48',
+      });
     }
+    const playerYawRad = Math.atan2(
+      2 * (chassisRot.x * chassisRot.z + chassisRot.w * chassisRot.y),
+      1 - 2 * (chassisRot.x * chassisRot.x + chassisRot.y * chassisRot.y)
+    );
+    this.hud.updateProximityRadar(
+      { x: chassisPos.x, z: chassisPos.z },
+      playerYawRad,
+      proximityOpponents
+    );
     this.hud.updateMinimap(
       chassisPos.x,
       chassisPos.z,
@@ -2596,6 +2829,7 @@ class HostApplication {
         dpr: this.stage.renderer.getPixelRatio(),
         preset: this.graphicsSettings.getSettings().qualityPreset,
         sceneName: this.environmentManager.getActiveScenePresetName(),
+        netSummary,
       });
     }
   }

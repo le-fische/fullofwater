@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "vehicleId": "redbull_rb22_2026",
+  "displayName": "Oracle Red Bull Racing RB22",
+  "engine": {
+    "idleRpm": 4200,
+    "redlineRpm": 15000,
+    "firingOrdersPerRev": 3,
+    "fallback": {
+      "harmonicMultipliers": [
+        1,
+        2,
+        3
+      ],
+      "harmonicWeights": [
+        0.68,
+        0.24,
+        0.08
+      ],
+      "subWeight": 0.25,
+      "waveshaperDrive": 3.1,
+      "formantHz": 620,
+      "formantQ": 2.2,
+      "intakeResonanceHz": 1180,
+      "overrunCrackleGain": 0.12,
+      "revUpGain": 0.16,
+      "revDownGain": 0.14
+    }
+  },
+  "drivetrain": {
+    "gearMeshTeeth": 24,
+    "diffWhineRatio": 4.82,
+    "straightCutGain": 0.42,
+    "overrunChatterGain": 0.18,
+    "lowPassCutoffHz": 5200
+  },
+  "hybrid": {
+    "enabled": true,
+    "baseFreqHz": 320,
+    "maxFreqHz": 2450,
+    "deployGain": 0.24,
+    "regenGain": 0.28
+  },
+  "ignition": {
+    "crankHz": 52,
+    "flareRpm": 6800
+  }
+}

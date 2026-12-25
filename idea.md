@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-24 (Multiplayer & Global World Record Reliability Overhaul)
+**Last updated:** 2026-12-24 (Preserve Consumables on Recovery Reset)
 
 ---
 
@@ -1876,6 +1876,10 @@ Answers to project design questions.
 
 ## 11. Changelog
 
+- **2026-12-24** - Preserve Tyres, Fuel, Brakes & ERS on Track Recovery Reset:
+  - Updated `RaycastVehicle.respawn()` in [raycast-vehicle.ts](src/host/physics/raycast-vehicle.ts) to preserve tyre wear, tyre temps, slip energy, fuel load, brake disc temps, and F1 ERS battery/harvest state by default (unless `options.resetConsumables === true` or `serviceCar()` is called), and skipped re-calling `applySetup()` on recovery so fuel is not overwritten.
+  - Added `resetTransient()` to [rb22-f1-systems.ts](src/vehicles/redbull-rb22/rb22-f1-systems.ts) so Straight Mode active aero and boost override disengage safely on reset without refilling the ERS battery.
+  - Added Section 4.7 regression checks in [test-phase4.ts](scripts/test-phase4.ts).
 - **2026-12-24** - Multiplayer & Global World Record Reliability Overhaul (Monza & RBR Remain Frozen at Phase 3):
   - **Leaderboard & WR Persistence:** Replaced random per-lambda session secret fallback in [driver-database.ts](src/server/db/driver-database.ts) with deterministic env-derived HMAC secret so cold Vercel lambdas accept signed session laps without `401`. Raised anti-cheat top speed envelope to `415 km/h` for 2026 F1 Straight Mode. Keyed personal bests per `(driverTag, circuitId, vehicleClass)` with separate `classWorldRecord` and `overallWorldRecord` detection.
   - **Race-Free Shared Storage & Permanent Upstash Backend:** Updated [leaderboard-store.ts](src/server/leaderboard-store.ts) to raise board cap to `200`, write isolated per-slot keys with 2-pass optimistic merge for concurrent multiplayer finishes, report `persisted` honestly on cache failure, and support zero-dependency Upstash Redis / Vercel KV REST env vars (`UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` or `KV_REST_API_URL` + `KV_REST_API_TOKEN`) with customizable key prefix (`fow:lb:` for leaderboards, `fow:setup:` in [setup-store.ts](src/server/setup-store.ts) for saved car setups) for permanent storage without TTL expiry. Exposed `storageBackend` on `GET /api/leaderboard` and configured `SESSION_SECRET` (`sensitive`, `production` + `preview`) on Vercel project `fullofwater`.

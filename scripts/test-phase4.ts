@@ -384,6 +384,74 @@ async function runPhase4Tests(): Promise<void> {
     assert(true, 'Local car bypasses peer collisions during 3.0s safe respawn merge window');
   }
 
+  // =========================================================================
+  // 4.7: RECOVERY RESPAWN PRESERVES CONSUMABLES (TYRES, FUEL, BRAKES, ERS)
+  // =========================================================================
+  console.log('\n--- 4.7: Recovery Respawn Preserves Tyres, Fuel, Brakes & ERS ---');
+  {
+    const rb22Profile = VehicleRegistry.getVehicle('redbull_rb22_2026');
+    const f1Car = new RaycastVehicle(world, RAPIER, rb22Profile, { x: 0, y: 0.65, z: 0 }, 0);
+    f1Car.setConsumablesEnabled(true);
+
+    // Mutate consumables as if driven hard on track
+    f1Car.wheels.forEach((w, i) => {
+      w.tireWear = 0.25 + i * 0.03;
+      w.tireTempC = 96 + i;
+      w.slipEnergyJ = 4200;
+    });
+    f1Car.fuelLiters = Math.max(5, f1Car.fuelLiters - 18.5);
+    const wornFuel = f1Car.fuelLiters;
+    const wornWear = f1Car.wheels.map((w) => w.tireWear);
+    const wornTemp = f1Car.wheels.map((w) => w.tireTempC);
+    f1Car.brakes.tempsC = [540, 520, 410, 405];
+    const hotBrakeTemps = [...f1Car.brakes.tempsC];
+    f1Car.setStraightlineMode(true);
+    (f1Car as any).f1Systems.setBatteryEnergyMj(1.6);
+    const drainedSoc = (f1Car as any).f1Systems.getBatterySoc();
+
+    // Default recovery respawn must preserve tyres, fuel, brakes, and ERS
+    f1Car.respawn(2, 0.7, 5, 0.1);
+    assert(
+      Math.abs(f1Car.fuelLiters - wornFuel) < 1e-6,
+      `Recovery respawn preserved fuel (${f1Car.fuelLiters.toFixed(2)} L)`
+    );
+    assert(
+      f1Car.wheels.every((w, i) => Math.abs(w.tireWear - wornWear[i]) < 1e-6 && Math.abs(w.tireTempC - wornTemp[i]) < 1e-6),
+      'Recovery respawn preserved tyre wear and tyre temperatures'
+    );
+    assert(
+      f1Car.brakes.tempsC.every((t, i) => Math.abs(t - hotBrakeTemps[i]) < 1e-6),
+      'Recovery respawn preserved brake disc temperatures'
+    );
+    assert(
+      Math.abs((f1Car as any).f1Systems.getBatterySoc() - drainedSoc) < 1e-6,
+      `Recovery respawn preserved ERS battery SoC (${(drainedSoc * 100).toFixed(0)}%)`
+    );
+    assert(
+      (f1Car as any).f1Systems.isStraightlineRequested() === false,
+      'Recovery respawn safely disengaged Straight Mode active aero'
+    );
+
+    // Explicit resetConsumables=true still restores fresh state
+    f1Car.respawn(0, 0.7, 0, 0, undefined, { resetConsumables: true });
+    assert(
+      f1Car.wheels.every((w) => w.tireWear === 0 && w.tireTempC === 75) &&
+        Math.abs(f1Car.fuelLiters - f1Car.getSetup().fuelLoadL) < 1e-6 &&
+        Math.abs((f1Car as any).f1Systems.getBatterySoc() - 1.0) < 1e-6,
+      'respawn(..., { resetConsumables: true }) restores fresh tyres, fuel, and ERS'
+    );
+
+    // serviceCar() still refreshes tyres & fuel cleanly
+    f1Car.wheels[0].tireWear = 0.4;
+    f1Car.fuelLiters = 10;
+    f1Car.serviceCar(true, 42);
+    assert(
+      f1Car.wheels[0].tireWear === 0 && Math.abs(f1Car.fuelLiters - 42) < 1e-6,
+      'Pit serviceCar() still fits fresh tyres and refuels'
+    );
+    f1Car.dispose();
+  }
+
   console.log('\n==========================================================');
   console.log('✅ ALL PHASE 4 VALIDATION TESTS PASSED (100%)');
   console.log('==========================================================\n');

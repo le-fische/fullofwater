@@ -134,16 +134,20 @@ export class Rb22F1Systems {
     this.lapHarvestedMj = 0;
   }
 
-  public reset(): void {
+  public resetTransient(): void {
     this.requestedStraightline = false;
     this.flapOpen = 0;
-    this.ersMode = 'balanced';
     this.boostOverride = false;
-    this.batteryEnergyMj = this.ersCfg.batteryCapacityMj;
-    this.lapHarvestedMj = 0;
     this.lastDeployKw = 0;
     this.lastHarvestKw = 0;
     this.lastIsHarvesting = false;
+  }
+
+  public reset(): void {
+    this.resetTransient();
+    this.ersMode = 'balanced';
+    this.batteryEnergyMj = this.ersCfg.batteryCapacityMj;
+    this.lapHarvestedMj = 0;
   }
 
   private static taperFactor(speedKmh: number, startKmh: number, endKmh: number): number {

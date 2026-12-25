@@ -1526,8 +1526,10 @@ export class RaycastVehicle {
     y = 0.8,
     z = 0,
     angleYaw = 0,
-    spawnNormal?: { x: number; y: number; z: number }
+    spawnNormal?: { x: number; y: number; z: number },
+    options?: { resetConsumables?: boolean }
   ): void {
+    const resetConsumables = options?.resetConsumables === true;
     const q = this.computeChassisSpawnQuat(angleYaw, spawnNormal);
 
     this.chassisBody.setTranslation({ x, y, z }, true);
@@ -1537,8 +1539,12 @@ export class RaycastVehicle {
 
     this.drivetrain.reset();
     this.assists.reset();
-    this.brakes.reset();
-    this.f1Systems?.reset();
+    if (resetConsumables) {
+      this.brakes.reset();
+      this.f1Systems?.reset();
+    } else {
+      this.f1Systems?.resetTransient();
+    }
     this.lastDrivetrainInfo = {
       wheelTorqueNm: 0,
       rpm: this.profile.engine.idleRpm,
@@ -1560,14 +1566,20 @@ export class RaycastVehicle {
       w.suspVel = 0;
       w.slipRatio = 0;
       w.slipAngleRad = 0;
-      w.slipEnergyJ = 0;
-      w.tireWear = 0;
-      w.tireTempC = 75;
+      if (resetConsumables) {
+        w.slipEnergyJ = 0;
+        w.tireWear = 0;
+        w.tireTempC = 75;
+      }
     }
-    this.fuelLiters = this.setup.fuelLoadL;
+    if (resetConsumables) {
+      this.fuelLiters = this.setup.fuelLoadL;
+    }
     this.isHydroplaningNow = false;
     this.updateDynamicMassAndBalance();
-    this.applySetup(this.setup);
+    if (resetConsumables) {
+      this.applySetup(this.setup);
+    }
   }
 
   public setReverseLock(locked: boolean): void {

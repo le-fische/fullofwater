@@ -16,6 +16,8 @@ export interface SerializedSplinePoint {
   normal: [number, number, number];
   binormal: [number, number, number];
   bankingRad: number;
+  hasSignedBanking?: boolean;
+  crownHeightM?: number;
   turnRate: number;
   trackWidth: number;
   elevation: number;
@@ -62,7 +64,7 @@ interface WorkerState {
 
 let state: WorkerState | null = null;
 
-function rehydrateSamples(rawSamples: SerializedSplinePoint[]): SplinePoint[] {
+export function rehydrateSplineSamples(rawSamples: SerializedSplinePoint[]): SplinePoint[] {
   return rawSamples.map((s) => ({
     distance: s.distance,
     position: new THREE.Vector3(s.position[0], s.position[1], s.position[2]),
@@ -70,6 +72,8 @@ function rehydrateSamples(rawSamples: SerializedSplinePoint[]): SplinePoint[] {
     normal: new THREE.Vector3(s.normal[0], s.normal[1], s.normal[2]),
     binormal: new THREE.Vector3(s.binormal[0], s.binormal[1], s.binormal[2]),
     bankingRad: s.bankingRad,
+    hasSignedBanking: s.hasSignedBanking,
+    crownHeightM: s.crownHeightM,
     turnRate: s.turnRate,
     trackWidth: s.trackWidth,
     elevation: s.elevation,
@@ -77,71 +81,73 @@ function rehydrateSamples(rawSamples: SerializedSplinePoint[]): SplinePoint[] {
   }));
 }
 
-self.onmessage = (event: MessageEvent<TrackMeshWorkerRequest>) => {
-  const msg = event.data;
-  if (!msg) return;
+if (typeof self !== 'undefined') {
+  self.onmessage = (event: MessageEvent<TrackMeshWorkerRequest>) => {
+    const msg = event.data;
+    if (!msg) return;
 
-  if (msg.type === 'init') {
-    state = {
-      samples: rehydrateSamples(msg.samples),
-      options: {
-        circuitId: msg.circuitId,
-        config: msg.config,
-        dem: msg.dem,
-        features: msg.features,
-        sculptedHeightField: msg.sculptedHeightField,
-      },
-    };
-    return;
-  }
-
-  if (msg.type === 'build') {
-    if (!state) {
-      const err: TrackMeshWorkerResponse = {
-        type: 'error',
-        requestId: msg.requestId,
-        chunkIndex: msg.chunkIndex,
-        message: 'Track mesh worker not initialized',
+    if (msg.type === 'init') {
+      state = {
+        samples: rehydrateSplineSamples(msg.samples),
+        options: {
+          circuitId: msg.circuitId,
+          config: msg.config,
+          dem: msg.dem,
+          features: msg.features,
+          sculptedHeightField: msg.sculptedHeightField,
+        },
       };
-      self.postMessage(err);
       return;
     }
 
-    try {
-      const raw = TrackMeshGenerator.generateChunkRawBuffers(
-        state.samples,
-        msg.startIdx,
-        msg.endIdx,
-        msg.collisionOverlapSamples,
-        state.options
-      );
-      const response: TrackMeshWorkerResponse = {
-        type: 'chunk',
-        requestId: msg.requestId,
-        chunkIndex: msg.chunkIndex,
-        raw,
-      };
-      const transfers: ArrayBuffer[] = [
-        raw.visualPositions.buffer as ArrayBuffer,
-        raw.visualNormals.buffer as ArrayBuffer,
-        raw.visualColors.buffer as ArrayBuffer,
-        raw.visualUvs.buffer as ArrayBuffer,
-        raw.visualIndices.buffer as ArrayBuffer,
-        raw.collisionVertices.buffer as ArrayBuffer,
-        raw.collisionIndices.buffer as ArrayBuffer,
-      ];
-      (self as unknown as { postMessage: (msg: any, transfer: Transferable[]) => void }).postMessage(
-        response,
-        transfers
-      );
-    } catch (err: any) {
-      const errResp: TrackMeshWorkerResponse = {
-        type: 'error',
-        requestId: msg.requestId,
-        chunkIndex: msg.chunkIndex,
-        message: err?.message || String(err),
-      };
-      self.postMessage(errResp);
+    if (msg.type === 'build') {
+      if (!state) {
+        const err: TrackMeshWorkerResponse = {
+          type: 'error',
+          requestId: msg.requestId,
+          chunkIndex: msg.chunkIndex,
+          message: 'Track mesh worker not initialized',
+        };
+        self.postMessage(err);
+        return;
+      }
+
+      try {
+        const raw = TrackMeshGenerator.generateChunkRawBuffers(
+          state.samples,
+          msg.startIdx,
+          msg.endIdx,
+          msg.collisionOverlapSamples,
+          state.options
+        );
+        const response: TrackMeshWorkerResponse = {
+          type: 'chunk',
+          requestId: msg.requestId,
+          chunkIndex: msg.chunkIndex,
+          raw,
+        };
+        const transfers: ArrayBuffer[] = [
+          raw.visualPositions.buffer as ArrayBuffer,
+          raw.visualNormals.buffer as ArrayBuffer,
+          raw.visualColors.buffer as ArrayBuffer,
+          raw.visualUvs.buffer as ArrayBuffer,
+          raw.visualIndices.buffer as ArrayBuffer,
+          raw.collisionVertices.buffer as ArrayBuffer,
+          raw.collisionIndices.buffer as ArrayBuffer,
+        ];
+        (self as unknown as { postMessage: (msg: any, transfer: Transferable[]) => void }).postMessage(
+          response,
+          transfers
+        );
+      } catch (err: any) {
+        const errResp: TrackMeshWorkerResponse = {
+          type: 'error',
+          requestId: msg.requestId,
+          chunkIndex: msg.chunkIndex,
+          message: err?.message || String(err),
+        };
+        self.postMessage(errResp);
+      }
     }
-  }
-};
+  };
+}

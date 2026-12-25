@@ -77,11 +77,11 @@ async function main(): Promise<void> {
     const seamDist = first.distanceTo(last);
     assert(seamDist <= 6.5, `${track.id}: loop closure seam ${seamDist.toFixed(2)} m <= 6.5 m`);
 
-    // Vertical jerk check (baseline Eifel tracks <= 0.080m; 1:1 DEM tracks <= 0.050m)
+    // Vertical jerk check (baseline Eifel tracks <= 0.080m; Spa 18% Eau Rouge LiDAR <= 0.065m; other 1:1 DEM tracks <= 0.050m)
     const ys = cl.samples.map((s) => s.position.y);
     const jerk = maxElevationJerk(ys);
     const isBaselineEifel = track.id === 'nordschleife' || track.id === '24h' || track.id === 'gp_strecke';
-    const maxAllowedJerk = isBaselineEifel ? 0.08 : 0.05;
+    const maxAllowedJerk = isBaselineEifel ? 0.08 : track.id === 'spa_francorchamps' ? 0.065 : 0.05;
     assert(jerk <= maxAllowedJerk, `${track.id}: max vertical jerk ${jerk.toFixed(4)} m <= ${maxAllowedJerk.toFixed(3)} m`);
 
     const minY = Math.min(...ys);
@@ -92,6 +92,7 @@ async function main(): Promise<void> {
       bathurst: 170,
       cota: 30,
       spa_francorchamps: 98,
+      red_bull_ring: 60,
     };
     if (minDropById[track.id] !== undefined) {
       assert(

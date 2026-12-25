@@ -96,6 +96,15 @@ export const CURATED_TRACK_CALLOUTS: Record<string, readonly CuratedCalloutDef[]
     { t: 0.78, code: '08', label: 'ASCARI' },
     { t: 0.90, code: '11', label: 'PARABOLICA' },
   ],
+  red_bull_ring: [
+    { t: 0.08, code: '01', label: 'NIKI LAUDA' },
+    { t: 0.29, code: '03', label: 'REMUS' },
+    { t: 0.48, code: '04', label: 'SCHLOSSGOLD' },
+    { t: 0.60, code: '06', label: 'RAUCH' },
+    { t: 0.68, code: '07', label: 'WÜRTH' },
+    { t: 0.84, code: '09', label: 'RINDT' },
+    { t: 0.90, code: '10', label: 'RED BULL MOBILE' },
+  ],
   le_mans: [
     { t: 0.08, code: '01', label: 'DUNLOP CURVE' },
     { t: 0.20, code: '06', label: 'TERTRE ROUGE' },

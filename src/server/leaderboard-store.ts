@@ -1,35 +1,184 @@
 import { getCache, type RuntimeCache } from '@vercel/functions';
 import type { GhostKeyframePayload, LeaderboardEntry } from '../common/auth/driver-types';
 
-const BOARD_TTL_SEC = 60 * 60 * 24 * 7; // 7 days
-const MAX_SHARED_BOARD_ENTRIES = 50;
+const BOARD_TTL_SEC = 60 * 60 * 24 * 7; // 7 days (Vercel Runtime Cache max window)
+const MAX_SHARED_BOARD_ENTRIES = 200;
 
-let cachedLeaderboardNamespace: RuntimeCache | null = null;
+export type LeaderboardStorageBackend = 'upstash' | 'vercel-cache' | 'memory';
 
-export function isSharedLeaderboardEnabled(): boolean {
-  return typeof process !== 'undefined' && process.env?.VERCEL === '1';
+export interface SaveLeaderboardStatusResult {
+  entries: LeaderboardEntry[];
+  persisted: boolean;
+  backend: LeaderboardStorageBackend;
 }
 
-function getLeaderboardCache(): RuntimeCache | null {
-  if (!isSharedLeaderboardEnabled()) return null;
-  if (cachedLeaderboardNamespace) return cachedLeaderboardNamespace;
+interface UpstashCredentials {
+  url: string;
+  token: string;
+}
+
+export function getUpstashCredentials(env: Record<string, string | undefined> = process.env): UpstashCredentials | null {
+  const url = (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL || '').trim().replace(/\/+$/, '');
+  const token = (env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN || '').trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+function normalizeClassKey(vehicleClass?: string): string {
+  const clean = (vehicleClass || 'GTE').trim().toLowerCase();
+  return clean || 'gte';
+}
+
+export function leaderboardEntrySlotKey(entry: Pick<LeaderboardEntry, 'driverTag' | 'vehicleClass'>): string {
+  return `${entry.driverTag.trim().toLowerCase()}::${normalizeClassKey(entry.vehicleClass)}`;
+}
+
+function mergeLeaderboardLists(
+  base: readonly LeaderboardEntry[],
+  incoming: readonly LeaderboardEntry[]
+): LeaderboardEntry[] {
+  const bySlot = new Map<string, LeaderboardEntry>();
+  for (const item of [...base, ...incoming]) {
+    if (!item || !item.driverTag || !Number.isFinite(item.lapTimeMs) || item.lapTimeMs <= 0) continue;
+    const slot = leaderboardEntrySlotKey(item);
+    const prev = bySlot.get(slot);
+    if (!prev || item.lapTimeMs < prev.lapTimeMs) {
+      bySlot.set(slot, { ...item });
+    }
+  }
+
+  const merged = Array.from(bySlot.values());
+  merged.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+  const trimmed = merged.slice(0, MAX_SHARED_BOARD_ENTRIES);
+  if (trimmed.length > 0) {
+    const leaderTime = trimmed[0].lapTimeMs;
+    trimmed.forEach((item, index) => {
+      item.rank = index + 1;
+      item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
+    });
+  }
+  return trimmed;
+}
+
+/**
+ * Lightweight zero-dependency Upstash / Vercel KV REST adapter implementing the
+ * RuntimeCache subset used by SharedLeaderboardStore. Values persist permanently
+ * without a 7-day TTL when no ttl is passed.
+ */
+export function createUpstashRestCache(
+  creds: UpstashCredentials,
+  fetchImpl: typeof fetch = globalThis.fetch,
+  keyPrefix = 'fow:lb:'
+): RuntimeCache {
+  const exec = async (command: unknown[]): Promise<any> => {
+    const res = await fetchImpl(creds.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${creds.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(command),
+    });
+    if (!res.ok) {
+      throw new Error(`Upstash REST error HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as { result?: unknown; error?: string };
+    if (data.error) {
+      throw new Error(`Upstash REST command error: ${data.error}`);
+    }
+    return data.result;
+  };
+
+  return {
+    get: async (key: string) => {
+      const raw = await exec(['GET', `${keyPrefix}${key}`]);
+      if (typeof raw !== 'string') return null;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    },
+    set: async (key: string, value: unknown) => {
+      // Omit EX/PX so world records and WR ghosts persist permanently in Upstash/KV.
+      await exec(['SET', `${keyPrefix}${key}`, JSON.stringify(value)]);
+    },
+    delete: async (key: string) => {
+      await exec(['DEL', `${keyPrefix}${key}`]);
+    },
+    expireTag: async () => {},
+  } as unknown as RuntimeCache;
+}
+
+let cachedLeaderboardBackend: {
+  cache: RuntimeCache;
+  backend: Exclude<LeaderboardStorageBackend, 'memory'>;
+  store: SharedLeaderboardStore;
+} | null = null;
+
+export function resetSharedLeaderboardStoreCacheForTests(): void {
+  cachedLeaderboardBackend = null;
+}
+
+export function isSharedLeaderboardEnabled(): boolean {
+  if (typeof process === 'undefined') return false;
+  return Boolean(getUpstashCredentials(process.env) || process.env?.VERCEL === '1');
+}
+
+export function getActiveLeaderboardBackend(): LeaderboardStorageBackend {
+  if (typeof process === 'undefined') return 'memory';
+  if (getUpstashCredentials(process.env)) return 'upstash';
+  if (process.env?.VERCEL === '1') return 'vercel-cache';
+  return 'memory';
+}
+
+function getSharedLeaderboardContext(): {
+  cache: RuntimeCache;
+  backend: Exclude<LeaderboardStorageBackend, 'memory'>;
+  store: SharedLeaderboardStore;
+} | null {
+  if (typeof process === 'undefined') return null;
+  if (cachedLeaderboardBackend) return cachedLeaderboardBackend;
+
+  const upstashCreds = getUpstashCredentials(process.env);
+  if (upstashCreds) {
+    const cache = createUpstashRestCache(upstashCreds);
+    const store = new SharedLeaderboardStore(cache, 'upstash');
+    cachedLeaderboardBackend = { cache, backend: 'upstash', store };
+    return cachedLeaderboardBackend;
+  }
+
+  if (process.env?.VERCEL !== '1') return null;
   try {
-    cachedLeaderboardNamespace = getCache({ namespace: 'fow-leaderboard' });
-    return cachedLeaderboardNamespace;
+    const cache = getCache({ namespace: 'fow-leaderboard' });
+    const store = new SharedLeaderboardStore(cache, 'vercel-cache');
+    cachedLeaderboardBackend = { cache, backend: 'vercel-cache', store };
+    return cachedLeaderboardBackend;
   } catch {
     return null;
   }
 }
 
 export class SharedLeaderboardStore {
-  constructor(private readonly cache: RuntimeCache) {}
+  constructor(
+    private readonly cache: RuntimeCache,
+    public readonly backend: Exclude<LeaderboardStorageBackend, 'memory'> = 'vercel-cache'
+  ) {}
 
   private boardKey(circuitId: string): string {
     return `board:${encodeURIComponent(circuitId.toLowerCase())}`;
   }
 
+  private slotKey(circuitId: string, entry: Pick<LeaderboardEntry, 'driverTag' | 'vehicleClass'>): string {
+    return `entry:${encodeURIComponent(circuitId.toLowerCase())}:${encodeURIComponent(leaderboardEntrySlotKey(entry))}`;
+  }
+
   private ghostKey(circuitId: string, vehicleClass: string, weather: string): string {
     return `ghost:${encodeURIComponent(circuitId.toLowerCase())}:${encodeURIComponent(vehicleClass)}:${encodeURIComponent(weather)}`;
+  }
+
+  private setOptions(): { ttl: number } | undefined {
+    return this.backend === 'upstash' ? undefined : { ttl: BOARD_TTL_SEC };
   }
 
   public async loadEntries(circuitId: string): Promise<LeaderboardEntry[]> {
@@ -44,45 +193,56 @@ export class SharedLeaderboardStore {
     isWorldRecord?: boolean
   ): Promise<LeaderboardEntry[]> {
     const cid = circuitId.toLowerCase();
+    const targetSlot = leaderboardEntrySlotKey(entry);
+    const opts = this.setOptions();
+
+    // Persist an isolated per-driver-class entry slot so concurrent finishes can never destroy it.
+    await this.cache.set(this.slotKey(cid, entry), entry, opts);
+
+    // 2-pass optimistic read-merge-write so two friends crossing S/F together both survive.
     const existing = await this.loadEntries(cid);
-    const next = [...existing];
-    const tagKey = entry.driverTag.trim().toLowerCase();
-    const idx = next.findIndex((item) => item.driverTag.trim().toLowerCase() === tagKey || item.id === entry.id);
+    let merged = mergeLeaderboardLists(existing, [entry]);
+    await this.cache.set(this.boardKey(cid), merged, opts);
 
-    if (idx >= 0) {
-      if (entry.lapTimeMs < next[idx].lapTimeMs) {
-        next[idx] = { ...entry };
-      }
+    // Re-read once to detect a concurrent writer that overwrote our board snapshot.
+    const verify = await this.loadEntries(cid);
+    const verifiedMine = verify.find((item) => leaderboardEntrySlotKey(item) === targetSlot);
+    if (!verifiedMine || entry.lapTimeMs < verifiedMine.lapTimeMs) {
+      merged = mergeLeaderboardLists(verify, merged);
+      await this.cache.set(this.boardKey(cid), merged, opts);
     } else {
-      next.push({ ...entry });
+      merged = verify;
     }
 
-    next.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
-    const trimmed = next.slice(0, MAX_SHARED_BOARD_ENTRIES);
-    if (trimmed.length > 0) {
-      const leaderTime = trimmed[0].lapTimeMs;
-      trimmed.forEach((item, index) => {
-        item.rank = index + 1;
-        item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
-      });
-    }
+    const entryClassKey = normalizeClassKey(entry.vehicleClass);
+    const entryWeatherKey = (entry.weather || 'clear').trim().toLowerCase();
+    const fastestInClassWeather = merged
+      .filter(
+        (item) =>
+          normalizeClassKey(item.vehicleClass) === entryClassKey &&
+          (item.weather || 'clear').trim().toLowerCase() === entryWeatherKey
+      )
+      .reduce((min, item) => Math.min(min, item.lapTimeMs), Infinity);
 
-    await this.cache.set(this.boardKey(cid), trimmed, { ttl: BOARD_TTL_SEC });
+    const isSharedClassWeatherLeader =
+      Boolean(isWorldRecord) &&
+      Number.isFinite(fastestInClassWeather) &&
+      entry.lapTimeMs <= fastestInClassWeather &&
+      merged.some(
+        (item) =>
+          leaderboardEntrySlotKey(item) === targetSlot &&
+          item.lapTimeMs === entry.lapTimeMs
+      );
 
-    const isSharedLeader =
-      trimmed.length > 0 &&
-      (trimmed[0].id === entry.id || trimmed[0].driverTag.trim().toLowerCase() === tagKey) &&
-      trimmed[0].lapTimeMs === entry.lapTimeMs &&
-      Boolean(isWorldRecord);
-    if (isSharedLeader && ghostTrajectory && ghostTrajectory.length >= 5) {
+    if (isSharedClassWeatherLeader && ghostTrajectory && ghostTrajectory.length >= 5) {
       await this.cache.set(
         this.ghostKey(cid, entry.vehicleClass || 'GTE', entry.weather || 'clear'),
         ghostTrajectory,
-        { ttl: BOARD_TTL_SEC }
+        opts
       );
     }
 
-    return trimmed;
+    return merged;
   }
 
   public async loadWorldRecordGhost(
@@ -99,7 +259,11 @@ export class SharedLeaderboardStore {
   public async removeEntry(circuitId: string, entryId: string): Promise<void> {
     const cid = circuitId.toLowerCase();
     const existing = await this.loadEntries(cid);
+    const target = existing.find((entry) => entry.id === entryId);
     const filtered = existing.filter((entry) => entry.id !== entryId);
+    if (target) {
+      await this.cache.delete(this.slotKey(cid, target));
+    }
     if (filtered.length === existing.length) return;
     filtered.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
     if (filtered.length > 0) {
@@ -109,26 +273,47 @@ export class SharedLeaderboardStore {
         item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
       });
     }
-    await this.cache.set(this.boardKey(cid), filtered, { ttl: BOARD_TTL_SEC });
+    await this.cache.set(this.boardKey(cid), filtered, this.setOptions());
   }
 }
 
-let cachedStore: SharedLeaderboardStore | null = null;
-
-function getSharedLeaderboardStore(): SharedLeaderboardStore | null {
-  const cache = getLeaderboardCache();
-  if (!cache) return null;
-  if (!cachedStore) cachedStore = new SharedLeaderboardStore(cache);
-  return cachedStore;
-}
-
 export async function loadSharedLeaderboardEntries(circuitId: string): Promise<LeaderboardEntry[] | null> {
-  const store = getSharedLeaderboardStore();
-  if (!store) return null;
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) return null;
   try {
-    return await store.loadEntries(circuitId);
+    return await ctx.store.loadEntries(circuitId);
   } catch {
     return null;
+  }
+}
+
+export async function saveSharedLeaderboardEntryWithStatus(
+  circuitId: string,
+  entry: LeaderboardEntry,
+  ghostTrajectory?: GhostKeyframePayload[],
+  isWorldRecord?: boolean,
+  storeOverride?: SharedLeaderboardStore
+): Promise<SaveLeaderboardStatusResult> {
+  if (storeOverride) {
+    try {
+      const entries = await storeOverride.saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord);
+      return { entries, persisted: true, backend: storeOverride.backend };
+    } catch (err) {
+      console.warn('[LeaderboardStore] Shared save failed:', err);
+      return { entries: [], persisted: false, backend: storeOverride.backend };
+    }
+  }
+
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) {
+    return { entries: [], persisted: false, backend: 'memory' };
+  }
+  try {
+    const entries = await ctx.store.saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord);
+    return { entries, persisted: true, backend: ctx.backend };
+  } catch (err) {
+    console.warn(`[LeaderboardStore] Failed to persist leaderboard entry to ${ctx.backend}:`, err);
+    return { entries: [], persisted: false, backend: ctx.backend };
   }
 }
 
@@ -138,13 +323,8 @@ export async function saveSharedLeaderboardEntry(
   ghostTrajectory?: GhostKeyframePayload[],
   isWorldRecord?: boolean
 ): Promise<LeaderboardEntry[] | null> {
-  const store = getSharedLeaderboardStore();
-  if (!store) return null;
-  try {
-    return await store.saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord);
-  } catch {
-    return null;
-  }
+  const res = await saveSharedLeaderboardEntryWithStatus(circuitId, entry, ghostTrajectory, isWorldRecord);
+  return res.persisted ? res.entries : null;
 }
 
 export async function loadSharedWorldRecordGhost(
@@ -152,20 +332,20 @@ export async function loadSharedWorldRecordGhost(
   vehicleClass = 'GTE',
   weather = 'clear'
 ): Promise<GhostKeyframePayload[] | null> {
-  const store = getSharedLeaderboardStore();
-  if (!store) return null;
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) return null;
   try {
-    return await store.loadWorldRecordGhost(circuitId, vehicleClass, weather);
+    return await ctx.store.loadWorldRecordGhost(circuitId, vehicleClass, weather);
   } catch {
     return null;
   }
 }
 
 export async function removeSharedLeaderboardEntry(circuitId: string, entryId: string): Promise<void> {
-  const store = getSharedLeaderboardStore();
-  if (!store) return;
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) return;
   try {
-    await store.removeEntry(circuitId, entryId);
+    await ctx.store.removeEntry(circuitId, entryId);
   } catch {
     // Non-fatal
   }

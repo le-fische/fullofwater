@@ -94,12 +94,21 @@ export class LeaderboardModal {
             <span class="leaderboard-title-badge">GLOBAL VERIFIED MATRIX &bull; TOP 25</span>
             <h2 class="leaderboard-title">HOTLAP LEADERBOARDS</h2>
           </div>
-          <button class="leaderboard-modal-close" id="lb-close-btn" type="button" aria-label="Close">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </button>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="leaderboard-modal-close" id="lb-refresh-btn" type="button" aria-label="Refresh leaderboard" title="Refresh leaderboard">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+            </button>
+            <button class="leaderboard-modal-close" id="lb-close-btn" type="button" aria-label="Close">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
         </header>
 
         <!-- Filter Navigation -->
@@ -166,6 +175,11 @@ export class LeaderboardModal {
   }
 
   private bindEvents(): void {
+    const refreshBtn = this.modalEl.querySelector('#lb-refresh-btn');
+    refreshBtn?.addEventListener('click', () => {
+      void this.refresh();
+    });
+
     const closeBtn = this.modalEl.querySelector('#lb-close-btn');
     closeBtn?.addEventListener('click', () => this.close());
 
@@ -289,7 +303,7 @@ export class LeaderboardModal {
             <span class="lb-country-badge">${formatCountryBadge(entry.countryCode)}</span>
           </div>
         </td>
-        <td class="lb-car-col">${escapeHtml(entry.vehicleName)}</td>
+        <td class="lb-car-col">${escapeHtml(entry.vehicleName)} <span style="opacity:0.65;font-size:10px;font-weight:700;margin-left:4px;">${escapeHtml(entry.vehicleClass || '')}</span></td>
         <td class="lb-input-col">${inputIcon}</td>
         <td class="lb-time-col"><strong>${escapeHtml(entry.lapTimeFormatted)}</strong></td>
         <td class="lb-delta-col">${deltaFormatted}</td>

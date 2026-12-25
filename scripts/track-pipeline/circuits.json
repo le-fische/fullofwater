@@ -51,8 +51,13 @@
     },
     {
       "id": "monza", "name": "Autodromo Nazionale Monza", "shortName": "Monza", "country": "IT", "location": "Monza, Italy", "aliases": ["autodromo_monza"], "osmQueryName": "Autodromo Nazionale di Monza", "source": "osm", "artifactDirectory": "monza", "osmFileId": "monza",
-      "origin": {"lat": 45.615, "lon": 9.281}, "startFinish": {"lat": 45.61896, "lon": 9.28117}, "bbox": [45.59, 9.23, 45.64, 9.34], "expectedLengthM": 5793, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 35, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 5, "seed": 5793, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "origin": {"lat": 45.615, "lon": 9.281}, "startFinish": {"lat": 45.61896, "lon": 9.28117}, "bbox": [45.59, 9.23, 45.64, 9.34], "expectedLengthM": 5793, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 12, "chunkTargetLengthM": 2000, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 5, "seed": 5793, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
       "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Rettifilo–Lesmo 1", "Lesmo–Ascari", "Parabolica–Rettifilo"], "sectorFractions": [0, 0.34, 0.67, 1.0]
+    },
+    {
+      "id": "red_bull_ring", "name": "Red Bull Ring", "shortName": "Red Bull Ring", "country": "AT", "location": "Spielberg, Austria", "aliases": ["spielberg", "a1_ring", "osterreichring"], "osmQueryName": "Red Bull Ring", "source": "osm", "artifactDirectory": "red_bull_ring", "osmFileId": "red_bull_ring",
+      "origin": {"lat": 47.220, "lon": 14.765}, "startFinish": {"lat": 47.21972, "lon": 14.76472}, "bbox": [47.205, 14.742, 47.235, 14.782], "expectedLengthM": 4318, "trackWidthM": 12.5, "sampleStepM": 5, "elevationSmoothingSigmaM": 12, "chunkTargetLengthM": 1600, "minChunkCount": 3, "maxChunkCount": 3, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 255, "seed": 4318, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["Niki Lauda–Remus", "Schlossgold–Würth", "Rindt–Finish"], "sectorFractions": [0, 0.30, 0.68, 1.0]
     },
     {
       "id": "le_mans", "name": "Circuit de la Sarthe", "shortName": "Le Mans", "country": "FR", "location": "Le Mans, France", "aliases": ["circuit_de_la_sarthe"], "osmQueryName": "Circuit des 24 Heures du Mans", "source": "osm", "artifactDirectory": "le_mans", "osmFileId": "le_mans",

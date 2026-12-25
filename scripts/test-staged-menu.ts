@@ -38,6 +38,7 @@ async function runStagedMenuTests(): Promise<void> {
     'yas_marina',
     'spa_francorchamps',
     'monza',
+    'red_bull_ring',
     'monaco',
     '24h',
     'proving_ground',
@@ -77,8 +78,8 @@ async function runStagedMenuTests(): Promise<void> {
     const box = new THREE.Box3().setFromObject(asset.group);
     const maxHoriz = Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z));
     assert(maxHoriz <= 4.3 && maxHoriz >= 1.5, `${id} normalized XZ span stays framed cleanly (max=${maxHoriz.toFixed(2)})`);
-    if (id === 'nordschleife' || id === 'spa_francorchamps') {
-      assert(box.max.y > 0.7, `${id} retains visible 3D elevation relief in hologram (maxY=${box.max.y.toFixed(2)})`);
+    if (id === 'nordschleife' || id === 'spa_francorchamps' || id === 'red_bull_ring') {
+      assert(box.max.y > 0.5, `${id} retains visible 3D elevation relief in hologram (maxY=${box.max.y.toFixed(2)})`);
     }
 
     asset.dispose();

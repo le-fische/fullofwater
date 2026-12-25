@@ -22,6 +22,8 @@ export interface SplinePoint {
   normal: THREE.Vector3;
   binormal: THREE.Vector3;
   bankingRad: number;
+  hasSignedBanking?: boolean;
+  crownHeightM?: number;
   turnRate: number;
   trackWidth: number;
   elevation: number;
@@ -80,6 +82,10 @@ export class CircuitCenterline {
     // 1. Apply 8-pass Taubin zero-shrinkage curve fairing (lambda = 0.45, mu = -0.473)
     // Eliminates 5m-15m OpenStreetMap polyline vertex discretization kinks while preserving
     // corner radii and keeping vertical elevation within < 2mm of surveyed SRTM data.
+    const hasSignedBanking =
+      Array.isArray(data.signedBankingRad) && data.signedBankingRad.length === N;
+    const fairingPasses = hasSignedBanking ? 4 : 8;
+
     let currPts = rawCoords.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
     let nextPts = rawCoords.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
     const applyLaplacianStep = (factor: number) => {
@@ -89,7 +95,7 @@ export class CircuitCenterline {
         const pNext = currPts[(i + 1) % N];
         nextPts[i].set(
           pCurr.x + factor * (0.5 * (pPrev.x + pNext.x) - pCurr.x),
-          pCurr.y + factor * (0.5 * (pPrev.y + pNext.y) - pCurr.y),
+          hasSignedBanking ? pCurr.y : pCurr.y + factor * (0.5 * (pPrev.y + pNext.y) - pCurr.y),
           pCurr.z + factor * (0.5 * (pPrev.z + pNext.z) - pCurr.z)
         );
       }
@@ -97,7 +103,7 @@ export class CircuitCenterline {
       currPts = nextPts;
       nextPts = tmp;
     };
-    for (let iter = 0; iter < 8; iter++) {
+    for (let iter = 0; iter < fairingPasses; iter++) {
       applyLaplacianStep(0.45);
       applyLaplacianStep(-0.473);
     }
@@ -174,7 +180,9 @@ export class CircuitCenterline {
       const distToMiniKarussellApex = Math.abs(dist - miniKarussellApex);
       let bankingRad = 0;
       const legacyLayout = this.circuitId === 'nordschleife' || this.circuitId === '24h';
-      if (legacyLayout) {
+      if (hasSignedBanking) {
+        bankingRad = data.signedBankingRad![i];
+      } else if (legacyLayout) {
         if (distToKarussellApex <= 75) {
           const t = Math.cos((distToKarussellApex / 75) * (Math.PI / 2));
           bankingRad = THREE.MathUtils.degToRad(33.0 * t * t);
@@ -194,11 +202,15 @@ export class CircuitCenterline {
       }
 
       // Apply inward bowl banking rotation around forward tangent:
-      // Left-hand bends (turnRate <= 0) lower +binormal (inside) and raise -binormal (outside);
-      // Right-hand bends (turnRate > 0) lower -binormal (inside) and raise +binormal (outside).
+      // When hasSignedBanking is true, rotate directly by signed cross-slope (+ raises +b driver-left).
+      // Otherwise, legacy left-hand bends (turnRate <= 0) lower +binormal and right-hand raise +binormal.
       if (Math.abs(bankingRad) > 1e-5) {
-        const bankSign = turnRate > 0.001 ? 1 : -1;
-        normal.applyAxisAngle(tangent, bankSign * Math.abs(bankingRad));
+        if (hasSignedBanking) {
+          normal.applyAxisAngle(tangent, bankingRad);
+        } else {
+          const bankSign = turnRate > 0.001 ? 1 : -1;
+          normal.applyAxisAngle(tangent, bankSign * Math.abs(bankingRad));
+        }
         binormal.crossVectors(normal, tangent).normalize();
       }
 
@@ -230,35 +242,128 @@ export class CircuitCenterline {
         };
         trackWidth = THREE.MathUtils.lerp(this.config.trackWidthM, 18.0, ovalBlend(dist));
       } else if (this.circuitId === 'spa_francorchamps') {
-        const total = this.totalLengthM || 6993.6;
-        // Authentic 1:1 Spa-Francorchamps racing widths smoothly blended per section
-        if (dist >= 6835 || dist <= 360) {
-          // F1 Start/Finish straight (FIA Grade 1 grid width)
-          trackWidth = 14.5;
-        } else if (dist > 360 && dist <= 440) {
-          const t = (dist - 360) / 80;
-          const blend = 0.5 - 0.5 * Math.cos(Math.PI * t);
-          trackWidth = THREE.MathUtils.lerp(14.5, 13.5, blend);
-        } else if (dist > 440 && dist <= 520) {
-          const t = (dist - 440) / 80;
-          trackWidth = THREE.MathUtils.lerp(13.5, 13.0, t);
-        } else if (dist > 520 && dist <= 1420) {
-          // Endurance descent -> Eau Rouge -> Raidillon
-          trackWidth = 13.0;
-        } else if (dist > 1420 && dist <= 1500) {
-          const t = (dist - 1420) / 80;
-          trackWidth = THREE.MathUtils.lerp(13.0, 12.5, t);
-        } else if (dist >= 3750 && dist <= 4020) {
-          // Pouhon high-speed double-left apron width
-          const edge = Math.min((dist - 3750) / 45, (4020 - dist) / 45, 1);
-          trackWidth = THREE.MathUtils.lerp(12.5, 13.2, Math.max(0, edge));
-        } else if (dist >= 6680 && dist < 6835) {
-          // Bus Stop Chicane transitioning to S/F width
-          const t = (dist - 6680) / (total - 6680);
-          trackWidth = THREE.MathUtils.lerp(13.5, 14.5, Math.min(1, t * 1.4));
-        } else {
+        // Satellite-verified 1:1 Spa-Francorchamps widths measured from SPW Wallonia 25cm EPSG:3812 orthophotos
+        const cosBlend = (a: number, b: number, t: number): number => {
+          const c = Math.max(0, Math.min(1, t));
+          return THREE.MathUtils.lerp(a, b, 0.5 * (1 - Math.cos(Math.PI * c)));
+        };
+        if (dist >= 6835 || dist <= 345) {
+          trackWidth = 14.5; // F1 Start/Finish straight
+        } else if (dist <= 375) {
+          trackWidth = cosBlend(14.5, 15.5, (dist - 345) / 30);
+        } else if (dist <= 415) {
+          trackWidth = 15.5; // La Source hairpin apex
+        } else if (dist <= 510) {
+          trackWidth = cosBlend(15.5, 12.8, (dist - 415) / 95);
+        } else if (dist <= 960) {
+          trackWidth = 12.8; // Endurance descent
+        } else if (dist <= 1010) {
+          trackWidth = cosBlend(12.8, 12.5, (dist - 960) / 50);
+        } else if (dist <= 1240) {
+          trackWidth = 12.5; // Eau Rouge
+        } else if (dist <= 1280) {
+          trackWidth = cosBlend(12.5, 13.2, (dist - 1240) / 40);
+        } else if (dist <= 1420) {
+          trackWidth = 13.2; // Raidillon crest
+        } else if (dist <= 1470) {
+          trackWidth = cosBlend(13.2, 12.5, (dist - 1420) / 50);
+        } else if (dist <= 2380) {
+          trackWidth = 12.5; // Kemmel Straight
+        } else if (dist <= 2420) {
+          trackWidth = cosBlend(12.5, 12.2, (dist - 2380) / 40);
+        } else if (dist <= 2780) {
+          trackWidth = 12.2; // Les Combes & Malmedy
+        } else if (dist <= 2980) {
+          trackWidth = cosBlend(12.2, 12.5, (dist - 2780) / 200);
+        } else if (dist <= 3030) {
+          trackWidth = cosBlend(12.5, 14.2, (dist - 2980) / 50);
+        } else if (dist <= 3150) {
+          trackWidth = 14.2; // Bruxelles / Rivage hairpin apex
+        } else if (dist <= 3210) {
+          trackWidth = cosBlend(14.2, 12.2, (dist - 3150) / 60);
+        } else if (dist <= 3400) {
+          trackWidth = 12.2; // Speaker's Corner / No-Name
+        } else if (dist <= 3740) {
+          trackWidth = cosBlend(12.2, 12.5, (dist - 3400) / 340);
+        } else if (dist <= 3800) {
+          trackWidth = cosBlend(12.5, 13.5, (dist - 3740) / 60);
+        } else if (dist <= 4120) {
+          trackWidth = 13.5; // Pouhon double-left
+        } else if (dist <= 4180) {
+          trackWidth = cosBlend(13.5, 12.5, (dist - 4120) / 60);
+        } else if (dist <= 4440) {
           trackWidth = 12.5;
+        } else if (dist <= 4475) {
+          trackWidth = cosBlend(12.5, 12.4, (dist - 4440) / 35);
+        } else if (dist <= 4800) {
+          trackWidth = 12.4; // Campus / Fagnes
+        } else if (dist <= 4920) {
+          trackWidth = cosBlend(12.4, 12.5, (dist - 4800) / 120);
+        } else if (dist <= 4970) {
+          trackWidth = cosBlend(12.5, 13.2, (dist - 4920) / 50);
+        } else if (dist <= 5260) {
+          trackWidth = 13.2; // Stavelot T14-T15
+        } else if (dist <= 5320) {
+          trackWidth = cosBlend(13.2, 12.5, (dist - 5260) / 60);
+        } else if (dist <= 6640) {
+          trackWidth = 12.5; // Courbe Paul Frère & Blanchimont
+        } else if (dist <= 6690) {
+          trackWidth = cosBlend(12.5, 13.8, (dist - 6640) / 50);
+        } else if (dist <= 6735) {
+          trackWidth = 13.8; // Bus Stop braking
+        } else if (dist <= 6750) {
+          trackWidth = cosBlend(13.8, 13.0, (dist - 6735) / 15);
+        } else if (dist <= 6810) {
+          trackWidth = 13.0; // Bus Stop T18-T19
+        } else {
+          trackWidth = cosBlend(13.0, 14.5, (dist - 6810) / 25);
         }
+      } else if (this.circuitId === 'monza') {
+        const cosBlend = (a: number, b: number, t: number): number => {
+          const c = Math.max(0, Math.min(1, t));
+          return THREE.MathUtils.lerp(a, b, 0.5 * (1 - Math.cos(Math.PI * c)));
+        };
+        if (dist >= 5200 || dist <= 555) trackWidth = 13.5;
+        else if (dist <= 585) trackWidth = cosBlend(13.5, 14.5, (dist - 555) / 30);
+        else if (dist <= 625) trackWidth = 14.5;
+        else if (dist <= 655) trackWidth = cosBlend(14.5, 12.0, (dist - 625) / 30);
+        else if (dist <= 705) trackWidth = 12.0;
+        else if (dist <= 760) trackWidth = cosBlend(12.0, 12.5, (dist - 705) / 55);
+        else if (dist <= 1760) trackWidth = 12.5;
+        else if (dist <= 1795) trackWidth = cosBlend(12.5, 11.5, (dist - 1760) / 35);
+        else if (dist <= 1930) trackWidth = 11.5;
+        else if (dist <= 1985) trackWidth = cosBlend(11.5, 12.0, (dist - 1930) / 55);
+        else if (dist <= 2130) trackWidth = 12.0;
+        else if (dist <= 2165) trackWidth = cosBlend(12.0, 11.5, (dist - 2130) / 35);
+        else if (dist <= 2650) trackWidth = 11.5;
+        else if (dist <= 2705) trackWidth = cosBlend(11.5, 12.0, (dist - 2650) / 55);
+        else if (dist <= 3890) trackWidth = 12.0;
+        else if (dist <= 3950) trackWidth = cosBlend(12.0, 12.5, (dist - 3890) / 60);
+        else if (dist <= 4740) trackWidth = 12.5;
+        else if (dist <= 4800) trackWidth = cosBlend(12.5, 13.5, (dist - 4740) / 60);
+        else trackWidth = 13.5;
+      } else if (this.circuitId === 'red_bull_ring') {
+        const cosBlend = (a: number, b: number, t: number): number => {
+          const c = Math.max(0, Math.min(1, t));
+          return THREE.MathUtils.lerp(a, b, 0.5 * (1 - Math.cos(Math.PI * c)));
+        };
+        if (dist >= 3950 || dist <= 285) trackWidth = 14.0;
+        else if (dist <= 315) trackWidth = cosBlend(14.0, 15.0, (dist - 285) / 30);
+        else if (dist <= 385) trackWidth = 15.0;
+        else if (dist <= 435) trackWidth = cosBlend(15.0, 13.0, (dist - 385) / 50);
+        else if (dist <= 1185) trackWidth = 13.0;
+        else if (dist <= 1220) trackWidth = cosBlend(13.0, 14.5, (dist - 1185) / 35);
+        else if (dist <= 1330) trackWidth = 14.5;
+        else if (dist <= 1385) trackWidth = cosBlend(14.5, 12.5, (dist - 1330) / 55);
+        else if (dist <= 1995) trackWidth = 12.5;
+        else if (dist <= 2030) trackWidth = cosBlend(12.5, 14.0, (dist - 1995) / 35);
+        else if (dist <= 2160) trackWidth = 14.0;
+        else if (dist <= 2210) trackWidth = cosBlend(14.0, 12.2, (dist - 2160) / 50);
+        else if (dist <= 3150) trackWidth = 12.2;
+        else if (dist <= 3210) trackWidth = cosBlend(12.2, 12.5, (dist - 3150) / 60);
+        else if (dist <= 3550) trackWidth = 12.5;
+        else if (dist <= 3595) trackWidth = cosBlend(12.5, 13.5, (dist - 3550) / 45);
+        else trackWidth = 13.5;
       }
 
       landmark.bankingDeg = THREE.MathUtils.radToDeg(bankingRad);
@@ -271,6 +376,8 @@ export class CircuitCenterline {
         normal,
         binormal,
         bankingRad,
+        hasSignedBanking,
+        crownHeightM: hasSignedBanking ? (data.crownHeightM?.[i] ?? 0) : 0,
         turnRate,
         trackWidth,
         elevation: pos.y,
@@ -368,7 +475,12 @@ export class CircuitCenterline {
     const matched = this.samples[bestIndex];
     const offset = new THREE.Vector3().subVectors(point, matched.position);
     const lateralDist = offset.dot(matched.binormal);
-    const kerbTolerance = this.circuitId === 'spa_francorchamps' ? 1.40 : 2.0;
+    const kerbTolerance =
+      this.circuitId === 'spa_francorchamps' ||
+      this.circuitId === 'monza' ||
+      this.circuitId === 'red_bull_ring'
+        ? 1.40
+        : 2.0;
     const halfWidth = matched.trackWidth / 2 + kerbTolerance;
     const isOffTrack = Math.abs(lateralDist) > halfWidth;
 

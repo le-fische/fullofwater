@@ -813,6 +813,8 @@ export class DriverManager {
     await this.flushTelemetryStats(true, isLapValid, vehicleId, 'Rexy Green #80');
 
     const activeSessionToken = !this.isGuest() && this.sessionToken ? this.sessionToken : undefined;
+    const safeGhostTrajectory =
+      ghostTrajectory && ghostTrajectory.length >= 5 ? ghostTrajectory : undefined;
     const payload: LapSubmissionPayload = {
       driverTag: this.getDriverTag(),
       sessionToken: activeSessionToken,
@@ -825,30 +827,64 @@ export class DriverManager {
       sectorSplitsMs,
       topSpeedKmh,
       isLapValid,
-      ghostTrajectory,
+      ghostTrajectory: safeGhostTrajectory,
     };
 
-    try {
-      const res = await fetch('/api/laps/submit', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(activeSessionToken ? { Authorization: `Bearer ${activeSessionToken}` } : {}),
-        },
-        credentials: 'same-origin',
-        body: JSON.stringify(payload),
-      });
-      const data: LapSubmissionResult = await res.json();
-      if (data.social) this.applySocialState(data.social);
-      return data;
-    } catch (err: any) {
-      return {
-        accepted: false,
-        reason: err.message || 'Network submission error.',
-        newPersonalBest: false,
-        newWorldRecord: false,
-      };
+    const retryDelaysMs = [0, 600, 1500];
+    let lastError = 'Network submission error.';
+
+    for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+      if (retryDelaysMs[attempt] > 0) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+      }
+      try {
+        const res = await fetch('/api/laps/submit', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(activeSessionToken ? { Authorization: `Bearer ${activeSessionToken}` } : {}),
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify(payload),
+        });
+        let raw: any = null;
+        try {
+          raw = await res.json();
+        } catch {
+          raw = null;
+        }
+
+        if (res.ok && raw) {
+          const data: LapSubmissionResult = raw;
+          if (data.social) this.applySocialState(data.social);
+          return data;
+        }
+
+        // Retry transient 429 / 5xx server errors automatically.
+        if (res.status >= 500 || res.status === 429) {
+          lastError = raw?.reason || raw?.message || `Server error (HTTP ${res.status})`;
+          continue;
+        }
+
+        // Deterministic 4xx rejection: normalize message -> reason so HUD always notifies the driver.
+        return {
+          accepted: false,
+          reason: raw?.reason || raw?.message || `Submission rejected (HTTP ${res.status}).`,
+          newPersonalBest: false,
+          newWorldRecord: false,
+        };
+      } catch (err: any) {
+        lastError = err?.message || 'Network submission error.';
+      }
     }
+
+    return {
+      accepted: false,
+      reason: lastError,
+      newPersonalBest: false,
+      newWorldRecord: false,
+    };
   }
 
   public async fetchLeaderboard(filter: LeaderboardFilter): Promise<{
@@ -862,9 +898,12 @@ export class DriverManager {
     if (filter.inputCategory) params.set('input', filter.inputCategory);
     if (filter.limit) params.set('limit', filter.limit.toString());
     if (filter.offset) params.set('offset', filter.offset.toString());
+    params.set('_t', Date.now().toString());
 
     try {
-      const res = await fetch(`/api/leaderboard?${params.toString()}`);
+      const res = await fetch(`/api/leaderboard?${params.toString()}`, {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
         return { total: data.total, entries: data.entries };

@@ -1,7 +1,8 @@
 import {
   CircuitFeatures,
-  hasExplicitKerbAt,
+  getExplicitKerbZoneAt,
   isDistanceInWrappedRange,
+  KerbProfileStyle,
   mapRunoffCodeToSurface,
   RunoffSurfaceCode,
 } from '../../common/circuit-features';
@@ -10,6 +11,22 @@ import type { SurfaceType } from '../physics/materials';
 import type { CircuitCenterline, SplinePoint } from './centerline';
 
 const KERB_WIDTH_M = 1.25;
+
+function getKerbWidthForStyle(style?: KerbProfileStyle): number {
+  switch (style) {
+    case 'wide_exit':
+      return 1.85;
+    case 'high_sausage':
+      return 1.45;
+    case 'sawtooth_fia':
+      return 1.35;
+    case 'low_profile':
+      return 1.20;
+    case 'flat_modern':
+    default:
+      return 1.25;
+  }
+}
 
 function hasFallbackSideKerb(
   samples: SplinePoint[],
@@ -103,7 +120,10 @@ export function createTrackSurfaceResolver(
       }
     }
 
-    if (minDistSq > 60 * 60) {
+    const localHitBoundary =
+      bestIdx === (((hintIdx - radius) % total) + total) % total ||
+      bestIdx === (((hintIdx + radius) % total) + total) % total;
+    if (minDistSq > 60 * 60 || localHitBoundary) {
       for (let i = 0; i < total; i += 8) {
         const p = samples[i].position;
         const dx = gx - p.x;
@@ -145,14 +165,19 @@ export function createTrackSurfaceResolver(
 
     const meshSide: 'left' | 'right' = lat < 0 ? 'left' : 'right';
 
-    // 1.25 m kerb strip adjacent to road edge takes priority right on the track boundary
-    // so driving over the Raidillon / corner apex kerb still gives 'rumble_kerb' even next to a pit exit wall.
-    if (absLat <= halfW + KERB_WIDTH_M) {
-      const explicitKerb = hasExplicitKerbAt(features, sp.distance, meshSide, totalLengthM);
-      const hasKerb =
-        explicitKerb !== null
-          ? explicitKerb
-          : hasFallbackSideKerb(samples, bestIdx, meshSide, circuitId, Boolean(features));
+    // Per-corner kerb strip adjacent to road edge takes priority right on the track boundary
+    // so driving over wide exit or apex kerbs always gives 'rumble_kerb' even next to a pit exit wall.
+    const hasExplicitKerbs = Boolean(features?.kerbZones && features.kerbZones.length > 0);
+    const kerbZone = hasExplicitKerbs
+      ? getExplicitKerbZoneAt(features, sp.distance, meshSide, totalLengthM)
+      : null;
+    const activeKerbW = kerbZone
+      ? Math.max(KERB_WIDTH_M, kerbZone.widthM ?? getKerbWidthForStyle(kerbZone.style))
+      : KERB_WIDTH_M;
+    if (absLat <= halfW + activeKerbW) {
+      const hasKerb = hasExplicitKerbs
+        ? kerbZone !== null
+        : hasFallbackSideKerb(samples, bestIdx, meshSide, circuitId, Boolean(features));
       if (hasKerb) {
         return 'rumble_kerb';
       }
@@ -180,6 +205,28 @@ export function createTrackSurfaceResolver(
               return 'asphalt';
             }
           }
+          // Open green grass wedge between track kerb and pit roadway where no dividing wall exists
+          if (
+            meshSide === pitMeshSide &&
+            pit.grassIslandZones?.some((z) => isDistanceInWrappedRange(sp.distance, z.startM, z.endM, totalLengthM))
+          ) {
+            let bestPitInnerLat = Infinity;
+            let bestDiff = Infinity;
+            for (const wp of pitRoadway) {
+              const dRaw = Math.abs(wp.trackDistM - sp.distance);
+              const dDiff = Math.min(dRaw, totalLengthM - dRaw);
+              if (dDiff < bestDiff) {
+                bestDiff = dDiff;
+                const drX = -sp.binormal.x;
+                const drZ = -sp.binormal.z;
+                const centerLat = (wp.x - sp.position.x) * drX + (wp.z - sp.position.z) * drZ;
+                bestPitInnerLat = centerLat - wp.widthM * 0.5;
+              }
+            }
+            if (absLat < bestPitInnerLat) {
+              return 'grass';
+            }
+          }
           // Open Driver-Right paved runoff after pit wall termination (e.g. Raidillon crest 1330..1635m)
           if (meshSide === pitMeshSide && sp.distance >= pit.wallEndM - 5 && sp.distance <= pit.exitEndM + 5) {
             let bestOuterLat = halfW + 4.0;
@@ -188,7 +235,10 @@ export function createTrackSurfaceResolver(
               const dDiff = Math.abs(wp.trackDistM - sp.distance);
               if (dDiff < bestDiff) {
                 bestDiff = dDiff;
-                const oLat = Math.hypot(wp.x - sp.position.x, wp.z - sp.position.z) + wp.widthM * 0.5;
+                const oLat =
+                  Math.hypot(wp.x - sp.position.x, wp.z - sp.position.z) +
+                  wp.widthM * 0.5 +
+                  (wp.outerApronOffsetM ?? 0);
                 if (oLat > bestOuterLat) bestOuterLat = oLat;
               }
             }

@@ -1,0 +1,91 @@
+{
+  "trackName": "Red Bull Ring",
+  "circuitId": "red_bull_ring",
+  "totalLength": 4305.1,
+  "totalLengthMeters": 4305.1,
+  "sampleCount": 861,
+  "sampleSpacingM": 5,
+  "chunkCount": 3,
+  "collisionOverlapSamples": 25,
+  "startFinishDistanceM": 0,
+  "chunks": [
+    {
+      "index": 0,
+      "name": "chunk_00",
+      "startSample": 0,
+      "endSample": 287,
+      "collisionStartSample": 0,
+      "collisionEndSample": 312,
+      "startDistanceM": 0,
+      "endDistanceM": 1435.0333333333335,
+      "collisionStartDistanceM": 0,
+      "collisionEndDistanceM": 1560.181589147287,
+      "bounds": {
+        "min": [
+          -828.0088815230552,
+          677.251,
+          -708.6976781571889
+        ],
+        "max": [
+          14.987396188748907,
+          740.895,
+          82.95600980640074
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/red_bull_ring_chunk_00.glb",
+      "collisionMesh": "/assets/track/chunks/red_bull_ring_chunk_00.col.glb"
+    },
+    {
+      "index": 1,
+      "name": "chunk_01",
+      "startSample": 287,
+      "endSample": 574,
+      "collisionStartSample": 262,
+      "collisionEndSample": 599,
+      "startDistanceM": 1435.0333333333335,
+      "endDistanceM": 2870.066666666667,
+      "collisionStartDistanceM": 1309.88507751938,
+      "collisionEndDistanceM": 2995.2149224806208,
+      "bounds": {
+        "min": [
+          -793.0528638224687,
+          689.768,
+          -708.6976781571889
+        ],
+        "max": [
+          -26.641169497432895,
+          740.895,
+          -227.61669066449736
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/red_bull_ring_chunk_01.glb",
+      "collisionMesh": "/assets/track/chunks/red_bull_ring_chunk_01.col.glb"
+    },
+    {
+      "index": 2,
+      "name": "chunk_02",
+      "startSample": 574,
+      "endSample": 861,
+      "collisionStartSample": 549,
+      "collisionEndSample": 861,
+      "startDistanceM": 2870.066666666667,
+      "endDistanceM": 4305.1,
+      "collisionStartDistanceM": 2744.9184108527134,
+      "collisionEndDistanceM": 4305.1,
+      "bounds": {
+        "min": [
+          -450.9423038448521,
+          677.367,
+          -355.415094024243
+        ],
+        "max": [
+          424.90090459351705,
+          701.027,
+          -2.9526038112510933
+        ]
+      },
+      "visualMesh": "/assets/track/chunks/red_bull_ring_chunk_02.glb",
+      "collisionMesh": "/assets/track/chunks/red_bull_ring_chunk_02.col.glb"
+    }
+  ]
+}

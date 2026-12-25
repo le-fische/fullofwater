@@ -225,6 +225,7 @@ class HostApplication {
   private sprint200Result: number | null = null;
   private isSprintTracking = false;
   private sessionMaxSpeed = 0;
+  private lapMaxSpeedKmh = 0;
 
   async start(): Promise<void> {
     console.log('Initializing Full of Water Host...');
@@ -626,7 +627,25 @@ class HostApplication {
     this.webrtcLobby.setDriverTag(this.driverManager.getDriverTag());
     this.webrtcLobby.setDeveloperAccess(this.isDeveloperAccount());
     this.webrtcLobby.onStartQualifying = (cfg) => {
-      this.startRace(cfg.circuit, this.selectedLiveryIndex, this.selectedCarNumber, undefined, undefined, 1, 'qualifying');
+      this.startRace(
+        cfg.circuit,
+        this.selectedLiveryIndex,
+        this.selectedCarNumber,
+        undefined,
+        undefined,
+        cfg.qualiLapCount ?? 3,
+        'qualifying'
+      );
+    };
+    this.webrtcLobby.onPeerWorldRecord = (info) => {
+      const classLabel = info.vehicleClass ? `${info.vehicleClass.toUpperCase()} ` : '';
+      this.hud.showNotification(
+        `${info.driverTag} SET A NEW ${classLabel}WORLD RECORD: ${(info.lapTimeMs / 1000).toFixed(3)}s`,
+        6000
+      );
+      if (this.leaderboardModal.isModalOpen()) {
+        void this.leaderboardModal.refresh();
+      }
     };
     this.webrtcLobby.onStartRace = (cfg, gridOrder) => {
       this.startRace(cfg.circuit, this.selectedLiveryIndex, this.selectedCarNumber, undefined, undefined, cfg.lapCount, 'race', gridOrder, cfg.startHoldDurationSec);
@@ -1182,6 +1201,18 @@ class HostApplication {
     this.vehicle.dryingLine = this.dryingLine;
     this.ghostCarManager.setVehicleId(this.selectedVehicleId);
     this.ghostCarManager.setTrackKey(this.currentTrack);
+    const activeCenterline = this.centerline;
+    this.ghostCarManager.setElevationValidator(
+      activeCenterline
+        ? (distM, y) => {
+            const total = activeCenterline.totalLengthM || 1;
+            const wrapped = ((distM % total) + total) % total;
+            const idx = Math.floor(wrapped / Math.max(0.1, activeCenterline.sampleSpacingM)) % activeCenterline.samples.length;
+            const sp = activeCenterline.getSample(idx);
+            return Math.abs(y - sp.position.y) <= 3.5;
+          }
+        : null
+    );
     this.ghostCarManager.setPlaybackEnabled(!this.isMultiplayerSession() && this.soloGhostPlaybackEnabled);
     this.ghostCarManager.startLapRecording();
     this.lastLapCountForGhost = 0;
@@ -1381,6 +1412,7 @@ class HostApplication {
     this.lastGridOrder = undefined;
     this.raceResultsModal.close();
     this.sessionMaxSpeed = 0;
+    this.lapMaxSpeedKmh = 0;
     this.sprintStartTime = null;
     this.sprintResult = null;
     this.sprint200Result = null;
@@ -2263,9 +2295,12 @@ class HostApplication {
       this.renderChassisQuat.copy(this.currChassisQuat);
     }
 
-    // Max session speed
+    // Max session & current lap speed
     if (speed > this.sessionMaxSpeed) {
       this.sessionMaxSpeed = speed;
+    }
+    if (speed > this.lapMaxSpeedKmh) {
+      this.lapMaxSpeedKmh = speed;
     }
 
     // Phase I: Accumulate telemetry activity step (distance, flight time, max speed)
@@ -2350,8 +2385,28 @@ class HostApplication {
           (s): s is number => s !== null && isFinite(s)
         );
         const inputCategory: InputCategory = 'keyboard';
-        const ghostFrames = this.ghostCarManager.getBestRecording();
+        const rawGhostFrames = this.ghostCarManager.getBestRecording();
+        const isGhostMonotonic =
+          completedLap.isValid &&
+          rawGhostFrames.length >= 5 &&
+          rawGhostFrames.every((f, idx) => idx === 0 || f.timeMs >= rawGhostFrames[idx - 1].timeMs);
+        const safeGhostPayload = isGhostMonotonic
+          ? rawGhostFrames.map((f) => ({
+              timeMs: f.timeMs,
+              distanceM: f.distanceM,
+              x: f.x,
+              y: f.y,
+              z: f.z,
+              qx: f.qx,
+              qy: f.qy,
+              qz: f.qz,
+              qw: f.qw,
+              steerRad: f.steerRad,
+            }))
+          : undefined;
         const completedLapTimeMs = completedLap.timeMs;
+        const submittedLapMaxSpeedKmh = Math.max(this.lapMaxSpeedKmh, 1);
+        this.lapMaxSpeedKmh = 0;
 
         this.driverManager.submitLap(
           this.currentTrack,
@@ -2361,32 +2416,42 @@ class HostApplication {
           inputCategory,
           completedLapTimeMs,
           sectorSplits,
-          this.sessionMaxSpeed,
+          submittedLapMaxSpeedKmh,
           completedLap.isValid,
-          ghostFrames.map((f) => ({
-            timeMs: f.timeMs,
-            distanceM: f.distanceM,
-            x: f.x,
-            y: f.y,
-            z: f.z,
-            qx: f.qx,
-            qy: f.qy,
-            qz: f.qz,
-            qw: f.qw,
-            steerRad: f.steerRad,
-          }))
+          safeGhostPayload
         ).then((res) => {
           if (res.accepted) {
-            if (res.newWorldRecord) {
-              this.hud.showNotification(`NEW WORLD RECORD! RANK #1 (${(completedLapTimeMs / 1000).toFixed(3)}s)`);
+            if (res.persistedShared === false) {
+              this.hud.showNotification(
+                `LAP RECORDED LOCALLY (CLOUD SYNC FAILED — CHECK LEADERBOARD)`,
+                5000
+              );
+            } else if (res.newWorldRecord) {
+              const wrLabel =
+                res.classWorldRecord && !res.overallWorldRecord
+                  ? `NEW ${this.carProfile.class.toUpperCase()} WORLD RECORD!`
+                  : 'NEW WORLD RECORD! RANK #1';
+              this.hud.showNotification(`${wrLabel} (${(completedLapTimeMs / 1000).toFixed(3)}s)`, 5500);
+              if (this.isMultiplayerSession()) {
+                this.webrtcLobby.broadcastWorldRecord(
+                  this.driverManager.getDriverTag(),
+                  this.currentTrack,
+                  this.carProfile.class,
+                  completedLapTimeMs
+                );
+              }
             } else if (res.newPersonalBest) {
               this.hud.showNotification(`PERSONAL BEST! RANK #${res.leaderboardRank} (${(completedLapTimeMs / 1000).toFixed(3)}s)`);
             } else {
               this.hud.showNotification(`LAP VERIFIED - RANK #${res.leaderboardRank}`);
             }
-          } else if (res.reason) {
-            console.warn('[Anti-Cheat Reject]', res.reason);
-            this.hud.showNotification(`LAP NOT RANKED: ${res.reason}`);
+            if (this.leaderboardModal.isModalOpen()) {
+              void this.leaderboardModal.refresh();
+            }
+          } else {
+            const rejectReason = res.reason || 'Submission failed';
+            console.warn('[Anti-Cheat / Submit Reject]', rejectReason);
+            this.hud.showNotification(`LAP NOT RANKED: ${rejectReason}`, 5000);
           }
         });
 

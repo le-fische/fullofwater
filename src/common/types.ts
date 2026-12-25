@@ -5,6 +5,7 @@ export enum TrackMode {
   PROVING_GROUND = 'proving_ground',
   SPA_FRANCORCHAMPS = 'spa_francorchamps',
   MONZA = 'monza',
+  RED_BULL_RING = 'red_bull_ring',
   LE_MANS = 'le_mans',
   IMOLA = 'imola',
   BATHURST = 'bathurst',

@@ -55,6 +55,35 @@ import {
 } from '../../common/auth/social-types';
 
 const MAX_CREDITED_DISTANCE_KM_PER_REQUEST = 5;
+const SIGNAL_STALE_PEER_MS = 65_000;
+const VALID_SIGNAL_STAGES = new Set(['lobby', 'paddock', 'qualifying', 'race']);
+
+function resolveSessionSecret(): string {
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+  const seed = [
+    process.env.VERCEL_PROJECT_ID || '',
+    process.env.VERCEL_PROJECT_PRODUCTION_URL || '',
+    process.env.VERCEL_GIT_REPO_ID || '',
+    process.env.VERCEL_ORG_ID || '',
+    'fow-local-dev-session-secret-v1',
+  ].join('|');
+  return crypto.createHash('sha256').update(`${seed}|fow-session-hmac-v2`).digest('hex');
+}
+
+function normalizeClassKey(vehicleClass?: string): string {
+  const clean = (vehicleClass || 'GTE').trim().toLowerCase();
+  return clean || 'gte';
+}
+
+export interface SignalRoomConfigPatch {
+  circuit?: string;
+  lapCount?: number;
+  collisionEnabled?: boolean;
+  maxDrivers?: number;
+  isPublic?: boolean;
+  sessionStage?: string;
+}
 
 export interface ServerlessSignalMessage {
   id: string;
@@ -138,8 +167,7 @@ export class DriverDatabase {
   // Authorized short tags (2 or 3 letters) approved by developer
   private authorizedShortTags = new Set<string>(['le']);
   private revokedTokens = new Set<string>();
-  private readonly sessionSecret =
-    process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+  private readonly sessionSecret = resolveSessionSecret();
 
   private hashPassword(password: string): string {
     const salt = crypto.randomBytes(16).toString('hex');
@@ -1300,7 +1328,7 @@ export class DriverDatabase {
     for (const [circuitId, entries] of this.leaderboards.entries()) {
       let modified = false;
       for (const entry of entries) {
-        if (entry.id.startsWith(userId)) {
+        if (entry.userId === userId || entry.id.startsWith(`${userId}_`)) {
           entry.driverTag = cleanNewTag;
           entry.displayName = account.displayName;
           entry.countryCode = account.countryCode;
@@ -1530,8 +1558,8 @@ export class DriverDatabase {
       }
     }
 
-    // 4. Physical Vehicle Top Speed Check (allows F1 DRS / Le Mans Mulsanne top speeds)
-    if (submission.topSpeedKmh > 390.0) {
+    // 4. Physical Vehicle Top Speed Check (allows 2026 F1 Straight Mode + ERS / Le Mans top speeds)
+    if (submission.topSpeedKmh > 415.0) {
       return {
         accepted: false,
         reason: `Anti-Cheat: Recorded top speed (${submission.topSpeedKmh.toFixed(1)} km/h) exceeds homologated speed envelope.`,
@@ -1594,11 +1622,16 @@ export class DriverDatabase {
     }
     this.personalRecords.set(userId, userRecords);
 
-    // Commit to global leaderboard (strictly ONE personal best entry per driver account per circuit)
+    // Commit to global leaderboard (ONE personal best entry per driver account per circuit + vehicle class)
     let board = this.leaderboards.get(circuitId) || [];
-    const entryId = `${userId}_${circuitId}`;
+    const vehicleClass = (submission.vehicleClass || 'GTE').trim() || 'GTE';
+    const classKey = normalizeClassKey(vehicleClass);
+    const entryId = `${userId}_${circuitId}_${classKey}`;
     const existingEntryIdx = board.findIndex(
-      (e) => e.driverTag.toLowerCase() === account.driverTag.toLowerCase() || e.id === entryId || e.id.startsWith(`${userId}_${circuitId}`)
+      (e) =>
+        e.id === entryId ||
+        (e.driverTag.trim().toLowerCase() === account.driverTag.toLowerCase() &&
+          normalizeClassKey(e.vehicleClass) === classKey)
     );
 
     const vehicleName = (() => {
@@ -1621,7 +1654,7 @@ export class DriverDatabase {
       circuitId,
       vehicleId: submission.vehicleId,
       vehicleName,
-      vehicleClass: submission.vehicleClass || 'GTE',
+      vehicleClass,
       weather: submission.weather || 'clear',
       inputCategory: submission.inputCategory || 'keyboard',
       lapTimeMs: submission.totalLapTimeMs,
@@ -1635,7 +1668,10 @@ export class DriverDatabase {
       hasGhostTrajectory: !!(submission.ghostTrajectory && submission.ghostTrajectory.length > 0),
     };
 
-    const previousLeaderTimeMs = board.length > 0 ? board[0].lapTimeMs : Infinity;
+    const previousOverallLeaderTimeMs = board.length > 0 ? board[0].lapTimeMs : Infinity;
+    const previousClassLeaderTimeMs = board
+      .filter((e) => normalizeClassKey(e.vehicleClass) === classKey)
+      .reduce((min, e) => Math.min(min, e.lapTimeMs), Infinity);
     let improvedBoardEntry = false;
     if (existingEntryIdx >= 0) {
       if (submission.totalLapTimeMs < board[existingEntryIdx].lapTimeMs) {
@@ -1662,17 +1698,30 @@ export class DriverDatabase {
     const updatedEntry = board.find(
       (e) =>
         e.id === entryId ||
-        e.driverTag.toLowerCase() === account.driverTag.toLowerCase()
+        (e.driverTag.trim().toLowerCase() === account.driverTag.toLowerCase() &&
+          normalizeClassKey(e.vehicleClass) === classKey)
     );
     const leaderboardRank = updatedEntry ? updatedEntry.rank : board.length;
-    const isWorldRecord =
+    const classBoard = board.filter((e) => normalizeClassKey(e.vehicleClass) === classKey);
+    const classRank = classBoard.findIndex(
+      (e) =>
+        e.id === entryId ||
+        (e.driverTag.trim().toLowerCase() === account.driverTag.toLowerCase() &&
+          normalizeClassKey(e.vehicleClass) === classKey)
+    ) + 1;
+    const classWorldRecord =
+      improvedBoardEntry &&
+      classRank === 1 &&
+      submission.totalLapTimeMs < previousClassLeaderTimeMs;
+    const overallWorldRecord =
       improvedBoardEntry &&
       leaderboardRank === 1 &&
-      submission.totalLapTimeMs < previousLeaderTimeMs;
+      submission.totalLapTimeMs < previousOverallLeaderTimeMs;
+    const isWorldRecord = classWorldRecord;
 
     // If new World Record, persist active WR ghost trajectory
     if (isWorldRecord && submission.ghostTrajectory && submission.ghostTrajectory.length > 0) {
-      const wrKey = `${circuitId}_${submission.vehicleClass || 'GTE'}_${submission.weather || 'clear'}`;
+      const wrKey = `${circuitId}_${vehicleClass}_${submission.weather || 'clear'}`;
       this.wrGhosts.set(wrKey, submission.ghostTrajectory);
     }
 
@@ -1688,6 +1737,8 @@ export class DriverDatabase {
       accepted: true,
       newPersonalBest,
       newWorldRecord: isWorldRecord,
+      classWorldRecord,
+      overallWorldRecord,
       leaderboardRank,
       deltaToLeaderMs: updatedEntry ? updatedEntry.deltaToLeaderMs : 0,
       entry: updatedEntry,
@@ -1756,8 +1807,12 @@ export class DriverDatabase {
     for (const remote of remoteEntries) {
       if (!remote || !remote.driverTag) continue;
       const tagKey = remote.driverTag.trim().toLowerCase();
+      const classKey = normalizeClassKey(remote.vehicleClass);
       const idx = board.findIndex(
-        (existing) => existing.driverTag.trim().toLowerCase() === tagKey || existing.id === remote.id
+        (existing) =>
+          existing.id === remote.id ||
+          (existing.driverTag.trim().toLowerCase() === tagKey &&
+            normalizeClassKey(existing.vehicleClass) === classKey)
       );
       if (idx >= 0) {
         if (remote.lapTimeMs < board[idx].lapTimeMs) {
@@ -1935,7 +1990,8 @@ export class DriverDatabase {
     roomCode: string,
     peerId: string,
     driverTag = 'RSR_RACER',
-    isHost = false
+    isHost = false,
+    roomConfig?: SignalRoomConfigPatch
   ): {
     success: boolean;
     inProgress?: boolean;
@@ -1974,8 +2030,21 @@ export class DriverDatabase {
 
     room.lastActivity = now;
 
+    // Purge ghost peers inactive for > 65 seconds (loading-safe for Spa/Nordschleife, except the calling peer)
+    for (const [id, peer] of room.peers.entries()) {
+      if (id !== peerId && now - peer.lastSeen > SIGNAL_STALE_PEER_MS) {
+        room.peers.delete(id);
+        room.peerInboxes.delete(id);
+      }
+    }
+
+    // Unlock abandoned empty rooms so a crashed host never permanently locks a room code
+    if (room.peers.size === 0) {
+      room.sessionStage = 'lobby';
+    }
+
     // Reject joining a session in progress (anti-disruption policy)
-    if (room.sessionStage && room.sessionStage !== 'lobby' && !room.peers.has(peerId)) {
+    if (room.sessionStage && room.sessionStage !== 'lobby' && room.sessionStage !== 'paddock' && !room.peers.has(peerId)) {
       return {
         success: false,
         inProgress: true,
@@ -1991,14 +2060,6 @@ export class DriverDatabase {
         maxDrivers: room.maxDrivers,
         isPublic: room.isPublic,
       };
-    }
-
-    // Purge ghost peers inactive for > 15 seconds (loading-safe, except the calling peer)
-    for (const [id, peer] of room.peers.entries()) {
-      if (id !== peerId && now - peer.lastSeen > 15000) {
-        room.peers.delete(id);
-        room.peerInboxes.delete(id);
-      }
     }
 
     // Determine host status: if no host exists or caller isHost, establish host
@@ -2040,6 +2101,26 @@ export class DriverDatabase {
     // Determine host status: if no host exists or caller isHost, establish host
     const hostExists = Array.from(room.peers.values()).some((p) => p.isHost);
     const actualHost = existingPeer?.isHost || isHost || !hostExists;
+
+    // Preserve host room configuration on room creation or host rejoin
+    if (isHost && roomConfig && (room.peers.size === 0 || existingPeer?.isHost)) {
+      if (roomConfig.circuit) room.circuit = String(roomConfig.circuit);
+      if (typeof roomConfig.lapCount === 'number' && Number.isFinite(roomConfig.lapCount)) {
+        room.lapCount = Math.max(1, Math.floor(roomConfig.lapCount));
+      }
+      if (typeof roomConfig.collisionEnabled === 'boolean') {
+        room.collisionEnabled = roomConfig.collisionEnabled;
+      }
+      if (typeof roomConfig.isPublic === 'boolean') {
+        room.isPublic = roomConfig.isPublic;
+      }
+      if (typeof roomConfig.maxDrivers === 'number' && Number.isFinite(roomConfig.maxDrivers)) {
+        room.maxDrivers = Math.max(room.peers.size + (existingPeer ? 0 : 1), Math.max(2, Math.min(16, Math.floor(roomConfig.maxDrivers))));
+      }
+      if (roomConfig.sessionStage && VALID_SIGNAL_STAGES.has(roomConfig.sessionStage)) {
+        room.sessionStage = roomConfig.sessionStage;
+      }
+    }
 
     room.peers.set(peerId, {
       peerId,
@@ -2301,9 +2382,9 @@ export class DriverDatabase {
     }
     peer.lastSeen = now;
 
-    // Prune stale ghost peers who have not polled within 15000ms (loading-safe)
+    // Prune stale ghost peers who have not polled within 65000ms (loading-safe for Spa/Nordschleife)
     for (const [pid, p] of room.peers.entries()) {
-      if (pid !== peerId && now - p.lastSeen > 15000) {
+      if (pid !== peerId && now - p.lastSeen > SIGNAL_STALE_PEER_MS) {
         room.peers.delete(pid);
         room.peerInboxes.delete(pid);
         // Broadcast departure notice to remaining peers

@@ -674,6 +674,9 @@ interface RemotePeerSession {
   offerEpoch: number;
   lastOfferSentMs: number;
   lastPingSentMs: number;
+  lastPacketReceivedMs: number;
+  dcOpenedAtMs: number;
+  iceRecoveryTimer: ReturnType<typeof setTimeout> | null;
   reconnectAttempts: number;
   transportMode: 'connecting' | 'p2p' | 'relay';
   stagedGridPose: StagedGridPose | null;
@@ -712,7 +715,7 @@ export class WebRTCMultiplayerLobby {
   private roomGeneration = 0;
   private processedBrokerMessageIds = new Set<string>();
   private peers: Map<string, RemotePeerSession> = new Map();
-  private pendingIceCandidates = new Map<string, RTCIceCandidateInit[]>();
+  private pendingIceCandidates = new Map<string, Array<{ epoch?: number; candidate: RTCIceCandidateInit }>>();
   private pendingPeerReady = new Map<string, boolean>();
   private pendingPeerCustomization = new Map<
     string,
@@ -722,7 +725,7 @@ export class WebRTCMultiplayerLobby {
   private poseSendAccumulatorMs = 0;
   private readonly poseSendIntervalMs = 1000 / 60;
   private poseRelayAccumulatorMs = 0;
-  private readonly poseRelayIntervalMs = 330;
+  private readonly poseRelayIntervalMs = 500;
   private poseRelayInFlight = false;
   private lastTimingUpdateRelayMs = 0;
   private lastTimingSnapshotRelayMs = 0;
@@ -755,6 +758,12 @@ export class WebRTCMultiplayerLobby {
   public onSessionLocked?: (message: string) => void;
   public onRaceTimingUpdate?: (snapshot: RaceTimingSnapshot) => void;
   public onRaceTimingFinal?: (snapshot: RaceTimingSnapshot) => void;
+  public onPeerWorldRecord?: (info: {
+    driverTag: string;
+    circuitId: string;
+    vehicleClass: string;
+    lapTimeMs: number;
+  }) => void;
 
   public localLiveryIndex = 0;
   public localVehicleId = 'porsche_911_rsr_19_992';
@@ -2002,8 +2011,104 @@ export class WebRTCMultiplayerLobby {
     }
   }
 
+  private isPeerDataChannelHealthy(session: RemotePeerSession, nowMs: number = performance.now()): boolean {
+    if (!session.dc || session.dc.readyState !== 'open') return false;
+    if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) return true;
+    // Allow initial grace window right after DC opens before enforcing liveness watchdog.
+    if (session.dcOpenedAtMs > 0 && nowMs - session.dcOpenedAtMs < 6000) return true;
+    // Only enforce silence watchdog during active sessions or if we have received at least one packet.
+    const expectsTraffic =
+      session.hasLivePoseInSession ||
+      this.lobbyConfig.sessionStage === 'race' ||
+      this.lobbyConfig.sessionStage === 'qualifying';
+    if (!expectsTraffic && session.lastPacketReceivedMs === 0) return true;
+    if (session.lastPacketReceivedMs > 0 && nowMs - session.lastPacketReceivedMs > 5500) {
+      return false;
+    }
+    return true;
+  }
+
+  private sendControlOverDataChannel(
+    type: string,
+    payload: any,
+    to?: string
+  ): Set<string> {
+    const reached = new Set<string>();
+    const encoded = JSON.stringify({
+      kind: '__ctrl',
+      from: this.localPeerId,
+      type,
+      payload,
+    });
+    const targets =
+      to && to !== 'all'
+        ? [this.peers.get(to)].filter((s): s is RemotePeerSession => Boolean(s))
+        : Array.from(this.peers.values());
+    for (const session of targets) {
+      if (session.dc && session.dc.readyState === 'open' && typeof session.dc.send === 'function') {
+        try {
+          session.dc.send(encoded);
+          reached.add(session.peerId);
+        } catch (_e) {
+          // Fall back to HTTP broker for this peer.
+        }
+      }
+    }
+    return reached;
+  }
+
+  public broadcastWorldRecord(
+    driverTag: string,
+    circuitId: string,
+    vehicleClass: string,
+    lapTimeMs: number
+  ): void {
+    void this.sendSignalBrokerMessage('wr_announced', {
+      driverTag,
+      circuitId,
+      vehicleClass,
+      lapTimeMs,
+    });
+  }
+
   public async sendSignalBrokerMessage(type: string, payload: any, to?: string): Promise<void> {
-    // 1. Send via WebSocket if connected
+    const isPeerOnlyControl =
+      type === 'peer_customization' ||
+      type === 'peer_ready_sync' ||
+      type === 'race_timing_update' ||
+      type === 'race_timing_snapshot' ||
+      type === 'race_grid_loaded' ||
+      type === 'quali_lap_result' ||
+      type === 'grid_ready_sync' ||
+      type === 'grid_order_update' ||
+      type === 'wr_announced';
+
+    const isRoomStateMutation =
+      type === 'lobby_config_update' ||
+      type === 'race_start_qualifying' ||
+      type === 'race_start_launch' ||
+      type === 'lobby_stage_reset' ||
+      type === 'paddock_return';
+
+    // 0. Route peer-only control messages over open DataChannels first to slash HTTP/cache writes.
+    let missingDcTargetIds: string[] = [];
+    if (isPeerOnlyControl) {
+      const reached = this.sendControlOverDataChannel(type, payload, to);
+      if (to && to !== 'all') {
+        if (reached.has(to)) return;
+        missingDcTargetIds = [to];
+      } else {
+        const realPeers = Array.from(this.peers.keys()).filter(
+          (id) => id !== 'RSR-PACE-91' && !id.startsWith('MANUAL-')
+        );
+        missingDcTargetIds = realPeers.filter((id) => !reached.has(id));
+        // Every active remote peer received it directly over P2P DataChannel (zero HTTP writes!).
+        if (realPeers.length > 0 && missingDcTargetIds.length === 0) return;
+      }
+    }
+
+    // 1. Send via local WebSocket if connected
+    let sentViaWs = false;
     if (this.signalingWs && this.signalingWs.readyState === WebSocket.OPEN) {
       try {
         this.signalingWs.send(
@@ -2014,13 +2119,21 @@ export class WebRTCMultiplayerLobby {
             ...payload,
           })
         );
+        sentViaWs = true;
       } catch (_e) {
         // Ignore
       }
     }
 
+    // Skip duplicate HTTP write when local WS already delivered a non-room-state message.
+    if (sentViaWs && !isRoomStateMutation) return;
+
     // 2. Send via serverless signaling endpoint on Vercel
     if (typeof fetch !== 'undefined') {
+      const targetTo =
+        isPeerOnlyControl && !to && missingDcTargetIds.length === 1
+          ? missingDcTargetIds[0]
+          : to;
       try {
         await fetch('/api/signal/send', {
           method: 'POST',
@@ -2028,7 +2141,7 @@ export class WebRTCMultiplayerLobby {
           body: JSON.stringify({
             roomCode: this.roomId,
             from: this.localPeerId,
-            to,
+            to: targetTo,
             type,
             payload,
           }),
@@ -2053,9 +2166,9 @@ export class WebRTCMultiplayerLobby {
     if (typeof fetch === 'undefined' || this.pollInFlight) return;
     if (typeof document !== 'undefined') {
       if (document.visibilityState === 'hidden') {
-        this.setSignalPollInterval(5000);
-      } else if (this.signalPollIntervalMs >= 5000) {
-        this.setSignalPollInterval(1000);
+        this.setSignalPollInterval(6000);
+      } else if (this.signalPollIntervalMs >= 6000) {
+        this.setSignalPollInterval(750);
       }
     }
     this.pollInFlight = true;
@@ -2086,6 +2199,7 @@ export class WebRTCMultiplayerLobby {
                 collisionEnabled: this.lobbyConfig.collisionEnabled,
                 maxDrivers: this.lobbyConfig.maxDrivers,
                 isPublic: this.lobbyConfig.isPublic,
+                sessionStage: this.lobbyConfig.sessionStage,
               }),
             });
             if (joinRes.ok) {
@@ -2144,9 +2258,16 @@ export class WebRTCMultiplayerLobby {
     const queued = this.pendingIceCandidates.get(remotePeerId);
     if (!queued || queued.length === 0) return;
     this.pendingIceCandidates.delete(remotePeerId);
-    for (const candidate of queued) {
+    for (const item of queued) {
+      if (
+        typeof item.epoch === 'number' &&
+        session.offerEpoch > 0 &&
+        item.epoch < session.offerEpoch
+      ) {
+        continue;
+      }
       try {
-        await session.pc.addIceCandidate(new RTCIceCandidate(candidate));
+        await session.pc.addIceCandidate(new RTCIceCandidate(item.candidate));
       } catch (_err) {
         // Ignore stale or duplicate ICE candidates
       }
@@ -2432,7 +2553,22 @@ export class WebRTCMultiplayerLobby {
     if (current.dc?.readyState === 'open') return;
     current.offerEpoch = (current.offerEpoch || 0) + 1;
     current.lastOfferSentMs = Date.now();
-    this.pendingIceCandidates.delete(remotePeerId);
+    // Keep candidates from the current/new epoch so fast answers/candidates are not dropped.
+    const existingQueue = this.pendingIceCandidates.get(remotePeerId);
+    if (existingQueue && existingQueue.length > 0) {
+      const kept = existingQueue.filter(
+        (item) => item.epoch === undefined || item.epoch >= current.offerEpoch - 1
+      );
+      if (kept.length > 0) {
+        this.pendingIceCandidates.set(remotePeerId, kept);
+      } else {
+        this.pendingIceCandidates.delete(remotePeerId);
+      }
+    }
+    if (current.iceRecoveryTimer) {
+      clearTimeout(current.iceRecoveryTimer);
+      current.iceRecoveryTimer = null;
+    }
     try {
       current.pc.close();
     } catch (_e) {}
@@ -2558,7 +2694,10 @@ export class WebRTCMultiplayerLobby {
       if (!session || !session.pc.remoteDescription) {
         const queue = this.pendingIceCandidates.get(msg.from) || [];
         if (queue.length < 64) {
-          queue.push(candidate);
+          queue.push({
+            epoch: typeof iceEpoch === 'number' ? iceEpoch : undefined,
+            candidate,
+          });
           this.pendingIceCandidates.set(msg.from, queue);
         }
       } else {
@@ -2735,6 +2874,16 @@ export class WebRTCMultiplayerLobby {
       const holdSec = msg.payload?.holdDurationSec ?? msg.holdDurationSec;
       const sid = msg.payload?.timingSessionId || msg.timingSessionId;
       this.handleLightsGoSignal(holdSec, sid);
+    } else if (msg.type === 'wr_announced' && msg.from) {
+      const info = msg.payload?.driverTag ? msg.payload : msg;
+      if (info?.driverTag && typeof info.lapTimeMs === 'number' && Number.isFinite(info.lapTimeMs)) {
+        this.onPeerWorldRecord?.({
+          driverTag: String(info.driverTag),
+          circuitId: String(info.circuitId || this.lobbyConfig.circuit),
+          vehicleClass: String(info.vehicleClass || ''),
+          lapTimeMs: info.lapTimeMs,
+        });
+      }
     } else if (msg.type === 'webrtc_peer_left') {
       const departedPeerId = msg.peerId || msg.payload?.peerId || msg.from;
       if (departedPeerId && departedPeerId !== this.localPeerId) {
@@ -3073,15 +3222,53 @@ export class WebRTCMultiplayerLobby {
       };
     }
 
-    const handleFailure = () => {
+    const handleConnectionState = () => {
       if (this.peers.get(remotePeerId) !== session || session.pc !== pc) return;
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.iceConnectionState === 'failed') {
+      const connState = pc.connectionState;
+      const iceState = pc.iceConnectionState;
+
+      if (connState === 'connected' || iceState === 'connected' || iceState === 'completed') {
+        if (session.iceRecoveryTimer) {
+          clearTimeout(session.iceRecoveryTimer);
+          session.iceRecoveryTimer = null;
+        }
+        return;
+      }
+
+      if (iceState === 'disconnected' && connState !== 'failed' && connState !== 'closed') {
+        if (!session.iceRecoveryTimer) {
+          const timer = setTimeout(() => {
+            session.iceRecoveryTimer = null;
+            if (this.peers.get(remotePeerId) !== session || session.pc !== pc) return;
+            if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
+              try {
+                (pc as { restartIce?: () => void }).restartIce?.();
+              } catch (_e) {}
+              if (this.shouldInitiateConnection(remotePeerId, session.isHost)) {
+                void this.reinitiatePeerConnection(remotePeerId);
+              } else {
+                session.lastOfferRequestMs = Date.now();
+                void this.sendSignalBrokerMessage('webrtc_offer_request', {}, remotePeerId);
+              }
+            }
+          }, 3000);
+          (timer as { unref?: () => void }).unref?.();
+          session.iceRecoveryTimer = timer;
+        }
+        return;
+      }
+
+      if (connState === 'failed' || connState === 'closed' || iceState === 'failed') {
+        if (session.iceRecoveryTimer) {
+          clearTimeout(session.iceRecoveryTimer);
+          session.iceRecoveryTimer = null;
+        }
         session.dc = null;
         this.refreshLobbyUI();
         this.onPaddockRosterUpdate?.(this.getPaddockRoster());
         const now = Date.now();
         const lastAttemptMs = Math.max(session.lastOfferSentMs, session.lastOfferRequestMs);
-        if (pc.connectionState !== 'closed' && now - lastAttemptMs > 4000) {
+        if (connState !== 'closed' && now - lastAttemptMs > 4000) {
           if (this.shouldInitiateConnection(remotePeerId, session.isHost)) {
             void this.reinitiatePeerConnection(remotePeerId);
           } else {
@@ -3092,8 +3279,8 @@ export class WebRTCMultiplayerLobby {
       }
     };
 
-    pc.onconnectionstatechange = handleFailure;
-    pc.oniceconnectionstatechange = handleFailure;
+    pc.onconnectionstatechange = handleConnectionState;
+    pc.oniceconnectionstatechange = handleConnectionState;
   }
 
   private createPeerSession(
@@ -3143,6 +3330,9 @@ export class WebRTCMultiplayerLobby {
       offerEpoch: isInitiator ? 1 : 0,
       lastOfferSentMs: isInitiator ? nowMs : 0,
       lastPingSentMs: 0,
+      lastPacketReceivedMs: 0,
+      dcOpenedAtMs: 0,
+      iceRecoveryTimer: null,
       reconnectAttempts: 0,
       transportMode: 'connecting',
       stagedGridPose: null,
@@ -3178,7 +3368,23 @@ export class WebRTCMultiplayerLobby {
     decoded: DecodedPeerPose,
     transport: 'p2p' | 'relay'
   ): void {
-    if (transport === 'relay' && session.dc && session.dc.readyState === 'open') {
+    // Reject NaN / Infinity corrupted pose frames so a glitch can never hide or poison a remote car.
+    if (
+      !Array.isArray(decoded.pos) ||
+      !decoded.pos.every(Number.isFinite) ||
+      !Array.isArray(decoded.quat) ||
+      !decoded.quat.every(Number.isFinite) ||
+      !Array.isArray(decoded.vel) ||
+      !decoded.vel.every(Number.isFinite) ||
+      !Number.isFinite(decoded.speedKmh) ||
+      !Number.isFinite(decoded.steerAngleRad) ||
+      !Number.isFinite(decoded.wheelSpinRad)
+    ) {
+      return;
+    }
+
+    const arrivalMs = performance.now();
+    if (transport === 'relay' && this.isPeerDataChannelHealthy(session, arrivalMs)) {
       return;
     }
     if (
@@ -3192,19 +3398,33 @@ export class WebRTCMultiplayerLobby {
       session.lastPoseSequence = decoded.sequence;
     }
 
-    const arrivalMs = performance.now();
+    // Normalize quaternion safely (fallback to identity if degenerate).
+    let [qx, qy, qz, qw] = decoded.quat;
+    const qLen = Math.hypot(qx, qy, qz, qw);
+    if (qLen > 1e-4 && Number.isFinite(qLen)) {
+      qx /= qLen;
+      qy /= qLen;
+      qz /= qLen;
+      qw /= qLen;
+    } else {
+      qx = 0;
+      qy = 0;
+      qz = 0;
+      qw = 1;
+    }
+    const cleanQuat: [number, number, number, number] = [qx, qy, qz, qw];
+
+    if (transport === 'p2p') {
+      session.lastPacketReceivedMs = arrivalMs;
+    }
+
     const snapshotTimeMs =
       decoded.senderTimestampMs !== undefined
         ? session.clock.map(decoded.senderTimestampMs, arrivalMs)
         : arrivalMs;
 
     session.targetPos.set(decoded.pos[0], decoded.pos[1], decoded.pos[2]);
-    session.targetQuat.set(
-      decoded.quat[0],
-      decoded.quat[1],
-      decoded.quat[2],
-      decoded.quat[3]
-    );
+    session.targetQuat.set(qx, qy, qz, qw);
     session.vel = decoded.vel;
     session.speedKmh = decoded.speedKmh;
     session.steerAngleRad = decoded.steerAngleRad;
@@ -3231,7 +3451,7 @@ export class WebRTCMultiplayerLobby {
     session.interpolator.pushSnapshot(
       snapshotTimeMs,
       decoded.pos,
-      decoded.quat,
+      cleanQuat,
       decoded.vel,
       decoded.speedKmh,
       decoded.steerAngleRad,
@@ -3249,6 +3469,13 @@ export class WebRTCMultiplayerLobby {
       const wasRelay = session.transportMode === 'relay';
       session.transportMode = 'p2p';
       session.reconnectAttempts = 0;
+      const openNow = performance.now();
+      session.dcOpenedAtMs = openNow;
+      session.lastPacketReceivedMs = openNow;
+      if (session.iceRecoveryTimer) {
+        clearTimeout(session.iceRecoveryTimer);
+        session.iceRecoveryTimer = null;
+      }
       session.interpolator.clear();
       session.interpolator.setTransportProfile('p2p');
       session.clock.reset();
@@ -3259,10 +3486,12 @@ export class WebRTCMultiplayerLobby {
       this.refreshLobbyUI();
       this.onPaddockRosterUpdate?.(this.getPaddockRoster());
       this.syncLocalStateToPeer(session.peerId);
-      session.lastPingSentMs = performance.now();
-      try {
-        dc.send(JSON.stringify({ kind: '__ping', ts: session.lastPingSentMs }));
-      } catch (_e) {}
+      session.lastPingSentMs = openNow;
+      if (typeof dc.send === 'function') {
+        try {
+          dc.send(JSON.stringify({ kind: '__ping', ts: session.lastPingSentMs }));
+        } catch (_e) {}
+      }
     };
 
     dc.onclose = () => {
@@ -3278,10 +3507,14 @@ export class WebRTCMultiplayerLobby {
     };
 
     dc.onmessage = (ev) => {
+      session.lastPacketReceivedMs = performance.now();
       if (typeof ev.data === 'string') {
         try {
           const message = JSON.parse(ev.data) as {
             kind?: string;
+            from?: string;
+            type?: string;
+            payload?: any;
             peerId?: string;
             ts?: number;
             holdDurationSec?: number;
@@ -3299,6 +3532,14 @@ export class WebRTCMultiplayerLobby {
               ? session.rttMs * 0.7 + sampleRtt * 0.3
               : sampleRtt;
             this.onPaddockRosterUpdate?.(this.getPaddockRoster());
+            return;
+          }
+          if (message.kind === '__ctrl' && message.type) {
+            void this.handleIncomingBrokerMessage({
+              type: message.type,
+              from: message.from || session.peerId,
+              payload: message.payload,
+            });
             return;
           }
           if (message.kind === 'race_timing_update' || message.kind === 'race_timing_snapshot') {
@@ -3499,8 +3740,21 @@ export class WebRTCMultiplayerLobby {
     this.pendingIceCandidates.delete(peerId);
     this.pendingPeerReady.delete(peerId);
     this.pendingPeerCustomization.delete(peerId);
+    this.loadedGridPeers.delete(peerId);
+    this.expectedGridPeers.delete(peerId);
+    this.stagedGridPoses.delete(peerId);
+    this.qualiResults.delete(peerId);
     const session = this.peers.get(peerId);
-    if (!session) return;
+    if (!session) {
+      if (this.isHost && this.loadedGridPeers.has(this.localPeerId) && !this.gridSyncReleased) {
+        this.checkAllGridPeersLoaded();
+      }
+      return;
+    }
+    if (session.iceRecoveryTimer) {
+      clearTimeout(session.iceRecoveryTimer);
+      session.iceRecoveryTimer = null;
+    }
     this.peers.delete(peerId);
     if (this.loopbackRemotePc && peerId === 'RSR-PACE-91') {
       this.loopbackRemotePc.close();
@@ -3524,7 +3778,9 @@ export class WebRTCMultiplayerLobby {
         this.publishTimingSnapshot();
       }
     }
-    this.peers.delete(peerId);
+    if (this.isHost && this.loadedGridPeers.has(this.localPeerId) && !this.gridSyncReleased) {
+      this.checkAllGridPeersLoaded();
+    }
     this.refreshLobbyUI();
     this.onPaddockRosterUpdate?.(this.getPaddockRoster());
   }
@@ -3678,12 +3934,12 @@ export class WebRTCMultiplayerLobby {
     let hasUnconnectedRealPeer = false;
     for (const session of this.peers.values()) {
       if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) continue;
-      if (session.dc && session.dc.readyState === 'open') {
+      if (this.isPeerDataChannelHealthy(session, now)) {
         hasOpenPeer = true;
         if (now - session.lastPingSentMs >= 2500) {
           session.lastPingSentMs = now;
           try {
-            session.dc.send(JSON.stringify({ kind: '__ping', ts: now }));
+            session.dc?.send(JSON.stringify({ kind: '__ping', ts: now }));
           } catch (_e) {}
         }
       } else {
@@ -3693,12 +3949,12 @@ export class WebRTCMultiplayerLobby {
     const isTabHidden =
       typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const nextPollMs = isTabHidden
-      ? 5000
+      ? 6000
       : hasUnconnectedRealPeer
-        ? 330
+        ? 750
         : hasOpenPeer
-          ? 2000
-          : 1500;
+          ? 3000
+          : 2000;
     this.setSignalPollInterval(nextPollMs);
 
     const hasLoopbackPeer =
@@ -3850,7 +4106,8 @@ export class WebRTCMultiplayerLobby {
         continue;
       }
 
-      if (now - session.lastUpdateMs > 2500) {
+      const visibilityTimeoutMs = session.transportMode === 'relay' ? 4500 : 3000;
+      if (now - session.lastUpdateMs > visibilityTimeoutMs) {
         if (this.gridStagingHoldActive && session.stagedGridPose !== null) {
           session.meshGroup.visible = true;
           session.rig.update();

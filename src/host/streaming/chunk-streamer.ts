@@ -168,7 +168,8 @@ function createTrackDetailTexture(kerbPalette?: KerbPalette): THREE.Texture {
  * Generates procedural tangent-space normal map with longitudinal aggregate stone grain
  * and subtle transverse tar-seam joints across the asphalt strip.
  */
-function createTrackNormalTexture(): THREE.DataTexture {
+function createTrackNormalTexture(circuitId?: string): THREE.DataTexture {
+  const isSpa = circuitId === 'spa_francorchamps';
   const width = 256;
   const height = 256;
   const heights = new Float32Array(width * height);
@@ -179,10 +180,21 @@ function createTrackNormalTexture(): THREE.DataTexture {
     const seamDip = seamDist < 2 ? -0.55 * (1.0 - seamDist / 2.0) : 0.0;
 
     for (let x = 0; x < width; x++) {
+      const u = x / (width - 1);
       const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
       const rand = s - Math.floor(s);
-      const grain = (rand - 0.5) * 0.35 + Math.sin(x * 0.55) * 0.12 + Math.cos(y * 0.18) * 0.06;
-      heights[y * width + x] = grain + seamDip;
+      if (isSpa && (u < 0.25 || u > 0.75)) {
+        // Raked parallel gravel-trap ridges blended with coarse pebble scatter
+        const raked = Math.sin(u * 145.0) * 0.28 + Math.cos(u * 290.0) * 0.08;
+        heights[y * width + x] = raked + (rand - 0.5) * 0.42;
+      } else if (isSpa && ((u >= 0.25 && u < 0.30) || (u > 0.70 && u <= 0.75))) {
+        // Stepped sawtooth kerb ribs catching low grazing sunlight
+        const rib = Math.sin((y / height) * Math.PI * 32.0) * 0.32;
+        heights[y * width + x] = rib + (rand - 0.5) * 0.14;
+      } else {
+        const grain = (rand - 0.5) * (isSpa ? 0.42 : 0.35) + Math.sin(x * 0.55) * 0.12 + Math.cos(y * 0.18) * 0.06;
+        heights[y * width + x] = grain + seamDip;
+      }
     }
   }
 
@@ -227,7 +239,8 @@ function createTrackNormalTexture(): THREE.DataTexture {
  * - Offline asphalt edges are rougher (~0.84–0.89)
  * - Outer grass/embankments (u < 0.25 or u > 0.75) remain matte (~0.98)
  */
-function createTrackRoughnessTexture(): THREE.DataTexture {
+function createTrackRoughnessTexture(circuitId?: string): THREE.DataTexture {
+  const isSpa = circuitId === 'spa_francorchamps';
   const width = 256;
   const height = 256;
   const data = new Uint8Array(width * height * 4);
@@ -241,14 +254,17 @@ function createTrackRoughnessTexture(): THREE.DataTexture {
 
       let rough = 0.96;
       if (u >= 0.30 && u <= 0.70) {
-        // Asphalt ribbon: base offline roughness ~0.87, rubbered grooves at u=0.42 and u=0.58 drop to ~0.49
+        // Asphalt ribbon: base offline roughness ~0.86-0.87, rubbered grooves at u=0.42 and u=0.58 drop to ~0.46-0.49
         const dLeft = (u - 0.42) / 0.048;
         const dRight = (u - 0.58) / 0.048;
         const grooveMask = Math.max(Math.exp(-dLeft * dLeft), Math.exp(-dRight * dRight));
-        rough = 0.87 - grooveMask * 0.38 + longitudinalVar + micro;
+        rough = (isSpa ? 0.86 : 0.87) - grooveMask * (isSpa ? 0.40 : 0.38) + longitudinalVar + micro;
       } else if (u >= 0.25 && u <= 0.75) {
         // Kerbs and immediate verge
-        rough = 0.88 + micro * 0.5;
+        rough = (isSpa ? 0.84 : 0.88) + micro * 0.5;
+      } else if (isSpa && ((u >= 0.23 && u < 0.25) || (u > 0.75 && u <= 0.77))) {
+        // Kerb-edge dirt wear strips transitioning into gravel/grass
+        rough = 0.95 + micro * 0.4;
       } else {
         // Grass & embankments stay matte
         rough = 0.98;
@@ -323,8 +339,8 @@ export class NordschleifeChunkStreamer {
     this.totalChunks = this.manifest.chunkCount;
 
     const detailMap = createTrackDetailTexture(this.features?.kerbPalette);
-    const normalMap = createTrackNormalTexture();
-    const roughnessMap = createTrackRoughnessTexture();
+    const normalMap = createTrackNormalTexture(this.centerline.circuitId);
+    const roughnessMap = createTrackRoughnessTexture(this.centerline.circuitId);
     this.trackTextures.push(detailMap, normalMap, roughnessMap);
 
     this.trackMaterial = new THREE.MeshStandardMaterial({
@@ -426,6 +442,8 @@ export class NordschleifeChunkStreamer {
         normal: [s.normal.x, s.normal.y, s.normal.z],
         binormal: [s.binormal.x, s.binormal.y, s.binormal.z],
         bankingRad: s.bankingRad,
+        hasSignedBanking: s.hasSignedBanking,
+        crownHeightM: s.crownHeightM,
         turnRate: s.turnRate,
         trackWidth: s.trackWidth,
         elevation: s.elevation,
@@ -588,6 +606,9 @@ export class NordschleifeChunkStreamer {
     // Visual mesh
     const visualMesh = new THREE.Mesh(data.visualGeometry, this.trackMaterial);
     visualMesh.name = `${this.centerline.circuitId}_chunk_${index}`;
+    if (this.centerline.circuitId === 'spa_francorchamps') {
+      visualMesh.userData.acCollisionName = `1ROAD_SPA_CHUNK_${index}`;
+    }
     visualMesh.receiveShadow = true;
     visualMesh.castShadow = false; // Optimize shadow map draw calls
 

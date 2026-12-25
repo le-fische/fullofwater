@@ -8,18 +8,18 @@
   "bankedSegments": [],
   "sectorFractions": [
     0,
-    0.34,
+    0.3,
     0.72,
     1
   ],
   "verticalSeparationM": 4,
   "urbanBarrierOffsetM": 3.8,
-  "trackWidthM": 12.5,
+  "trackWidthM": 12,
   "seed": 7004,
   "sectors": [
-    "Sector 1 (La Source – Kemmel)",
-    "Sector 2 (Les Combes – Stavelot)",
-    "Sector 3 (Blanchimont – Bus Stop)"
+    "La Source–Les Combes",
+    "Les Combes–Stavelot",
+    "Stavelot–La Source"
   ],
   "elevationSmoothingSigmaM": 10
 }

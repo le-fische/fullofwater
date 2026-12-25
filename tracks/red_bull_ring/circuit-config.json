@@ -1,0 +1,25 @@
+{
+  "id": "red_bull_ring",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.3,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3.8,
+  "trackWidthM": 12.5,
+  "seed": 4318,
+  "sectors": [
+    "Niki Lauda–Remus",
+    "Schlossgold–Würth",
+    "Rindt–Finish"
+  ],
+  "elevationSmoothingSigmaM": 12
+}

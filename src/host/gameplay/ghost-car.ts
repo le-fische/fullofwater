@@ -16,6 +16,16 @@ export interface GhostKeyframe {
   steerRad: number;
 }
 
+/** Bump when a track's elevation mesh changes so old ghosts don't float/sink. */
+const TRACK_TERRAIN_VERSION: Record<string, number> = {
+  spa_francorchamps: 2,
+  monza: 2,
+};
+
+function getExpectedTerrainVersion(trackId: string): number {
+  return TRACK_TERRAIN_VERSION[trackId] ?? 1;
+}
+
 /**
  * Local Ghost Car Recording & Playback System.
  * Captures 30 Hz vehicle trajectory keyframes during each timed lap, promotes the fastest
@@ -41,6 +51,7 @@ export class GhostCarManager {
   private holoFillMaterial!: THREE.MeshStandardMaterial;
   private hasVehicleSilhouette = false;
   private wireframeMode = true;
+  private elevationValidator: ((distanceM: number, y: number) => boolean) | null = null;
   private tempPos0 = new THREE.Vector3();
   private tempPos1 = new THREE.Vector3();
   private tempQuat0 = new THREE.Quaternion();
@@ -395,8 +406,46 @@ export class GhostCarManager {
   /**
    * Phase I: Loads a cloud World Record or community ghost trajectory directly into playback.
    */
-  public loadExternalGhost(lapDurationMs: number, frames: GhostKeyframe[], isWorldRecord = true): void {
-    if (!frames || frames.length < 2) return;
+  public setElevationValidator(
+    validator: ((distanceM: number, y: number) => boolean) | null
+  ): void {
+    this.elevationValidator = validator;
+    if (this.elevationValidator && this.bestLapRecording.length >= 2) {
+      if (!this.validateFramesElevation(this.bestLapRecording)) {
+        this.bestLapRecording = [];
+        this.bestLapDurationMs = null;
+        this.meshGroup.visible = false;
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem(this.getStorageKey());
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    }
+  }
+
+  private validateFramesElevation(frames: GhostKeyframe[]): boolean {
+    if (!this.elevationValidator || frames.length < 2) return true;
+    const stride = Math.max(1, Math.floor(frames.length / 20));
+    let checked = 0;
+    let bad = 0;
+    for (let i = 0; i < frames.length; i += stride) {
+      checked++;
+      if (!this.elevationValidator(frames[i].distanceM, frames[i].y)) {
+        bad++;
+      }
+    }
+    return checked === 0 || bad / checked <= 0.15;
+  }
+
+  public loadExternalGhost(lapDurationMs: number, frames: GhostKeyframe[], isWorldRecord = true): boolean {
+    if (!frames || frames.length < 2) return false;
+    if (!this.validateFramesElevation(frames)) {
+      console.warn(`[GhostCar] Rejected stale external ghost for ${this.currentTrackId} (elevation mismatch vs current mesh)`);
+      return false;
+    }
     this.bestLapDurationMs = lapDurationMs;
     this.bestLapRecording = frames;
     this.isEnabled = true;
@@ -411,6 +460,7 @@ export class GhostCarManager {
         this.ghostMaterials[1].color.setHex(0xfde047);
       }
     }
+    return true;
   }
 
   public getCurrentLapRecording(): GhostKeyframe[] {
@@ -539,6 +589,7 @@ export class GhostCarManager {
       const compact = this.bestLapRecording.filter((_, idx) => idx % step === 0 || idx === this.bestLapRecording.length - 1);
       const payload = JSON.stringify({
         durationMs: this.bestLapDurationMs,
+        terrainVersion: getExpectedTerrainVersion(this.currentTrackId),
         frames: compact,
       });
       localStorage.setItem(this.getStorageKey(), payload);
@@ -550,16 +601,24 @@ export class GhostCarManager {
   private loadFromStorage(trackId: string): void {
     try {
       if (typeof localStorage === 'undefined') return;
-      const raw = localStorage.getItem(this.getStorageKey(trackId, this.vehicleId));
+      const key = this.getStorageKey(trackId, this.vehicleId);
+      const raw = localStorage.getItem(key);
       if (!raw) return;
       const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.frames)) {
+      const expectedVersion = getExpectedTerrainVersion(trackId);
+      if (!parsed || parsed.terrainVersion !== expectedVersion) {
+        localStorage.removeItem(key);
+        return;
+      }
+      if (Array.isArray(parsed.frames)) {
         const sanitized = (parsed.frames as GhostKeyframe[]).filter(
           (frame, idx) => idx > 3 || !(frame.timeMs <= 50 && frame.distanceM > 250)
         );
-        if (sanitized.length >= 2) {
+        if (sanitized.length >= 2 && this.validateFramesElevation(sanitized)) {
           this.bestLapDurationMs = parsed.durationMs;
           this.bestLapRecording = sanitized;
+        } else {
+          localStorage.removeItem(key);
         }
       }
     } catch {

@@ -58,17 +58,27 @@ export interface SharedSignalPollResult {
   isPublic?: boolean;
 }
 
-const PEER_TTL_SEC = 60;
-const ROOM_TTL_SEC = 90;
+const PEER_TTL_SEC = 90;
+const ROOM_TTL_SEC = 150;
 const MESSAGE_TTL_SEC = 60;
-const STALE_PEER_MS = 45000;
-const PEER_HEARTBEAT_MS = 15000;
-const ROOM_HEARTBEAT_MS = 25000;
+const STALE_PEER_MS = 65_000;
+const PEER_HEARTBEAT_MS = 10_000;
+const ROOM_HEARTBEAT_MS = 45_000;
+const VALID_SESSION_STAGES = new Set(['lobby', 'paddock', 'qualifying', 'race']);
 const COALESCED_SIGNAL_TYPES = new Set([
   'peer_pose_relay',
   'race_timing_update',
   'race_timing_snapshot',
 ]);
+
+export interface SharedSignalRoomConfigPatch {
+  circuit?: string;
+  lapCount?: number;
+  collisionEnabled?: boolean;
+  maxDrivers?: number;
+  isPublic?: boolean;
+  sessionStage?: string;
+}
 
 function keyPart(value: string): string {
   return encodeURIComponent(value);
@@ -229,16 +239,24 @@ export class SharedSignalRoomStore {
     roomCode: string,
     peerId: string,
     driverTag?: string,
-    isHost = false
+    isHost = false,
+    roomConfig?: SharedSignalRoomConfigPatch
   ): Promise<SharedSignalJoinResult> {
     const code = (roomCode || '').trim().toUpperCase();
     const now = Date.now();
     let meta = await this.getMeta(code);
     if (!meta) meta = defaultMeta(code);
+    const wasPublic = meta.isPublic;
 
     let index = await this.getIndex(code);
     let peers = await this.loadActivePeers(code, index, now, STALE_PEER_MS);
     const existingPeer = peers.get(peerId);
+
+    // Unlock abandoned empty rooms so a crashed host never permanently locks a room code.
+    if (peers.size === 0) {
+      meta = defaultMeta(code);
+    }
+
     const buildPeerDetails = (): SharedSignalPeerDetail[] =>
       Array.from(peers.values())
         .filter((entry) => entry.peerId !== peerId)
@@ -277,6 +295,27 @@ export class SharedSignalRoomStore {
     }
 
     const actualHost = Boolean(existingPeer?.isHost || isHost || !activeHost);
+
+    // Apply host's live room config on room creation or host rejoin so room state never resets to defaults.
+    if (isHost && roomConfig && (peers.size === 0 || existingPeer?.isHost)) {
+      if (roomConfig.circuit) meta.circuit = String(roomConfig.circuit);
+      if (typeof roomConfig.lapCount === 'number' && Number.isFinite(roomConfig.lapCount)) {
+        meta.lapCount = Math.max(1, Math.floor(roomConfig.lapCount));
+      }
+      if (typeof roomConfig.collisionEnabled === 'boolean') {
+        meta.collisionEnabled = roomConfig.collisionEnabled;
+      }
+      if (typeof roomConfig.isPublic === 'boolean') {
+        meta.isPublic = roomConfig.isPublic;
+      }
+      if (typeof roomConfig.maxDrivers === 'number' && Number.isFinite(roomConfig.maxDrivers)) {
+        meta.maxDrivers = Math.max(peers.size + (existingPeer ? 0 : 1), Math.max(2, Math.min(16, Math.floor(roomConfig.maxDrivers))));
+      }
+      if (roomConfig.sessionStage && VALID_SESSION_STAGES.has(roomConfig.sessionStage)) {
+        meta.sessionStage = roomConfig.sessionStage;
+      }
+    }
+
     const peer: SharedSignalPeer = {
       peerId,
       driverTag: driverTag?.trim().slice(0, 32) || peerId,
@@ -295,7 +334,9 @@ export class SharedSignalRoomStore {
     meta.driverCount = peers.size;
     meta.lastActivity = now;
     await this.setMeta(meta);
-    await this.refreshPublicIndex(meta, true);
+    if (meta.isPublic || wasPublic) {
+      await this.refreshPublicIndex(meta, true);
+    }
 
     const existingPeers = Array.from(peers.keys()).filter((id) => id !== peerId);
     await Promise.all(existingPeers.map((otherId) => this.appendMessage(
@@ -346,45 +387,75 @@ export class SharedSignalRoomStore {
     }
 
     const canControlSession = sender.isHost || meta.hostPeerId === from;
+    const wasPublic = meta.isPublic;
     const config = payload?.config ?? payload;
     let metaDirty = false;
     const applyConfigToMeta = () => {
       if (!config) return;
-      if (config.circuit) meta.circuit = String(config.circuit);
-      if (typeof config.lapCount === 'number') meta.lapCount = Math.max(1, Math.floor(config.lapCount));
-      if (typeof config.collisionEnabled === 'boolean') meta.collisionEnabled = config.collisionEnabled;
-      if (typeof config.isPublic === 'boolean') meta.isPublic = config.isPublic;
+      if (config.circuit && meta.circuit !== String(config.circuit)) {
+        meta.circuit = String(config.circuit);
+        metaDirty = true;
+      }
+      if (typeof config.lapCount === 'number') {
+        const nextLaps = Math.max(1, Math.floor(config.lapCount));
+        if (meta.lapCount !== nextLaps) {
+          meta.lapCount = nextLaps;
+          metaDirty = true;
+        }
+      }
+      if (typeof config.collisionEnabled === 'boolean' && meta.collisionEnabled !== config.collisionEnabled) {
+        meta.collisionEnabled = config.collisionEnabled;
+        metaDirty = true;
+      }
+      if (typeof config.isPublic === 'boolean' && meta.isPublic !== config.isPublic) {
+        meta.isPublic = config.isPublic;
+        metaDirty = true;
+      }
       if (typeof config.maxDrivers === 'number') {
-        meta.maxDrivers = Math.max(peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
+        const nextMax = Math.max(peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
+        if (meta.maxDrivers !== nextMax) {
+          meta.maxDrivers = nextMax;
+          metaDirty = true;
+        }
       }
     };
     if (type === 'lobby_config_update' && config && canControlSession) {
       applyConfigToMeta();
-      if (config.sessionStage) meta.sessionStage = String(config.sessionStage);
-      metaDirty = true;
+      if (config.sessionStage && meta.sessionStage !== String(config.sessionStage)) {
+        meta.sessionStage = String(config.sessionStage);
+        metaDirty = true;
+      }
     } else if (type === 'race_start_qualifying' && canControlSession) {
       applyConfigToMeta();
-      meta.sessionStage = 'qualifying';
-      metaDirty = true;
+      if (meta.sessionStage !== 'qualifying') {
+        meta.sessionStage = 'qualifying';
+        metaDirty = true;
+      }
     } else if (type === 'race_start_launch' && canControlSession) {
       applyConfigToMeta();
-      meta.sessionStage = 'race';
-      metaDirty = true;
+      if (meta.sessionStage !== 'race') {
+        meta.sessionStage = 'race';
+        metaDirty = true;
+      }
     } else if (type === 'lobby_stage_reset' && canControlSession) {
-      meta.sessionStage = 'lobby';
-      metaDirty = true;
+      if (meta.sessionStage !== 'lobby') {
+        meta.sessionStage = 'lobby';
+        metaDirty = true;
+      }
     }
 
     const nextHostTag = Array.from(peers.values()).find((peer) => peer.isHost)?.driverTag || 'HOST';
     if (meta.driverCount !== peers.size || meta.hostTag !== nextHostTag) {
       metaDirty = true;
     }
-    if (metaDirty || now - meta.lastActivity >= ROOM_HEARTBEAT_MS) {
+    if (metaDirty || (meta.isPublic && now - meta.lastActivity >= ROOM_HEARTBEAT_MS)) {
       meta.lastActivity = now;
       meta.driverCount = peers.size;
       meta.hostTag = nextHostTag;
       await this.setMeta(meta);
-      await this.refreshPublicIndex(meta, true);
+      if (metaDirty && (meta.isPublic || wasPublic)) {
+        await this.refreshPublicIndex(meta, true);
+      }
     }
 
     const recipients = to && to !== 'all'
@@ -520,7 +591,9 @@ export class SharedSignalRoomStore {
       meta.hostTag = nextHostTag;
       meta.lastActivity = now;
       await this.setMeta(meta);
-      await this.refreshPublicIndex(meta, true);
+      if (meta.isPublic) {
+        await this.refreshPublicIndex(meta, true);
+      }
     }
 
     return {
@@ -559,7 +632,9 @@ export class SharedSignalRoomStore {
     if (activeIndex.length === 0) {
       await this.cache.delete(this.metaKey(code));
       await this.cache.delete(this.indexKey(code));
-      await this.removeFromPublicIndex(code);
+      if (meta.isPublic) {
+        await this.removeFromPublicIndex(code);
+      }
       return { success: true, remainingPeers: 0 };
     }
 
@@ -597,7 +672,9 @@ export class SharedSignalRoomStore {
     meta.lastActivity = now;
     await this.setIndex(code, activeIndex);
     await this.setMeta(meta);
-    await this.refreshPublicIndex(meta);
+    if (meta.isPublic) {
+      await this.refreshPublicIndex(meta);
+    }
     return { success: true, remainingPeers: peers.size };
   }
 
@@ -650,12 +727,13 @@ export async function joinSharedSignalRoom(
   roomCode: string,
   peerId: string,
   driverTag?: string,
-  isHost?: boolean
+  isHost?: boolean,
+  roomConfig?: SharedSignalRoomConfigPatch
 ): Promise<SharedSignalJoinResult | null> {
   const store = getSharedSignalStore();
   if (!store) return null;
   try {
-    return await store.join(roomCode, peerId, driverTag, isHost);
+    return await store.join(roomCode, peerId, driverTag, isHost, roomConfig);
   } catch {
     return null;
   }

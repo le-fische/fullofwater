@@ -30,9 +30,11 @@ import {
 } from './signal-room-store';
 import {
   loadSharedLeaderboardEntries,
-  saveSharedLeaderboardEntry,
+  saveSharedLeaderboardEntryWithStatus,
   loadSharedWorldRecordGhost,
   removeSharedLeaderboardEntry,
+  isSharedLeaderboardEnabled,
+  getActiveLeaderboardBackend,
 } from './leaderboard-store';
 import { resolveServerIceServers } from './ice-servers';
 import { loadSharedUserSetups, saveSharedUserSetups } from './setup-store';
@@ -705,6 +707,7 @@ export async function handleApiRequest(
 
   // 6. GET /api/leaderboard
   if (pathname === '/api/leaderboard' && req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const circuitId = url.searchParams.get('circuit') || 'nordschleife';
     const filter: LeaderboardFilter = {
       circuitId,
@@ -721,12 +724,17 @@ export async function handleApiRequest(
     }
 
     const results = db.queryLeaderboard(filter);
-    sendJson(res, 200, { success: true, ...results });
+    sendJson(res, 200, {
+      success: true,
+      ...results,
+      storageBackend: getActiveLeaderboardBackend(),
+    });
     return true;
   }
 
   // 7. POST /api/laps/submit
   if (pathname === '/api/laps/submit' && req.method === 'POST') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const body = await readJsonBody<LapSubmissionPayload>(req);
     if (!body || !body.driverTag || !body.totalLapTimeMs) {
       sendJson(res, 400, { success: false, message: 'Invalid lap submission payload.' });
@@ -757,37 +765,72 @@ export async function handleApiRequest(
       sessionToken: resolvedToken,
     };
     const circuitKey = (submission.circuitId || 'nordschleife').toLowerCase();
+    const classKey = (submission.vehicleClass || 'GTE').trim().toLowerCase() || 'gte';
     const existingShared = await loadSharedLeaderboardEntries(circuitKey);
-    const sharedLeaderBeforeMs =
+    const sharedOverallLeaderBeforeMs =
       existingShared && existingShared.length > 0 ? existingShared[0].lapTimeMs : Infinity;
+    const sharedClassLeaderBeforeMs = existingShared
+      ? existingShared
+          .filter((item) => ((item.vehicleClass || 'GTE').trim().toLowerCase() || 'gte') === classKey)
+          .reduce((min, item) => Math.min(min, item.lapTimeMs), Infinity)
+      : Infinity;
     if (existingShared && existingShared.length > 0) {
       db.mergeSharedLeaderboardEntries(circuitKey, existingShared);
     }
 
     const result = db.submitLap(submission);
     if (result.accepted && result.entry) {
-      const mergedShared = await saveSharedLeaderboardEntry(
+      const saveStatus = await saveSharedLeaderboardEntryWithStatus(
         result.entry.circuitId,
         result.entry,
         submission.ghostTrajectory,
         result.newWorldRecord
       );
-      if (mergedShared && mergedShared.length > 0) {
+      result.storageBackend = saveStatus.backend;
+      result.persistedShared = isSharedLeaderboardEnabled() ? saveStatus.persisted : true;
+
+      if (saveStatus.persisted && saveStatus.entries.length > 0) {
+        const mergedShared = saveStatus.entries;
         db.mergeSharedLeaderboardEntries(result.entry.circuitId, mergedShared);
         const entryTagKey = result.entry.driverTag.trim().toLowerCase();
         const updated = mergedShared.find(
-          (item) => item.id === result.entry!.id || item.driverTag.trim().toLowerCase() === entryTagKey
+          (item) =>
+            item.id === result.entry!.id ||
+            (item.driverTag.trim().toLowerCase() === entryTagKey &&
+              ((item.vehicleClass || 'GTE').trim().toLowerCase() || 'gte') === classKey)
         );
+        const classEntries = mergedShared.filter(
+          (item) => ((item.vehicleClass || 'GTE').trim().toLowerCase() || 'gte') === classKey
+        );
+        const classRank = classEntries.findIndex(
+          (item) =>
+            item.id === result.entry!.id ||
+            (item.driverTag.trim().toLowerCase() === entryTagKey &&
+              ((item.vehicleClass || 'GTE').trim().toLowerCase() || 'gte') === classKey)
+        ) + 1;
+
         if (updated) {
           result.leaderboardRank = updated.rank;
           result.deltaToLeaderMs = updated.deltaToLeaderMs;
-          result.newWorldRecord =
+          result.classWorldRecord =
+            Boolean(result.newWorldRecord) &&
+            classRank === 1 &&
+            submission.totalLapTimeMs < sharedClassLeaderBeforeMs;
+          result.overallWorldRecord =
             Boolean(result.newWorldRecord) &&
             updated.rank === 1 &&
-            submission.totalLapTimeMs < sharedLeaderBeforeMs;
+            submission.totalLapTimeMs < sharedOverallLeaderBeforeMs;
+          result.newWorldRecord = result.classWorldRecord;
         } else {
+          result.classWorldRecord = false;
+          result.overallWorldRecord = false;
           result.newWorldRecord = false;
         }
+      } else if (isSharedLeaderboardEnabled() && !saveStatus.persisted) {
+        // Shared persistence failed (e.g., Runtime Cache quota exhausted): do NOT falsely confirm global WR.
+        result.classWorldRecord = false;
+        result.overallWorldRecord = false;
+        result.newWorldRecord = false;
       }
     }
     const socialAccount = (resolvedToken ? bodySession?.account : undefined) || authenticatedSession?.auth.account;
@@ -798,6 +841,7 @@ export async function handleApiRequest(
 
   // 8. GET /api/ghost/wr
   if (pathname === '/api/ghost/wr' && req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const circuitId = url.searchParams.get('circuit') || 'nordschleife';
     const vehicleClass = url.searchParams.get('class') || 'GTE';
     const weather = url.searchParams.get('weather') || 'clear';
@@ -845,6 +889,20 @@ export async function handleApiRequest(
       peerId: string;
       driverTag?: string;
       isHost?: boolean;
+      circuit?: string;
+      lapCount?: number;
+      collisionEnabled?: boolean;
+      maxDrivers?: number;
+      isPublic?: boolean;
+      sessionStage?: string;
+      roomConfig?: {
+        circuit?: string;
+        lapCount?: number;
+        collisionEnabled?: boolean;
+        maxDrivers?: number;
+        isPublic?: boolean;
+        sessionStage?: string;
+      };
     }>(req);
 
     if (!body || !body.roomCode || !body.peerId) {
@@ -852,8 +910,28 @@ export async function handleApiRequest(
       return true;
     }
 
-    const result = await joinSharedSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost) ??
-      db.joinSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost);
+    const src = body.roomConfig ?? body;
+    const roomConfig =
+      src &&
+      (src.circuit ||
+        typeof src.lapCount === 'number' ||
+        typeof src.collisionEnabled === 'boolean' ||
+        typeof src.maxDrivers === 'number' ||
+        typeof src.isPublic === 'boolean' ||
+        src.sessionStage)
+        ? {
+            circuit: src.circuit,
+            lapCount: src.lapCount,
+            collisionEnabled: src.collisionEnabled,
+            maxDrivers: src.maxDrivers,
+            isPublic: src.isPublic,
+            sessionStage: src.sessionStage,
+          }
+        : undefined;
+
+    const result =
+      (await joinSharedSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost, roomConfig)) ??
+      db.joinSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost, roomConfig);
     sendJson(res, 200, result);
     return true;
   }

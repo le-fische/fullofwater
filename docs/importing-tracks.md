@@ -1,5 +1,7 @@
 # Importing New Tracks & Maps
 
+> **1:1 Rebuild Standard:** For the full LiDAR + orthophoto satellite verification workflow, coordinate conventions, and Spa-Francorchamps post-mortem covering the 14 bugs to avoid, see [track-building-playbook.md](track-building-playbook.md).
+
 Playbook for bringing a new real-world or custom circuit into Full of Water—covering OSM/DEM data ingestion, spline fairing, zero-bounce elevation smoothing, anti-aliased kerbs, collision partitioning, terrain sculpting, conifer foliage clearance, sectors, and anti-cheat homologation. All values reflect lessons learned across the Nürburgring Nordschleife (`20.71 km`), 24h Gesamtkurs (`25.20 km`), and GP-Strecke (`5.105 km`).
 
 ---

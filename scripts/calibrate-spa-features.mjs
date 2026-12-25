@@ -23,10 +23,9 @@ function inWrappedRange(dist, startM, endM) {
   return s <= e ? d >= s && d <= e : d >= s || d <= e;
 }
 
-// 0. Full-lap 1:1 Spa-Francorchamps elevation model (monotone cubic Hermite PCHIP + 8-pass circular fairing)
-// Eliminates SRTM 30m vertical artifacts (-16% No-Name cliff, smeared Raidillon crest, Kemmel lumps,
-// Stavelot bounce, Blanchimont dip/hump, and Bus Stop crater) across all 1,399 samples while keeping 100% of XZ intact.
-{
+// 0. Full-lap 1:1 Spa-Francorchamps elevation model (monotone cubic Hermite PCHIP + 80-pass circular fairing)
+// ONLY runs when Wallonia 50cm bare-earth LiDAR has not been loaded into osm_spa_francorchamps.json.
+if (!osm.lidarSource) {
   const anchorPairs = [
     [0, 419.80],      // Start/Finish straight (+2.45% uphill climb)
     [180, 424.20],    // Mid F1 straight
@@ -143,65 +142,137 @@ features.kerbPalette = {
 
 features.kerbZones = [
   // T1 La Source hairpin (Right)
-  { startM: 365, endM: 430, driverSide: 'right' },
-  { startM: 405, endM: 490, driverSide: 'left' },
+  { startM: 365, endM: 430, driverSide: 'right', style: 'flat_modern', widthM: 1.30, heightM: 0.024 },
+  { startM: 405, endM: 490, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.032 },
 
   // T2 Eau Rouge (Left) -> T3/T4 Raidillon (Right -> Left crest -> Kemmel exit)
-  { startM: 1005, endM: 1110, driverSide: 'left', style: 'flat_modern' },
-  { startM: 1095, endM: 1255, driverSide: 'right', style: 'flat_modern' },
-  { startM: 1235, endM: 1385, driverSide: 'left', style: 'flat_modern' },
-  { startM: 1320, endM: 1435, driverSide: 'right', style: 'flat_modern' },
+  { startM: 1005, endM: 1110, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.052 },
+  { startM: 1095, endM: 1255, driverSide: 'right', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
+  { startM: 1235, endM: 1385, driverSide: 'left', style: 'flat_modern', widthM: 1.30, heightM: 0.024 },
+  { startM: 1320, endM: 1435, driverSide: 'right', style: 'flat_modern', widthM: 1.25, heightM: 0.022 },
 
   // T5-T6 Les Combes & T7 Malmedy
-  { startM: 2405, endM: 2475, driverSide: 'right' },
-  { startM: 2465, endM: 2565, driverSide: 'left' },
-  { startM: 2555, endM: 2635, driverSide: 'right' },
-  { startM: 2640, endM: 2710, driverSide: 'right' },
-  { startM: 2690, endM: 2765, driverSide: 'left' },
+  { startM: 2405, endM: 2475, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.38, heightM: 0.048 },
+  { startM: 2465, endM: 2565, driverSide: 'left', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
+  { startM: 2555, endM: 2635, driverSide: 'right', style: 'wide_exit', widthM: 1.75, heightM: 0.032 },
+  { startM: 2640, endM: 2710, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.38, heightM: 0.048 },
+  { startM: 2690, endM: 2765, driverSide: 'left', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
 
   // T8 Bruxelles / Rivage
-  { startM: 2990, endM: 3155, driverSide: 'right' },
-  { startM: 3115, endM: 3215, driverSide: 'left' },
+  { startM: 2990, endM: 3155, driverSide: 'right', style: 'low_profile', widthM: 1.22, heightM: 0.022 },
+  { startM: 3115, endM: 3215, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.034 },
 
   // T9 Speaker's Corner / No-Name
-  { startM: 3270, endM: 3340, driverSide: 'left' },
-  { startM: 3325, endM: 3405, driverSide: 'right' },
+  { startM: 3270, endM: 3340, driverSide: 'left', style: 'low_profile', widthM: 1.22, heightM: 0.022 },
+  { startM: 3325, endM: 3405, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
 
-  // T10-T11 Pouhon Double Left (covers both apexes through T11 exit)
-  { startM: 3775, endM: 4145, driverSide: 'left' },
-  { startM: 3840, endM: 4185, driverSide: 'right' },
+  // T10-T11 Pouhon Double Left (sweeping double-apex inside + wide exit kerb with Astroturf)
+  { startM: 3775, endM: 4145, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.044 },
+  { startM: 3840, endM: 4185, driverSide: 'right', style: 'wide_exit', widthM: 1.90, heightM: 0.032 },
 
   // T12-T13 Campus / Fagnes
-  { startM: 4455, endM: 4585, driverSide: 'right' },
-  { startM: 4560, endM: 4735, driverSide: 'left' },
-  { startM: 4710, endM: 4805, driverSide: 'right' },
+  { startM: 4455, endM: 4585, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.050 },
+  { startM: 4560, endM: 4735, driverSide: 'left', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
+  { startM: 4710, endM: 4805, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
 
   // T14-T15 Stavelot
-  { startM: 4915, endM: 5015, driverSide: 'right' },
-  { startM: 4995, endM: 5095, driverSide: 'left' },
-  { startM: 5115, endM: 5245, driverSide: 'right' },
-  { startM: 5205, endM: 5310, driverSide: 'left' },
+  { startM: 4915, endM: 5015, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.048 },
+  { startM: 4995, endM: 5095, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.034 },
+  { startM: 5115, endM: 5245, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.35, heightM: 0.042 },
+  { startM: 5205, endM: 5310, driverSide: 'left', style: 'flat_modern', widthM: 1.65, heightM: 0.022 },
 
   // Courbe Paul Frere
-  { startM: 5310, endM: 5375, driverSide: 'right' },
-  { startM: 5355, endM: 5435, driverSide: 'left' },
+  { startM: 5310, endM: 5375, driverSide: 'right', style: 'low_profile', widthM: 1.25, heightM: 0.022 },
+  { startM: 5355, endM: 5435, driverSide: 'left', style: 'flat_modern', widthM: 1.40, heightM: 0.024 },
 
   // T16-T17 Blanchimont
-  { startM: 6110, endM: 6255, driverSide: 'left' },
-  { startM: 6180, endM: 6320, driverSide: 'right' },
+  { startM: 6110, endM: 6255, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.35, heightM: 0.038 },
+  { startM: 6180, endM: 6320, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.030 },
 
-  // T18-T19 Bus Stop Chicane (keep Driver Right clear past 6765m so pit entry peels cleanly before T19)
-  { startM: 6720, endM: 6765, driverSide: 'right', style: 'high_sausage' },
-  { startM: 6780, endM: 6850, driverSide: 'left', style: 'sawtooth_fia' },
+  // T18-T19 Bus Stop Chicane (keep Driver Right clear 6765..6822m for pit entry, then long exit kerb onto S/F straight)
+  { startM: 6720, endM: 6765, driverSide: 'right', style: 'high_sausage', widthM: 1.45, heightM: 0.064 },
+  { startM: 6780, endM: 6850, driverSide: 'left', style: 'high_sausage', widthM: 1.45, heightM: 0.064 },
+  { startM: 6822, endM: 6948, driverSide: 'right', style: 'wide_exit', widthM: 1.55, heightM: 0.028 },
 ];
 
-// Style authentic Spa grandstands & strip OSM grandstand blocks that duplicate Modular_PitBuilding
-// or encroach into the F1/Endurance pit lanes (e.g., Stand F1, Stand Endurance)
+// 1A. Phase 2 Special Spa Track Markings, 3D Sausage Kerbs, Astroturf, Endurance Grid, DRS & 2024 Asphalt
+features.sausageKerbs = [
+  { startM: 2428, endM: 2448, driverSide: 'right', offsetFromEdgeM: 1.58, widthM: 0.44, heightM: 0.075 },
+  { startM: 2495, endM: 2518, driverSide: 'left', offsetFromEdgeM: 1.58, widthM: 0.44, heightM: 0.075 },
+  { startM: 2655, endM: 2678, driverSide: 'right', offsetFromEdgeM: 1.58, widthM: 0.44, heightM: 0.075 },
+  { startM: 4505, endM: 4528, driverSide: 'right', offsetFromEdgeM: 1.58, widthM: 0.44, heightM: 0.075 },
+  { startM: 4625, endM: 4650, driverSide: 'left', offsetFromEdgeM: 1.58, widthM: 0.44, heightM: 0.075 },
+  { startM: 4948, endM: 4972, driverSide: 'right', offsetFromEdgeM: 1.58, widthM: 0.44, heightM: 0.075 },
+  { startM: 6730, endM: 6756, driverSide: 'right', offsetFromEdgeM: 1.60, widthM: 0.44, heightM: 0.078 },
+  { startM: 6792, endM: 6820, driverSide: 'left', offsetFromEdgeM: 1.60, widthM: 0.44, heightM: 0.078 },
+];
+
+features.astroStrips = [
+  { startM: 425, endM: 488, driverSide: 'left', innerOffsetM: 1.85, widthM: 1.65 },
+  { startM: 2698, endM: 2762, driverSide: 'left', innerOffsetM: 1.80, widthM: 1.50 },
+  { startM: 3910, endM: 4165, driverSide: 'right', innerOffsetM: 1.90, widthM: 1.75 },
+  { startM: 5208, endM: 5295, driverSide: 'left', innerOffsetM: 1.65, widthM: 1.40 },
+  { startM: 6195, endM: 6315, driverSide: 'right', innerOffsetM: 1.80, widthM: 1.55 },
+  { startM: 6842, endM: 6926, driverSide: 'right', innerOffsetM: 1.58, widthM: 1.25 },
+];
+
+features.drsZones = [
+  { id: 1, detectionM: 940, activationM: 1500, endM: 2360, boardDriverSide: 'left' },
+  { id: 2, detectionM: 6540, activationM: 6885, endM: 340, boardDriverSide: 'left' },
+];
+
+features.secondaryGrid = {
+  label: 'Endurance Grid',
+  startLineM: 745,
+  slotCount: 16,
+  spacingM: 8.0,
+  staggerM: 2.6,
+};
+
+features.resurfacedZones = [
+  { startM: 340, endM: 1450, intensity: 1.0 },
+  { startM: 2380, endM: 2720, intensity: 0.9 },
+  { startM: 3740, endM: 4160, intensity: 1.0 },
+  { startM: 6640, endM: 6900, intensity: 0.95 },
+];
+
+features.brakingRubberZones = [
+  { startM: 260, endM: 375, intensity: 1.0 },
+  { startM: 2260, endM: 2425, intensity: 1.0 },
+  { startM: 2890, endM: 3005, intensity: 0.85 },
+  { startM: 4830, endM: 4935, intensity: 0.85 },
+  { startM: 6560, endM: 6730, intensity: 1.0 },
+];
+
+// Style authentic Spa grandstands, add Gold 2–4 & Silver 2 from spline coordinates, and strip OSM duplicates
+// that encroach into F1/Endurance pit lanes (e.g., Stand F1, Stand Endurance)
+const synthStandLabels = new Set(['gold 2', 'gold 3', 'gold 4', 'silver 2']);
+const sampleTrackAtDr = (distM, latDr) => {
+  const f = (((distM % totalM) + totalM) % totalM) / stepM;
+  const i0 = Math.floor(f) % N;
+  const i1 = (i0 + 1) % N;
+  const frac = f - Math.floor(f);
+  const p0 = osm.points[i0];
+  const p1 = osm.points[i1];
+  const cx = p0[0] + (p1[0] - p0[0]) * frac;
+  const cz = p0[2] + (p1[2] - p0[2]) * frac;
+  const tx = p1[0] - p0[0];
+  const tz = p1[2] - p0[2];
+  const tl = Math.hypot(tx, tz) || 1;
+  const drX = -tz / tl;
+  const drZ = tx / tl;
+  return {
+    x: Number((cx + drX * latDr).toFixed(2)),
+    z: Number((cz + drZ * latDr).toFixed(2)),
+    yawRad: Number(Math.atan2(tx / tl, tz / tl).toFixed(4)),
+  };
+};
 if (Array.isArray(features.grandstands)) {
   features.grandstands = features.grandstands
     .filter((gs) => {
       const lbl = (gs.label || '').toLowerCase();
       if (lbl === 'stand f1' || lbl === 'stand endurance') return false;
+      if (synthStandLabels.has(lbl)) return false;
       return true;
     })
     .map((gs) => {
@@ -212,18 +283,61 @@ if (Array.isArray(features.grandstands)) {
       else if ((gs.tiers || 8) <= 6) style = 'tiered_terrace';
       return { ...gs, style };
     });
+
+  const synthSpecs = [
+    { distM: 200, latDr: -31, lengthM: 78, widthM: 18, heightM: 10.5, tiers: 9, style: 'cantilever_modern', label: 'Gold 2' },
+    { distM: 315, latDr: -32, lengthM: 62, widthM: 17, heightM: 10.0, tiers: 9, style: 'cantilever_modern', label: 'Gold 3' },
+    { distM: 520, latDr: -34, lengthM: 64, widthM: 17, heightM: 9.5, tiers: 8, style: 'historic_covered', label: 'Gold 4' },
+    { distM: 910, latDr: -36, lengthM: 82, widthM: 18, heightM: 10.5, tiers: 9, style: 'historic_covered', label: 'Silver 2' },
+  ];
+  for (const s of synthSpecs) {
+    const pos = sampleTrackAtDr(s.distM, s.latDr);
+    features.grandstands.push({
+      x: pos.x,
+      z: pos.z,
+      lengthM: s.lengthM,
+      widthM: s.widthM,
+      yawRad: pos.yawRad,
+      heightM: s.heightM,
+      tiers: s.tiers,
+      style: s.style,
+      label: s.label,
+    });
+  }
 }
 
-// 1B. Authentic FIA barrier zones strictly aligned to real-life wall locations (no invented barriers inside runoffs)
+// 1B. Phase 3 Authentic 1:1 FIA Safety Barriers (aligned to real Wallonia 25cm orthophotos & 2022+ Spa spec)
 features.barrierZones = [
-  { startM: 6965, endM: 310, driverSide: 'right', style: 'pit_wall_fia', offsetM: 8.70, heightM: 3.35 },
-  { startM: 6920, endM: 325, driverSide: 'left', style: 'concrete_catch_fence', heightM: 3.65 },
-  { startM: 940, endM: 1310, driverSide: 'left', style: 'concrete_catch_fence', heightM: 3.65 },
-  { startM: 355, endM: 485, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
-  { startM: 2390, endM: 2515, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
-  { startM: 3005, endM: 3180, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
-  { startM: 3785, endM: 4140, driverSide: 'right', style: 'tyre_wall', heightM: 0.96 },
-  { startM: 6115, endM: 6335, driverSide: 'right', style: 'tyre_wall', heightM: 0.96 },
+  // Concrete Pit Wall + FIA Catch Fence + inward track-side angled overhang
+  { startM: 6955, endM: 310, driverSide: 'right', style: 'pit_wall_fia', offsetM: 8.70, heightM: 3.45, hasOverhang: true },
+
+  // Spectator Zone Concrete + 3.65m-3.75m FIA Catch Fencing with angled overhangs
+  { startM: 6860, endM: 350, driverSide: 'left', style: 'concrete_catch_fence', heightM: 3.65, hasOverhang: true },
+  { startM: 560, endM: 960, driverSide: 'left', style: 'concrete_catch_fence', heightM: 3.65, hasOverhang: true },
+  { startM: 965, endM: 1470, driverSide: 'left', style: 'concrete_catch_fence', heightM: 3.75, hasOverhang: true },
+
+  // High-Speed Interlocking TecPro Impact Barriers
+  { startM: 1215, endM: 1460, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
+  { startM: 1265, endM: 1510, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
+  { startM: 2385, endM: 2465, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
+  { startM: 2500, endM: 2665, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
+  { startM: 2645, endM: 2765, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
+  { startM: 3790, endM: 4175, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
+  { startM: 6195, endM: 6425, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
+  { startM: 6665, endM: 6825, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
+
+  // Conveyor-Belt-Fronted Tire Walls
+  { startM: 355, endM: 555, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
+  { startM: 3015, endM: 3200, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
+  { startM: 4470, endM: 4610, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
+  { startM: 4650, endM: 4800, driverSide: 'right', style: 'tyre_wall', heightM: 0.96 },
+  { startM: 4935, endM: 5320, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
+
+  // Triple-Beam Corrugated Steel Armco Guardrails (both sides)
+  { startM: 1595, endM: 2380, driverSide: 'both', style: 'armco', heightM: 0.95 },
+  { startM: 3405, endM: 3775, driverSide: 'both', style: 'armco', heightM: 0.95 },
+  { startM: 4190, endM: 4460, driverSide: 'both', style: 'armco', heightM: 0.95 },
+  { startM: 5610, endM: 6010, driverSide: 'both', style: 'armco', heightM: 0.95 },
 ];
 
 // 2. Clean 1:1 runoff surface & smooth continuous barrier setbacks per 5m sample
@@ -254,87 +368,87 @@ for (let i = 0; i < N; i++) {
   let lb = 4.6;
   let rb = 4.6;
 
-  // Driver-Right F1 pit corridor (6755..1645m): surveyed non-parallel pit roadway takes over behind suppressed main Armco.
-  if (inWrappedRange(d, 6755, 1645)) {
+  // Driver-Right F1 pit corridor (6755..1585m): surveyed non-parallel pit roadway takes over behind suppressed main Armco.
+  if (inWrappedRange(d, 6755, 1585)) {
     ls = 2;
     lb = 1.2;
-  } else if (d >= 6730 && d < 6755) {
-    ls = 0; // Aerial green grass triangle inside T18 before pit entry pocket
+  } else if (d >= 6705 && d < 6755) {
+    ls = 6; // T18 inside teal triangle directly verified on Wallonia 25cm orthophoto
     lb = 4.6;
   }
   if (inWrappedRange(d, 6835, 360)) {
     rb = 5.4;
   }
 
-  // La Source Hairpin (355..475m): Driver Left tarmac escape straight-on + outer exit gravel trap.
-  if (d >= 355 && d < 420) rs = 2;
-  else if (d >= 420 && d <= 475) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 14.0, smoothEnvelope(d, 355, 420, 75, 50)));
-  rb = Math.max(rb, lerp(4.6, 12.2, smoothEnvelope(d, 415, 475, 55, 70)));
+  // T1 La Source Hairpin (355..560m Driver-LEFT): tarmac escape straight-on + wide 2022+ outer gravel trap.
+  if (d >= 355 && d < 410) rs = 2;
+  else if (d >= 410 && d <= 560) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 15.0, smoothEnvelope(d, 355, 410, 75, 50)));
+  rb = Math.max(rb, lerp(4.6, 16.0, smoothEnvelope(d, 410, 560, 65, 85)));
 
-  // Eau Rouge -> Raidillon (950..1430m): Driver Left Spa Belgian Red/Yellow/Black apron (surf 7).
-  if (d >= 950 && d <= 1430) rs = 7;
-  rb = Math.max(rb, lerp(4.6, 8.2, smoothEnvelope(d, 950, 1430, 50, 55)));
-  if (d >= 1010 && d <= 1430) {
-    const peakT = smoothstep01(1 - Math.abs(d - 1220) / 210);
-    rb = Math.max(rb, lerp(8.2, 18.0, peakT));
-  }
+  // T2-T4 Eau Rouge -> Raidillon (965..1470m Driver-LEFT): Belgian apron (965..1235m) + wide asphalt grandstand apron (1235..1470m). ZERO gravel at Raidillon!
+  if (d >= 965 && d < 1235) rs = 7;
+  else if (d >= 1235 && d <= 1470) rs = 2;
+  rb = Math.max(rb, lerp(4.6, 18.5, smoothEnvelope(d, 965, 1235, 95, 70)));
+  rb = Math.max(rb, lerp(4.6, 17.5, smoothEnvelope(d, 1235, 1470, 70, 85)));
 
-  // Kemmel Straight gentle clearances (1645..2385m)
-  if (d >= 1645 && d < 2385) {
+  // Kemmel Straight gentle clearances (1585..2385m)
+  if (d >= 1585 && d < 2385) {
     lb = Math.max(lb, 5.0);
     rb = Math.max(rb, 5.2);
   }
 
-  // Les Combes & Malmedy (2385..2760m)
-  if (d >= 2385 && d <= 2520) rs = 1;
-  rb = Math.max(rb, lerp(4.8, 16.0, smoothEnvelope(d, 2385, 2515, 75, 65)));
+  // T5-T7 Les Combes & Malmedy (2385..2775m):
+  // Driver-LEFT T5 escape tarmac (2385..2455m); NO gravel on Driver-LEFT inside T6 (2455..2645m stays natural grass).
+  if (d >= 2385 && d <= 2455) rs = 2;
+  rb = Math.max(rb, lerp(4.8, 15.5, smoothEnvelope(d, 2385, 2455, 75, 65)));
+  // Driver-RIGHT T6 outer gravel (2500..2675m)
+  if (d >= 2500 && d <= 2675) ls = 1;
+  lb = Math.max(lb, lerp(4.8, 16.5, smoothEnvelope(d, 2500, 2670, 70, 70)));
+  // Driver-LEFT T7 Malmedy outer gravel (2645..2775m)
+  if (d >= 2645 && d <= 2775) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 16.0, smoothEnvelope(d, 2645, 2770, 70, 75)));
 
-  if (d >= 2510 && d <= 2635) ls = 1;
-  lb = Math.max(lb, lerp(4.8, 13.0, smoothEnvelope(d, 2510, 2630, 65, 65)));
+  // T8 Bruxelles / Rivage (3015..3205m) -> deep outer gravel on Driver-LEFT
+  if (d >= 3015 && d <= 3205) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 18.5, smoothEnvelope(d, 3015, 3200, 85, 85)));
 
-  if (d >= 2640 && d <= 2755) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 14.0, smoothEnvelope(d, 2640, 2750, 65, 70)));
+  // T9 Speaker's Corner / No-Name (3265..3395m) -> paved tarmac runoff on Driver-RIGHT (ZERO gravel!)
+  if (d >= 3265 && d <= 3395) ls = 2;
+  lb = Math.max(lb, lerp(4.6, 14.5, smoothEnvelope(d, 3265, 3390, 75, 75)));
 
-  // Bruxelles / Rivage (2990..3190m) -> deep outer gravel on Driver Left
-  if (d >= 2990 && d <= 3190) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 18.0, smoothEnvelope(d, 2990, 3185, 85, 85)));
+  // T10-T11 Pouhon (3785..4185m) -> Driver-LEFT stays green grass; Driver-RIGHT is full 2022+ gravel trap!
+  if (d >= 3785 && d <= 4185) ls = 1;
+  lb = Math.max(lb, lerp(4.6, 20.0, smoothEnvelope(d, 3785, 4180, 95, 95)));
 
-  // Speaker's Corner / No-Name (3265..3405m) -> outer gravel on Driver Right
-  if (d >= 3265 && d <= 3405) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 15.0, smoothEnvelope(d, 3265, 3400, 75, 75)));
+  // T12-T13 Campus / Fagnes (4470..4805m)
+  if (d >= 4470 && d <= 4615) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 17.5, smoothEnvelope(d, 4470, 4610, 80, 75)));
+  if (d >= 4650 && d <= 4805) ls = 1;
+  lb = Math.max(lb, lerp(4.6, 15.5, smoothEnvelope(d, 4650, 4800, 75, 75)));
 
-  // Pouhon T10-T11 (3765..4185m) -> wide outer tarmac runoff + T11 exit gravel on Driver Right
-  if (d >= 3765 && d <= 4045) ls = 2;
-  else if (d > 4045 && d <= 4185) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 18.0, smoothEnvelope(d, 3765, 4045, 90, 80)));
-  lb = Math.max(lb, lerp(4.6, 15.5, smoothEnvelope(d, 4020, 4175, 70, 80)));
+  // T14-T15 Stavelot (4935..5325m) -> continuous massive 2022+ gravel trap wrapping BOTH T14 & T15,
+  // tapering into narrow outer gravel along Courbe Paul Frère (5325..5605m).
+  if (d >= 4935 && d <= 5325) rs = 1;
+  else if (d > 5325 && d <= 5605) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 20.0, smoothEnvelope(d, 4935, 5320, 90, 85)));
+  rb = Math.max(rb, lerp(4.6, 11.5, smoothEnvelope(d, 5325, 5460, 60, 80)));
+  rb = Math.max(rb, lerp(4.6, 7.5, smoothEnvelope(d, 5460, 5600, 60, 70)));
 
-  // Campus / Fagnes (4465..4800m)
-  if (d >= 4465 && d <= 4625) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 16.0, smoothEnvelope(d, 4465, 4620, 80, 70)));
+  // T16-T17 Blanchimont (6015..6430m Driver-RIGHT): gravel (6015..6120), tarmac (6120..6200), massive 2022+ gravel (6200..6430)
+  if (d >= 6015 && d < 6120) ls = 1;
+  else if (d >= 6120 && d < 6200) ls = 2;
+  else if (d >= 6200 && d <= 6430) ls = 1;
+  lb = Math.max(lb, lerp(4.6, 13.5, smoothEnvelope(d, 6015, 6195, 75, 65)));
+  lb = Math.max(lb, lerp(4.6, 19.5, smoothEnvelope(d, 6200, 6425, 80, 95)));
 
-  if (d >= 4650 && d <= 4800) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 14.0, smoothEnvelope(d, 4650, 4795, 70, 70)));
-
-  // Stavelot T14-T15 (4920..5275m)
-  if (d >= 4920 && d <= 5130) rs = 1;
-  else if (d > 5130 && d <= 5275) rs = 2;
-  rb = Math.max(rb, lerp(4.6, 18.0, smoothEnvelope(d, 4920, 5130, 85, 75)));
-  rb = Math.max(rb, lerp(4.6, 14.5, smoothEnvelope(d, 5100, 5270, 65, 80)));
-
-  // Blanchimont (6085..6355m) -> wide high-speed tarmac + outer gravel on Driver Right
-  if (d >= 6085 && d <= 6255) ls = 2;
-  else if (d > 6255 && d <= 6355) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 17.0, smoothEnvelope(d, 6085, 6250, 85, 75)));
-  lb = Math.max(lb, lerp(4.6, 15.5, smoothEnvelope(d, 6235, 6350, 65, 80)));
-
-  // Bus Stop Chicane outer left runoff (Driver Left)
-  if (d >= 6690 && d <= 6845) rs = 2;
+  // T18-T19 Bus Stop Chicane outer left runoff (Driver-LEFT): Belgian apron (6665..6785) + tarmac (6785..6845)
+  if (d >= 6665 && d < 6785) rs = 7;
+  else if (d >= 6785 && d <= 6845) rs = 2;
   if (d >= 6600 && d <= 6755) {
-    rb = Math.max(rb, lerp(4.6, 13.5, smoothEnvelope(d, 6690, 6755, 80, 0)));
+    rb = Math.max(rb, lerp(4.6, 13.8, smoothEnvelope(d, 6665, 6755, 75, 0)));
   } else if (d > 6755 && d < 6798) {
-    rb = lerp(13.5, 2.8, (d - 6755) / 43);
+    rb = lerp(13.8, 2.8, (d - 6755) / 43);
   } else if (d >= 6798 && d <= 6860) {
     rb = lerp(2.8, 5.4, smoothstep01((d - 6798) / 62));
   }
@@ -363,7 +477,7 @@ const smoothArr = (arr, protectFn, passes = 6) => {
 
 features.leftSurface = leftSurface;
 features.rightSurface = rightSurface;
-features.leftBarrierM = smoothArr(leftBarrierM, (d) => inWrappedRange(d, 6750, 1650), 6);
+features.leftBarrierM = smoothArr(leftBarrierM, (d) => inWrappedRange(d, 6750, 1590), 6);
 features.rightBarrierM = smoothArr(rightBarrierM, (d) => d >= 6793 && d <= 6802, 4);
 
 // 3. Remove oversized synthetic 114m Raidillon landmark (authentic OSM Tribune Raidillon grandstand already stands overlooking Raidillon)
@@ -393,18 +507,8 @@ if (Array.isArray(features.buildings)) {
   });
 }
 
-// 4. Clean Spa footbridges / gantries (minimal structural bridges without fake text banners)
+// 4. Clean Spa steel-truss sponsor footbridges (Kemmel Straight & Blanchimont — zero text banner planes)
 features.bridges = [
-  {
-    distanceM: 6970,
-    widthM: 24,
-    spanM: 24,
-    heightClearanceM: 6.8,
-    style: 'truss',
-    label: '',
-    colorHex: 12131356,
-    textColor: '#facc15',
-  },
   {
     distanceM: 1850,
     widthM: 22,
@@ -412,31 +516,70 @@ features.bridges = [
     heightClearanceM: 6.8,
     style: 'truss',
     label: '',
-    colorHex: 1973803,
+    colorHex: 0x0b4f3a,
     textColor: '#facc15',
   },
   {
-    distanceM: 5620,
+    distanceM: 6050,
     widthM: 22,
     spanM: 22,
     heightClearanceM: 6.8,
     style: 'truss',
     label: '',
-    colorHex: 10034203,
+    colorHex: 0x14532d,
     textColor: '#f8fafc',
   },
 ];
 
-// 5. Surveyed 107-node Non-Parallel Spa F1 Pit Roadway (OSM Ways 323851541 + 126807525)
-// Sweeps around outside of Bus Stop T19 -> F1 Pit Building straight -> inside La Source hairpin ->
-// down Endurance -> wide around Eau Rouge & Raidillon -> long white blend merge onto Kemmel Straight.
+// 4B. Phase 4 Spa Infrastructure (Start-Light Gantry, Historic Endurance Pit Complex, Eau Rouge Culvert, 18 Digital Marshal Panels)
+features.startGantry = { distanceM: 0, heightClearanceM: 6.4, lightPods: 5 };
+features.endurancePitComplex = {
+  startM: 605,
+  endM: 895,
+  driverSide: 'right',
+  frontOffsetFromTrackM: 17.8,
+  bayCount: 20,
+  depthM: 9.2,
+  heightM: 7.8,
+};
+features.streamCulvert = {
+  distanceM: 1055,
+  leftBankOffsetM: 14.0,
+  rightBankOffsetM: 29.5,
+  widthM: 8.5,
+  streamExtendM: 42.0,
+};
+features.marshalLightPanels = [
+  { distanceM: 150, driverSide: 'left' },
+  { distanceM: 440, driverSide: 'left' },
+  { distanceM: 860, driverSide: 'left' },
+  { distanceM: 1085, driverSide: 'left' },
+  { distanceM: 1380, driverSide: 'left' },
+  { distanceM: 1780, driverSide: 'left' },
+  { distanceM: 2360, driverSide: 'left' },
+  { distanceM: 2720, driverSide: 'right' },
+  { distanceM: 3080, driverSide: 'left' },
+  { distanceM: 3360, driverSide: 'right' },
+  { distanceM: 3780, driverSide: 'right' },
+  { distanceM: 4120, driverSide: 'right' },
+  { distanceM: 4560, driverSide: 'left' },
+  { distanceM: 4960, driverSide: 'left' },
+  { distanceM: 5350, driverSide: 'right' },
+  { distanceM: 5880, driverSide: 'left' },
+  { distanceM: 6340, driverSide: 'left' },
+  { distanceM: 6680, driverSide: 'right' },
+];
+
+// 5. Satellite-Verified Non-Parallel Spa F1 Pit Roadway (SPW Wallonia 25cm EPSG:3812 Orthophoto Trace)
+// Sweeps smoothly past Bus Stop T18->T19 -> F1 Pit Building straight -> inside La Source hairpin ->
+// down Endurance -> wide around Eau Rouge -> ONE continuous smooth Raidillon->Kemmel exit curve.
 const SPA_SURVEYED_PIT_MID_XZ = [
-  [-268.5, -499.43], [-263.71, -499.56], [-258.71, -500.34], [-254.66, -501.7], [-252.22, -502.79],
-  [-249.9, -504.45], [-246.61, -507.66], [-244.38, -510.83], [-242.69, -514.27],
-  [-241.09, -519.26], [-240.58, -523.14], [-240.86, -528.67], [-241.57, -533.0],
-  [-243.25, -537.51], [-250.47, -553.34], [-257.55, -567.32], [-269.59, -588.64],
-  [-283.88, -613.55], [-287.63, -620.25], [-291.67, -625.5], [-305.48, -640.85],
-  [-319.37, -655.94], [-322.98, -659.92], [-328.19, -665.2], [-334.41, -675.77],
+  // Bus Stop pit entry (pixel-exact 110° sweep from grid_bus_stop.jpg, full drivable width)
+  [-284.0, -503.0], [-270.0, -504.0], [-258.0, -507.0], [-249.0, -513.0],
+  [-244.0, -523.0], [-243.0, -534.0], [-247.0, -547.0], [-256.0, -565.0],
+  [-269.0, -588.0], [-284.0, -613.0], [-304.0, -638.0], [-322.0, -658.0],
+  [-335.0, -674.0],
+  // F1 Pit Building straight -> La Source inside loop -> Endurance descent -> Eau Rouge
   [-340.25, -686.57], [-382.56, -760.18], [-487.89, -947.61], [-496.91, -963.15],
   [-500.27, -970.53], [-501.34, -976.91], [-500.96, -981.54], [-499.45, -985.73],
   [-496.79, -989.76], [-492.62, -992.99], [-487.88, -995.35], [-479.9, -994.66],
@@ -446,16 +589,10 @@ const SPA_SURVEYED_PIT_MID_XZ = [
   [-301.22, -889.73], [-293.1, -885.41], [-284.37, -880.82], [-278.15, -876.23],
   [-271.1, -870.24], [-258.48, -858.87], [-246.29, -845.95], [-233.64, -831.59],
   [-220.35, -815.57], [-193.9, -785.17], [-187.48, -777.76], [-97.58, -670.61],
-  [-74.94, -644.08], [-67.35, -635.04], [-61.53, -627.12], [-57.35, -621.97],
-  [-47.55, -612.0], [-42.36, -607.73], [-37.84, -604.52], [-28.91, -595.07],
-  [-13.83, -579.03], [-4.52, -569.03], [5.14, -558.87], [31.58, -531.64],
-  [41.32, -520.61], [45.81, -513.59], [49.03, -507.45], [51.86, -500.98],
-  [57.38, -485.23], [59.28, -477.37], [60.62, -470.13], [60.83, -465.26],
-  [60.87, -460.02], [60.83, -450.28], [61.15, -437.29], [61.66, -430.56],
-  [62.52, -424.31], [63.97, -416.1], [66.13, -405.88], [69.75, -396.15],
-  [72.43, -389.75], [75.84, -383.6], [98.78, -346.18], [122.59, -308.76],
-  [128.28, -301.02], [135.15, -292.97], [150.41, -276.47], [173.61, -252.26],
-  [189.23, -235.13],
+  // Raidillon pit exit: ONE smooth continuous curve tracing dark tarmac lane (grid_raidillon.jpg)
+  [-80.0, -640.0], [-55.0, -605.0], [-25.0, -578.0], [8.0, -548.0],
+  [34.0, -514.0], [49.0, -482.0], [57.0, -452.0], [70.0, -412.0],
+  [95.0, -372.0], [125.0, -330.0], [156.0, -290.0], [186.0, -252.0],
 ];
 
 function sampleCentripetalCatmullRomXZ(ctrlPts, targetStepM = 5.0) {
@@ -517,12 +654,42 @@ function sampleCentripetalCatmullRomXZ(ctrlPts, targetStepM = 5.0) {
 
 const getSpaTrackWidthAt = (wrappedDist) => {
   const wd = ((wrappedDist % totalM) + totalM) % totalM;
-  if (inWrappedRange(wd, 6835, 360)) return 14.5;
-  if (wd >= 6690 && wd < 6835) return 14.0;
-  if (wd > 360 && wd < 480) return lerp(14.5, 13.0, (wd - 360) / 120);
-  if (wd >= 480 && wd <= 1430) return 13.0;
-  if (wd > 1430 && wd < 1700) return lerp(13.0, 12.5, (wd - 1430) / 270);
-  return 12.5;
+  const cosB = (a, b, t) => lerp(a, b, 0.5 * (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, t)))));
+  if (wd >= 6835 || wd <= 345) return 14.5;
+  if (wd <= 375) return cosB(14.5, 15.5, (wd - 345) / 30);
+  if (wd <= 415) return 15.5;
+  if (wd <= 510) return cosB(15.5, 12.8, (wd - 415) / 95);
+  if (wd <= 960) return 12.8;
+  if (wd <= 1010) return cosB(12.8, 12.5, (wd - 960) / 50);
+  if (wd <= 1240) return 12.5;
+  if (wd <= 1280) return cosB(12.5, 13.2, (wd - 1240) / 40);
+  if (wd <= 1420) return 13.2;
+  if (wd <= 1470) return cosB(13.2, 12.5, (wd - 1420) / 50);
+  if (wd <= 2380) return 12.5;
+  if (wd <= 2420) return cosB(12.5, 12.2, (wd - 2380) / 40);
+  if (wd <= 2780) return 12.2;
+  if (wd <= 2980) return cosB(12.2, 12.5, (wd - 2780) / 200);
+  if (wd <= 3030) return cosB(12.5, 14.2, (wd - 2980) / 50);
+  if (wd <= 3150) return 14.2;
+  if (wd <= 3210) return cosB(14.2, 12.2, (wd - 3150) / 60);
+  if (wd <= 3400) return 12.2;
+  if (wd <= 3740) return cosB(12.2, 12.5, (wd - 3400) / 340);
+  if (wd <= 3800) return cosB(12.5, 13.5, (wd - 3740) / 60);
+  if (wd <= 4120) return 13.5;
+  if (wd <= 4180) return cosB(13.5, 12.5, (wd - 4120) / 60);
+  if (wd <= 4440) return 12.5;
+  if (wd <= 4475) return cosB(12.5, 12.4, (wd - 4440) / 35);
+  if (wd <= 4800) return 12.4;
+  if (wd <= 4920) return cosB(12.4, 12.5, (wd - 4800) / 120);
+  if (wd <= 4970) return cosB(12.5, 13.2, (wd - 4920) / 50);
+  if (wd <= 5260) return 13.2;
+  if (wd <= 5320) return cosB(13.2, 12.5, (wd - 5260) / 60);
+  if (wd <= 6640) return 12.5;
+  if (wd <= 6690) return cosB(12.5, 13.8, (wd - 6640) / 50);
+  if (wd <= 6735) return 13.8;
+  if (wd <= 6750) return cosB(13.8, 13.0, (wd - 6735) / 15);
+  if (wd <= 6810) return 13.0;
+  return cosB(13.0, 14.5, (wd - 6810) / 25);
 };
 
 const projectMonotonicUnwrapped = (x, z, minUnw, maxUnw) => {
@@ -595,35 +762,33 @@ const trackPointAtDriverRight = (wrappedDist, latDr) => {
   return [cx + drx * latDr, cz + drz * latDr];
 };
 
-// Prepend flush Bus Stop entry anchors (6782m, 6793m) & append flush Kemmel exit merge anchors (1545m, 1585m, 1628m)
+// Prepend flush Bus Stop entry anchor (6774m) & append flush Kemmel exit merge anchors (1545m, 1560m)
 const SPA_SURVEYED_PIT_XZ = [
-  trackPointAtDriverRight(6782, getSpaTrackWidthAt(6782) * 0.5 + 1.4),
-  trackPointAtDriverRight(6793, getSpaTrackWidthAt(6793) * 0.5 + 2.8),
+  trackPointAtDriverRight(6774, getSpaTrackWidthAt(6774) * 0.5 + 3.0),
   ...SPA_SURVEYED_PIT_MID_XZ,
-  trackPointAtDriverRight(1545, getSpaTrackWidthAt(1545) * 0.5 + 2.7),
-  trackPointAtDriverRight(1585, getSpaTrackWidthAt(1585) * 0.5 + 1.6),
-  trackPointAtDriverRight(1628, getSpaTrackWidthAt(1628) * 0.5 + 0.5),
+  trackPointAtDriverRight(1532, getSpaTrackWidthAt(1532) * 0.5 + 2.8),
+  trackPointAtDriverRight(1558, getSpaTrackWidthAt(1558) * 0.5 + 0.6),
 ];
 
 const rawResampledXZ = sampleCentripetalCatmullRomXZ(SPA_SURVEYED_PIT_XZ, 5.0);
 const roadwayPoints = [];
-let prevUnw = 6775;
+let prevUnw = 6765;
 
 for (let k = 0; k < rawResampledXZ.length; k++) {
   let [px, pz] = rawResampledXZ[k];
-  const minSearch = Math.max(6770, prevUnw - 15);
-  const maxSearch = Math.min(totalM + 1650, prevUnw + 150);
+  const minSearch = Math.max(6760, prevUnw - 15);
+  const maxSearch = Math.min(totalM + 1600, prevUnw + 150);
   let proj = projectMonotonicUnwrapped(px, pz, minSearch, maxSearch);
   prevUnw = Math.max(prevUnw, proj.unwrappedDist);
 
   const wd = proj.wrappedDist;
   const halfW = getSpaTrackWidthAt(wd) * 0.5;
 
-  let widthM = 6.1;
-  if (inWrappedRange(wd, 6775, 6804)) {
-    const u = Math.max(0, Math.min(1, (proj.unwrappedDist - 6782) / 22));
-    widthM = lerp(2.8, 6.5, 0.5 * (1 - Math.cos(Math.PI * u)));
-  } else if (wd > 6804 && wd <= 6940) {
+  let widthM = 6.2;
+  if (inWrappedRange(wd, 6768, 6798)) {
+    const u = Math.max(0, Math.min(1, (proj.unwrappedDist - 6774) / 24));
+    widthM = lerp(5.5, 6.5, 0.5 * (1 - Math.cos(Math.PI * u)));
+  } else if (wd > 6798 && wd <= 6940) {
     widthM = 6.5;
   } else if (wd > 6940 && wd <= 6975) {
     const u = (wd - 6940) / 35;
@@ -633,21 +798,27 @@ for (let k = 0; k < rawResampledXZ.length; k++) {
   } else if (wd > 260 && wd <= 325) {
     const u = (wd - 260) / 65;
     widthM = lerp(10.4, 6.4, 0.5 * (1 - Math.cos(Math.PI * u)));
-  } else if (wd > 325 && wd <= 1335) {
-    widthM = lerp(6.4, 6.1, (wd - 325) / (1335 - 325));
-  } else if (wd > 1335 && wd <= 1520) {
-    widthM = lerp(6.1, 5.8, (wd - 1335) / (1520 - 1335));
-  } else if (wd > 1520) {
-    const u = Math.max(0, Math.min(1, (wd - 1520) / 108));
-    widthM = lerp(5.8, 0.8, 0.5 * (1 - Math.cos(Math.PI * u)));
+  } else if (wd > 325 && wd <= 1240) {
+    widthM = lerp(6.4, 6.1, (wd - 325) / (1240 - 325));
+  } else if (wd > 1240 && wd <= 1480) {
+    widthM = lerp(6.1, 5.8, (wd - 1240) / (1480 - 1240));
+  } else if (wd > 1480) {
+    const u = Math.max(0, Math.min(1, (wd - 1480) / 80));
+    widthM = lerp(5.8, 0.9, 0.5 * (1 - Math.cos(Math.PI * u)));
   }
 
-  // Enforce flush non-overlapping inner edge across ALL stations (latDr >= halfW + widthM * 0.5 + margin),
-  // plus extra 4.9m inner wall standoff along Endurance -> Raidillon (465..1335m).
-  const flushMargin = k === 0 || k === rawResampledXZ.length - 1 ? 0.05 : 0.20;
+  // Enforce flush non-overlapping inner edge across ALL stations:
+  // - Extra 1.95m F1 pitwall clearance along 6955..290m so Pit_Track_Side_Wall (halfW + 1.45) never enters the pit deck
+  // - Extra 4.9m inner wall standoff along Endurance -> Eau Rouge dividing wall (465..1240m)
+  const flushMargin =
+    k === 0 || k === rawResampledXZ.length - 1
+      ? 0.05
+      : inWrappedRange(wd, 6955, 290)
+        ? 1.95
+        : 0.20;
   let minLatDr = halfW + widthM * 0.5 + flushMargin;
   const endurMinUnw = totalM + 465;
-  const endurMaxUnw = totalM + 1335;
+  const endurMaxUnw = totalM + 1240;
   if (proj.unwrappedDist >= endurMinUnw && proj.unwrappedDist <= endurMaxUnw) {
     const edgeIn = Math.min(1, (proj.unwrappedDist - endurMinUnw) / 25);
     const edgeOut = Math.min(1, (endurMaxUnw - proj.unwrappedDist) / 25);
@@ -661,6 +832,10 @@ for (let k = 0; k < rawResampledXZ.length; k++) {
     proj = { ...proj, latDr: minLatDr };
   }
 
+  const outerApronEnv =
+    wd >= 1220 && wd <= 1560 ? smoothEnvelope(wd, 1330, 1430, 85, 95) : 0;
+  const outerApronOffsetM = Number((0.48 + 11.0 * outerApronEnv).toFixed(2));
+
   roadwayPoints.push({
     x: Number(px.toFixed(2)),
     y: Number(proj.trackY.toFixed(2)),
@@ -668,16 +843,53 @@ for (let k = 0; k < rawResampledXZ.length; k++) {
     trackY: proj.trackY,
     widthM: Number(widthM.toFixed(2)),
     trackDistM: Number(wd.toFixed(1)),
-    hasInnerWall: inWrappedRange(wd, 6828, 1335),
+    hasInnerWall: inWrappedRange(wd, 6822, 1055),
     hasOuterWall: true,
     hasWhiteEdges: true,
-    hasBlendLine: inWrappedRange(wd, 6780, 6832) || (wd >= 1335 && wd <= 1625),
+    hasBlendLine: inWrappedRange(wd, 6768, 6824) || (wd >= 1238 && wd <= 1560),
+    ...(outerApronOffsetM > 0.5 ? { outerApronOffsetM } : {}),
   });
 }
 
-// Smooth roadway Y smoothly (90 passes of 1D fairing) pinning only the entry (k<=2) and exit (k>=len-3)
-// so shortcuts across La Source, Eau Rouge, and Raidillon sweep smoothly with <0.02m vertical jerk instead of trackY cliffs.
-for (let pass = 0; pass < 90; pass++) {
+// Smooth roadway Y smoothly (pinning entry k<=3 and exit k>=len-4 to true banked track right-edge LiDAR Y).
+// When Wallonia 50cm bare-earth pit LiDAR CSV exists, blend real surveyed pit elevations while clamping
+// wall-adjacent stations so wall/terrace pixels never float above or drop below Pit_Track_Side_Wall.
+const pitLidarCsvPath = path.join(rootDir, 'tracks', 'spa_francorchamps', 'spa_pit_lidar_50cm.csv');
+const hasSignedBank = Array.isArray(osm.signedBankingRad) && osm.signedBankingRad.length === N;
+const getBankedRightEdgeY = (wd, trackY) => {
+  const hw = getSpaTrackWidthAt(wd) * 0.5;
+  if (!hasSignedBank) return trackY;
+  const f = (((wd % totalM) + totalM) % totalM) / stepM;
+  const i0 = Math.floor(f) % N;
+  const i1 = (i0 + 1) % N;
+  const frac = f - Math.floor(f);
+  const bank = lerp(osm.signedBankingRad[i0], osm.signedBankingRad[i1], frac);
+  return trackY - Math.sin(bank) * hw;
+};
+for (let k = 0; k < roadwayPoints.length; k++) {
+  roadwayPoints[k].trackRightY = getBankedRightEdgeY(roadwayPoints[k].trackDistM, roadwayPoints[k].trackY);
+  roadwayPoints[k].y = roadwayPoints[k].trackRightY;
+}
+let pitSmoothingPasses = 90;
+if (osm.lidarSource && fs.existsSync(pitLidarCsvPath)) {
+  const csvLines = fs.readFileSync(pitLidarCsvPath, 'utf8').trim().split(/\r?\n/).slice(1);
+  if (csvLines.length === roadwayPoints.length) {
+    for (let k = 3; k < roadwayPoints.length - 3; k++) {
+      const cols = csvLines[k].split(',');
+      const yLidar = Number(cols[4]);
+      const baseY = roadwayPoints[k].trackRightY;
+      if (Number.isFinite(yLidar)) {
+        const wd = roadwayPoints[k].trackDistM;
+        const tol = wd >= 1520 || inWrappedRange(wd, 6775, 6808) ? 0.08 : 0.35;
+        const clamped = Math.max(baseY - tol, Math.min(baseY + tol, yLidar));
+        roadwayPoints[k].y = clamped;
+      }
+    }
+    pitSmoothingPasses = 25;
+    console.log(`Loaded ${csvLines.length} bare-earth Wallonia 50cm LiDAR elevations for pit roadway (banked-edge anchored)`);
+  }
+}
+for (let pass = 0; pass < pitSmoothingPasses; pass++) {
   const prevY = roadwayPoints.map((p) => p.y);
   for (let k = 3; k < roadwayPoints.length - 3; k++) {
     const smoothed = 0.25 * prevY[k - 1] + 0.5 * prevY[k] + 0.25 * prevY[k + 1];
@@ -687,14 +899,14 @@ for (let pass = 0; pass < 90; pass++) {
 for (let k = 0; k < roadwayPoints.length; k++) {
   roadwayPoints[k].y = Number(roadwayPoints[k].y.toFixed(2));
 }
-const cleanRoadwayPoints = roadwayPoints.map(({ trackY: _ty, ...rest }) => rest);
+const cleanRoadwayPoints = roadwayPoints.map(({ trackY: _ty, trackRightY: _try, ...rest }) => rest);
 
 features.pitLane = {
   side: 'right',
-  entryStartM: 6780,
-  wallStartM: 6828,
-  wallEndM: 1335,
-  exitEndM: 1630,
+  entryStartM: 6768,
+  wallStartM: 6955,
+  wallEndM: 1055,
+  exitEndM: 1565,
   speedLimitStartM: 6970,
   speedLimitEndM: 315,
   wallOffsetM: 9.0,
@@ -709,14 +921,21 @@ features.pitLane = {
   garageBayWidthM: 6.2,
   pitWallStands: true,
   buildPitBuilding: true,
-  barrierBypassRanges: [{ startM: 6755, endM: 1645 }],
+  barrierBypassRanges: [{ startM: 6755, endM: 1585 }],
   openEdgeRanges: [
-    { startM: 6772, endM: 6808 },
-    { startM: 1520, endM: 1635 },
+    { startM: 6762, endM: 6822 },
+    { startM: 1240, endM: 1565 },
   ],
   tealRunoffZones: [
-    { startM: 6795, endM: 6858 },
+    { startM: 6785, endM: 6822 },
     { startM: 342, endM: 428 },
+  ],
+  belgianRunoffZones: [
+    { startM: 6822, endM: 6955, placement: 'inner_island' },
+    { startM: 1245, endM: 1525, placement: 'outer_apron' },
+  ],
+  grassIslandZones: [
+    { startM: 1062, endM: 1238 },
   ],
   roadwayPoints: cleanRoadwayPoints,
 };

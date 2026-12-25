@@ -247,7 +247,7 @@ var circuits_default = {
       expectedLengthM: 5793,
       trackWidthM: 12,
       sampleStepM: 5,
-      elevationSmoothingSigmaM: 35,
+      elevationSmoothingSigmaM: 12,
       chunkTargetLengthM: 2e3,
       minChunkCount: 3,
       maxChunkCount: 3,
@@ -264,6 +264,41 @@ var circuits_default = {
       bankedSegments: [],
       sectors: ["Rettifilo\u2013Lesmo 1", "Lesmo\u2013Ascari", "Parabolica\u2013Rettifilo"],
       sectorFractions: [0, 0.34, 0.67, 1]
+    },
+    {
+      id: "red_bull_ring",
+      name: "Red Bull Ring",
+      shortName: "Red Bull Ring",
+      country: "AT",
+      location: "Spielberg, Austria",
+      aliases: ["spielberg", "a1_ring", "osterreichring"],
+      osmQueryName: "Red Bull Ring",
+      source: "osm",
+      artifactDirectory: "red_bull_ring",
+      osmFileId: "red_bull_ring",
+      origin: { lat: 47.22, lon: 14.765 },
+      startFinish: { lat: 47.21972, lon: 14.76472 },
+      bbox: [47.205, 14.742, 47.235, 14.782],
+      expectedLengthM: 4318,
+      trackWidthM: 12.5,
+      sampleStepM: 5,
+      elevationSmoothingSigmaM: 12,
+      chunkTargetLengthM: 1600,
+      minChunkCount: 3,
+      maxChunkCount: 3,
+      biome: "forest_europe",
+      racingDirection: 1,
+      startFinishHeadingDeg: 255,
+      seed: 4318,
+      verticalSeparationM: 4,
+      urbanBarrierOffsetM: 3.8,
+      pitExclusionPolygons: [],
+      gravelIntervals: [],
+      concreteIntervals: [],
+      graffitiIntervals: [],
+      bankedSegments: [],
+      sectors: ["Niki Lauda\u2013Remus", "Schlossgold\u2013W\xFCrth", "Rindt\u2013Finish"],
+      sectorFractions: [0, 0.3, 0.68, 1]
     },
     {
       id: "le_mans",
@@ -2853,6 +2888,24 @@ function getCosmetic(id) {
 
 // src/server/db/driver-database.ts
 var MAX_CREDITED_DISTANCE_KM_PER_REQUEST = 5;
+var SIGNAL_STALE_PEER_MS = 65e3;
+var VALID_SIGNAL_STAGES = /* @__PURE__ */ new Set(["lobby", "paddock", "qualifying", "race"]);
+function resolveSessionSecret() {
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+  const seed = [
+    process.env.VERCEL_PROJECT_ID || "",
+    process.env.VERCEL_PROJECT_PRODUCTION_URL || "",
+    process.env.VERCEL_GIT_REPO_ID || "",
+    process.env.VERCEL_ORG_ID || "",
+    "fow-local-dev-session-secret-v1"
+  ].join("|");
+  return crypto.createHash("sha256").update(`${seed}|fow-session-hmac-v2`).digest("hex");
+}
+function normalizeClassKey(vehicleClass) {
+  const clean = (vehicleClass || "GTE").trim().toLowerCase();
+  return clean || "gte";
+}
 function formatLapTime(ms) {
   if (ms <= 0 || !isFinite(ms)) return "--:--.---";
   const totalSeconds = ms / 1e3;
@@ -2905,7 +2958,7 @@ var DriverDatabase = class {
   // Authorized short tags (2 or 3 letters) approved by developer
   authorizedShortTags = /* @__PURE__ */ new Set(["le"]);
   revokedTokens = /* @__PURE__ */ new Set();
-  sessionSecret = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
+  sessionSecret = resolveSessionSecret();
   hashPassword(password) {
     const salt = crypto.randomBytes(16).toString("hex");
     const hash = crypto.scryptSync(password, salt, 64).toString("hex");
@@ -3916,7 +3969,7 @@ var DriverDatabase = class {
     for (const [circuitId, entries] of this.leaderboards.entries()) {
       let modified = false;
       for (const entry of entries) {
-        if (entry.id.startsWith(userId)) {
+        if (entry.userId === userId || entry.id.startsWith(`${userId}_`)) {
           entry.driverTag = cleanNewTag;
           entry.displayName = account.displayName;
           entry.countryCode = account.countryCode;
@@ -4097,7 +4150,7 @@ var DriverDatabase = class {
         };
       }
     }
-    if (submission.topSpeedKmh > 390) {
+    if (submission.topSpeedKmh > 415) {
       return {
         accepted: false,
         reason: `Anti-Cheat: Recorded top speed (${submission.topSpeedKmh.toFixed(1)} km/h) exceeds homologated speed envelope.`,
@@ -4155,9 +4208,11 @@ var DriverDatabase = class {
     }
     this.personalRecords.set(userId, userRecords);
     let board = this.leaderboards.get(circuitId) || [];
-    const entryId = `${userId}_${circuitId}`;
+    const vehicleClass = (submission.vehicleClass || "GTE").trim() || "GTE";
+    const classKey = normalizeClassKey(vehicleClass);
+    const entryId = `${userId}_${circuitId}_${classKey}`;
     const existingEntryIdx = board.findIndex(
-      (e) => e.driverTag.toLowerCase() === account.driverTag.toLowerCase() || e.id === entryId || e.id.startsWith(`${userId}_${circuitId}`)
+      (e) => e.id === entryId || e.driverTag.trim().toLowerCase() === account.driverTag.toLowerCase() && normalizeClassKey(e.vehicleClass) === classKey
     );
     const vehicleName = (() => {
       if (submission.vehicleId.includes("rsr")) return "Porsche 911 RSR-19 (992)";
@@ -4178,7 +4233,7 @@ var DriverDatabase = class {
       circuitId,
       vehicleId: submission.vehicleId,
       vehicleName,
-      vehicleClass: submission.vehicleClass || "GTE",
+      vehicleClass,
       weather: submission.weather || "clear",
       inputCategory: submission.inputCategory || "keyboard",
       lapTimeMs: submission.totalLapTimeMs,
@@ -4191,7 +4246,8 @@ var DriverDatabase = class {
       timestamp: Date.now(),
       hasGhostTrajectory: !!(submission.ghostTrajectory && submission.ghostTrajectory.length > 0)
     };
-    const previousLeaderTimeMs = board.length > 0 ? board[0].lapTimeMs : Infinity;
+    const previousOverallLeaderTimeMs = board.length > 0 ? board[0].lapTimeMs : Infinity;
+    const previousClassLeaderTimeMs = board.filter((e) => normalizeClassKey(e.vehicleClass) === classKey).reduce((min, e) => Math.min(min, e.lapTimeMs), Infinity);
     let improvedBoardEntry = false;
     if (existingEntryIdx >= 0) {
       if (submission.totalLapTimeMs < board[existingEntryIdx].lapTimeMs) {
@@ -4210,12 +4266,18 @@ var DriverDatabase = class {
     });
     this.leaderboards.set(circuitId, board);
     const updatedEntry = board.find(
-      (e) => e.id === entryId || e.driverTag.toLowerCase() === account.driverTag.toLowerCase()
+      (e) => e.id === entryId || e.driverTag.trim().toLowerCase() === account.driverTag.toLowerCase() && normalizeClassKey(e.vehicleClass) === classKey
     );
     const leaderboardRank = updatedEntry ? updatedEntry.rank : board.length;
-    const isWorldRecord = improvedBoardEntry && leaderboardRank === 1 && submission.totalLapTimeMs < previousLeaderTimeMs;
+    const classBoard = board.filter((e) => normalizeClassKey(e.vehicleClass) === classKey);
+    const classRank = classBoard.findIndex(
+      (e) => e.id === entryId || e.driverTag.trim().toLowerCase() === account.driverTag.toLowerCase() && normalizeClassKey(e.vehicleClass) === classKey
+    ) + 1;
+    const classWorldRecord = improvedBoardEntry && classRank === 1 && submission.totalLapTimeMs < previousClassLeaderTimeMs;
+    const overallWorldRecord = improvedBoardEntry && leaderboardRank === 1 && submission.totalLapTimeMs < previousOverallLeaderTimeMs;
+    const isWorldRecord = classWorldRecord;
     if (isWorldRecord && submission.ghostTrajectory && submission.ghostTrajectory.length > 0) {
-      const wrKey = `${circuitId}_${submission.vehicleClass || "GTE"}_${submission.weather || "clear"}`;
+      const wrKey = `${circuitId}_${vehicleClass}_${submission.weather || "clear"}`;
       this.wrGhosts.set(wrKey, submission.ghostTrajectory);
     }
     const session = submission.sessionToken ? this.getAccountBySession(submission.sessionToken) : null;
@@ -4229,6 +4291,8 @@ var DriverDatabase = class {
       accepted: true,
       newPersonalBest,
       newWorldRecord: isWorldRecord,
+      classWorldRecord,
+      overallWorldRecord,
       leaderboardRank,
       deltaToLeaderMs: updatedEntry ? updatedEntry.deltaToLeaderMs : 0,
       entry: updatedEntry
@@ -4279,8 +4343,9 @@ var DriverDatabase = class {
     for (const remote of remoteEntries) {
       if (!remote || !remote.driverTag) continue;
       const tagKey = remote.driverTag.trim().toLowerCase();
+      const classKey = normalizeClassKey(remote.vehicleClass);
       const idx = board.findIndex(
-        (existing) => existing.driverTag.trim().toLowerCase() === tagKey || existing.id === remote.id
+        (existing) => existing.id === remote.id || existing.driverTag.trim().toLowerCase() === tagKey && normalizeClassKey(existing.vehicleClass) === classKey
       );
       if (idx >= 0) {
         if (remote.lapTimeMs < board[idx].lapTimeMs) {
@@ -4408,7 +4473,7 @@ var DriverDatabase = class {
   // ==========================================
   // EMERGENCY PHASE II-A: SERVERLESS WEBRTC SIGNALING
   // ==========================================
-  joinSignalRoom(roomCode, peerId, driverTag = "RSR_RACER", isHost = false) {
+  joinSignalRoom(roomCode, peerId, driverTag = "RSR_RACER", isHost = false, roomConfig) {
     const code = (roomCode || "4821").trim().toUpperCase();
     let room = this.signalRooms.get(code);
     const now = Date.now();
@@ -4428,7 +4493,16 @@ var DriverDatabase = class {
       this.signalRooms.set(code, room);
     }
     room.lastActivity = now;
-    if (room.sessionStage && room.sessionStage !== "lobby" && !room.peers.has(peerId)) {
+    for (const [id, peer] of room.peers.entries()) {
+      if (id !== peerId && now - peer.lastSeen > SIGNAL_STALE_PEER_MS) {
+        room.peers.delete(id);
+        room.peerInboxes.delete(id);
+      }
+    }
+    if (room.peers.size === 0) {
+      room.sessionStage = "lobby";
+    }
+    if (room.sessionStage && room.sessionStage !== "lobby" && room.sessionStage !== "paddock" && !room.peers.has(peerId)) {
       return {
         success: false,
         inProgress: true,
@@ -4444,12 +4518,6 @@ var DriverDatabase = class {
         maxDrivers: room.maxDrivers,
         isPublic: room.isPublic
       };
-    }
-    for (const [id, peer] of room.peers.entries()) {
-      if (id !== peerId && now - peer.lastSeen > 15e3) {
-        room.peers.delete(id);
-        room.peerInboxes.delete(id);
-      }
     }
     const hostPeer = Array.from(room.peers.values()).find((p) => p.isHost);
     const existingPeer = room.peers.get(peerId);
@@ -4487,6 +4555,24 @@ var DriverDatabase = class {
     }
     const hostExists = Array.from(room.peers.values()).some((p) => p.isHost);
     const actualHost = existingPeer?.isHost || isHost || !hostExists;
+    if (isHost && roomConfig && (room.peers.size === 0 || existingPeer?.isHost)) {
+      if (roomConfig.circuit) room.circuit = String(roomConfig.circuit);
+      if (typeof roomConfig.lapCount === "number" && Number.isFinite(roomConfig.lapCount)) {
+        room.lapCount = Math.max(1, Math.floor(roomConfig.lapCount));
+      }
+      if (typeof roomConfig.collisionEnabled === "boolean") {
+        room.collisionEnabled = roomConfig.collisionEnabled;
+      }
+      if (typeof roomConfig.isPublic === "boolean") {
+        room.isPublic = roomConfig.isPublic;
+      }
+      if (typeof roomConfig.maxDrivers === "number" && Number.isFinite(roomConfig.maxDrivers)) {
+        room.maxDrivers = Math.max(room.peers.size + (existingPeer ? 0 : 1), Math.max(2, Math.min(16, Math.floor(roomConfig.maxDrivers))));
+      }
+      if (roomConfig.sessionStage && VALID_SIGNAL_STAGES.has(roomConfig.sessionStage)) {
+        room.sessionStage = roomConfig.sessionStage;
+      }
+    }
     room.peers.set(peerId, {
       peerId,
       driverTag,
@@ -4694,7 +4780,7 @@ var DriverDatabase = class {
     }
     peer.lastSeen = now;
     for (const [pid, p] of room.peers.entries()) {
-      if (pid !== peerId && now - p.lastSeen > 15e3) {
+      if (pid !== peerId && now - p.lastSeen > SIGNAL_STALE_PEER_MS) {
         room.peers.delete(pid);
         room.peerInboxes.delete(pid);
         for (const [otherId, otherInbox] of room.peerInboxes.entries()) {
@@ -4901,12 +4987,13 @@ var globalDriverDatabase = new DriverDatabase({ enablePersistence: true });
 
 // src/server/signal-room-store.ts
 import { getCache } from "@vercel/functions";
-var PEER_TTL_SEC = 60;
-var ROOM_TTL_SEC = 90;
+var PEER_TTL_SEC = 90;
+var ROOM_TTL_SEC = 150;
 var MESSAGE_TTL_SEC = 60;
-var STALE_PEER_MS = 45e3;
-var PEER_HEARTBEAT_MS = 15e3;
-var ROOM_HEARTBEAT_MS = 25e3;
+var STALE_PEER_MS = 65e3;
+var PEER_HEARTBEAT_MS = 1e4;
+var ROOM_HEARTBEAT_MS = 45e3;
+var VALID_SESSION_STAGES = /* @__PURE__ */ new Set(["lobby", "paddock", "qualifying", "race"]);
 var COALESCED_SIGNAL_TYPES = /* @__PURE__ */ new Set([
   "peer_pose_relay",
   "race_timing_update",
@@ -5035,14 +5122,18 @@ var SharedSignalRoomStore = class {
       await this.cache.set(key, next, { ttl: ROOM_TTL_SEC });
     }
   }
-  async join(roomCode, peerId, driverTag, isHost = false) {
+  async join(roomCode, peerId, driverTag, isHost = false, roomConfig) {
     const code = (roomCode || "").trim().toUpperCase();
     const now = Date.now();
     let meta = await this.getMeta(code);
     if (!meta) meta = defaultMeta(code);
+    const wasPublic = meta.isPublic;
     let index = await this.getIndex(code);
     let peers = await this.loadActivePeers(code, index, now, STALE_PEER_MS);
     const existingPeer = peers.get(peerId);
+    if (peers.size === 0) {
+      meta = defaultMeta(code);
+    }
     const buildPeerDetails = () => Array.from(peers.values()).filter((entry) => entry.peerId !== peerId).map((entry) => ({
       peerId: entry.peerId,
       driverTag: entry.driverTag || entry.peerId,
@@ -5075,6 +5166,24 @@ var SharedSignalRoomStore = class {
       return failure(`This room is full (${meta.maxDrivers} drivers).`);
     }
     const actualHost = Boolean(existingPeer?.isHost || isHost || !activeHost);
+    if (isHost && roomConfig && (peers.size === 0 || existingPeer?.isHost)) {
+      if (roomConfig.circuit) meta.circuit = String(roomConfig.circuit);
+      if (typeof roomConfig.lapCount === "number" && Number.isFinite(roomConfig.lapCount)) {
+        meta.lapCount = Math.max(1, Math.floor(roomConfig.lapCount));
+      }
+      if (typeof roomConfig.collisionEnabled === "boolean") {
+        meta.collisionEnabled = roomConfig.collisionEnabled;
+      }
+      if (typeof roomConfig.isPublic === "boolean") {
+        meta.isPublic = roomConfig.isPublic;
+      }
+      if (typeof roomConfig.maxDrivers === "number" && Number.isFinite(roomConfig.maxDrivers)) {
+        meta.maxDrivers = Math.max(peers.size + (existingPeer ? 0 : 1), Math.max(2, Math.min(16, Math.floor(roomConfig.maxDrivers))));
+      }
+      if (roomConfig.sessionStage && VALID_SESSION_STAGES.has(roomConfig.sessionStage)) {
+        meta.sessionStage = roomConfig.sessionStage;
+      }
+    }
     const peer = {
       peerId,
       driverTag: driverTag?.trim().slice(0, 32) || peerId,
@@ -5092,7 +5201,9 @@ var SharedSignalRoomStore = class {
     meta.driverCount = peers.size;
     meta.lastActivity = now;
     await this.setMeta(meta);
-    await this.refreshPublicIndex(meta, true);
+    if (meta.isPublic || wasPublic) {
+      await this.refreshPublicIndex(meta, true);
+    }
     const existingPeers = Array.from(peers.keys()).filter((id) => id !== peerId);
     await Promise.all(existingPeers.map((otherId) => this.appendMessage(
       code,
@@ -5131,44 +5242,74 @@ var SharedSignalRoomStore = class {
       await this.setPeer(code, sender);
     }
     const canControlSession = sender.isHost || meta.hostPeerId === from;
+    const wasPublic = meta.isPublic;
     const config = payload?.config ?? payload;
     let metaDirty = false;
     const applyConfigToMeta = () => {
       if (!config) return;
-      if (config.circuit) meta.circuit = String(config.circuit);
-      if (typeof config.lapCount === "number") meta.lapCount = Math.max(1, Math.floor(config.lapCount));
-      if (typeof config.collisionEnabled === "boolean") meta.collisionEnabled = config.collisionEnabled;
-      if (typeof config.isPublic === "boolean") meta.isPublic = config.isPublic;
+      if (config.circuit && meta.circuit !== String(config.circuit)) {
+        meta.circuit = String(config.circuit);
+        metaDirty = true;
+      }
+      if (typeof config.lapCount === "number") {
+        const nextLaps = Math.max(1, Math.floor(config.lapCount));
+        if (meta.lapCount !== nextLaps) {
+          meta.lapCount = nextLaps;
+          metaDirty = true;
+        }
+      }
+      if (typeof config.collisionEnabled === "boolean" && meta.collisionEnabled !== config.collisionEnabled) {
+        meta.collisionEnabled = config.collisionEnabled;
+        metaDirty = true;
+      }
+      if (typeof config.isPublic === "boolean" && meta.isPublic !== config.isPublic) {
+        meta.isPublic = config.isPublic;
+        metaDirty = true;
+      }
       if (typeof config.maxDrivers === "number") {
-        meta.maxDrivers = Math.max(peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
+        const nextMax = Math.max(peers.size, Math.max(2, Math.min(16, Math.floor(config.maxDrivers))));
+        if (meta.maxDrivers !== nextMax) {
+          meta.maxDrivers = nextMax;
+          metaDirty = true;
+        }
       }
     };
     if (type === "lobby_config_update" && config && canControlSession) {
       applyConfigToMeta();
-      if (config.sessionStage) meta.sessionStage = String(config.sessionStage);
-      metaDirty = true;
+      if (config.sessionStage && meta.sessionStage !== String(config.sessionStage)) {
+        meta.sessionStage = String(config.sessionStage);
+        metaDirty = true;
+      }
     } else if (type === "race_start_qualifying" && canControlSession) {
       applyConfigToMeta();
-      meta.sessionStage = "qualifying";
-      metaDirty = true;
+      if (meta.sessionStage !== "qualifying") {
+        meta.sessionStage = "qualifying";
+        metaDirty = true;
+      }
     } else if (type === "race_start_launch" && canControlSession) {
       applyConfigToMeta();
-      meta.sessionStage = "race";
-      metaDirty = true;
+      if (meta.sessionStage !== "race") {
+        meta.sessionStage = "race";
+        metaDirty = true;
+      }
     } else if (type === "lobby_stage_reset" && canControlSession) {
-      meta.sessionStage = "lobby";
-      metaDirty = true;
+      if (meta.sessionStage !== "lobby") {
+        meta.sessionStage = "lobby";
+        metaDirty = true;
+      }
     }
     const nextHostTag = Array.from(peers.values()).find((peer) => peer.isHost)?.driverTag || "HOST";
     if (meta.driverCount !== peers.size || meta.hostTag !== nextHostTag) {
       metaDirty = true;
     }
-    if (metaDirty || now - meta.lastActivity >= ROOM_HEARTBEAT_MS) {
+    if (metaDirty || meta.isPublic && now - meta.lastActivity >= ROOM_HEARTBEAT_MS) {
       meta.lastActivity = now;
       meta.driverCount = peers.size;
       meta.hostTag = nextHostTag;
       await this.setMeta(meta);
-      await this.refreshPublicIndex(meta, true);
+      if (metaDirty && (meta.isPublic || wasPublic)) {
+        await this.refreshPublicIndex(meta, true);
+      }
     }
     const recipients = to && to !== "all" ? [to] : Array.from(peers.keys()).filter((peerId) => peerId !== from);
     await Promise.all(recipients.map((recipient) => this.appendMessage(
@@ -5283,7 +5424,9 @@ var SharedSignalRoomStore = class {
       meta.hostTag = nextHostTag;
       meta.lastActivity = now;
       await this.setMeta(meta);
-      await this.refreshPublicIndex(meta, true);
+      if (meta.isPublic) {
+        await this.refreshPublicIndex(meta, true);
+      }
     }
     return {
       success: true,
@@ -5316,7 +5459,9 @@ var SharedSignalRoomStore = class {
     if (activeIndex.length === 0) {
       await this.cache.delete(this.metaKey(code));
       await this.cache.delete(this.indexKey(code));
-      await this.removeFromPublicIndex(code);
+      if (meta.isPublic) {
+        await this.removeFromPublicIndex(code);
+      }
       return { success: true, remainingPeers: 0 };
     }
     await Promise.all(activeIndex.map((recipient) => this.appendMessage(
@@ -5351,7 +5496,9 @@ var SharedSignalRoomStore = class {
     meta.lastActivity = now;
     await this.setIndex(code, activeIndex);
     await this.setMeta(meta);
-    await this.refreshPublicIndex(meta);
+    if (meta.isPublic) {
+      await this.refreshPublicIndex(meta);
+    }
     return { success: true, remainingPeers: peers.size };
   }
   async listPublic() {
@@ -5384,11 +5531,11 @@ function getSharedSignalStore() {
     return null;
   }
 }
-async function joinSharedSignalRoom(roomCode, peerId, driverTag, isHost) {
+async function joinSharedSignalRoom(roomCode, peerId, driverTag, isHost, roomConfig) {
   const store = getSharedSignalStore();
   if (!store) return null;
   try {
-    return await store.join(roomCode, peerId, driverTag, isHost);
+    return await store.join(roomCode, peerId, driverTag, isHost, roomConfig);
   } catch {
     return null;
   }
@@ -5433,31 +5580,130 @@ async function listSharedPublicSignalRooms() {
 // src/server/leaderboard-store.ts
 import { getCache as getCache2 } from "@vercel/functions";
 var BOARD_TTL_SEC = 60 * 60 * 24 * 7;
-var MAX_SHARED_BOARD_ENTRIES = 50;
-var cachedLeaderboardNamespace = null;
-function isSharedLeaderboardEnabled() {
-  return typeof process !== "undefined" && process.env?.VERCEL === "1";
+var MAX_SHARED_BOARD_ENTRIES = 200;
+function getUpstashCredentials(env = process.env) {
+  const url = (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL || "").trim().replace(/\/+$/, "");
+  const token = (env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN || "").trim();
+  if (!url || !token) return null;
+  return { url, token };
 }
-function getLeaderboardCache() {
-  if (!isSharedLeaderboardEnabled()) return null;
-  if (cachedLeaderboardNamespace) return cachedLeaderboardNamespace;
+function normalizeClassKey2(vehicleClass) {
+  const clean = (vehicleClass || "GTE").trim().toLowerCase();
+  return clean || "gte";
+}
+function leaderboardEntrySlotKey(entry) {
+  return `${entry.driverTag.trim().toLowerCase()}::${normalizeClassKey2(entry.vehicleClass)}`;
+}
+function mergeLeaderboardLists(base, incoming) {
+  const bySlot = /* @__PURE__ */ new Map();
+  for (const item of [...base, ...incoming]) {
+    if (!item || !item.driverTag || !Number.isFinite(item.lapTimeMs) || item.lapTimeMs <= 0) continue;
+    const slot = leaderboardEntrySlotKey(item);
+    const prev = bySlot.get(slot);
+    if (!prev || item.lapTimeMs < prev.lapTimeMs) {
+      bySlot.set(slot, { ...item });
+    }
+  }
+  const merged = Array.from(bySlot.values());
+  merged.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+  const trimmed = merged.slice(0, MAX_SHARED_BOARD_ENTRIES);
+  if (trimmed.length > 0) {
+    const leaderTime = trimmed[0].lapTimeMs;
+    trimmed.forEach((item, index) => {
+      item.rank = index + 1;
+      item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
+    });
+  }
+  return trimmed;
+}
+function createUpstashRestCache(creds, fetchImpl = globalThis.fetch, keyPrefix = "fow:lb:") {
+  const exec = async (command) => {
+    const res = await fetchImpl(creds.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${creds.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(command)
+    });
+    if (!res.ok) {
+      throw new Error(`Upstash REST error HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    if (data.error) {
+      throw new Error(`Upstash REST command error: ${data.error}`);
+    }
+    return data.result;
+  };
+  return {
+    get: async (key) => {
+      const raw = await exec(["GET", `${keyPrefix}${key}`]);
+      if (typeof raw !== "string") return null;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    },
+    set: async (key, value) => {
+      await exec(["SET", `${keyPrefix}${key}`, JSON.stringify(value)]);
+    },
+    delete: async (key) => {
+      await exec(["DEL", `${keyPrefix}${key}`]);
+    },
+    expireTag: async () => {
+    }
+  };
+}
+var cachedLeaderboardBackend = null;
+function isSharedLeaderboardEnabled() {
+  if (typeof process === "undefined") return false;
+  return Boolean(getUpstashCredentials(process.env) || process.env?.VERCEL === "1");
+}
+function getActiveLeaderboardBackend() {
+  if (typeof process === "undefined") return "memory";
+  if (getUpstashCredentials(process.env)) return "upstash";
+  if (process.env?.VERCEL === "1") return "vercel-cache";
+  return "memory";
+}
+function getSharedLeaderboardContext() {
+  if (typeof process === "undefined") return null;
+  if (cachedLeaderboardBackend) return cachedLeaderboardBackend;
+  const upstashCreds = getUpstashCredentials(process.env);
+  if (upstashCreds) {
+    const cache = createUpstashRestCache(upstashCreds);
+    const store = new SharedLeaderboardStore(cache, "upstash");
+    cachedLeaderboardBackend = { cache, backend: "upstash", store };
+    return cachedLeaderboardBackend;
+  }
+  if (process.env?.VERCEL !== "1") return null;
   try {
-    cachedLeaderboardNamespace = getCache2({ namespace: "fow-leaderboard" });
-    return cachedLeaderboardNamespace;
+    const cache = getCache2({ namespace: "fow-leaderboard" });
+    const store = new SharedLeaderboardStore(cache, "vercel-cache");
+    cachedLeaderboardBackend = { cache, backend: "vercel-cache", store };
+    return cachedLeaderboardBackend;
   } catch {
     return null;
   }
 }
 var SharedLeaderboardStore = class {
-  constructor(cache) {
+  constructor(cache, backend = "vercel-cache") {
     this.cache = cache;
+    this.backend = backend;
   }
   cache;
+  backend;
   boardKey(circuitId) {
     return `board:${encodeURIComponent(circuitId.toLowerCase())}`;
   }
+  slotKey(circuitId, entry) {
+    return `entry:${encodeURIComponent(circuitId.toLowerCase())}:${encodeURIComponent(leaderboardEntrySlotKey(entry))}`;
+  }
   ghostKey(circuitId, vehicleClass, weather) {
     return `ghost:${encodeURIComponent(circuitId.toLowerCase())}:${encodeURIComponent(vehicleClass)}:${encodeURIComponent(weather)}`;
+  }
+  setOptions() {
+    return this.backend === "upstash" ? void 0 : { ttl: BOARD_TTL_SEC };
   }
   async loadEntries(circuitId) {
     const raw = await this.cache.get(this.boardKey(circuitId));
@@ -5465,36 +5711,36 @@ var SharedLeaderboardStore = class {
   }
   async saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord) {
     const cid = circuitId.toLowerCase();
+    const targetSlot = leaderboardEntrySlotKey(entry);
+    const opts = this.setOptions();
+    await this.cache.set(this.slotKey(cid, entry), entry, opts);
     const existing = await this.loadEntries(cid);
-    const next = [...existing];
-    const tagKey = entry.driverTag.trim().toLowerCase();
-    const idx = next.findIndex((item) => item.driverTag.trim().toLowerCase() === tagKey || item.id === entry.id);
-    if (idx >= 0) {
-      if (entry.lapTimeMs < next[idx].lapTimeMs) {
-        next[idx] = { ...entry };
-      }
+    let merged = mergeLeaderboardLists(existing, [entry]);
+    await this.cache.set(this.boardKey(cid), merged, opts);
+    const verify = await this.loadEntries(cid);
+    const verifiedMine = verify.find((item) => leaderboardEntrySlotKey(item) === targetSlot);
+    if (!verifiedMine || entry.lapTimeMs < verifiedMine.lapTimeMs) {
+      merged = mergeLeaderboardLists(verify, merged);
+      await this.cache.set(this.boardKey(cid), merged, opts);
     } else {
-      next.push({ ...entry });
+      merged = verify;
     }
-    next.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
-    const trimmed = next.slice(0, MAX_SHARED_BOARD_ENTRIES);
-    if (trimmed.length > 0) {
-      const leaderTime = trimmed[0].lapTimeMs;
-      trimmed.forEach((item, index) => {
-        item.rank = index + 1;
-        item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
-      });
-    }
-    await this.cache.set(this.boardKey(cid), trimmed, { ttl: BOARD_TTL_SEC });
-    const isSharedLeader = trimmed.length > 0 && (trimmed[0].id === entry.id || trimmed[0].driverTag.trim().toLowerCase() === tagKey) && trimmed[0].lapTimeMs === entry.lapTimeMs && Boolean(isWorldRecord);
-    if (isSharedLeader && ghostTrajectory && ghostTrajectory.length >= 5) {
+    const entryClassKey = normalizeClassKey2(entry.vehicleClass);
+    const entryWeatherKey = (entry.weather || "clear").trim().toLowerCase();
+    const fastestInClassWeather = merged.filter(
+      (item) => normalizeClassKey2(item.vehicleClass) === entryClassKey && (item.weather || "clear").trim().toLowerCase() === entryWeatherKey
+    ).reduce((min, item) => Math.min(min, item.lapTimeMs), Infinity);
+    const isSharedClassWeatherLeader = Boolean(isWorldRecord) && Number.isFinite(fastestInClassWeather) && entry.lapTimeMs <= fastestInClassWeather && merged.some(
+      (item) => leaderboardEntrySlotKey(item) === targetSlot && item.lapTimeMs === entry.lapTimeMs
+    );
+    if (isSharedClassWeatherLeader && ghostTrajectory && ghostTrajectory.length >= 5) {
       await this.cache.set(
         this.ghostKey(cid, entry.vehicleClass || "GTE", entry.weather || "clear"),
         ghostTrajectory,
-        { ttl: BOARD_TTL_SEC }
+        opts
       );
     }
-    return trimmed;
+    return merged;
   }
   async loadWorldRecordGhost(circuitId, vehicleClass, weather) {
     const frames = await this.cache.get(
@@ -5505,7 +5751,11 @@ var SharedLeaderboardStore = class {
   async removeEntry(circuitId, entryId) {
     const cid = circuitId.toLowerCase();
     const existing = await this.loadEntries(cid);
+    const target = existing.find((entry) => entry.id === entryId);
     const filtered = existing.filter((entry) => entry.id !== entryId);
+    if (target) {
+      await this.cache.delete(this.slotKey(cid, target));
+    }
     if (filtered.length === existing.length) return;
     filtered.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
     if (filtered.length > 0) {
@@ -5515,48 +5765,54 @@ var SharedLeaderboardStore = class {
         item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
       });
     }
-    await this.cache.set(this.boardKey(cid), filtered, { ttl: BOARD_TTL_SEC });
+    await this.cache.set(this.boardKey(cid), filtered, this.setOptions());
   }
 };
-var cachedStore2 = null;
-function getSharedLeaderboardStore() {
-  const cache = getLeaderboardCache();
-  if (!cache) return null;
-  if (!cachedStore2) cachedStore2 = new SharedLeaderboardStore(cache);
-  return cachedStore2;
-}
 async function loadSharedLeaderboardEntries(circuitId) {
-  const store = getSharedLeaderboardStore();
-  if (!store) return null;
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) return null;
   try {
-    return await store.loadEntries(circuitId);
+    return await ctx.store.loadEntries(circuitId);
   } catch {
     return null;
   }
 }
-async function saveSharedLeaderboardEntry(circuitId, entry, ghostTrajectory, isWorldRecord) {
-  const store = getSharedLeaderboardStore();
-  if (!store) return null;
+async function saveSharedLeaderboardEntryWithStatus(circuitId, entry, ghostTrajectory, isWorldRecord, storeOverride) {
+  if (storeOverride) {
+    try {
+      const entries = await storeOverride.saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord);
+      return { entries, persisted: true, backend: storeOverride.backend };
+    } catch (err) {
+      console.warn("[LeaderboardStore] Shared save failed:", err);
+      return { entries: [], persisted: false, backend: storeOverride.backend };
+    }
+  }
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) {
+    return { entries: [], persisted: false, backend: "memory" };
+  }
   try {
-    return await store.saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord);
-  } catch {
-    return null;
+    const entries = await ctx.store.saveEntry(circuitId, entry, ghostTrajectory, isWorldRecord);
+    return { entries, persisted: true, backend: ctx.backend };
+  } catch (err) {
+    console.warn(`[LeaderboardStore] Failed to persist leaderboard entry to ${ctx.backend}:`, err);
+    return { entries: [], persisted: false, backend: ctx.backend };
   }
 }
 async function loadSharedWorldRecordGhost(circuitId, vehicleClass = "GTE", weather = "clear") {
-  const store = getSharedLeaderboardStore();
-  if (!store) return null;
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) return null;
   try {
-    return await store.loadWorldRecordGhost(circuitId, vehicleClass, weather);
+    return await ctx.store.loadWorldRecordGhost(circuitId, vehicleClass, weather);
   } catch {
     return null;
   }
 }
 async function removeSharedLeaderboardEntry(circuitId, entryId) {
-  const store = getSharedLeaderboardStore();
-  if (!store) return;
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) return;
   try {
-    await store.removeEntry(circuitId, entryId);
+    await ctx.store.removeEntry(circuitId, entryId);
   } catch {
   }
 }
@@ -5655,15 +5911,23 @@ async function resolveServerIceServers(env = process.env, fetchImpl = globalThis
 import { getCache as getCache3 } from "@vercel/functions";
 var SETUP_TTL_SEC = 60 * 60 * 24 * 30;
 var cachedSetupNamespace = null;
-function isSharedSetupStoreEnabled() {
-  return typeof process !== "undefined" && process.env?.VERCEL === "1";
-}
+var cachedSetupBackend = null;
 function getSetupCache() {
-  if (!isSharedSetupStoreEnabled()) return null;
-  if (cachedSetupNamespace) return cachedSetupNamespace;
+  if (typeof process === "undefined") return null;
+  if (cachedSetupNamespace && cachedSetupBackend) {
+    return { cache: cachedSetupNamespace, backend: cachedSetupBackend };
+  }
+  const creds = getUpstashCredentials(process.env);
+  if (creds) {
+    cachedSetupNamespace = createUpstashRestCache(creds, globalThis.fetch, "fow:setup:");
+    cachedSetupBackend = "upstash";
+    return { cache: cachedSetupNamespace, backend: cachedSetupBackend };
+  }
+  if (process.env?.VERCEL !== "1") return null;
   try {
     cachedSetupNamespace = getCache3({ namespace: "fow-car-setups" });
-    return cachedSetupNamespace;
+    cachedSetupBackend = "vercel-cache";
+    return { cache: cachedSetupNamespace, backend: cachedSetupBackend };
   } catch {
     return null;
   }
@@ -5672,20 +5936,21 @@ function setupsKey(userId) {
   return `setups:${encodeURIComponent(userId)}`;
 }
 async function loadSharedUserSetups(userId) {
-  const cache = getSetupCache();
-  if (!cache) return null;
+  const ctx = getSetupCache();
+  if (!ctx) return null;
   try {
-    const raw = await cache.get(setupsKey(userId));
+    const raw = await ctx.cache.get(setupsKey(userId));
     return Array.isArray(raw) ? raw : [];
   } catch {
     return null;
   }
 }
 async function saveSharedUserSetups(userId, presets) {
-  const cache = getSetupCache();
-  if (!cache) return;
+  const ctx = getSetupCache();
+  if (!ctx) return;
   try {
-    await cache.set(setupsKey(userId), presets, { ttl: SETUP_TTL_SEC });
+    const opts = ctx.backend === "upstash" ? void 0 : { ttl: SETUP_TTL_SEC };
+    await ctx.cache.set(setupsKey(userId), presets, opts);
   } catch {
   }
 }
@@ -6224,6 +6489,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
     return true;
   }
   if (pathname === "/api/leaderboard" && req.method === "GET") {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     const circuitId = url.searchParams.get("circuit") || "nordschleife";
     const filter = {
       circuitId,
@@ -6238,10 +6504,15 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       db.mergeSharedLeaderboardEntries(circuitId, sharedEntries);
     }
     const results = db.queryLeaderboard(filter);
-    sendJson(res, 200, { success: true, ...results });
+    sendJson(res, 200, {
+      success: true,
+      ...results,
+      storageBackend: getActiveLeaderboardBackend()
+    });
     return true;
   }
   if (pathname === "/api/laps/submit" && req.method === "POST") {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     const body = await readJsonBody(req);
     if (!body || !body.driverTag || !body.totalLapTimeMs) {
       sendJson(res, 400, { success: false, message: "Invalid lap submission payload." });
@@ -6269,32 +6540,51 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sessionToken: resolvedToken
     };
     const circuitKey = (submission.circuitId || "nordschleife").toLowerCase();
+    const classKey = (submission.vehicleClass || "GTE").trim().toLowerCase() || "gte";
     const existingShared = await loadSharedLeaderboardEntries(circuitKey);
-    const sharedLeaderBeforeMs = existingShared && existingShared.length > 0 ? existingShared[0].lapTimeMs : Infinity;
+    const sharedOverallLeaderBeforeMs = existingShared && existingShared.length > 0 ? existingShared[0].lapTimeMs : Infinity;
+    const sharedClassLeaderBeforeMs = existingShared ? existingShared.filter((item) => ((item.vehicleClass || "GTE").trim().toLowerCase() || "gte") === classKey).reduce((min, item) => Math.min(min, item.lapTimeMs), Infinity) : Infinity;
     if (existingShared && existingShared.length > 0) {
       db.mergeSharedLeaderboardEntries(circuitKey, existingShared);
     }
     const result = db.submitLap(submission);
     if (result.accepted && result.entry) {
-      const mergedShared = await saveSharedLeaderboardEntry(
+      const saveStatus = await saveSharedLeaderboardEntryWithStatus(
         result.entry.circuitId,
         result.entry,
         submission.ghostTrajectory,
         result.newWorldRecord
       );
-      if (mergedShared && mergedShared.length > 0) {
+      result.storageBackend = saveStatus.backend;
+      result.persistedShared = isSharedLeaderboardEnabled() ? saveStatus.persisted : true;
+      if (saveStatus.persisted && saveStatus.entries.length > 0) {
+        const mergedShared = saveStatus.entries;
         db.mergeSharedLeaderboardEntries(result.entry.circuitId, mergedShared);
         const entryTagKey = result.entry.driverTag.trim().toLowerCase();
         const updated = mergedShared.find(
-          (item) => item.id === result.entry.id || item.driverTag.trim().toLowerCase() === entryTagKey
+          (item) => item.id === result.entry.id || item.driverTag.trim().toLowerCase() === entryTagKey && ((item.vehicleClass || "GTE").trim().toLowerCase() || "gte") === classKey
         );
+        const classEntries = mergedShared.filter(
+          (item) => ((item.vehicleClass || "GTE").trim().toLowerCase() || "gte") === classKey
+        );
+        const classRank = classEntries.findIndex(
+          (item) => item.id === result.entry.id || item.driverTag.trim().toLowerCase() === entryTagKey && ((item.vehicleClass || "GTE").trim().toLowerCase() || "gte") === classKey
+        ) + 1;
         if (updated) {
           result.leaderboardRank = updated.rank;
           result.deltaToLeaderMs = updated.deltaToLeaderMs;
-          result.newWorldRecord = Boolean(result.newWorldRecord) && updated.rank === 1 && submission.totalLapTimeMs < sharedLeaderBeforeMs;
+          result.classWorldRecord = Boolean(result.newWorldRecord) && classRank === 1 && submission.totalLapTimeMs < sharedClassLeaderBeforeMs;
+          result.overallWorldRecord = Boolean(result.newWorldRecord) && updated.rank === 1 && submission.totalLapTimeMs < sharedOverallLeaderBeforeMs;
+          result.newWorldRecord = result.classWorldRecord;
         } else {
+          result.classWorldRecord = false;
+          result.overallWorldRecord = false;
           result.newWorldRecord = false;
         }
+      } else if (isSharedLeaderboardEnabled() && !saveStatus.persisted) {
+        result.classWorldRecord = false;
+        result.overallWorldRecord = false;
+        result.newWorldRecord = false;
       }
     }
     const socialAccount = (resolvedToken ? bodySession?.account : void 0) || authenticatedSession?.auth.account;
@@ -6303,6 +6593,7 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
     return true;
   }
   if (pathname === "/api/ghost/wr" && req.method === "GET") {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     const circuitId = url.searchParams.get("circuit") || "nordschleife";
     const vehicleClass = url.searchParams.get("class") || "GTE";
     const weather = url.searchParams.get("weather") || "clear";
@@ -6344,7 +6635,16 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Missing roomCode or peerId." });
       return true;
     }
-    const result = await joinSharedSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost) ?? db.joinSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost);
+    const src = body.roomConfig ?? body;
+    const roomConfig = src && (src.circuit || typeof src.lapCount === "number" || typeof src.collisionEnabled === "boolean" || typeof src.maxDrivers === "number" || typeof src.isPublic === "boolean" || src.sessionStage) ? {
+      circuit: src.circuit,
+      lapCount: src.lapCount,
+      collisionEnabled: src.collisionEnabled,
+      maxDrivers: src.maxDrivers,
+      isPublic: src.isPublic,
+      sessionStage: src.sessionStage
+    } : void 0;
+    const result = await joinSharedSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost, roomConfig) ?? db.joinSignalRoom(body.roomCode, body.peerId, body.driverTag, !!body.isHost, roomConfig);
     sendJson(res, 200, result);
     return true;
   }

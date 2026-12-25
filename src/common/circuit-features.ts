@@ -104,13 +104,59 @@ export interface CircuitLandmark {
   yawRad?: number;
 }
 
-export type KerbProfileStyle = 'sawtooth_fia' | 'flat_modern' | 'high_sausage';
+export type KerbProfileStyle =
+  | 'sawtooth_fia'
+  | 'flat_modern'
+  | 'high_sausage'
+  | 'low_profile'
+  | 'wide_exit';
+
+export interface CircuitSausageKerb {
+  startM: number;
+  endM: number;
+  driverSide: 'left' | 'right';
+  offsetFromEdgeM: number;
+  widthM?: number;
+  heightM?: number;
+  colorHex?: number;
+}
+
+export interface CircuitAstroStrip {
+  startM: number;
+  endM: number;
+  driverSide: 'left' | 'right';
+  innerOffsetM: number;
+  widthM: number;
+}
+
+export interface CircuitDrsZone {
+  id: number;
+  detectionM: number;
+  activationM: number;
+  endM: number;
+  boardDriverSide?: 'left' | 'right';
+}
+
+export interface CircuitSecondaryGrid {
+  label: string;
+  startLineM: number;
+  slotCount: number;
+  spacingM: number;
+  staggerM?: number;
+}
+
+export interface CircuitDistanceBand {
+  startM: number;
+  endM: number;
+  intensity?: number;
+}
 
 export type BarrierAssetStyle =
   | 'armco'
   | 'concrete_wall'
   | 'concrete_catch_fence'
   | 'tyre_wall'
+  | 'tecpro'
   | 'pit_wall_fia';
 
 export interface CircuitBarrierZone {
@@ -122,6 +168,8 @@ export interface CircuitBarrierZone {
   offsetM?: number;
   /** Optional catch-fence or tyre-wall height override in meters */
   heightM?: number;
+  /** Whether concrete_catch_fence / pit_wall_fia includes 45-degree inward debris overhang (default true) */
+  hasOverhang?: boolean;
 }
 
 export interface CircuitKerbZone {
@@ -144,6 +192,8 @@ export interface CircuitPitRoadwayNode {
   hasOuterWall: boolean;
   hasWhiteEdges: boolean;
   hasBlendLine?: boolean;
+  /** Optional extra outward offset from pit outer edge to Pit_Outer_Wall (e.g. Raidillon colorful right runoff patch) */
+  outerApronOffsetM?: number;
 }
 
 export interface CircuitPitLaneConfig {
@@ -196,11 +246,44 @@ export interface CircuitPitLaneConfig {
   speedLimitEndM?: number;
   /** Painted FIA teal/cyan runoff accent zones inside pit-to-track wedge islands */
   tealRunoffZones?: Array<{ startM: number; endM: number }>;
+  /** Painted Belgian red/yellow/white/dark-grey striped runoff patches along pit islands or Raidillon exit apron */
+  belgianRunoffZones?: Array<{ startM: number; endM: number; placement: 'inner_island' | 'outer_apron' }>;
+  /** Open green grass wedge zones between main track kerb and pit roadway where no dividing wall exists */
+  grassIslandZones?: Array<{ startM: number; endM: number }>;
   /** Modular pit garage bay interior depth and width (meters) */
   garageBayDepthM?: number;
   garageBayWidthM?: number;
   /** Whether to place modular FIA team timing stands along pitwall openings */
   pitWallStands?: boolean;
+}
+
+export interface CircuitStartGantryConfig {
+  distanceM: number;
+  heightClearanceM?: number;
+  lightPods?: number;
+}
+
+export interface CircuitMarshalLightPanel {
+  distanceM: number;
+  driverSide: 'left' | 'right';
+}
+
+export interface CircuitEndurancePitComplex {
+  startM: number;
+  endM: number;
+  driverSide: 'left' | 'right';
+  frontOffsetFromTrackM: number;
+  bayCount: number;
+  depthM: number;
+  heightM: number;
+}
+
+export interface CircuitStreamCulvert {
+  distanceM: number;
+  leftBankOffsetM: number;
+  rightBankOffsetM: number;
+  widthM?: number;
+  streamExtendM?: number;
 }
 
 export interface CircuitFeatures {
@@ -209,6 +292,12 @@ export interface CircuitFeatures {
   nightLitRanges?: Array<[number, number]>;
   kerbPalette: KerbPalette;
   kerbZones?: CircuitKerbZone[];
+  sausageKerbs?: CircuitSausageKerb[];
+  astroStrips?: CircuitAstroStrip[];
+  drsZones?: CircuitDrsZone[];
+  secondaryGrid?: CircuitSecondaryGrid;
+  resurfacedZones?: CircuitDistanceBand[];
+  brakingRubberZones?: CircuitDistanceBand[];
   barrierZones?: CircuitBarrierZone[];
   pitLane?: CircuitPitLaneConfig;
   defaultRunoffSurface: RunoffSurfaceCode;
@@ -224,6 +313,10 @@ export interface CircuitFeatures {
   tunnels: CircuitTunnel[];
   bridges: CircuitBridge[];
   landmarks: CircuitLandmark[];
+  startGantry?: CircuitStartGantryConfig;
+  marshalLightPanels?: CircuitMarshalLightPanel[];
+  endurancePitComplex?: CircuitEndurancePitComplex;
+  streamCulvert?: CircuitStreamCulvert;
 }
 
 export function isDistanceInWrappedRange(
@@ -243,6 +336,30 @@ export function isDistanceInWrappedRange(
 }
 
 /**
+ * Resolves explicit kerb zone spec for a mesh-space side ('left' = -b = driver right,
+ * 'right' = +b = driver left). Returns null when features.kerbZones is not defined or
+ * no zone matches.
+ */
+export function getExplicitKerbZoneAt(
+  features: CircuitFeatures | undefined,
+  distM: number,
+  meshSide: 'left' | 'right',
+  totalLengthM: number
+): CircuitKerbZone | null {
+  const zones = features?.kerbZones;
+  if (!zones || zones.length === 0) return null;
+  const targetDriverSide = meshSide === 'left' ? 'right' : 'left';
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    if (z.driverSide !== targetDriverSide && z.driverSide !== 'both') continue;
+    if (isDistanceInWrappedRange(distM, z.startM, z.endM, totalLengthM)) {
+      return z;
+    }
+  }
+  return null;
+}
+
+/**
  * Resolves explicit kerb placement for a mesh-space side ('left' = -b = driver right,
  * 'right' = +b = driver left). Returns null when features.kerbZones is not defined so
  * callers can fall back to curvature heuristics.
@@ -255,15 +372,7 @@ export function hasExplicitKerbAt(
 ): boolean | null {
   const zones = features?.kerbZones;
   if (!zones || zones.length === 0) return null;
-  const targetDriverSide = meshSide === 'left' ? 'right' : 'left';
-  for (let i = 0; i < zones.length; i++) {
-    const z = zones[i];
-    if (z.driverSide !== targetDriverSide && z.driverSide !== 'both') continue;
-    if (isDistanceInWrappedRange(distM, z.startM, z.endM, totalLengthM)) {
-      return true;
-    }
-  }
-  return false;
+  return getExplicitKerbZoneAt(features, distM, meshSide, totalLengthM) !== null;
 }
 
 export function mapRunoffCodeToSurface(

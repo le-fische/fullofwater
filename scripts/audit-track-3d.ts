@@ -168,7 +168,25 @@ async function main(): Promise<void> {
           true
         );
         if (!hit) {
-          rapierErrs.push(`rw[${i}] s=${wp.trackDistM}m ${side}: NO FLOOR`);
+          // Filter zero-width IEEE-754 shared-diagonal misses: require valid floor on BOTH sides ±2cm
+          const hitNeg = world.castRay(
+            new RAPIER.Ray({ x: px - rx * 0.02, y: wp.y + 6.0, z: pz - rz * 0.02 }, { x: 0, y: -1, z: 0 }),
+            30.0,
+            true
+          );
+          const hitPos = world.castRay(
+            new RAPIER.Ray({ x: px + rx * 0.02, y: wp.y + 6.0, z: pz + rz * 0.02 }, { x: 0, y: -1, z: 0 }),
+            30.0,
+            true
+          );
+          const bothValid =
+            hitNeg !== null &&
+            hitPos !== null &&
+            Math.abs(wp.y + 6.0 - hitNeg.timeOfImpact - wp.y) <= 0.12 &&
+            Math.abs(wp.y + 6.0 - hitPos.timeOfImpact - wp.y) <= 0.12;
+          if (!bothValid) {
+            rapierErrs.push(`rw[${i}] s=${wp.trackDistM}m ${side}: NO FLOOR`);
+          }
         } else {
           const hitY = wp.y + 6.0 - hit.timeOfImpact;
           const err = hitY - wp.y;
@@ -194,8 +212,23 @@ async function main(): Promise<void> {
           Math.abs(h.point.y - wp.y) <= 0.12 &&
           ((h.object as THREE.Mesh).material as THREE.Material | undefined)?.name === 'Pit_Bypass_Asphalt'
       );
-      if (sameAsphalt.length >= 2) {
-        overlapZFight.push(`rw[${i}] s=${wp.trackDistM}m double asphalt x${sameAsphalt.length}`);
+      // Filter false-positive ray hits landing directly on the shared diagonal edge of two adjacent triangles
+      const distinctAsphalt = sameAsphalt.filter((h, idx) => {
+        if (idx === 0) return true;
+        const prev = sameAsphalt[idx - 1];
+        if (
+          prev.object === h.object &&
+          typeof prev.faceIndex === 'number' &&
+          typeof h.faceIndex === 'number' &&
+          Math.abs(prev.faceIndex - h.faceIndex) === 1 &&
+          Math.abs(prev.point.y - h.point.y) < 1e-4
+        ) {
+          return false;
+        }
+        return true;
+      });
+      if (distinctAsphalt.length >= 2) {
+        overlapZFight.push(`rw[${i}] s=${wp.trackDistM}m double asphalt x${distinctAsphalt.length}`);
       }
 
       // Check Main_Track_Mesh overlap at separated stations (gap > 0.5m outside track half-width)
@@ -390,7 +423,11 @@ async function main(): Promise<void> {
     trackside.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         const mat = obj.material as THREE.Material | undefined;
-        if (mat?.name === 'Modular_TyreWall_Red' || mat?.name === 'Modular_CatchFence_WireMesh') {
+        if (
+          mat?.name === 'Modular_TyreWall_Red' ||
+          mat?.name === 'Modular_TyreWall_Belt' ||
+          mat?.name === 'Modular_CatchFence_WireMesh'
+        ) {
           const posAttr = obj.geometry.getAttribute('position');
           if (posAttr) {
             for (let v = 0; v < posAttr.count; v += 25) {
@@ -419,6 +456,114 @@ async function main(): Promise<void> {
     badBarriers.length === 0,
     `Zero modular barriers encroaching inside track/kerb envelope (got ${badBarriers.length})`
   );
+
+  // ------------------------------------------------------------------
+  // 5b. Full Pit-Lane Left/Right Barrier Coverage & Kemmel Clearance Audit
+  // ------------------------------------------------------------------
+  if (rw.length >= 3) {
+    const leftPitGaps: string[] = [];
+    const rightPitGaps: string[] = [];
+    let maxInnerWallDistM = 0;
+    let lastInnerWallClearanceM = Infinity;
+    const isRightPit = (features?.pitLane?.side ?? 'right') === 'right';
+
+    for (let i = 1; i < rw.length - 1; i++) {
+      const p = rw[i];
+      const prev = rw[i - 1];
+      const next = rw[i + 1];
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const tl = Math.hypot(tx, tz) || 1;
+      const lx = (tz / tl) * (isRightPit ? 1 : -1);
+      const lz = (-tx / tl) * (isRightPit ? 1 : -1);
+      const rx = -lx;
+      const rz = -lz;
+      const halfW = p.widthM * 0.5;
+
+      if (p.hasInnerWall) {
+        const hitL = world.castRay(new RAPIER.Ray({ x: p.x, y: p.y + 0.65, z: p.z }, { x: lx, y: 0, z: lz }), halfW + 2.5, true);
+        if (!hitL) leftPitGaps.push(`i=${i}@${p.trackDistM.toFixed(0)}m`);
+        if (circuitId === 'spa_francorchamps' && p.trackDistM < 3000 && p.trackDistM >= maxInnerWallDistM) {
+          maxInnerWallDistM = p.trackDistM;
+          const stepM = spline.totalLengthM / nS;
+          const spIdx = Math.floor(p.trackDistM / stepM) % nS;
+          const sp0 = spline.samples[spIdx];
+          const sp1 = spline.samples[(spIdx + 1) % nS];
+          const stx = sp1.position.x - sp0.position.x;
+          const stz = sp1.position.z - sp0.position.z;
+          const stl = Math.hypot(stx, stz) || 1;
+          const sdrx = -stz / stl;
+          const sdrz = stx / stl;
+          const pitCenterLat = (p.x - sp0.position.x) * sdrx + (p.z - sp0.position.z) * sdrz;
+          const pitInnerGap = pitCenterLat - halfW - sp0.trackWidth * 0.5;
+          lastInnerWallClearanceM = pitInnerGap - 0.80;
+        }
+      }
+      if (p.hasOuterWall) {
+        const reach = Math.max(halfW + 10.0, halfW + (p.outerApronOffsetM ?? 0) + 3.0);
+        const hitR = world.castRay(new RAPIER.Ray({ x: p.x, y: p.y + 0.65, z: p.z }, { x: rx, y: 0, z: rz }), reach, true);
+        if (!hitR) rightPitGaps.push(`i=${i}@${p.trackDistM.toFixed(0)}m`);
+      }
+    }
+
+    assert(
+      leftPitGaps.length === 0 && rightPitGaps.length === 0,
+      `Pit lane walls continuous along all configured nodes (leftGaps=${leftPitGaps.length}, rightGaps=${rightPitGaps.length})`
+    );
+    if (circuitId === 'spa_francorchamps') {
+      assert(
+        maxInnerWallDistM >= 1040 && maxInnerWallDistM <= 1070 && lastInnerWallClearanceM >= 0.40,
+        `Spa pit-exit dividing wall ends at base of Eau Rouge (${maxInnerWallDistM.toFixed(0)}m in [1040..1070]m) with >= 0.40m track clearance (${lastInnerWallClearanceM.toFixed(2)}m)`
+      );
+      const eauRougeRightWalls: string[] = [];
+      for (const dCheck of [1080, 1120, 1160, 1200, 1240, 1280, 1340, 1400]) {
+        const spIdx = Math.round((dCheck / spline.totalLengthM) * nS) % nS;
+        const sp = spline.samples[spIdx];
+        const dr = new THREE.Vector3().crossVectors(sp.tangent, up).normalize();
+        const origin = {
+          x: sp.position.x + dr.x * (sp.trackWidth * 0.5 + 0.2),
+          y: sp.position.y + 0.65,
+          z: sp.position.z + dr.z * (sp.trackWidth * 0.5 + 0.2),
+        };
+        const hit = world.castRay(new RAPIER.Ray(origin, { x: dr.x, y: 0, z: dr.z }), 6.0, true);
+        if (hit) {
+          eauRougeRightWalls.push(`d=${dCheck}m hit at +${hit.timeOfImpact.toFixed(2)}m`);
+        }
+      }
+      if (eauRougeRightWalls.length > 0) console.log('Eau Rouge/Raidillon right-side wall hits:', eauRougeRightWalls);
+      assert(
+        eauRougeRightWalls.length === 0,
+        `Zero barriers along right side of Eau Rouge & Raidillon 1080..1400m within 6.0m (got ${eauRougeRightWalls.length})`
+      );
+    }
+
+    // Verify ZERO bridge pillars stand inside the pit lane roadway
+    const badBridgePillars: string[] = [];
+    if (arch?.group) {
+      arch.group.updateMatrixWorld(true);
+      arch.group.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const box = new THREE.Box3().setFromObject(obj);
+        if (box.min.y > 420 && box.max.y - box.min.y < 3.0) return;
+        const sz = new THREE.Vector3();
+        box.getSize(sz);
+        // Tall slender vertical pillar or abutment crossing ground level
+        if (sz.y < 6.0 || sz.x > 6.0 && sz.z > 6.0) return;
+        const ctr = new THREE.Vector3();
+        box.getCenter(ctr);
+        for (const p of rw) {
+          if (Math.hypot(ctr.x - p.x, ctr.z - p.z) < p.widthM * 0.5 + 1.0 && box.min.y <= p.y + 3.0 && box.max.y >= p.y) {
+            badBridgePillars.push(`pillar@(${ctr.x.toFixed(1)},${ctr.z.toFixed(1)}) inside pit@${p.trackDistM.toFixed(0)}m`);
+            break;
+          }
+        }
+      });
+    }
+    assert(
+      badBridgePillars.length === 0,
+      `Zero bridge pillars/abutments inside pit lane (got ${badBridgePillars.length})`
+    );
+  }
 
   // ------------------------------------------------------------------
   // 6. Draw Call Budget + Clean Dispose

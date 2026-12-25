@@ -34,6 +34,24 @@ export class CircuitArchitecture {
   private yasHotelGridMat?: THREE.MeshStandardMaterial;
   private tunnelStripMat?: THREE.MeshStandardMaterial;
   private daylightFillMats: { mat: THREE.MeshStandardMaterial; dayEmissive: number; nightEmissive: number }[] = [];
+  public phase4Stats = {
+    hasStartGantry: false,
+    startLightPods: 0,
+    endurancePitBays: 0,
+    marshalPanelCount: 0,
+    hasStreamCulvert: false,
+    trussBridgeCount: 0,
+    grandstandCount: 0,
+  };
+  public phase5LodStats: {
+    grandstandLodTiers: number;
+    treeLodTiers: number;
+    grandstandLodSpecs: Array<{ label: string; style: string; lodRangesM: [number, number, number] }>;
+  } = {
+    grandstandLodTiers: 0,
+    treeLodTiers: 0,
+    grandstandLodSpecs: [],
+  };
 
   constructor(samples: SplinePoint[], options: CircuitArchitectureOptions) {
     this.group = new THREE.Group();
@@ -48,8 +66,24 @@ export class CircuitArchitecture {
     this.buildInstancedBuildings(samples, sampleGround, features);
     this.buildTunnels(samples, features, trackside);
     this.buildBridges(samples, features, trackside);
+    this.buildStartLightGantry(samples, features, trackside);
+    this.buildEndurancePitComplex(samples, sampleGround, features);
+    this.buildMarshalLightPanels(samples, sampleGround, features);
+    this.buildStreamCulvert(samples, sampleGround, features);
     this.buildLandmarks(samples, sampleGround, features);
     this.buildStadiumFloodlightTowers(samples, sampleGround, features, trackside);
+
+    if (features.circuitId === 'spa_francorchamps') {
+      this.phase5LodStats = {
+        grandstandLodTiers: 3,
+        treeLodTiers: 3,
+        grandstandLodSpecs: features.grandstands.map((gs) => ({
+          label: gs.label ?? 'Grandstand',
+          style: gs.style ?? 'standard',
+          lodRangesM: [220, 600, 5500],
+        })),
+      };
+    }
 
     const skip = new Set<THREE.Object3D>();
     if (this.suzukaWheelSpinner) {
@@ -66,6 +100,13 @@ export class CircuitArchitecture {
         namePrefix: `${options.features.circuitId}_Arch_Merged`,
       })
     );
+    if (features.circuitId === 'spa_francorchamps') {
+      this.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && !obj.userData.acCollisionName) {
+          obj.userData.acCollisionName = `1WALL_SPA_ARCH_${obj.name || 'PART'}`;
+        }
+      });
+    }
   }
 
   private sampleAtDist(samples: SplinePoint[], targetDist: number): SplinePoint | null {
@@ -471,10 +512,30 @@ export class CircuitArchitecture {
         g.add(backWall);
 
         if (style === 'cantilever_modern') {
+          const isRaidillonStand = (gs.label || '').toLowerCase().includes('raidillon');
           const suiteBand = new THREE.Mesh(boxGeo, balustradeMat);
-          suiteBand.scale.set(1.6, 1.65, lengthM * 0.96);
-          suiteBand.position.set(widthM * 0.36, gs.heightM + 0.95, 0);
+          suiteBand.scale.set(isRaidillonStand ? 2.1 : 1.6, isRaidillonStand ? 2.05 : 1.65, lengthM * 0.96);
+          suiteBand.position.set(widthM * (isRaidillonStand ? 0.34 : 0.36), gs.heightM + 1.05, 0);
           g.add(suiteBand);
+
+          if (isRaidillonStand) {
+            // Distinctive 2022+ Raidillon cantilevered steel V-struts supporting the roof & VIP accent strip
+            const vStrutCount = Math.max(4, Math.floor(lengthM / 16) + 1);
+            for (let v = 0; v < vStrutCount; v++) {
+              const lz = -lengthM * 0.45 + (v / Math.max(1, vStrutCount - 1)) * (lengthM * 0.90);
+              for (const tilt of [-0.36, 0.36]) {
+                const strut = new THREE.Mesh(boxGeo, trussMat);
+                strut.scale.set(0.32, 3.8, 0.32);
+                strut.position.set(widthM * 0.24, gs.heightM + 1.25, lz + tilt * 1.4);
+                strut.rotation.x = tilt;
+                g.add(strut);
+              }
+            }
+            const goldAccent = new THREE.Mesh(boxGeo, roofMat);
+            goldAccent.scale.set(0.24, 0.36, lengthM * 1.02);
+            goldAccent.position.set(-widthM * 0.525, gs.heightM + 1.55, 0);
+            g.add(goldAccent);
+          }
         }
 
         // Flush canopy roof + structural cantilever trusses (no front overhang into pit lanes or track runoffs)
@@ -507,6 +568,7 @@ export class CircuitArchitecture {
       }
 
       this.group.add(g);
+      this.phase4Stats.grandstandCount++;
     }
   }
 
@@ -739,8 +801,46 @@ export class CircuitArchitecture {
       const spanW = Math.max(envelopeSpan, def.spanM || 24.0);
       const hClear = def.heightClearanceM || 6.6;
 
+      // Pit-lane clearance guard: never plant any bridge pillar/abutment inside a pit lane corridor.
+      // lat basis points to driver-LEFT (crossVectors(up, fwd)); driver-RIGHT is negative local X.
+      let leftPillarX = -spanW * 0.5;
+      let rightPillarX = spanW * 0.5;
+      const pit = features.pitLane;
+      if (pit) {
+        const totalM = samples[samples.length - 1]?.distance || 7000;
+        let maxPitOuterM = 0;
+        if (pit.roadwayPoints && pit.roadwayPoints.length > 0) {
+          for (const wp of pit.roadwayPoints) {
+            const dRaw = Math.abs(wp.trackDistM - def.distanceM);
+            const dWrap = Math.min(dRaw, totalM - dRaw);
+            if (dWrap <= 22.0) {
+              const distFromCenter = Math.hypot(wp.x - sp.position.x, wp.z - sp.position.z);
+              const out = distFromCenter + wp.widthM * 0.5 + (wp.outerApronOffsetM ?? 0) + 3.0;
+              if (out > maxPitOuterM) maxPitOuterM = out;
+            }
+          }
+        } else {
+          const s = ((pit.entryStartM - 20) % totalM + totalM) % totalM;
+          const e = ((pit.exitEndM + 20) % totalM + totalM) % totalM;
+          const d = ((def.distanceM % totalM) + totalM) % totalM;
+          const inPit = s <= e ? d >= s && d <= e : d >= s || d <= e;
+          if (inPit) {
+            maxPitOuterM = Math.max(pit.wallOffsetM + pit.laneWidthM, (pit.exitWallOffsetM ?? pit.wallOffsetM) + 8.0) + 3.0;
+          }
+        }
+        if (maxPitOuterM > 0) {
+          if (pit.side === 'right') {
+            leftPillarX = Math.min(leftPillarX, -maxPitOuterM);
+          } else {
+            rightPillarX = Math.max(rightPillarX, maxPitOuterM);
+          }
+        }
+      }
+      const bridgeCenterX = (leftPillarX + rightPillarX) * 0.5;
+      const bridgeSpanW = rightPillarX - leftPillarX;
+
       if (def.style === 'dunlop' || def.style === 'tire') {
-        const archR = spanW * 0.52;
+        const archR = bridgeSpanW * 0.52;
         const torusGeo = new THREE.TorusGeometry(archR, 2.1, 14, 36, Math.PI);
         this.geometries.push(torusGeo);
         const archMat =
@@ -751,7 +851,7 @@ export class CircuitArchitecture {
 
         // Anchor arch feet at Y = 0 and support them with solid concrete abutments extending -8m into the ground
         const arch = new THREE.Mesh(torusGeo, archMat);
-        arch.position.set(0, 0, 0);
+        arch.position.set(bridgeCenterX, 0, 0);
         arch.scale.set(1, 0.72, 1.9);
         g.add(arch);
 
@@ -759,30 +859,30 @@ export class CircuitArchitecture {
         const abutGeo = new THREE.BoxGeometry(5.2, 11.5, 6.4);
         this.geometries.push(rimGeo, abutGeo);
         const rim = new THREE.Mesh(rimGeo, tireMat);
-        rim.position.set(0, 0.1, 0);
+        rim.position.set(bridgeCenterX, 0.1, 0);
         rim.scale.set(1, 0.72, 2.25);
         g.add(rim);
 
         for (const s of [-1, 1]) {
           const abut = new THREE.Mesh(abutGeo, abutmentMat);
-          abut.position.set(s * archR, -3.5, 0);
+          abut.position.set(bridgeCenterX + s * archR, -3.5, 0);
           g.add(abut);
         }
 
         if (def.label && def.label.trim().length > 0) {
           const mat = this.makeBannerMaterial(def);
-          const fGeo = new THREE.PlaneGeometry(spanW * 0.72, 2.0);
+          const fGeo = new THREE.PlaneGeometry(bridgeSpanW * 0.72, 2.0);
           this.geometries.push(fGeo);
           const bannerY = archR * 0.72 * 0.92;
           const fFront = new THREE.Mesh(fGeo, mat);
-          fFront.position.set(0, bannerY, -3.9);
+          fFront.position.set(bridgeCenterX, bannerY, -3.9);
           fFront.rotation.y = Math.PI;
           const fRear = new THREE.Mesh(fGeo, mat);
-          fRear.position.set(0, bannerY, 3.9);
+          fRear.position.set(bridgeCenterX, bannerY, 3.9);
           g.add(fFront, fRear);
         }
       } else if (def.style === 'hotel_shell') {
-        const shellGeo = new THREE.CylinderGeometry(spanW * 0.48, spanW * 0.48, 42, 24, 6, true, -Math.PI * 0.45, Math.PI * 0.9);
+        const shellGeo = new THREE.CylinderGeometry(bridgeSpanW * 0.48, bridgeSpanW * 0.48, 42, 24, 6, true, -Math.PI * 0.45, Math.PI * 0.9);
         shellGeo.rotateZ(Math.PI * 0.5);
         shellGeo.rotateY(Math.PI * 0.5);
         const towerGeo = new THREE.BoxGeometry(16, 28, 36);
@@ -797,38 +897,94 @@ export class CircuitArchitecture {
         });
         this.materials.push(this.yasHotelGridMat);
         const shell = new THREE.Mesh(shellGeo, this.yasHotelGridMat);
-        shell.position.set(0, 2.5, 0);
+        shell.position.set(bridgeCenterX, 2.5, 0);
         shell.scale.set(1.0, 0.58, 1.0);
         g.add(shell);
 
         // Twin grounded hotel towers anchoring the luminous grid shell
         for (const s of [-1, 1]) {
           const tower = new THREE.Mesh(towerGeo, abutmentMat);
-          tower.position.set(s * (spanW * 0.52 + 6.0), 4.0, 0);
+          tower.position.set(bridgeCenterX + s * (bridgeSpanW * 0.52 + 6.0), 4.0, 0);
           g.add(tower);
         }
       } else {
-        const colH = hClear + 10.2;
-        const pillarGeo = new THREE.BoxGeometry(1.1, colH, 1.1);
-        const beamGeo = new THREE.BoxGeometry(spanW + 1.8, 1.9, 1.5);
-        this.geometries.push(pillarGeo, beamGeo);
-        const leftP = new THREE.Mesh(pillarGeo, steelMat);
-        leftP.position.set(-spanW * 0.5, hClear + 2.2 - colH * 0.5, 0);
-        const rightP = new THREE.Mesh(pillarGeo, steelMat);
-        rightP.position.set(spanW * 0.5, hClear + 2.2 - colH * 0.5, 0);
-        const beam = new THREE.Mesh(beamGeo, steelMat);
-        beam.position.set(0, hClear + 0.95, 0);
-        g.add(leftP, rightP, beam);
+        // Upgraded FIA steel lattice truss footbridge (upper/lower chords, X-bracing, stair piers, matte side fascia)
+        const colH = hClear + 10.6;
+        const trussH = 2.15;
+        const deckY = hClear + 0.35;
+        const pillarGeo = new THREE.BoxGeometry(1.05, colH, 1.05);
+        const chordGeo = new THREE.BoxGeometry(bridgeSpanW + 1.8, 0.28, 0.28);
+        const soffitGeo = new THREE.BoxGeometry(bridgeSpanW + 1.2, 0.42, 2.35);
+        const postGeo = new THREE.BoxGeometry(0.20, trussH, 0.20);
+        const diagLen = Math.hypot(bridgeSpanW / 10, trussH);
+        const diagGeo = new THREE.BoxGeometry(diagLen, 0.14, 0.14);
+        const sideMat = new THREE.MeshStandardMaterial({
+          color: def.colorHex ?? 0x1e293b,
+          roughness: 0.72,
+          metalness: 0.12,
+          envMapIntensity: 0.06,
+        });
+        this.materials.push(sideMat);
+        const fasciaGeo = new THREE.BoxGeometry(bridgeSpanW + 1.2, 1.05, 0.18);
+        this.geometries.push(pillarGeo, chordGeo, soffitGeo, postGeo, diagGeo, fasciaGeo);
+
+        // Grounded corner steel stair-tower piers (strictly respecting maxPitOuterM)
+        for (const px of [leftPillarX, rightPillarX]) {
+          for (const pz of [-1.05, 1.05]) {
+            const leg = new THREE.Mesh(pillarGeo, steelMat);
+            leg.position.set(px, deckY + trussH + 0.4 - colH * 0.5, pz);
+            g.add(leg);
+          }
+          const cross = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.35, 2.3), steelMat);
+          cross.position.set(px, deckY + trussH * 0.5, 0);
+          g.add(cross);
+        }
+
+        const soffit = new THREE.Mesh(soffitGeo, abutmentMat);
+        soffit.position.set(bridgeCenterX, deckY, 0);
+        g.add(soffit);
+
+        for (const pz of [-1.1, 1.1]) {
+          const lowChord = new THREE.Mesh(chordGeo, steelMat);
+          lowChord.position.set(bridgeCenterX, deckY + 0.18, pz);
+          const topChord = new THREE.Mesh(chordGeo, steelMat);
+          topChord.position.set(bridgeCenterX, deckY + trussH, pz);
+          g.add(lowChord, topChord);
+
+          const fascia = new THREE.Mesh(fasciaGeo, sideMat);
+          fascia.position.set(bridgeCenterX, deckY + 0.72, pz * 1.12);
+          g.add(fascia);
+
+          const bayCount = Math.max(8, Math.min(12, Math.round(bridgeSpanW / 3.2)));
+          const bayW = bridgeSpanW / bayCount;
+          const dAngle = Math.atan2(trussH - 0.18, bayW);
+          for (let b = 0; b <= bayCount; b++) {
+            const bx = leftPillarX + b * bayW;
+            const vp = new THREE.Mesh(postGeo, steelMat);
+            vp.position.set(bx, deckY + trussH * 0.5, pz);
+            g.add(vp);
+            if (b < bayCount) {
+              const mx = bx + bayW * 0.5;
+              const d1 = new THREE.Mesh(diagGeo, steelMat);
+              d1.scale.x = Math.hypot(bayW, trussH - 0.18) / diagLen;
+              d1.position.set(mx, deckY + (trussH + 0.18) * 0.5, pz);
+              d1.rotation.z = b % 2 === 0 ? dAngle : -dAngle;
+              g.add(d1);
+            }
+          }
+        }
+
+        this.phase4Stats.trussBridgeCount++;
 
         if (def.label && def.label.trim().length > 0) {
           const mat = this.makeBannerMaterial(def);
-          const fGeo = new THREE.PlaneGeometry(spanW * 0.9, 1.65);
+          const fGeo = new THREE.PlaneGeometry(bridgeSpanW * 0.9, 1.65);
           this.geometries.push(fGeo);
           const fFront = new THREE.Mesh(fGeo, mat);
-          fFront.position.set(0, hClear + 0.95, -0.78);
+          fFront.position.set(bridgeCenterX, deckY + 1.05, -1.28);
           fFront.rotation.y = Math.PI;
           const fRear = new THREE.Mesh(fGeo, mat);
-          fRear.position.set(0, hClear + 0.95, 0.78);
+          fRear.position.set(bridgeCenterX, deckY + 1.05, 1.28);
           g.add(fFront, fRear);
         }
       }
@@ -838,6 +994,7 @@ export class CircuitArchitecture {
       }
 
       this.group.add(g);
+      this.phase4Stats.grandstandCount++;
     }
   }
 
@@ -867,6 +1024,474 @@ export class CircuitArchitecture {
     const mat = new THREE.MeshBasicMaterial({ color: def.colorHex ?? 0x18181b, toneMapped: true });
     this.materials.push(mat);
     return mat;
+  }
+
+  /**
+   * Builds an overhead FIA start-light truss gantry spanning the main straight,
+   * keeping support columns strictly outside any adjacent pit lane corridor.
+   */
+  private buildStartLightGantry(
+    samples: SplinePoint[],
+    features: CircuitFeatures,
+    trackside?: TracksideAssetsManager
+  ): void {
+    const cfg = features.startGantry;
+    if (!cfg) return;
+    const sp = this.sampleAtDist(samples, cfg.distanceM);
+    if (!sp) return;
+
+    const idx = samples.indexOf(sp);
+    const lb = features.leftBarrierM[idx] ?? 5.0;
+    const rb = features.rightBarrierM[idx] ?? 5.0;
+    const up = new THREE.Vector3(0, 1, 0);
+    const fwd = sp.tangent.clone().normalize();
+    const lat = new THREE.Vector3().crossVectors(up, fwd).normalize(); // Driver-LEFT (+X local); Driver-RIGHT (-X local)
+
+    let leftPillarX = -(sp.trackWidth * 0.5 + lb + 1.8);
+    let rightPillarX = sp.trackWidth * 0.5 + rb + 1.8;
+
+    const pit = features.pitLane;
+    if (pit?.roadwayPoints?.length) {
+      const totalM = samples[samples.length - 1]?.distance || 7000;
+      let maxPitOuterM = 0;
+      for (const wp of pit.roadwayPoints) {
+        const dRaw = Math.abs(wp.trackDistM - cfg.distanceM);
+        const dWrap = Math.min(dRaw, totalM - dRaw);
+        if (dWrap <= 22.0) {
+          const distFromCenter = Math.hypot(wp.x - sp.position.x, wp.z - sp.position.z);
+          const out = distFromCenter + wp.widthM * 0.5 + (wp.outerApronOffsetM ?? 0) + 3.2;
+          if (out > maxPitOuterM) maxPitOuterM = out;
+        }
+      }
+      if (maxPitOuterM > 0) {
+        if (pit.side === 'right') leftPillarX = Math.min(leftPillarX, -maxPitOuterM);
+        else rightPillarX = Math.max(rightPillarX, maxPitOuterM);
+      }
+    }
+
+    const spanW = rightPillarX - leftPillarX;
+    const centerX = (leftPillarX + rightPillarX) * 0.5;
+    const hClear = cfg.heightClearanceM ?? 6.4;
+    const podCount = cfg.lightPods ?? 5;
+
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.42,
+      metalness: 0.72,
+      envMapIntensity: 0.10,
+    });
+    const podMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.78,
+      metalness: 0.15,
+      envMapIntensity: 0.04,
+    });
+    const lensMat = new THREE.MeshBasicMaterial({ color: 0xdc2626, toneMapped: true });
+    this.materials.push(steelMat, podMat, lensMat);
+
+    const g = new THREE.Group();
+    g.name = `${features.circuitId}_Start_Light_Gantry`;
+    g.position.copy(sp.position);
+    g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(lat, up, fwd));
+
+    const colH = hClear + 8.0;
+    const colGeo = new THREE.BoxGeometry(0.62, colH, 0.62);
+    const beamGeo = new THREE.BoxGeometry(spanW + 1.0, 0.30, 0.30);
+    const trussH = 1.25;
+    const diagGeo = new THREE.BoxGeometry(Math.hypot(spanW / 10, trussH), 0.12, 0.12);
+    const camBoxGeo = new THREE.BoxGeometry(2.4, 0.48, 0.65);
+    const podGeo = new THREE.BoxGeometry(0.48, 0.85, 0.34);
+    const visorGeo = new THREE.BoxGeometry(0.54, 0.10, 0.48);
+    const lensGeo = new THREE.BoxGeometry(0.18, 0.16, 0.08);
+    this.geometries.push(colGeo, beamGeo, diagGeo, camBoxGeo, podGeo, visorGeo, lensGeo);
+
+    for (const px of [leftPillarX, rightPillarX]) {
+      const col = new THREE.Mesh(colGeo, steelMat);
+      col.position.set(px, hClear + trussH + 0.3 - colH * 0.5, 0);
+      g.add(col);
+    }
+
+    for (const pz of [-0.36, 0.36]) {
+      const lowB = new THREE.Mesh(beamGeo, steelMat);
+      lowB.position.set(centerX, hClear, pz);
+      const topB = new THREE.Mesh(beamGeo, steelMat);
+      topB.position.set(centerX, hClear + trussH, pz);
+      g.add(lowB, topB);
+
+      const bays = 10;
+      const bw = spanW / bays;
+      const ang = Math.atan2(trussH, bw);
+      for (let b = 0; b < bays; b++) {
+        const d = new THREE.Mesh(diagGeo, steelMat);
+        d.position.set(leftPillarX + (b + 0.5) * bw, hClear + trussH * 0.5, pz);
+        d.rotation.z = b % 2 === 0 ? ang : -ang;
+        g.add(d);
+      }
+    }
+
+    const timingBox = new THREE.Mesh(camBoxGeo, podMat);
+    timingBox.position.set(0, hClear + trussH + 0.36, 0);
+    g.add(timingBox);
+
+    const podSpacing = 2.0;
+    const startX = -((podCount - 1) * 0.5) * podSpacing;
+    for (let p = 0; p < podCount; p++) {
+      const px = startX + p * podSpacing;
+      const pod = new THREE.Mesh(podGeo, podMat);
+      pod.position.set(px, hClear - 0.58, 0);
+      g.add(pod);
+
+      const visor = new THREE.Mesh(visorGeo, podMat);
+      visor.position.set(px, hClear - 0.14, -0.10);
+      g.add(visor);
+
+      for (let row = 0; row < 2; row++) {
+        for (const zDir of [-1, 1]) {
+          const lens = new THREE.Mesh(lensGeo, lensMat);
+          lens.position.set(px, hClear - 0.36 - row * 0.28, zDir * 0.19);
+          g.add(lens);
+        }
+      }
+    }
+
+    if (trackside) {
+      trackside.registerFloodlightPosition(sp.position.clone(), fwd, hClear, cfg.distanceM);
+    }
+
+    this.group.add(g);
+    this.phase4Stats.hasStartGantry = true;
+    this.phase4Stats.startLightPods = podCount;
+  }
+
+  /**
+   * Builds the secondary historic Endurance pit building running downhill between La Source
+   * and Eau Rouge, staying strictly clear of the surveyed pit-exit roadway.
+   */
+  private buildEndurancePitComplex(
+    samples: SplinePoint[],
+    sampleGround: (x: number, z: number, fb: number) => number,
+    features: CircuitFeatures
+  ): void {
+    const cfg = features.endurancePitComplex;
+    if (!cfg || cfg.bayCount <= 0) return;
+
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0xd6cfc2,
+      roughness: 0.88,
+      metalness: 0.03,
+      envMapIntensity: 0.05,
+    });
+    const doorMat = new THREE.MeshStandardMaterial({
+      color: 0x243b35,
+      roughness: 0.78,
+      metalness: 0.16,
+      envMapIntensity: 0.05,
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.26,
+      metalness: 0.45,
+      envMapIntensity: 0.12,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      roughness: 0.74,
+      metalness: 0.08,
+      envMapIntensity: 0.04,
+    });
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      roughness: 0.50,
+      metalness: 0.58,
+      envMapIntensity: 0.08,
+    });
+    this.materials.push(wallMat, doorMat, glassMat, trimMat, railMat);
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.geometries.push(boxGeo);
+    const up = new THREE.Vector3(0, 1, 0);
+    const sideSign = cfg.driverSide === 'right' ? 1 : -1;
+    const spanM = Math.max(10, cfg.endM - cfg.startM);
+    const bayLen = spanM / cfg.bayCount;
+    const pitNodes = features.pitLane?.roadwayPoints ?? [];
+
+    for (let b = 0; b < cfg.bayCount; b++) {
+      const distM = cfg.startM + (b + 0.5) * bayLen;
+      const sp = this.sampleAtDist(samples, distM);
+      if (!sp) continue;
+
+      const hTan = new THREE.Vector3(sp.tangent.x, 0, sp.tangent.z).normalize();
+      const outDir = new THREE.Vector3(-hTan.z * sideSign, 0, hTan.x * sideSign).normalize();
+      const lat = new THREE.Vector3().crossVectors(up, hTan).normalize();
+      const bayQuat = new THREE.Quaternion().setFromRotationMatrix(
+        new THREE.Matrix4().makeBasis(outDir, up, hTan)
+      );
+      void lat;
+
+      // Guarantee front face clears every pit-exit roadway node by >= 2.2m
+      let frontOff = cfg.frontOffsetFromTrackM;
+      for (const wp of pitNodes) {
+        if (Math.abs(wp.trackDistM - distM) <= 18.0) {
+          const dLat = (wp.x - sp.position.x) * outDir.x + (wp.z - sp.position.z) * outDir.z;
+          const req = dLat + wp.widthM * 0.5 + 2.2;
+          if (req > frontOff) frontOff = req;
+        }
+      }
+
+      const frontPos = sp.position.clone().addScaledVector(outDir, frontOff);
+      const pitBaseY = pitNodes.reduce(
+        (acc, wp) => (Math.abs(wp.trackDistM - distM) < Math.abs(acc.trackDistM - distM) ? wp : acc),
+        pitNodes[0] ?? { trackDistM: 1e9, y: sp.position.y }
+      );
+      const groundY = Math.min(
+        sampleGround(frontPos.x, frontPos.z, sp.position.y),
+        Math.abs(pitBaseY.trackDistM - distM) < 25 ? pitBaseY.y : sp.position.y
+      );
+      const baseY = Math.max(groundY - 0.15, sp.position.y - 2.2);
+      const plinthDepth = 10.0;
+
+      const center = frontPos.clone().addScaledVector(outDir, cfg.depthM * 0.5);
+      const g = new THREE.Group();
+      g.position.set(center.x, baseY, center.z);
+      g.quaternion.copy(bayQuat);
+
+      // Hillside retaining plinth + rear solid mass
+      const plinth = new THREE.Mesh(boxGeo, wallMat);
+      plinth.scale.set(cfg.depthM, plinthDepth, bayLen * 1.01);
+      plinth.position.set(0, -plinthDepth * 0.5, 0);
+      g.add(plinth);
+
+      // Rear solid body set 1.2m back to leave real recessed historic garage alcove
+      const recess = 1.2;
+      const rearBody = new THREE.Mesh(boxGeo, wallMat);
+      rearBody.scale.set(cfg.depthM - recess, 3.85, bayLen * 1.01);
+      rearBody.position.set(recess * 0.5, 1.925, 0);
+      g.add(rearBody);
+
+      // Recessed dark-green shutter door
+      const door = new THREE.Mesh(boxGeo, doorMat);
+      door.scale.set(0.22, 3.45, bayLen * 0.72);
+      door.position.set(-cfg.depthM * 0.5 + recess - 0.08, 1.725, 0);
+      g.add(door);
+
+      // Side concrete pilasters framing each historic bay
+      for (const s of [-1, 1]) {
+        const pil = new THREE.Mesh(boxGeo, wallMat);
+        pil.scale.set(recess + 0.15, 3.85, bayLen * 0.14);
+        pil.position.set(-cfg.depthM * 0.5 + (recess + 0.15) * 0.5, 1.925, s * bayLen * 0.43);
+        g.add(pil);
+      }
+
+      // Upper media/hospitality level + window band
+      const upperH = Math.max(3.2, cfg.heightM - 3.85);
+      const upper = new THREE.Mesh(boxGeo, wallMat);
+      upper.scale.set(cfg.depthM, upperH, bayLen * 1.01);
+      upper.position.set(0, 3.85 + upperH * 0.5, 0);
+      g.add(upper);
+
+      const glass = new THREE.Mesh(boxGeo, glassMat);
+      glass.scale.set(0.22, 1.85, bayLen * 0.90);
+      glass.position.set(-cfg.depthM * 0.5 - 0.04, 5.55, 0);
+      g.add(glass);
+
+      // Stepped Belgian-red cornice trim + spectator roof terrace rail
+      const cornice = new THREE.Mesh(boxGeo, trimMat);
+      cornice.scale.set(cfg.depthM * 1.04, 0.36, bayLen * 1.01);
+      cornice.position.set(0, cfg.heightM + 0.18, 0);
+      g.add(cornice);
+
+      const rail = new THREE.Mesh(boxGeo, railMat);
+      rail.scale.set(0.12, 0.95, bayLen * 1.0);
+      rail.position.set(-cfg.depthM * 0.5 - 0.08, cfg.heightM + 0.82, 0);
+      g.add(rail);
+
+      this.group.add(g);
+      this.phase4Stats.endurancePitBays++;
+    }
+  }
+
+  /**
+   * Builds digital FIA marshal light panels outside track barriers and clear of any pit lane.
+   */
+  private buildMarshalLightPanels(
+    samples: SplinePoint[],
+    sampleGround: (x: number, z: number, fb: number) => number,
+    features: CircuitFeatures
+  ): void {
+    const panels = features.marshalLightPanels;
+    if (!panels || !panels.length) return;
+
+    const poleMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.45,
+      metalness: 0.65,
+      envMapIntensity: 0.08,
+    });
+    const housingMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.80,
+      metalness: 0.15,
+      envMapIntensity: 0.04,
+    });
+    const ledGreenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, toneMapped: true });
+    this.materials.push(poleMat, housingMat, ledGreenMat);
+
+    const poleGeo = new THREE.BoxGeometry(0.16, 4.2, 0.16);
+    const armGeo = new THREE.BoxGeometry(0.75, 0.14, 0.14);
+    const bodyGeo = new THREE.BoxGeometry(1.25, 0.85, 0.16);
+    const faceGeo = new THREE.BoxGeometry(1.02, 0.62, 0.06);
+    this.geometries.push(poleGeo, armGeo, bodyGeo, faceGeo);
+
+    const pitNodes = features.pitLane?.roadwayPoints ?? [];
+    const totalM = samples[samples.length - 1]?.distance || 7000;
+
+    for (const panel of panels) {
+      const sp = this.sampleAtDist(samples, panel.distanceM);
+      if (!sp) continue;
+      const idx = samples.indexOf(sp);
+      const hTan = new THREE.Vector3(sp.tangent.x, 0, sp.tangent.z).normalize();
+      const dr = new THREE.Vector3(-hTan.z, 0, hTan.x).normalize();
+      const sideSign = panel.driverSide === 'right' ? 1 : -1;
+      const barrierM =
+        panel.driverSide === 'right'
+          ? (features.leftBarrierM[idx] ?? 5.0)
+          : (features.rightBarrierM[idx] ?? 5.0);
+      let latOff = sp.trackWidth * 0.5 + barrierM + 1.15;
+
+      if (features.pitLane?.side === panel.driverSide && pitNodes.length > 0) {
+        for (const wp of pitNodes) {
+          const dRaw = Math.abs(wp.trackDistM - panel.distanceM);
+          if (Math.min(dRaw, totalM - dRaw) <= 20.0) {
+            const pitLat = Math.hypot(wp.x - sp.position.x, wp.z - sp.position.z);
+            const req = pitLat + wp.widthM * 0.5 + (wp.outerApronOffsetM ?? 0) + 1.2;
+            if (req > latOff) latOff = req;
+          }
+        }
+      }
+
+      const pos = sp.position.clone().addScaledVector(dr, sideSign * latOff);
+      const gy = Math.min(sampleGround(pos.x, pos.z, sp.position.y), sp.position.y);
+      const g = new THREE.Group();
+      g.position.set(pos.x, gy, pos.z);
+      g.rotation.y = Math.atan2(hTan.x, hTan.z);
+
+      // Embedded steel stanchion (-2.0m below ground)
+      const pole = new THREE.Mesh(poleGeo, poleMat);
+      pole.position.set(0, 0.9, 0);
+      g.add(pole);
+
+      const arm = new THREE.Mesh(armGeo, poleMat);
+      arm.position.set(-sideSign * 0.36, 2.85, 0);
+      g.add(arm);
+
+      const head = new THREE.Group();
+      head.position.set(-sideSign * 0.65, 2.85, 0);
+      head.rotation.y = -sideSign * 0.26;
+      const housing = new THREE.Mesh(bodyGeo, housingMat);
+      const face = new THREE.Mesh(faceGeo, ledGreenMat);
+      face.position.z = -0.09;
+      head.add(housing, face);
+      g.add(head);
+
+      this.group.add(g);
+      this.phase4Stats.marshalPanelCount++;
+    }
+  }
+
+  /**
+   * Builds the Eau Rouge stream culvert & ravine water channel strictly beneath track/pit level.
+   */
+  private buildStreamCulvert(
+    samples: SplinePoint[],
+    sampleGround: (x: number, z: number, fb: number) => number,
+    features: CircuitFeatures
+  ): void {
+    const cfg = features.streamCulvert;
+    if (!cfg) return;
+    const sp = this.sampleAtDist(samples, cfg.distanceM);
+    if (!sp) return;
+
+    const up = new THREE.Vector3(0, 1, 0);
+    const fwd = sp.tangent.clone().normalize();
+    const hTan = new THREE.Vector3(fwd.x, 0, fwd.z).normalize();
+    const dr = new THREE.Vector3(-hTan.z, 0, hTan.x).normalize();
+
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0x9ca3af,
+      roughness: 0.90,
+      metalness: 0.04,
+      envMapIntensity: 0.04,
+    });
+    const boreMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.0,
+    });
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: 0x57534e,
+      roughness: 0.92,
+      metalness: 0.04,
+      envMapIntensity: 0.04,
+    });
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x1e3a5f,
+      roughness: 0.18,
+      metalness: 0.35,
+      envMapIntensity: 0.20,
+    });
+    this.materials.push(concreteMat, boreMat, rockMat, waterMat);
+
+    const w = cfg.widthM ?? 8.5;
+    const ext = cfg.streamExtendM ?? 42.0;
+    const headwallTopY = sp.position.y - 0.55;
+    const streamY = sp.position.y - 2.6;
+
+    const headwallGeo = new THREE.BoxGeometry(1.1, 2.4, w);
+    const boreGeo = new THREE.BoxGeometry(1.22, 1.55, w * 0.56);
+    const wingGeo = new THREE.BoxGeometry(3.8, 2.1, 0.55);
+    const waterGeo = new THREE.BoxGeometry(ext, 0.25, w * 0.62);
+    const rockGeo = new THREE.BoxGeometry(2.2, 1.0, 2.2);
+    this.geometries.push(headwallGeo, boreGeo, wingGeo, waterGeo, rockGeo);
+    void sampleGround;
+
+    const g = new THREE.Group();
+    g.name = `${features.circuitId}_Stream_Culvert`;
+    g.position.set(sp.position.x, 0, sp.position.z);
+    g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(dr, up, hTan));
+
+    for (const [sign, bankOff] of [
+      [-1, cfg.leftBankOffsetM],
+      [1, cfg.rightBankOffsetM],
+    ] as const) {
+      const bx = sign * bankOff;
+      const wall = new THREE.Mesh(headwallGeo, concreteMat);
+      wall.position.set(bx, headwallTopY - 1.2, 0);
+      g.add(wall);
+
+      const bore = new THREE.Mesh(boreGeo, boreMat);
+      bore.position.set(bx + sign * 0.05, headwallTopY - 1.65, 0);
+      g.add(bore);
+
+      for (const zS of [-1, 1]) {
+        const wing = new THREE.Mesh(wingGeo, concreteMat);
+        wing.position.set(bx + sign * 1.9, headwallTopY - 1.35, zS * (w * 0.48));
+        wing.rotation.y = -sign * zS * 0.35;
+        g.add(wing);
+
+        const rock = new THREE.Mesh(rockGeo, rockMat);
+        rock.position.set(bx + sign * 4.5, streamY + 0.15, zS * (w * 0.42));
+        rock.rotation.set(0.15, zS * 0.5, 0.1);
+        g.add(rock);
+      }
+
+      const stream = new THREE.Mesh(waterGeo, waterMat);
+      stream.position.set(bx + sign * (ext * 0.5 + 0.4), streamY, 0);
+      g.add(stream);
+    }
+
+    this.group.add(g);
+    this.phase4Stats.hasStreamCulvert = true;
   }
 
   private buildLandmarks(

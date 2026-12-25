@@ -81,6 +81,9 @@ export interface RawCenterlineData {
   points: number[][];
   segments: { name: string; s: number }[];
   origin?: { lat: number; lon: number };
+  signedBankingRad?: number[];
+  crownHeightM?: number[];
+  lidarSource?: string;
 }
 
 export interface CircuitRuntimeConfig {

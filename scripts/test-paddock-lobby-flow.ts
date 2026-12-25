@@ -583,6 +583,7 @@ async function runTests() {
       relaySentMessages.length = 0;
       glareHostLobby.update(0.20, [120, 2.5, -340], [0, 0, 0, 1], 185, 0.04, 12.0, [45, 0, 0]);
       glareHostLobby.update(0.20, [120, 2.5, -340], [0, 0, 0, 1], 185, 0.04, 12.0, [45, 0, 0]);
+      glareHostLobby.update(0.20, [120, 2.5, -340], [0, 0, 0, 1], 185, 0.04, 12.0, [45, 0, 0]);
       const emittedRelays = relaySentMessages.filter((m) => m.type === 'peer_pose_relay');
       assert(
         emittedRelays.length === 1 && emittedRelays[0].payload.p[0] === 120,
@@ -924,11 +925,11 @@ async function runTests() {
         gridSession.meshGroup.visible === true && Math.abs(gridSession.meshGroup.position.x - 130.0) < 0.05,
         'Live pose smoothly takes over from staged grid hold once driver launches'
       );
-      gridSession.lastUpdateMs = performance.now() - 3000;
+      gridSession.lastUpdateMs = performance.now() - 4800;
       gridLobby.update(1 / 60, [118, 581.2, -318], [0, 0, 0, 1], 80, 0, 2);
       assert(
         gridSession.meshGroup.visible === false,
-        'Normal >2.5s silence timeout resumes once Lights Out clears staged grid hold'
+        'Normal >4.5s relay silence timeout resumes once Lights Out clears staged grid hold'
       );
       (gridLobby as any).signalPollTimer = null;
       await gridLobby.leaveRoom();

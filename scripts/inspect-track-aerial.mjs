@@ -47,6 +47,89 @@ function inWrappedRange(dist, startM, endM) {
 }
 
 function getWidthAt(distM) {
+  if (circuitId === 'spa_francorchamps') {
+    const d = ((distM % totalM) + totalM) % totalM;
+    const cosB = (a, b, t) => a + (b - a) * (0.5 * (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, t)))));
+    if (d >= 6835 || d <= 345) return 14.5;
+    if (d <= 375) return cosB(14.5, 15.5, (d - 345) / 30);
+    if (d <= 415) return 15.5;
+    if (d <= 510) return cosB(15.5, 12.8, (d - 415) / 95);
+    if (d <= 960) return 12.8;
+    if (d <= 1010) return cosB(12.8, 12.5, (d - 960) / 50);
+    if (d <= 1240) return 12.5;
+    if (d <= 1280) return cosB(12.5, 13.2, (d - 1240) / 40);
+    if (d <= 1420) return 13.2;
+    if (d <= 1470) return cosB(13.2, 12.5, (d - 1420) / 50);
+    if (d <= 2380) return 12.5;
+    if (d <= 2420) return cosB(12.5, 12.2, (d - 2380) / 40);
+    if (d <= 2780) return 12.2;
+    if (d <= 2980) return cosB(12.2, 12.5, (d - 2780) / 200);
+    if (d <= 3030) return cosB(12.5, 14.2, (d - 2980) / 50);
+    if (d <= 3150) return 14.2;
+    if (d <= 3210) return cosB(14.2, 12.2, (d - 3150) / 60);
+    if (d <= 3400) return 12.2;
+    if (d <= 3740) return cosB(12.2, 12.5, (d - 3400) / 340);
+    if (d <= 3800) return cosB(12.5, 13.5, (d - 3740) / 60);
+    if (d <= 4120) return 13.5;
+    if (d <= 4180) return cosB(13.5, 12.5, (d - 4120) / 60);
+    if (d <= 4440) return 12.5;
+    if (d <= 4475) return cosB(12.5, 12.4, (d - 4440) / 35);
+    if (d <= 4800) return 12.4;
+    if (d <= 4920) return cosB(12.4, 12.5, (d - 4800) / 120);
+    if (d <= 4970) return cosB(12.5, 13.2, (d - 4920) / 50);
+    if (d <= 5260) return 13.2;
+    if (d <= 5320) return cosB(13.2, 12.5, (d - 5260) / 60);
+    if (d <= 6640) return 12.5;
+    if (d <= 6690) return cosB(12.5, 13.8, (d - 6640) / 50);
+    if (d <= 6735) return 13.8;
+    if (d <= 6750) return cosB(13.8, 13.0, (d - 6735) / 15);
+    if (d <= 6810) return 13.0;
+    return cosB(13.0, 14.5, (d - 6810) / 25);
+  }
+  if (circuitId === 'monza') {
+    const d = ((distM % totalM) + totalM) % totalM;
+    const cosB = (a, b, t) => a + (b - a) * (0.5 * (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, t)))));
+    if (d >= 5200 || d <= 555) return 13.5;
+    if (d <= 585) return cosB(13.5, 14.5, (d - 555) / 30);
+    if (d <= 625) return 14.5;
+    if (d <= 655) return cosB(14.5, 12.0, (d - 625) / 30);
+    if (d <= 705) return 12.0;
+    if (d <= 760) return cosB(12.0, 12.5, (d - 705) / 55);
+    if (d <= 1760) return 12.5;
+    if (d <= 1795) return cosB(12.5, 11.5, (d - 1760) / 35);
+    if (d <= 1930) return 11.5;
+    if (d <= 1985) return cosB(11.5, 12.0, (d - 1930) / 55);
+    if (d <= 2130) return 12.0;
+    if (d <= 2165) return cosB(12.0, 11.5, (d - 2130) / 35);
+    if (d <= 2650) return 11.5;
+    if (d <= 2705) return cosB(11.5, 12.0, (d - 2650) / 55);
+    if (d <= 3890) return 12.0;
+    if (d <= 3950) return cosB(12.0, 12.5, (d - 3890) / 60);
+    if (d <= 4740) return 12.5;
+    if (d <= 4800) return cosB(12.5, 13.5, (d - 4740) / 60);
+    return 13.5;
+  }
+  if (circuitId === 'red_bull_ring') {
+    const d = ((distM % totalM) + totalM) % totalM;
+    const cosB = (a, b, t) => a + (b - a) * (0.5 * (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, t)))));
+    if (d >= 3950 || d <= 285) return 14.0;
+    if (d <= 315) return cosB(14.0, 15.0, (d - 285) / 30);
+    if (d <= 385) return 15.0;
+    if (d <= 435) return cosB(15.0, 13.0, (d - 385) / 50);
+    if (d <= 1185) return 13.0;
+    if (d <= 1220) return cosB(13.0, 14.5, (d - 1185) / 35);
+    if (d <= 1330) return 14.5;
+    if (d <= 1385) return cosB(14.5, 12.5, (d - 1330) / 55);
+    if (d <= 1995) return 12.5;
+    if (d <= 2030) return cosB(12.5, 14.0, (d - 1995) / 35);
+    if (d <= 2160) return 14.0;
+    if (d <= 2210) return cosB(14.0, 12.2, (d - 2160) / 50);
+    if (d <= 3150) return 12.2;
+    if (d <= 3210) return cosB(12.2, 12.5, (d - 3150) / 60);
+    if (d <= 3550) return 12.5;
+    if (d <= 3595) return cosB(12.5, 13.5, (d - 3550) / 45);
+    return 13.5;
+  }
   const baseW = config.trackWidthM || 12;
   if (!config.widthZones?.length) return baseW;
   let w = baseW;
@@ -419,7 +502,7 @@ if (roadway.length >= 2) {
   if (fastDivPts.length >= 2) {
     pitSvgElements.push(`<path d="${pointsToSvgPath(fastDivPts)}" fill="none" stroke="#e2e8f0" stroke-width="0.30"/>`);
   }
-  // Outer wall & track-side dividing wall (wallStartM -> wallEndM)
+  // Outer wall, track-side dividing wall (wallStartM -> wallEndM), and island inner pit-exit wall
   pitSvgElements.push(`<path d="${pointsToSvgPath(outerWall)}" fill="none" stroke="#cbd5e1" stroke-width="0.70"/>`);
 
   const wallSpan = ((pit.wallEndM - pit.wallStartM) % totalM + totalM) % totalM;
@@ -429,6 +512,36 @@ if (roadway.length >= 2) {
     trackWallPts.push([sp.x + sp.drx * (sp.halfW + 1.45), sp.z + sp.drz * (sp.halfW + 1.45)]);
   }
   pitSvgElements.push(`<path d="${pointsToSvgPath(trackWallPts)}" fill="none" stroke="#f1f5f9" stroke-width="0.65"/>`);
+
+  const islandRuns = [];
+  let curIsland = [];
+  for (let i = 0; i < roadway.length; i++) {
+    const prev = roadway[Math.max(0, i - 1)];
+    const next = roadway[Math.min(roadway.length - 1, i + 1)];
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const tl = Math.hypot(tx, tz) || 1;
+    const drx = (-tz / tl) * (pitSide === 'right' ? 1 : -1);
+    const drz = (tx / tl) * (pitSide === 'right' ? 1 : -1);
+    const pt = [innerEdge[i][0] - drx * 0.45, innerEdge[i][1] - drz * 0.45];
+    let minTrkWallDist = Infinity;
+    for (const tp of trackWallPts) {
+      const d = Math.hypot(pt[0] - tp[0], pt[1] - tp[1]);
+      if (d < minTrkWallDist) minTrkWallDist = d;
+    }
+    if (roadway[i].hasInnerWall && minTrkWallDist > 1.35) {
+      curIsland.push(pt);
+    } else if (curIsland.length >= 2) {
+      islandRuns.push(curIsland);
+      curIsland = [];
+    } else {
+      curIsland = [];
+    }
+  }
+  if (curIsland.length >= 2) islandRuns.push(curIsland);
+  for (const ir of islandRuns) {
+    pitSvgElements.push(`<path d="${pointsToSvgPath(ir)}" fill="none" stroke="#f1f5f9" stroke-width="0.65"/>`);
+  }
 }
 
 // Pit Building Bays (anchored to surveyed pit roadway outer edge) & Grandstands overlay

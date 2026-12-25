@@ -844,6 +844,7 @@ async function runPhaseITests() {
     };
     try {
       lsMap.set('ghost_best_monza_porsche_911_rsr_19_992', JSON.stringify({
+        terrainVersion: 2,
         durationMs: 109_000,
         frames: [
           { timeMs: 0, distanceM: 5300, x: -900, y: 0, z: -900, qx: 0, qy: 0, qz: 0, qw: 1, steerRad: 0 },
@@ -870,6 +871,7 @@ async function runPhaseITests() {
       '24h',
       'gp_strecke',
       'monza',
+      'red_bull_ring',
       'spa_francorchamps',
       'le_mans',
       'daytona',

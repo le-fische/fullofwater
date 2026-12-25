@@ -151,6 +151,10 @@ export interface LapSubmissionResult {
   reason?: string;
   newPersonalBest: boolean;
   newWorldRecord: boolean;
+  classWorldRecord?: boolean;
+  overallWorldRecord?: boolean;
+  persistedShared?: boolean;
+  storageBackend?: 'upstash' | 'vercel-cache' | 'memory';
   leaderboardRank?: number;
   deltaToLeaderMs?: number;
   entry?: LeaderboardEntry;

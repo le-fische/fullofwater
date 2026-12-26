@@ -9473,3 +9473,311 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 }
 
 
+
+/* =========================================================================
+ * First-Visit Version Control & Release Notes <dialog>
+ * ========================================================================= */
+.release-notes-dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(82vh, 720px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--premium-border-strong, rgba(255, 255, 255, 0.16));
+  border-radius: 16px;
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.04), transparent 40%),
+    #0c0c0e;
+  color: var(--premium-text, #f4f4f5);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.82);
+  overflow: hidden;
+  font-family: inherit;
+}
+
+.release-notes-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.release-notes-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.release-notes-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(220, 38, 38, 0.14), transparent 44%),
+    rgba(0, 0, 0, 0.84);
+  backdrop-filter: blur(4px);
+}
+
+.rn-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px 16px;
+  background: rgba(9, 9, 11, 0.94);
+  border-bottom: 1px solid var(--premium-border, rgba(255, 255, 255, 0.1));
+}
+
+.rn-header-meta {
+  min-width: 0;
+}
+
+.rn-eyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-family: var(--premium-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.rn-version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(220, 38, 38, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+.rn-version-pill-muted {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #d4d4d8;
+}
+
+.rn-date {
+  color: #a1a1aa;
+}
+
+.rn-badge-label {
+  color: #f87171;
+  font-weight: 700;
+}
+
+.rn-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #fafafa;
+}
+
+.rn-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  border: 1px solid var(--premium-border, rgba(255, 255, 255, 0.14));
+  background: transparent;
+  color: #a1a1aa;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.rn-close-btn:hover {
+  background: rgba(220, 38, 38, 0.16);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #ffffff;
+}
+
+.rn-close-btn:focus-visible,
+.rn-ack-btn:focus-visible,
+.rn-history-summary:focus-visible {
+  outline: 2px solid #f87171;
+  outline-offset: 2px;
+}
+
+.rn-body {
+  padding: 18px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rn-summary {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #d4d4d8;
+}
+
+.rn-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rn-section-header {
+  display: flex;
+  align-items: center;
+}
+
+.rn-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: var(--premium-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.rn-tag-new {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+
+.rn-tag-improved {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.rn-tag-fixed {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fcd34d;
+}
+
+.rn-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rn-item {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #e4e4e7;
+}
+
+.rn-history {
+  margin-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  padding-top: 12px;
+}
+
+.rn-history-summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: #a1a1aa;
+  user-select: none;
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
+.rn-history-summary:hover {
+  color: #fafafa;
+}
+
+.rn-history-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.rn-history-entry {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rn-history-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rn-history-title {
+  margin: 0;
+  width: 100%;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+
+.rn-history-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #a1a1aa;
+}
+
+.rn-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 22px;
+  background: rgba(9, 9, 11, 0.94);
+  border-top: 1px solid var(--premium-border, rgba(255, 255, 255, 0.1));
+}
+
+.rn-hint {
+  font-size: 12px;
+  color: #a1a1aa;
+}
+
+.rn-footer-form {
+  margin: 0;
+}
+
+.rn-ack-btn {
+  padding: 10px 18px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.6);
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.rn-ack-btn:hover {
+  background: #ef4444;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rn-close-btn,
+  .rn-ack-btn {
+    transition: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .rn-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rn-ack-btn {
+    width: 100%;
+  }
+  .rn-hint {
+    text-align: center;
+  }
+}

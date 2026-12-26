@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-24 (Preserve Consumables on Recovery Reset)
+**Last updated:** 2026-12-24 (First-Visit Version Control & Release Notes Modal)
 
 ---
 
@@ -1876,6 +1876,10 @@ Answers to project design questions.
 
 ## 11. Changelog
 
+- **2026-12-24** - First-Visit Version Control & Release Notes Notification Modal:
+  - Added versioned release notes data and `localStorage` once-per-version helpers (`CURRENT_APP_VERSION = '0.9.4'`) in [release-notes.ts](src/common/release-notes.ts).
+  - Built native `<dialog>` component [release-notes-modal.ts](src/host/ui/release-notes-modal.ts) with `showModal()`, `closedby="any"` (with Safari pointer fallback), scroll containment, `NEW`/`IMPROVED`/`FIXED` badges, collapsible previous updates drawer, and full keyboard/Esc isolation.
+  - Wired into [main.ts](src/host/main.ts) to display automatically once per version on showroom load (skipping `?room=` direct invite links), styled in [host.css](src/host/host.css), and added unit tests in [test-release-notes.ts](scripts/test-release-notes.ts) (`npm run test:release-notes`).
 - **2026-12-24** - Preserve Tyres, Fuel, Brakes & ERS on Track Recovery Reset:
   - Updated `RaycastVehicle.respawn()` in [raycast-vehicle.ts](src/host/physics/raycast-vehicle.ts) to preserve tyre wear, tyre temps, slip energy, fuel load, brake disc temps, and F1 ERS battery/harvest state by default (unless `options.resetConsumables === true` or `serviceCar()` is called), and skipped re-calling `applySetup()` on recovery so fuel is not overwritten.
   - Added `resetTransient()` to [rb22-f1-systems.ts](src/vehicles/redbull-rb22/rb22-f1-systems.ts) so Straight Mode active aero and boost override disengage safely on reset without refilling the ERS battery.

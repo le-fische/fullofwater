@@ -70,6 +70,7 @@ import { CustomizationModal } from './ui/customization-modal';
 import { ShopModal } from './ui/shop-modal';
 import { AdminDashboardModal } from './ui/admin-dashboard-modal';
 import { RaceResultsModal } from './ui/race-results-modal';
+import { ReleaseNotesModal } from './ui/release-notes-modal';
 import { KeyboardSteeringFilter } from './physics/keyboard-steering';
 import { InputCategory } from '../common/auth/driver-types';
 import { GraphicsSettings, GraphicsSettingsManager } from './render/graphics-settings';
@@ -162,6 +163,7 @@ class HostApplication {
   public settingsModal!: SettingsModal;
   public carSetupModal!: CarSetupModal;
   private raceResultsModal!: RaceResultsModal;
+  private releaseNotesModal!: ReleaseNotesModal;
   private activeSetupsByCar = new Map<string, CarSetup>();
   private activeSetupLabelsByCar = new Map<string, string>();
   public graphicsSettings = new GraphicsSettingsManager();
@@ -292,6 +294,8 @@ class HostApplication {
       onOpenShop: () => this.shopModal.open(),
       onOpenAdmin: () => this.adminDashboardModal.open(),
     });
+
+    this.releaseNotesModal = new ReleaseNotesModal(document.body);
 
     this.driverManager.onSocialChange = (social) => {
       const credits = social?.wallet.credits || 0;
@@ -690,13 +694,12 @@ class HostApplication {
     };
 
     // Instant auto-join if user opened an invite URL (?room=XXXX)
-    if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search);
-      const roomParam = urlParams.get('room');
-      if (roomParam && /^[a-zA-Z0-9_-]{4,8}$/.test(roomParam.trim())) {
-        this.webrtcLobby.setIsHost(false);
-        this.webrtcLobby.joinSignalingRoom(roomParam.trim());
-      }
+    const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const roomParam = urlParams?.get('room') ?? null;
+    const hasInviteRoom = Boolean(roomParam && /^[a-zA-Z0-9_-]{4,8}$/.test(roomParam.trim()));
+    if (hasInviteRoom && roomParam) {
+      this.webrtcLobby.setIsHost(false);
+      this.webrtcLobby.joinSignalingRoom(roomParam.trim());
     }
 
     // 8. Bind Keyboard & Gesture Events
@@ -720,6 +723,15 @@ class HostApplication {
     // 10. Start RAF main loop
     requestAnimationFrame(this.mainLoop.bind(this));
     this.setLoading(false);
+
+    // Show version / update notes once per version (skip when jumping directly into an invite room)
+    if (!hasInviteRoom && this.releaseNotesModal.shouldAutoShow()) {
+      this.releaseNotesModal.open();
+    }
+  }
+
+  public openReleaseNotes(): void {
+    this.releaseNotesModal?.open();
   }
 
   private isDeveloperAccount(): boolean {
@@ -1654,12 +1666,14 @@ class HostApplication {
       const isAdminOpen = this.adminDashboardModal?.isModalOpen?.() ?? false;
       const isLobbyOpen = this.webrtcLobby?.isModalOpen?.() ?? false;
       const isRaceResultsOpen = this.raceResultsModal?.isModalOpen?.() ?? false;
+      const isReleaseNotesOpen = this.releaseNotesModal?.isModalOpen?.() ?? false;
 
-      const isAnyModalOpen = isSettingsOpen || isCarSetupOpen || isLeaderboardOpen || isProfileOpen || isChatOpen || isCustomizationOpen || isShopOpen || isAdminOpen || isLobbyOpen || isRaceResultsOpen;
+      const isAnyModalOpen = isSettingsOpen || isCarSetupOpen || isLeaderboardOpen || isProfileOpen || isChatOpen || isCustomizationOpen || isShopOpen || isAdminOpen || isLobbyOpen || isRaceResultsOpen || isReleaseNotesOpen;
 
       if (e.code === 'Escape' || e.key === 'Escape') {
         e.preventDefault();
         if (e.repeat) return;
+        if (isReleaseNotesOpen) this.releaseNotesModal.close();
         if (isCarSetupOpen) this.carSetupModal.close();
         if (isSettingsOpen) this.settingsModal.close();
         if (isLeaderboardOpen) this.leaderboardModal.close();

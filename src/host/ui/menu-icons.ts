@@ -185,7 +185,7 @@ export function renderDockIconSvg(kind: DockIconKind, size = 28): string {
     case 'settings':
       return `<svg ${s}><line x1="6" y1="4" x2="6" y2="20"/><circle cx="6" cy="9" r="2" fill="#0d1119"/><line x1="12" y1="4" x2="12" y2="20"/><circle cx="12" cy="15" r="2" fill="#0d1119"/><line x1="18" y1="4" x2="18" y2="20"/><circle cx="18" cy="7" r="2" fill="#0d1119"/></svg>`;
     case 'garage':
-      return `<svg ${s}><path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8"/><line x1="7" y1="16" x2="17" y2="16"/></svg>`;
+      return `<svg ${s}><line x1="2.5" y1="6" x2="2.5" y2="20"/><line x1="21.5" y1="6" x2="21.5" y2="20"/><line x1="4.5" y1="16.8" x2="19.5" y2="16.8"/><line x1="8.5" y1="16.8" x2="8.5" y2="20"/><line x1="15.5" y1="16.8" x2="15.5" y2="20"/><path d="M5.2 8.2h2.4M6.3 8.2v2.4"/><path d="M5.5 13.4h13v-1.1c0-.5-.4-.9-.9-1l-2.3-.5-1.9-2c-.4-.4-1-.6-1.6-.6H9.4c-.6 0-1.1.3-1.5.8L6.7 10.7H5.5Z"/><circle cx="8.7" cy="13.8" r="1.45" fill="#0d1119"/><circle cx="15.5" cy="13.8" r="1.45" fill="#0d1119"/></svg>`;
     case 'championship':
       return `<svg ${s}><path d="M6 9H4a2 2 0 0 1 0-4h2"/><path d="M18 9h2a2 2 0 0 0 0-4h-2"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/><path d="M12 15v5"/><path d="M8 20h8"/></svg>`;
     case 'career':

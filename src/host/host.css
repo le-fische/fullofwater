@@ -10762,7 +10762,6 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 
 .ui-flag-svg,
 .acc-combo-flag,
-.acc-hero-flag,
 .acc-dock-flag,
 .track-card-flag-svg,
 .track-inspect-flag,
@@ -10781,17 +10780,37 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   inset: 0;
   z-index: 40;
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px 26px 18px;
-  pointer-events: auto;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(28px, 6vh, 68px) clamp(28px, 6vw, 92px);
+  pointer-events: none;
   background:
-    radial-gradient(ellipse 80% 55% at 22% 18%, rgba(210, 255, 0, 0.045), transparent 62%),
-    radial-gradient(ellipse 70% 55% at 80% 80%, rgba(239, 68, 68, 0.06), transparent 64%),
-    linear-gradient(180deg, rgba(6, 9, 14, 0.78), rgba(5, 7, 11, 0.92));
-  backdrop-filter: blur(12px) saturate(118%);
-  -webkit-backdrop-filter: blur(12px) saturate(118%);
+    radial-gradient(ellipse 68% 60% at 50% 50%, rgba(6, 9, 14, 0.14) 0%, rgba(5, 7, 11, 0.42) 66%, rgba(4, 6, 10, 0.72) 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   overflow: hidden;
+  transition: background 260ms ease;
+}
+
+.acc-hub-shell.is-showcase {
+  background: radial-gradient(ellipse 76% 72% at 50% 50%, rgba(0, 0, 0, 0) 0%, rgba(4, 6, 10, 0.36) 100%);
+}
+
+.acc-hub-stage {
+  width: min(1020px, 100%);
+  height: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  pointer-events: auto;
+  transition: opacity 220ms ease, transform 220ms ease, visibility 220ms ease;
+}
+
+.acc-hub-shell.is-showcase .acc-hub-stage {
+  opacity: 0;
+  transform: scale(0.985);
+  pointer-events: none;
+  visibility: hidden;
 }
 
 /* Top Bar */
@@ -10847,31 +10866,6 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   gap: 10px;
 }
 
-.acc-active-combo {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 11px;
-  background: rgba(15, 23, 42, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  border-radius: 6px;
-  font-family: var(--premium-mono);
-  font-size: 11px;
-  color: #cbd5e1;
-  letter-spacing: 0.04em;
-}
-
-.acc-active-combo i {
-  font-style: normal;
-  color: #d2ff00;
-  font-weight: 800;
-}
-
-.acc-active-combo strong {
-  color: #f8fafc;
-  font-weight: 800;
-}
-
 .acc-wallet-pill {
   margin: 0 !important;
 }
@@ -10881,9 +10875,9 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1.16fr 1fr 1fr;
+  grid-template-columns: 1.18fr 1fr 1fr;
   grid-template-rows: 1fr 1fr;
-  gap: 11px;
+  gap: 14px;
 }
 
 .acc-tile {
@@ -10893,13 +10887,15 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   justify-content: space-between;
   padding: 18px 20px;
   border: 1px solid rgba(255, 255, 255, 0.11);
-  border-radius: 8px;
-  background: #0b0f17;
+  border-radius: 10px;
+  background: linear-gradient(155deg, rgba(16, 22, 34, 0.68), rgba(9, 12, 19, 0.76));
+  backdrop-filter: blur(10px) saturate(118%);
+  -webkit-backdrop-filter: blur(10px) saturate(118%);
   color: #f8fafc;
   text-align: left;
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 180ms ease, transform 180ms ease, box-shadow 220ms ease;
+  transition: border-color 180ms ease, transform 180ms ease, box-shadow 220ms ease, background 180ms ease;
 }
 
 .acc-tile:focus-visible {
@@ -10909,56 +10905,106 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 
 .acc-tile-hero {
   grid-row: 1 / 3;
+  background:
+    radial-gradient(circle at 72% 28%, rgba(210, 255, 0, 0.08), transparent 56%),
+    linear-gradient(155deg, rgba(18, 24, 37, 0.68), rgba(9, 12, 19, 0.78));
 }
 
-.acc-tile-img {
+.acc-tile-mp {
+  background:
+    radial-gradient(circle at 75% 50%, rgba(34, 197, 94, 0.07), transparent 58%),
+    linear-gradient(155deg, rgba(15, 23, 34, 0.66), rgba(9, 12, 19, 0.74));
+}
+
+.acc-tile-garage {
+  background:
+    radial-gradient(circle at 60% 60%, rgba(210, 255, 0, 0.05), transparent 60%),
+    linear-gradient(155deg, rgba(16, 22, 34, 0.66), rgba(9, 12, 19, 0.74));
+}
+
+.acc-tile-art {
   position: absolute;
   inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+  mix-blend-mode: screen;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+
+.acc-tile-art.is-singleplayer {
+  padding: 0;
+}
+
+.acc-tile-art.is-multiplayer {
+  padding: 26px 4px 10px;
+}
+
+.acc-tile-art.is-garage {
+  padding: 20px 4px 8px;
+}
+
+.acc-tile-art.is-locked {
+  padding: 20px 8px 10px;
+}
+
+.acc-tile-art.is-championship,
+.acc-tile-art.is-career {
+  justify-content: flex-end;
+  padding-right: 12px;
+}
+
+.hero-art-img {
   width: 100%;
   height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: radial-gradient(ellipse 92% 88% at 54% 52%, #000 62%, transparent 100%);
+  mask-image: radial-gradient(ellipse 92% 88% at 54% 52%, #000 62%, transparent 100%);
+}
+
+.acc-tile-art.is-singleplayer .hero-art-img {
   object-fit: cover;
-  object-position: center 55%;
-  transform: scale(1.01);
-  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1), filter 240ms ease;
-  pointer-events: none;
+  object-position: 64% 48%;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 86%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 86%, transparent 100%);
 }
 
-.acc-tile-garage .acc-tile-img,
-.acc-tile-locked .acc-tile-img {
-  object-position: center 50%;
+.acc-tile-art.is-multiplayer .hero-art-img {
+  object-fit: contain;
+  object-position: 54% 58%;
 }
 
-.acc-tile-img.is-gray {
-  filter: grayscale(100%) contrast(0.92) brightness(0.46);
+.acc-tile-art.is-garage .hero-art-img {
+  object-fit: contain;
+  object-position: 50% 56%;
 }
 
-.acc-tile-scrim {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(180deg, rgba(6, 9, 14, 0.72) 0%, rgba(6, 9, 14, 0.12) 48%, rgba(6, 9, 14, 0.84) 100%);
-  pointer-events: none;
-  transition: background 220ms ease;
-}
-
-.acc-tile-scrim.is-hero {
-  background:
-    linear-gradient(180deg, rgba(6, 9, 14, 0.68) 0%, rgba(6, 9, 14, 0.08) 44%, rgba(6, 9, 14, 0.92) 100%),
-    linear-gradient(90deg, rgba(6, 9, 14, 0.42) 0%, transparent 55%);
-}
-
-.acc-tile-scrim.is-locked {
-  background: linear-gradient(180deg, rgba(9, 11, 16, 0.52), rgba(7, 9, 13, 0.80));
+.acc-tile-locked .hero-art-img {
+  width: 72%;
+  object-fit: contain;
+  object-position: 60% 52%;
+  filter: grayscale(100%) brightness(0.75);
+  opacity: 0.46;
 }
 
 .acc-tile:not(:disabled):hover {
-  border-color: #d2ff00;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(210, 255, 0, 0.25) inset;
+  border-color: rgba(210, 255, 0, 0.85);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.50), 0 0 0 1px rgba(210, 255, 0, 0.20) inset;
   transform: translateY(-2px);
 }
 
-.acc-tile:not(:disabled):hover .acc-tile-img {
-  transform: scale(1.05);
+.acc-tile-mp:not(:disabled):hover {
+  border-color: rgba(34, 197, 94, 0.82);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.50), 0 0 0 1px rgba(34, 197, 94, 0.20) inset;
+}
+
+.acc-tile:not(:disabled):hover .acc-tile-art {
+  transform: scale(1.045);
 }
 
 .acc-tile-mp.is-open {
@@ -10973,7 +11019,7 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .acc-tile-title {
@@ -11036,77 +11082,14 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
 }
 
-.acc-hero-track-preview {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  background: rgba(8, 12, 18, 0.72);
-  border: 1px solid rgba(210, 255, 0, 0.28);
-  border-radius: 6px;
-  backdrop-filter: blur(8px);
-}
-
-.acc-hero-track-svg {
-  width: 64px;
-  height: 40px;
-  flex-shrink: 0;
-}
-
-.acc-hero-track-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.acc-hero-flag-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: #f8fafc;
-}
-
-.acc-hero-track-meta small {
-  font-family: var(--premium-mono);
-  font-size: 10px;
-  color: #94a3b8;
-}
-
-.acc-hero-enter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 18px;
-  background: #ef4444;
-  color: #ffffff;
-  border-radius: 5px;
-  font-size: 13px;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: 0.06em;
-  transform: skewX(-10deg);
-  box-shadow: 0 8px 22px rgba(239, 68, 68, 0.36);
-  transition: background 150ms ease, transform 150ms ease;
-}
-
-.acc-hero-enter > * {
-  transform: skewX(10deg);
-}
-
-.acc-tile-hero:hover .acc-hero-enter {
-  background: #dc2626;
-}
-
 .acc-tile-locked {
   cursor: not-allowed;
-  border-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.07);
+  background: rgba(10, 13, 20, 0.54);
 }
 
 .acc-tile-locked .acc-tile-title {
-  color: rgba(148, 163, 184, 0.72);
+  color: rgba(148, 163, 184, 0.62);
 }
 
 .acc-lock-stamp {
@@ -11131,9 +11114,9 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 .acc-bottom-dock {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 1.35fr repeat(4, 1fr);
-  gap: 10px;
-  min-height: 76px;
+  grid-template-columns: 1.38fr repeat(4, 1fr);
+  gap: 12px;
+  min-height: 66px;
 }
 
 .acc-dock-btn {
@@ -11141,10 +11124,12 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  border-radius: 8px;
-  background: rgba(13, 17, 25, 0.86);
+  padding: 11px 15px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 9px;
+  background: rgba(13, 17, 26, 0.70);
+  backdrop-filter: blur(10px) saturate(118%);
+  -webkit-backdrop-filter: blur(10px) saturate(118%);
   color: #e2e8f0;
   text-align: left;
   cursor: pointer;
@@ -11152,15 +11137,34 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   transition: border-color 160ms ease, background 160ms ease, color 160ms ease, transform 160ms ease;
 }
 
-.acc-dock-btn:hover {
-  border-color: rgba(210, 255, 0, 0.65);
-  background: rgba(20, 26, 38, 0.94);
+.acc-dock-btn:not(:disabled):hover {
+  border-color: rgba(210, 255, 0, 0.68);
+  background: rgba(20, 26, 38, 0.96);
   color: #ffffff;
   transform: translateY(-1px);
 }
 
-.acc-dock-btn:hover .acc-dock-icon {
+.acc-dock-btn:not(:disabled):hover .acc-dock-icon {
   color: #d2ff00;
+}
+
+.acc-dock-btn.acc-dock-locked,
+.menu-icon-btn.is-disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+  border-color: rgba(255, 255, 255, 0.05);
+  background: rgba(9, 12, 18, 0.62);
+}
+
+.acc-dock-btn.acc-dock-locked .acc-dock-title {
+  color: rgba(148, 163, 184, 0.82);
+}
+
+.acc-dock-dev-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #64748b;
 }
 
 .acc-dock-btn:focus-visible {
@@ -11248,6 +11252,95 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   justify-content: center;
   background: rgba(3, 5, 9, 0.72);
   backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+/* Corner Showroom Background Car Carousel */
+.acc-bg-carousel {
+  position: fixed;
+  right: 20px;
+  bottom: 16px;
+  z-index: 42;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(9, 13, 20, 0.72);
+  backdrop-filter: blur(10px) saturate(120%);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  color: #e2e8f0;
+  pointer-events: auto;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.acc-bg-carousel-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.78);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.acc-bg-carousel-btn:hover {
+  background: rgba(210, 255, 0, 0.14);
+  color: #d2ff00;
+}
+
+.acc-bg-carousel-btn:focus-visible {
+  outline: 2px solid #d2ff00;
+  outline-offset: 1px;
+}
+
+.acc-bg-carousel-btn.is-active {
+  background: rgba(210, 255, 0, 0.16);
+  color: #d2ff00;
+}
+
+.acc-bg-carousel-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 1px;
+  flex-shrink: 0;
+}
+
+.acc-bg-carousel-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 4px;
+  font-family: var(--premium-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.acc-bg-carousel-class {
+  font-size: 9px;
+  font-weight: 800;
+  color: #d2ff00;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(210, 255, 0, 0.12);
+}
+
+.acc-bg-carousel-name {
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.acc-bg-carousel-idx {
+  color: #94a3b8;
+  font-size: 9.5px;
 }
 
 .mp-floating-drawer {
@@ -11838,8 +11931,12 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 /* Responsive Breakpoints & Reduced Motion */
 @media (max-width: 960px) {
   .acc-hub-shell {
-    padding: 12px 14px;
+    align-items: flex-start;
+    padding: 20px 18px;
     overflow-y: auto;
+  }
+  .acc-hub-stage {
+    height: auto;
   }
   .acc-bento-grid {
     grid-template-columns: 1fr 1fr;
@@ -11861,14 +11958,16 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .acc-hub-shell,
+  .acc-hub-stage,
   .acc-tile,
-  .acc-tile-img,
+  .acc-tile-art,
   .acc-dock-btn,
   .track-flashcard-v2 {
     transition: none !important;
   }
   .acc-tile:not(:disabled):hover,
-  .acc-tile:not(:disabled):hover .acc-tile-img,
+  .acc-tile:not(:disabled):hover .acc-tile-art,
   .track-flashcard-v2:not(:disabled):hover {
     transform: none !important;
   }

@@ -62,6 +62,7 @@ export interface MainMenuOptions {
   onCarPreviewChanged?: (vehicleId: string) => void;
   onCarNumberChanged: (carNumber: string) => void;
   onStageModeChanged?: (mode: ShowroomStageMode) => void;
+  onLandingFramingChanged?: (centered: boolean) => void;
   onTrackPreviewChanged?: (trackId: TrackMode) => void;
   onModePreviewChanged?: (modeId: string) => void;
   onConditionsPreviewChanged?: (weather: WeatherCondition, timeOfDayHours: number) => void;
@@ -146,6 +147,7 @@ export class MainMenu {
   private viewMode: 'landing' | 'singleplayer' | 'paddock' = 'landing';
   private spStage: SingleplayerStage = 'track';
   private showMultiplayerDrawer = false;
+  private isLandingShowcase = false;
   private joinRoomDraft = '';
   private publicRooms: PublicRoomSummary[] = [];
   private paddockRoomCode = '4821';
@@ -158,6 +160,7 @@ export class MainMenu {
   private trackDisciplineFilter: string = 'ALL';
   private trackGalleryScrollLeft = 0;
   private selectedCarId: string = DEFAULT_CAR_ID;
+  private backdropCarId: string | null = null;
   private carPreviewIndex = Math.max(0, CAR_CONTENT.findIndex((car) => car.id === DEFAULT_CAR_ID));
   private carClassFilter: string = 'ALL';
   private carSearchQuery: string = '';
@@ -382,17 +385,35 @@ export class MainMenu {
     return this.selectedMode;
   }
 
+  private getAvailableCars() {
+    return CAR_CONTENT.filter((c) => c.status === 'available');
+  }
+
+  private getLandingBackdropCar() {
+    const available = this.getAvailableCars();
+    const targetId = this.backdropCarId ?? this.selectedCarId;
+    return available.find((c) => c.id === targetId) || available[0];
+  }
+
   private notifyStageBackdrop(): void {
     const mode = this.getActiveStageMode();
+    this.options.onLandingFramingChanged?.(this.viewMode === 'landing');
     this.options.onStageModeChanged?.(mode);
     if (mode === 'track') {
       this.options.onTrackPreviewChanged?.(this.selectedTrack);
     } else if (mode === 'car') {
-      const previewCar = CAR_CONTENT[this.carPreviewIndex];
-      if (previewCar && previewCar.status === 'available') {
-        this.options.onCarPreviewChanged?.(previewCar.id);
+      if (this.viewMode === 'landing') {
+        const backdropCar = this.getLandingBackdropCar();
+        if (backdropCar) {
+          this.options.onCarPreviewChanged?.(backdropCar.id);
+        }
       } else {
-        this.options.onCarPreviewChanged?.(this.selectedCarId);
+        const previewCar = CAR_CONTENT[this.carPreviewIndex];
+        if (previewCar && previewCar.status === 'available') {
+          this.options.onCarPreviewChanged?.(previewCar.id);
+        } else {
+          this.options.onCarPreviewChanged?.(this.selectedCarId);
+        }
       }
     } else if (mode === 'conditions') {
       const isTimeTrial = this.selectedMode === 'time_attack';
@@ -446,12 +467,69 @@ export class MainMenu {
     this.transitionView(dir, () => {
       this.viewMode = 'singleplayer';
       this.showMultiplayerDrawer = false;
+      this.isLandingShowcase = false;
       this.spStage = target;
     });
   }
 
+  private renderShowcaseToggleSvg(active: boolean): string {
+    if (active) {
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>`;
+    }
+    return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
+  }
+
+  private setLandingShowcase(active: boolean): void {
+    this.isLandingShowcase = active;
+    if (active && this.showMultiplayerDrawer) {
+      this.showMultiplayerDrawer = false;
+      this.render();
+      this.bindEvents();
+      return;
+    }
+    const shell = this.rootElement.querySelector('.acc-hub-shell');
+    shell?.classList.toggle('is-showcase', active);
+    const btn = this.rootElement.querySelector<HTMLButtonElement>('#landing-bg-showcase-btn');
+    if (btn) {
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.setAttribute('title', active ? 'Show menu [Esc]' : 'View car (hide menu)');
+      btn.setAttribute('aria-label', active ? 'Return to main menu' : 'View car and hide menu');
+      btn.innerHTML = this.renderShowcaseToggleSvg(active);
+    }
+  }
+
+  private stepLandingBackdropCar(delta: number): void {
+    const available = this.getAvailableCars();
+    if (available.length === 0) return;
+    const current = this.getLandingBackdropCar();
+    const curIdx = Math.max(0, available.findIndex((c) => c.id === current?.id));
+    const nextIdx = (curIdx + delta + available.length) % available.length;
+    const nextCar = available[nextIdx];
+    this.backdropCarId = nextCar.id;
+    this.options.onCarPreviewChanged?.(nextCar.id);
+    const classEl = this.rootElement.querySelector('#landing-bg-car-class');
+    const nameEl = this.rootElement.querySelector('#landing-bg-car-name');
+    const idxEl = this.rootElement.querySelector('#landing-bg-car-idx');
+    if (classEl) classEl.textContent = nextCar.class;
+    if (nameEl) nameEl.textContent = nextCar.shortName.toUpperCase();
+    if (idxEl) idxEl.textContent = `${nextIdx + 1}/${available.length}`;
+  }
+
+  public handleShowcaseArrowKey(delta: -1 | 1): boolean {
+    if (this.viewMode === 'landing' && this.isLandingShowcase) {
+      this.stepLandingBackdropCar(delta);
+      return true;
+    }
+    return false;
+  }
+
   public handleEnterKey(): void {
     if (this.viewMode === 'landing') {
+      if (this.isLandingShowcase) {
+        this.setLandingShowcase(false);
+        return;
+      }
       this.goToSingleplayerStage('track');
       return;
     }
@@ -466,6 +544,10 @@ export class MainMenu {
   }
 
   public handleEscapeBack(): boolean {
+    if (this.viewMode === 'landing' && this.isLandingShowcase) {
+      this.setLandingShowcase(false);
+      return true;
+    }
     if (this.viewMode === 'landing' && this.showMultiplayerDrawer) {
       this.showMultiplayerDrawer = false;
       this.render();
@@ -898,7 +980,7 @@ export class MainMenu {
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"></path><line x1="8" y1="9" x2="16" y2="9"></line><line x1="8" y1="13" x2="13" y2="13"></line></svg>
       </button>` : ''}
 
-      <button id="menu-shop-btn" class="menu-icon-btn" type="button" title="Garage Shop" aria-label="Garage Shop">
+      <button id="menu-shop-btn" class="menu-icon-btn is-disabled" type="button" disabled aria-disabled="true" title="Shop (Under Construction)" aria-label="Shop (Under Construction)">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-2-5H5L3 9Z"></path><path d="M5 9v11h14V9"></path><path d="M9 20v-6h6v6"></path></svg>
       </button>
 
@@ -928,7 +1010,6 @@ export class MainMenu {
   }
 
   private renderLanding(): void {
-    const activeTrack = getTrackContent(this.selectedTrack);
     const activeCar = getCarContent(this.selectedCarId);
     const dm = this.options.driverManager;
     const acc = dm?.getAccount();
@@ -940,163 +1021,169 @@ export class MainMenu {
     const wallet = social?.wallet;
     const icon = getCosmetic(social?.loadout.iconId);
     const color = acc?.avatarColor || (isDev ? '#f59e0b' : '#dc2626');
-    const totalCars = CAR_CONTENT.filter((c) => c.status === 'available').length;
+    const availableCars = this.getAvailableCars();
+    const totalCars = availableCars.length;
+    const backdropCar = this.getLandingBackdropCar();
+    const backdropIdx = Math.max(0, availableCars.findIndex((c) => c.id === backdropCar?.id));
 
     this.rootElement.innerHTML = `
-      <div class="acc-hub-shell">
-        <header class="acc-hub-topbar">
-          <div class="acc-brand-lockup">
-            <span class="acc-brand-slash" aria-hidden="true"></span>
-            <div class="acc-brand-words">
-              <span class="acc-brand-main">FULL OF WATER</span>
-              <span class="acc-brand-sub">MOTORSPORT</span>
-            </div>
-          </div>
-
-          <div class="acc-topbar-meta">
-            <div class="acc-active-combo">
-              ${renderCountryFlagSvg(activeTrack.country, 'acc-combo-flag')}
-              <span>${escapeHtml(activeTrack.name.toUpperCase())}</span>
-              <i aria-hidden="true">/</i>
-              <strong>${escapeHtml(activeCar.shortName.toUpperCase())}</strong>
-            </div>
-
-            <div class="menu-wallet-pill acc-wallet-pill" title="Credits and tokens">
-              <span class="wallet-credits">C ${Number(wallet?.credits || 0).toLocaleString()}</span>
-              <span class="wallet-tokens">T ${Number(wallet?.tokens || 0).toLocaleString()}</span>
-            </div>
-
-            ${isDev ? `
-            <button id="landing-btn-admin" class="menu-icon-btn menu-admin-btn" type="button" title="Admin Dashboard" aria-label="Admin Dashboard">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>
-            </button>` : ''}
-          </div>
-        </header>
-
-        <main class="acc-bento-grid" aria-label="Main game modes">
-          <!-- Hero Left: SINGLE PLAYER -->
-          <button id="landing-btn-sp" class="acc-tile acc-tile-hero" type="button">
-            <img class="acc-tile-img" src="/assets/ui/tile-singleplayer.jpg" alt="" draggable="false" />
-            <div class="acc-tile-scrim is-hero"></div>
-            <div class="acc-tile-top">
-              <h1 class="acc-tile-title is-hero">SINGLE PLAYER</h1>
-              <span class="acc-tile-pill is-lime">SOLO</span>
-            </div>
-            <div class="acc-tile-bottom">
-              <div class="acc-hero-track-preview">
-                ${renderNeonTrackSvg(activeTrack.id, { className: 'acc-hero-track-svg' })}
-                <div class="acc-hero-track-meta">
-                  <span class="acc-hero-flag-line">${renderCountryFlagSvg(activeTrack.country, 'acc-hero-flag')} ${escapeHtml(activeTrack.name.toUpperCase())}</span>
-                  <small>${escapeHtml(activeTrack.length)} · ${escapeHtml(activeCar.shortName)}</small>
-                </div>
+      <div class="acc-hub-shell ${this.isLandingShowcase ? 'is-showcase' : ''}">
+        <div class="acc-hub-stage">
+          <header class="acc-hub-topbar">
+            <div class="acc-brand-lockup">
+              <span class="acc-brand-slash" aria-hidden="true"></span>
+              <div class="acc-brand-words">
+                <span class="acc-brand-main">FULL OF WATER</span>
+                <span class="acc-brand-sub">MOTORSPORT</span>
               </div>
-              <span class="acc-hero-enter">
-                <span>RACE</span>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-              </span>
             </div>
-          </button>
 
-          <!-- Top-Mid: MULTIPLAYER -->
-          <button id="landing-btn-mp" class="acc-tile acc-tile-mp ${this.showMultiplayerDrawer ? 'is-open' : ''}" type="button">
-            <img class="acc-tile-img" src="/assets/ui/tile-multiplayer.jpg" alt="" draggable="false" />
-            <div class="acc-tile-scrim"></div>
-            <div class="acc-tile-top">
-              <span class="acc-tile-title">MULTIPLAYER</span>
-              <span class="acc-tile-pill is-live"><i aria-hidden="true"></i>SPA P2P</span>
-            </div>
-            <div class="acc-tile-bottom">
-              <span class="acc-tile-kicker">HOST · JOIN · PADDOCK</span>
-            </div>
-          </button>
+            <div class="acc-topbar-meta">
+              <div class="menu-wallet-pill acc-wallet-pill" title="Credits and tokens">
+                <span class="wallet-credits">C ${Number(wallet?.credits || 0).toLocaleString()}</span>
+                <span class="wallet-tokens">T ${Number(wallet?.tokens || 0).toLocaleString()}</span>
+              </div>
 
-          <!-- Top-Right: GARAGE -->
-          <button id="landing-btn-garage" class="acc-tile acc-tile-garage" type="button">
-            <img class="acc-tile-img" src="/assets/ui/tile-garage.jpg" alt="" draggable="false" />
-            <div class="acc-tile-scrim"></div>
-            <div class="acc-tile-top">
-              <span class="acc-tile-title">GARAGE</span>
-              <span class="acc-tile-pill">${totalCars} CARS</span>
+              ${isDev ? `
+              <button id="landing-btn-admin" class="menu-icon-btn menu-admin-btn" type="button" title="Admin Dashboard" aria-label="Admin Dashboard">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>
+              </button>` : ''}
             </div>
-            <div class="acc-tile-bottom">
-              <span class="acc-tile-kicker">${escapeHtml(activeCar.shortName.toUpperCase())} · #${escapeHtml(this.selectedCarNumber)}</span>
-            </div>
-          </button>
+          </header>
 
-          <!-- Bottom-Mid: CHAMPIONSHIP (Locked / Under Dev) -->
-          <button class="acc-tile acc-tile-locked" type="button" disabled aria-disabled="true">
-            <img class="acc-tile-img is-gray" src="/assets/ui/tile-championship.jpg" alt="" draggable="false" />
-            <div class="acc-tile-scrim is-locked"></div>
-            <div class="acc-tile-top">
-              <span class="acc-tile-title">CHAMPIONSHIP</span>
-            </div>
-            <div class="acc-lock-stamp">
-              ${renderDockIconSvg('lock', 14)}
-              <span>UNDER DEVELOPMENT</span>
-            </div>
-          </button>
+          <main class="acc-bento-grid" aria-label="Main game modes">
+            <!-- Hero Left: SINGLE PLAYER -->
+            <button id="landing-btn-sp" class="acc-tile acc-tile-hero" type="button">
+              <div class="acc-tile-art is-singleplayer"><img class="hero-art-img" src="/assets/ui/art-singleplayer.jpg" alt="" draggable="false" /></div>
+              <div class="acc-tile-top">
+                <h1 class="acc-tile-title is-hero">SINGLE PLAYER</h1>
+                <span class="acc-tile-pill is-lime">SOLO</span>
+              </div>
+              <div class="acc-tile-bottom">
+                <span class="acc-tile-kicker">TRACK · CAR · SESSION</span>
+              </div>
+            </button>
 
-          <!-- Bottom-Right: CAREER (Locked / Under Dev) -->
-          <button class="acc-tile acc-tile-locked" type="button" disabled aria-disabled="true">
-            <img class="acc-tile-img is-gray" src="/assets/ui/tile-career.jpg" alt="" draggable="false" />
-            <div class="acc-tile-scrim is-locked"></div>
-            <div class="acc-tile-top">
-              <span class="acc-tile-title">CAREER</span>
-            </div>
-            <div class="acc-lock-stamp">
-              ${renderDockIconSvg('lock', 14)}
-              <span>UNDER DEVELOPMENT</span>
-            </div>
-          </button>
-        </main>
+            <!-- Top-Mid: MULTIPLAYER -->
+            <button id="landing-btn-mp" class="acc-tile acc-tile-mp ${this.showMultiplayerDrawer ? 'is-open' : ''}" type="button">
+              <div class="acc-tile-art is-multiplayer"><img class="hero-art-img" src="/assets/ui/art-multiplayer.jpg" alt="" draggable="false" /></div>
+              <div class="acc-tile-top">
+                <span class="acc-tile-title">MULTIPLAYER</span>
+                <span class="acc-tile-pill is-live"><i aria-hidden="true"></i>SPA P2P</span>
+              </div>
+              <div class="acc-tile-bottom">
+                <span class="acc-tile-kicker">HOST · JOIN · PADDOCK</span>
+              </div>
+            </button>
 
-        <!-- Bottom ACC-Style 5-Button Icon Dock -->
-        <nav class="acc-bottom-dock" aria-label="Account, standings and options">
-          <button id="landing-btn-profile" class="acc-dock-btn acc-dock-driver" type="button">
-            <div class="acc-dock-text">
-              <span class="acc-dock-title">DRIVER</span>
-              <span class="acc-dock-sub-row">
-                <span class="menu-driver-avatar acc-dock-avatar" style="background: ${escapeHtml(icon?.background || color)}; color: ${escapeHtml(icon?.accent || '#ffffff')};">${escapeHtml(icon?.glyph || tag.slice(0, 2).toUpperCase())}</span>
-                <span class="menu-driver-tag acc-dock-tag">${escapeHtml(tag)}</span>
-                ${renderCountryFlagSvg(countryCode, 'acc-dock-flag')}
-                ${isDev ? '<span class="dev-badge-xs">DEV</span>' : isGuest ? '<span class="acc-dock-chip">SIGN IN</span>' : ''}
-              </span>
-            </div>
-            <span class="acc-dock-icon">${renderDockIconSvg('driver', 30)}</span>
-          </button>
+            <!-- Top-Right: GARAGE -->
+            <button id="landing-btn-garage" class="acc-tile acc-tile-garage" type="button">
+              <div class="acc-tile-art is-garage"><img class="hero-art-img" src="/assets/ui/art-garage.jpg" alt="" draggable="false" /></div>
+              <div class="acc-tile-top">
+                <span class="acc-tile-title">GARAGE</span>
+                <span class="acc-tile-pill">${totalCars} CARS</span>
+              </div>
+              <div class="acc-tile-bottom">
+                <span class="acc-tile-kicker">${escapeHtml(activeCar.shortName.toUpperCase())} · #${escapeHtml(this.selectedCarNumber)}</span>
+              </div>
+            </button>
 
-          <button id="landing-btn-lb" class="acc-dock-btn" type="button">
-            <div class="acc-dock-text">
-              <span class="acc-dock-title">LEADERBOARD</span>
-              <span class="acc-dock-sub">BY CIRCUIT</span>
-            </div>
-            <span class="acc-dock-icon">${renderDockIconSvg('leaderboard', 30)}</span>
-          </button>
+            <!-- Bottom-Mid: CHAMPIONSHIP (Locked / Under Dev) -->
+            <button class="acc-tile acc-tile-locked" type="button" disabled aria-disabled="true">
+              <div class="acc-tile-art is-locked is-championship"><img class="hero-art-img" src="/assets/ui/art-championship.jpg" alt="" draggable="false" /></div>
+              <div class="acc-tile-top">
+                <span class="acc-tile-title">CHAMPIONSHIP</span>
+              </div>
+              <div class="acc-lock-stamp">
+                ${renderDockIconSvg('lock', 13)}
+                <span>UNDER DEVELOPMENT</span>
+              </div>
+            </button>
 
-          <button id="landing-btn-customize" class="acc-dock-btn" type="button">
-            <div class="acc-dock-text">
-              <span class="acc-dock-title">CUSTOMIZE</span>
-              <span class="acc-dock-sub">LOADOUT</span>
-            </div>
-            <span class="acc-dock-icon">${renderDockIconSvg('customize', 30)}</span>
-          </button>
+            <!-- Bottom-Right: CAREER (Locked / Under Dev) -->
+            <button class="acc-tile acc-tile-locked" type="button" disabled aria-disabled="true">
+              <div class="acc-tile-art is-locked is-career"><img class="hero-art-img" src="/assets/ui/art-career.jpg" alt="" draggable="false" /></div>
+              <div class="acc-tile-top">
+                <span class="acc-tile-title">CAREER</span>
+              </div>
+              <div class="acc-lock-stamp">
+                ${renderDockIconSvg('lock', 13)}
+                <span>UNDER DEVELOPMENT</span>
+              </div>
+            </button>
+          </main>
 
-          <button id="landing-btn-shop" class="acc-dock-btn" type="button">
-            <div class="acc-dock-text">
-              <span class="acc-dock-title">SHOP</span>
-              <span class="acc-dock-sub">CREDITS</span>
-            </div>
-            <span class="acc-dock-icon">${renderDockIconSvg('shop', 30)}</span>
-          </button>
+          <!-- Bottom ACC-Style 5-Button Icon Dock -->
+          <nav class="acc-bottom-dock" aria-label="Account, standings and options">
+            <button id="landing-btn-profile" class="acc-dock-btn acc-dock-driver" type="button">
+              <div class="acc-dock-text">
+                <span class="acc-dock-title">DRIVER</span>
+                <span class="acc-dock-sub-row">
+                  <span class="menu-driver-avatar acc-dock-avatar" style="background: ${escapeHtml(icon?.background || color)}; color: ${escapeHtml(icon?.accent || '#ffffff')};">${escapeHtml(icon?.glyph || tag.slice(0, 2).toUpperCase())}</span>
+                  <span class="menu-driver-tag acc-dock-tag">${escapeHtml(tag)}</span>
+                  ${renderCountryFlagSvg(countryCode, 'acc-dock-flag')}
+                  ${isDev ? '<span class="dev-badge-xs">DEV</span>' : isGuest ? '<span class="acc-dock-chip">SIGN IN</span>' : ''}
+                </span>
+              </div>
+              <span class="acc-dock-icon">${renderDockIconSvg('driver', 26)}</span>
+            </button>
 
-          <button id="menu-settings-btn" class="acc-dock-btn acc-dock-options" type="button">
-            <div class="acc-dock-text">
-              <span class="acc-dock-title">OPTIONS</span>
-              <span class="acc-dock-sub">AUDIO · GFX</span>
-            </div>
-            <span class="acc-dock-icon">${renderDockIconSvg('settings', 30)}</span>
+            <button id="landing-btn-lb" class="acc-dock-btn" type="button">
+              <div class="acc-dock-text">
+                <span class="acc-dock-title">LEADERBOARD</span>
+                <span class="acc-dock-sub">BY CIRCUIT</span>
+              </div>
+              <span class="acc-dock-icon">${renderDockIconSvg('leaderboard', 26)}</span>
+            </button>
+
+            <button id="landing-btn-customize" class="acc-dock-btn acc-dock-locked" type="button" disabled aria-disabled="true" title="Customize (Under Construction)">
+              <div class="acc-dock-text">
+                <span class="acc-dock-title">CUSTOMIZE</span>
+                <span class="acc-dock-sub acc-dock-dev-sub">${renderDockIconSvg('lock', 10)} <span>UNDER DEV</span></span>
+              </div>
+              <span class="acc-dock-icon">${renderDockIconSvg('customize', 26)}</span>
+            </button>
+
+            <button id="landing-btn-shop" class="acc-dock-btn acc-dock-locked" type="button" disabled aria-disabled="true" title="Shop (Under Construction)">
+              <div class="acc-dock-text">
+                <span class="acc-dock-title">SHOP</span>
+                <span class="acc-dock-sub acc-dock-dev-sub">${renderDockIconSvg('lock', 10)} <span>UNDER DEV</span></span>
+              </div>
+              <span class="acc-dock-icon">${renderDockIconSvg('shop', 26)}</span>
+            </button>
+
+            <button id="menu-settings-btn" class="acc-dock-btn acc-dock-options" type="button">
+              <div class="acc-dock-text">
+                <span class="acc-dock-title">OPTIONS</span>
+                <span class="acc-dock-sub">AUDIO · GFX</span>
+              </div>
+              <span class="acc-dock-icon">${renderDockIconSvg('settings', 26)}</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="acc-bg-carousel" aria-label="Showroom background car selector">
+          <button id="landing-bg-car-prev" class="acc-bg-carousel-btn" type="button" title="Previous showroom car" aria-label="Previous showroom car">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
           </button>
-        </nav>
+          <div class="acc-bg-carousel-meta">
+            <span class="acc-bg-carousel-class" id="landing-bg-car-class">${escapeHtml(backdropCar?.class || '')}</span>
+            <span class="acc-bg-carousel-name" id="landing-bg-car-name">${escapeHtml((backdropCar?.shortName || '').toUpperCase())}</span>
+            <span class="acc-bg-carousel-idx" id="landing-bg-car-idx">${backdropIdx + 1}/${totalCars}</span>
+          </div>
+          <button id="landing-bg-car-next" class="acc-bg-carousel-btn" type="button" title="Next showroom car" aria-label="Next showroom car">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <span class="acc-bg-carousel-sep" aria-hidden="true"></span>
+          <button
+            id="landing-bg-showcase-btn"
+            class="acc-bg-carousel-btn ${this.isLandingShowcase ? 'is-active' : ''}"
+            type="button"
+            aria-pressed="${this.isLandingShowcase ? 'true' : 'false'}"
+            title="${this.isLandingShowcase ? 'Show menu [Esc]' : 'View car (hide menu)'}"
+            aria-label="${this.isLandingShowcase ? 'Return to main menu' : 'View car and hide menu'}"
+          >${this.renderShowcaseToggleSvg(this.isLandingShowcase)}</button>
+        </div>
 
         ${
           this.showMultiplayerDrawer
@@ -1713,6 +1800,7 @@ export class MainMenu {
       const car = CAR_CONTENT[this.carPreviewIndex];
       if (!car || car.status !== 'available') return;
       this.selectedCarId = car.id;
+      this.backdropCarId = car.id;
       this.ensureCompatibleLiveryForVehicle(car.id);
       this.refreshCarCarousel();
       this.options.onCarChanged?.(car.id);
@@ -2363,10 +2451,6 @@ export class MainMenu {
       this.options.onOpenChat?.();
     });
 
-    this.rootElement.querySelector('#menu-shop-btn')?.addEventListener('click', () => {
-      this.options.onOpenShop?.();
-    });
-
     this.rootElement.querySelector('#menu-admin-btn')?.addEventListener('click', () => {
       this.options.onOpenAdmin?.();
     });
@@ -2652,16 +2736,14 @@ export class MainMenu {
         this.options.onOpenDriverProfile?.();
       });
 
-      this.rootElement.querySelector('#landing-btn-customize')?.addEventListener('click', () => {
-        this.options.onOpenCustomization?.();
-      });
-
-      this.rootElement.querySelector('#landing-btn-shop')?.addEventListener('click', () => {
-        this.options.onOpenShop?.();
-      });
-
       this.rootElement.querySelector('#landing-btn-admin')?.addEventListener('click', () => {
         this.options.onOpenAdmin?.();
+      });
+
+      this.rootElement.querySelector('#landing-bg-car-prev')?.addEventListener('click', () => this.stepLandingBackdropCar(-1));
+      this.rootElement.querySelector('#landing-bg-car-next')?.addEventListener('click', () => this.stepLandingBackdropCar(1));
+      this.rootElement.querySelector('#landing-bg-showcase-btn')?.addEventListener('click', () => {
+        this.setLandingShowcase(!this.isLandingShowcase);
       });
       return;
     }
@@ -2730,6 +2812,7 @@ export class MainMenu {
           if (!item || item.status !== 'available') return;
           this.carPreviewIndex = idx;
           this.selectedCarId = item.id;
+          this.backdropCarId = item.id;
           this.ensureCompatibleLiveryForVehicle(item.id);
           this.options.onCarChanged?.(item.id);
           this.options.onCarPreviewChanged?.(item.id);
@@ -2768,6 +2851,7 @@ export class MainMenu {
         const preview = CAR_CONTENT[this.carPreviewIndex];
         if (preview && preview.status === 'available' && preview.id !== this.selectedCarId) {
           this.selectedCarId = preview.id;
+          this.backdropCarId = preview.id;
           this.ensureCompatibleLiveryForVehicle(preview.id);
           this.refreshCarCarousel();
           this.options.onCarChanged?.(preview.id);

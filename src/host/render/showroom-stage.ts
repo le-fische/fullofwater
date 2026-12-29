@@ -70,6 +70,7 @@ export class ShowroomStage {
 
   private container: HTMLElement;
   private stageMode: ShowroomStageMode = 'car';
+  private centeredCarFraming = false;
 
   // Car model state
   private carModel: THREE.Object3D | null = null;
@@ -999,8 +1000,13 @@ export class ShowroomStage {
     this.updateCameraOffset(width, height);
   }
 
+  public setCenteredCarFraming(centered: boolean): void {
+    this.centeredCarFraming = centered;
+    this.updateCameraOffset(this.viewportWidth, this.viewportHeight);
+  }
+
   public updateCameraOffset(width: number, height: number): void {
-    if (this.stageMode !== 'car' || width < 860) {
+    if (this.stageMode !== 'car' || width < 860 || this.centeredCarFraming) {
       this.camera.clearViewOffset();
     } else {
       const sidebarWidth = Math.min(460, Math.round(width * 0.36));

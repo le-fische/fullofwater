@@ -561,6 +561,9 @@ class HostApplication {
       onStageModeChanged: (mode) => {
         this.showroomStage.setStageMode(mode);
       },
+      onLandingFramingChanged: (centered) => {
+        this.showroomStage.setCenteredCarFraming(centered);
+      },
       onTrackPreviewChanged: (trackId) => {
         this.showroomStage.setTrackPreview(trackId);
       },
@@ -2288,8 +2291,14 @@ class HostApplication {
         return;
       }
 
-      // In Showroom mode: Enter advances stage or launches race on final stage
+      // In Showroom mode: Enter advances stage or launches race on final stage; arrows browse in showcase mode
       if (this.appState === AppState.SHOWROOM) {
+        if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+          if (this.mainMenu.handleShowcaseArrowKey(e.code === 'ArrowRight' ? 1 : -1)) {
+            e.preventDefault();
+          }
+          return;
+        }
         if (e.code === 'Enter' && !e.repeat) {
           this.mainMenu.handleEnterKey();
         }

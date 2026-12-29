@@ -62,9 +62,11 @@ function runTests(): void {
   assert(shouldShowReleaseNotes(storage) === false, 'Repeat visit on same version suppresses notification');
 
   // 4. Bumped version triggers notification again once
-  assert(shouldShowReleaseNotes(storage, '0.9.5') === true, 'New app version triggers notification again');
-  markReleaseNotesSeen(storage, '0.9.5');
-  assert(shouldShowReleaseNotes(storage, '0.9.5') === false, 'Repeat visit after new version suppresses notification');
+  const [maj, min, pat] = CURRENT_APP_VERSION.split('.').map(Number);
+  const nextVersion = `${maj}.${min}.${(Number.isFinite(pat) ? pat : 0) + 1}`;
+  assert(shouldShowReleaseNotes(storage, nextVersion) === true, `New app version (${nextVersion}) triggers notification again`);
+  markReleaseNotesSeen(storage, nextVersion);
+  assert(shouldShowReleaseNotes(storage, nextVersion) === false, 'Repeat visit after new version suppresses notification');
 
   // 5. Private-mode / throwing storage degrades gracefully
   const throwingStorage: StorageLike = {

@@ -1,5 +1,5 @@
 export const RELEASE_NOTES_STORAGE_KEY = 'fullofwater_last_seen_version';
-export const CURRENT_APP_VERSION = '0.9.4';
+export const CURRENT_APP_VERSION = '0.9.5';
 
 export type ReleaseNoteTag = 'NEW' | 'IMPROVED' | 'FIXED';
 
@@ -21,6 +21,40 @@ export type StorageLike = Pick<Storage, 'getItem' | 'setItem'> | null;
 export const RELEASE_HISTORY: readonly ReleaseNoteEntry[] = [
   {
     version: CURRENT_APP_VERSION,
+    date: '2026-12-29',
+    title: 'Full Multiclass Roster, Live Spa Qualifying & ACC Menu Hub',
+    summary:
+      '36-car multiclass roster with Hypercar, LMP2, GT3, and 2026 F1; live Spa qualifying and rolling starts; redesigned ACC-style frosted bento hub with 3D showroom showcase mode; and garage, audio, and HUD fixes.',
+    sections: [
+      {
+        tag: 'NEW',
+        items: [
+          'Redesigned ACC-style frosted bento hub with isometric CAD tile art, 36-car 3D showroom background carousel, and icon-only showcase/screensaver mode.',
+          'Expanded multiclass car roster (Hypercar, LMP2, GT3, GT4, and 2026 F1) with cockpit views, authentic liveries, and WEC/IMSA-calibrated LMP2 performance.',
+          'Live Spa-Francorchamps qualifying (pit releases, out-laps, timed laps, and optional simulated skip), rolling starts, and shared multiplayer AI grids.',
+          'Track-by-track Leaderboards with neon surveyed circuit outlines, inline SVG country flags, and Cinturato Full Wet blue tyre site icons.',
+        ],
+      },
+      {
+        tag: 'IMPROVED',
+        items: [
+          'Frameless, transparent in-game HUD and cleaner icon-first Track, Car, and Session selectors.',
+          'Spa frame pacing and AI racecraft: lower collision/rendering CPU cost through Pouhon and Bruxelles, realistic Eau Rouge/Raidillon pacing, and multi-line overtaking.',
+          'Cleaner engine audio synthesis and realistic temperature-dependent downshift exhaust pops and flames.',
+        ],
+      },
+      {
+        tag: 'FIXED',
+        items: [
+          'Garage spawning perpendicular to the pit lane with direct Car Setup access, rear-wall Chase camera clamp, and no false off-track relocations.',
+          'Car engine audio now mutes immediately when ESC, Settings, Car Setup, or Results menus are open.',
+          'Active physical car collisions during pit lane, qualifying, and rolling starts, plus Live Timing status overlap.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '0.9.4',
     date: '2026-12-24',
     title: 'Spa 1:1, New LiDAR Tracks & Multiplayer Reliability',
     summary:

@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-29 (Icon-only showroom showcase toggle on landing carousel)
+**Last updated:** 2026-12-29 (v0.9.5 once-per-version release notes notification)
 
 Previous entry dated 2026-12-29 (Spa frame pacing and shared multiclass traffic)
 
@@ -1955,6 +1955,8 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-12-29** — Bumped `CURRENT_APP_VERSION` to `0.9.5` in `src/common/release-notes.ts` and prepended the once-per-version update notification covering the ACC-style bento hub, CAD tile art, 3D showroom carousel & showcase mode, Cinturato Full Wet favicon, 36-car multiclass roster, live Spa qualifying & rolling starts, frameless HUD, Spa frame pacing, and garage/audio/collision fixes (updated `scripts/test-release-notes.ts` to compute the next patch version dynamically).
 
 - **2026-12-29** — Added an icon-only showroom showcase toggle button (`#landing-bg-showcase-btn`) inside the bottom-right corner carousel pill (`main-menu.ts`, `main.ts`, `host.css`): hides the landing hub tiles smoothly (`opacity: 0; visibility: hidden; pointer-events: none;`) to turn the live 3D showroom into a full-screen car viewer / screensaver with `<`/`>` and `ArrowLeft`/`ArrowRight` car cycling, plus one-click (grid icon) or `Escape`/`Enter` return to the menu.
 

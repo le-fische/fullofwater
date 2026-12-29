@@ -28,7 +28,7 @@ export class MicroRadarDisplay {
   private screenMesh: THREE.Mesh;
   private materials: THREE.Material[] = [];
 
-  private lastRenderTime = 0;
+  private redrawAccum = 999;
   private flashPhase = 0;
 
   constructor() {
@@ -111,11 +111,11 @@ export class MicroRadarDisplay {
     nearbyCars: NearbyCar[] = [],
     dt = 0.016
   ): void {
-    const now = performance.now();
-    // Throttle rendering to ~45-60 Hz for smooth animation with minimal CPU cost
-    if (now - this.lastRenderTime < 16) return;
-    this.lastRenderTime = now;
-    this.flashPhase += dt * 8.0; // Flash cycle for contact hazards
+    this.redrawAccum += dt;
+    // Throttle 512x512 Canvas2D redraw & gl.texSubImage2D upload to ~20 Hz
+    if (this.redrawAccum < 0.05) return;
+    this.redrawAccum = 0;
+    this.flashPhase += 0.05 * 8.0; // Flash cycle for contact hazards
 
     const ctx = this.ctx;
     const w = 512;

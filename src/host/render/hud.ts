@@ -1,3 +1,4 @@
+import { classColor, lapsDown, towerGroups } from '../gameplay/race-display';
 import { CarSetup, SectorSplit, TireCompound, VehicleTelemetry } from '../../common/types';
 import { RaceTimingSnapshot } from '../../common/protocol';
 import { RaceStartState } from '../gameplay/race-start';
@@ -24,12 +25,17 @@ export interface HudData {
   lapCount?: number;
   isLapValid?: boolean;
   flagStatus?: string;
+  blueFlag?: string;
+  penaltySeconds?: number;
   opponentCars?: Array<{ x: number; z: number; color: string; number: string }>;
   sectorSplits?: SectorSplit[];
   currentSectorIndex?: number;
   liveDeltaMs?: number | null;
   weatherLabel?: string;
   timeOfDayLabel?: string;
+  ambientTempC?: number;
+  trackTempC?: number;
+  elevationM?: number;
   pitStatusLabel?: string;
   pitState?: PitLaneState | null;
   ghostActive?: boolean;
@@ -128,11 +134,14 @@ export class HostHud {
   public onOpenMultiplayerLobby?: () => void;
   public onOpenSettings?: () => void;
   public onOpenChat?: () => void;
+  public onSkipQualifying?: () => void;
 
   // Phase 4 Race Start & Smart Recovery Notification Elements
   private startOverlayEl!: HTMLElement;
   private startPodsRowEl!: HTMLElement;
   private startBannerEl!: HTMLElement;
+  private startRollingMetaEl!: HTMLElement;
+  private lastRollingMetaHtml = '';
   private notificationBannerEl!: HTMLElement;
   private notificationTimer: any = null;
 
@@ -145,6 +154,14 @@ export class HostHud {
 
   // Stage 2 Racing HUD: Tyre Panel, LMU Proximity Radar, Pitstop MFD, Garage Banner
   private tyreBoxes: HTMLElement[] = [];
+  private tyrePosEls: (HTMLElement | null)[] = [];
+  private tyreWearEls: (HTMLElement | null)[] = [];
+  private tyreMetaEls: (HTMLElement | null)[] = [];
+  private hudTextCache = new Map<string, string>();
+  private lastSlowHudUpdateMs = 0;
+  private lastTimingDomUpdateMs = 0;
+  private lastTimingHtml = '';
+  private lastRelativeHtml = '';
   private tyreCompoundBadge!: HTMLElement;
   private fuelReadoutEl!: HTMLElement;
   private limiterPillEl!: HTMLElement;
@@ -158,6 +175,7 @@ export class HostHud {
   private pitCompoundBtn!: HTMLButtonElement;
   private pitFuelValEl!: HTMLElement;
   private pitRepairBtn!: HTMLButtonElement;
+  private localInPits=false;
   private pitEstEl!: HTMLElement;
   private garageBannerEl!: HTMLElement;
   private garageBannerTitleEl!: HTMLElement;
@@ -169,6 +187,7 @@ export class HostHud {
   };
 
   // Live multiplayer timing tower
+  private blueFlagEl!: HTMLElement;
   private timingTowerEl!: HTMLElement;
   private timingTowerRowsEl!: HTMLElement;
   private timingTowerModeEl!: HTMLElement;
@@ -205,7 +224,15 @@ export class HostHud {
   private perfOverlayEl: HTMLElement | null = null;
   private perfStatsTextEl: HTMLElement | null = null;
   private isPerfOverlayVisible = false;
+  private rearMirrorBezelEl: HTMLElement | null = null;
+  private lastMirrorVisible: boolean | null = null;
+  private lastMirrorKey = '';
+  private lastStartVisible: boolean | null = null;
+  private lastPodsHtml = '';
+  private lastBannerText = '';
+  private lastJumpPenalty: boolean | null = null;
   private chatButtonEl!: HTMLButtonElement;
+  private skipQualiBtnEl!: HTMLButtonElement;
   private wrongWayBannerEl!: HTMLElement;
   private f1StripEl!: HTMLElement;
   private f1AeroBadgeEl!: HTMLElement;
@@ -231,65 +258,74 @@ export class HostHud {
     this.chatButtonEl.disabled = !available;
   }
 
+  public setSkipQualifyingVisible(visible: boolean, label = 'SKIP TO GRID [F8]'): void {
+    this.skipQualiBtnEl.hidden = !visible;
+    this.skipQualiBtnEl.disabled = !visible;
+    this.skipQualiBtnEl.style.display = visible ? '' : 'none';
+    this.skipQualiBtnEl.textContent = label;
+  }
+
   private buildDOM(): void {
     this.container.innerHTML = `
       <div class="hud-overlay">
-        <!-- Top Left Cluster: System Diagnostics, Distance & Performance -->
-        <div class="hud-panel hud-top-left">
-          <div class="hud-badge-row">
-            <span class="hud-tag" id="hud-cam-mode">CAM: COCKPIT</span>
-            <span class="hud-tag" id="hud-drive-mode">AUTO</span>
-            <button class="hud-tag hud-tag-action" id="hud-settings-btn" type="button" title="Universal Settings [ESC]">SETTINGS [ESC]</button>
-            <button class="hud-tag hud-tag-action" id="hud-chat-btn" type="button" title="Session Chat [Enter]" hidden>CHAT</button>
+        <!-- Top Left Cluster: Frameless Icon-First Timing & Controls -->
+        <div class="hud-panel hud-top-left hud-minimal">
+          <div class="hud-badge-row hud-icon-strip">
+            <span class="hud-tag hud-chip-icon" id="hud-cam-mode" title="Camera [C]">COCKPIT</span>
+            <span class="hud-tag hud-chip-icon" id="hud-drive-mode" title="Transmission [F2]">AUTO</span>
+            <button class="hud-tag hud-tag-action hud-icon-btn" id="hud-settings-btn" type="button" title="Settings [ESC]" aria-label="Settings"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+            <button class="hud-tag hud-tag-action hud-icon-btn" id="hud-chat-btn" type="button" title="Chat [Enter]" aria-label="Chat" hidden><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+            <button class="hud-tag hud-tag-action hud-skip-chip" id="hud-skip-quali-btn" type="button" title="End Qualifying and Seed Grid [F8]" hidden>SKIP [F8]</button>
           </div>
-          <div class="hud-meta-row">
+          <div class="hud-meta-row hud-hidden-diag" aria-hidden="true">
             <span class="meta-label">FPS:</span>
             <span class="meta-val" id="hud-fps">--</span>
             <span class="meta-label">RTT:</span>
             <span class="meta-val" id="hud-rtt">-- ms</span>
           </div>
-          <div class="hud-meta-row">
-            <span class="meta-label" id="hud-dist-label">TRACK DIST:</span>
+          <div class="hud-meta-row hud-compact-loc">
+            <span class="meta-label hud-sr-only" id="hud-dist-label">DIST</span>
             <span class="meta-val" id="hud-distance">0 m</span>
+            <span class="hud-dot-sep" aria-hidden="true">·</span>
+            <span class="hud-meta-row" id="hud-landmark-row" style="margin:0;">
+              <span class="meta-label hud-sr-only">NEAR</span>
+              <span class="meta-val hud-landmark-val" id="hud-landmark">--</span>
+            </span>
           </div>
-          <div class="hud-meta-row" id="hud-landmark-row">
-            <span class="meta-label">NEAR:</span>
-            <span class="meta-val" id="hud-landmark" style="color: #c084fc;">--</span>
-          </div>
-          <div class="hud-meta-row" id="hud-lap-row">
-            <span class="meta-label">LAP:</span>
-            <span class="meta-val" id="hud-lap-time" style="color: #4ade80;">--:--.--</span>
+          <div class="hud-meta-row hud-lap-line" id="hud-lap-row">
+            <svg class="hud-inline-ico" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6"/></svg>
+            <span class="meta-val hud-lap-main" id="hud-lap-time">--:--.--</span>
             <span id="hud-live-delta" class="hud-delta-pill">--.--s</span>
-            <span id="hud-lap-status" style="font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 2px;"></span>
+            <span id="hud-lap-status" class="hud-lap-status"></span>
           </div>
-          <div class="hud-meta-row" id="hud-best-row">
-            <span class="meta-label">BEST:</span>
+          <div class="hud-meta-row hud-best-line" id="hud-best-row">
+            <svg class="hud-inline-ico hud-ico-gold" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4a2 2 0 0 1 0-4h2M18 9h2a2 2 0 0 0 0-4h-2M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
             <span class="meta-val" id="hud-best-time" style="color: #facc15;">--:--.--</span>
-            <span class="meta-label" style="margin-left: 6px;">LAST:</span>
-            <span class="meta-val" id="hud-last-time">--:--.--</span>
+            <span class="hud-dot-sep" aria-hidden="true">·</span>
+            <span class="meta-val hud-last-val" id="hud-last-time">--:--.--</span>
           </div>
-          <!-- Circuit-specific sector timing strip -->
+          <!-- Circuit-specific ultra-slim sector timing strip -->
           <div class="hud-sector-strip" id="hud-sector-strip"></div>
           <div class="hud-meta-row" id="hud-sprint-row" style="display: none;">
-            <span class="meta-label">0-100 KM/H:</span>
+            <span class="meta-label">0-100:</span>
             <span class="meta-val" id="hud-sprint">--</span>
             <span class="meta-label">0-200:</span>
             <span class="meta-val" id="hud-sprint-200">--</span>
           </div>
           <!-- Pit Lane & Service Indicator -->
           <div class="hud-meta-row" id="hud-pit-row" style="display: none; margin-top: 4px;">
-            <span id="hud-pit-status" style="font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(234, 179, 8, 0.25); border: 1px solid #eab308; color: #fef08a; letter-spacing: 0.5px;">PIT LANE</span>
+            <span id="hud-pit-status" class="hud-pit-pill">PIT</span>
           </div>
         </div>
 
-        <!-- Top Right Cluster: Cockpit Telemetry with 1:1 Physical Speed -->
-        <div class="hud-panel hud-top-right">
+        <!-- Top Right Cluster: Frameless Speed / Gear / RPM -->
+        <div class="hud-panel hud-top-right hud-minimal">
           <div class="hud-speed-gear">
             <div class="hud-speed-box">
               <span class="hud-speed-num" id="hud-speed">0</span>
-              <div style="display: flex; flex-direction: column; align-items: flex-start;">
+              <div class="hud-speed-units">
                 <span class="hud-speed-unit">KM/H</span>
-                <span id="hud-speed-ms" style="font-size: 11px; font-family: monospace; color: #94a3b8; font-weight: 600;">0.0 m/s</span>
+                <span id="hud-speed-ms" class="hud-hidden-diag">0.0 m/s</span>
               </div>
             </div>
             <div class="hud-gear-box" id="hud-gear">N</div>
@@ -297,28 +333,27 @@ export class HostHud {
           <div class="hud-rpm-wrapper">
             <div class="hud-rpm-bar" id="hud-rpm"></div>
           </div>
-          <div class="hud-consumables-grid">
-            <div class="hud-consumable-row">
-              <span class="meta-label">ENV:</span>
-              <span class="meta-val" id="hud-env-summary">CLEAR • 14:00</span>
-            </div>
+          <div class="hud-env-line">
+            <svg class="hud-inline-ico" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <span class="meta-val" id="hud-env-summary">CLEAR • 14:00</span>
           </div>
-          <div id="hud-f1-strip" style="display: none; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.12); flex-direction: column; gap: 5px; font-family: monospace;">
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10px; font-weight: 800;">
-              <span id="hud-f1-aero" style="padding: 2px 6px; border-radius: 3px; background: rgba(30,41,59,0.9); color: #94a3b8; border: 1px solid rgba(148,163,184,0.35);">Z-MODE [TAB]</span>
-              <span id="hud-f1-ers-mode" style="padding: 2px 6px; border-radius: 3px; background: rgba(30,41,59,0.9); color: #38bdf8; border: 1px solid rgba(56,189,248,0.35);">ERS BAL [1-3]</span>
-              <span id="hud-f1-boost" style="padding: 2px 6px; border-radius: 3px; background: rgba(30,41,59,0.9); color: #64748b; border: 1px solid rgba(100,116,139,0.3);">OVERTAKE [ALT]</span>
+          <div id="hud-f1-strip" class="hud-f1-strip" style="display: none;">
+            <div class="hud-f1-pills">
+              <span id="hud-f1-aero">Z-MODE</span>
+              <span id="hud-f1-ers-mode">BAL</span>
+              <span id="hud-f1-boost">OT</span>
             </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <div style="flex: 1; height: 7px; background: rgba(15,23,42,0.95); border-radius: 4px; overflow: hidden; border: 1px solid rgba(255,255,255,0.12);">
+            <div class="hud-f1-soc-row">
+              <div class="hud-f1-soc-track">
                 <div id="hud-f1-soc-bar" style="width: 100%; height: 100%; background: #22c55e; transition: width 80ms linear;"></div>
               </div>
-              <span id="hud-f1-soc-val" style="font-size: 11px; font-weight: 800; color: #f8fafc; min-width: 36px; text-align: right;">100%</span>
-              <span id="hud-f1-power-val" style="font-size: 11px; font-weight: 800; color: #38bdf8; min-width: 56px; text-align: right;">0 kW</span>
+              <span id="hud-f1-soc-val">100%</span>
+              <span id="hud-f1-power-val">0 kW</span>
             </div>
           </div>
         </div>
 
+        <div id="race-blue-flag" hidden><strong>BLUE FLAG</strong><span></span></div>
         <div class="hud-timing-tower" id="hud-timing-tower" style="display: none;">
           <div class="hud-timing-header">
             <div class="hud-timing-title">
@@ -342,67 +377,69 @@ export class HostHud {
           </div>
         </div>
 
-        <!-- Bottom Left (above minimap): ACC-Style Live Relative Gap Box -->
+        <!-- Bottom Left (above minimap): Frameless Translucent Relative -->
         <div class="hud-relative-box" id="hud-relative-box" style="display: none;">
-          <div class="hud-relative-header">
-            <span>RELATIVE</span>
+          <div class="hud-relative-header hud-sr-only">
+            <span>REL</span>
             <span>GAP</span>
           </div>
           <div class="hud-relative-rows" id="hud-relative-rows"></div>
         </div>
 
-        <!-- Bottom Left: Live Circuit Radar Minimap -->
-        <div class="hud-minimap-panel" id="hud-minimap-panel" title="Click or press [N] to toggle GPS North-Locked / Static Overview" style="cursor: pointer;">
-          <div class="minimap-header">
-            <div class="minimap-title-wrap">
-              <span class="minimap-kicker">NAVIGATION</span>
-              <span id="minimap-title-text">GPS RADAR</span>
-            </div>
-            <button class="minimap-tag" id="minimap-track-tag" type="button">GPS: NORTH LOCKED</button>
+        <!-- Bottom Left: Frameless Floating Track Map -->
+        <div class="hud-minimap-panel" id="hud-minimap-panel" title="Toggle North-Locked / Full Track [N]" style="cursor: pointer;">
+          <div class="minimap-header minimap-minimal-bar">
+            <span id="minimap-title-text" class="hud-sr-only">GPS</span>
+            <button class="minimap-tag" id="minimap-track-tag" type="button" title="Toggle map mode [N]">N</button>
           </div>
-          <canvas id="hud-minimap-canvas" width="240" height="150"></canvas>
+          <canvas id="hud-minimap-canvas" width="210" height="132"></canvas>
         </div>
 
-        <!-- Bottom Right: Motorsport 4-Corner Tyre, Fuel & Pit Limiter Telemetry Card -->
+        <!-- Bottom Right: Frameless Tyre & Fuel Icon Cluster -->
         <div class="hud-tyre-panel" id="hud-tyre-panel">
           <div class="hud-tyre-header">
-            <span class="hud-tyre-title">TYRES &amp; FUEL</span>
+            <span class="hud-tyre-title hud-sr-only">TYRES</span>
+            <span class="hud-fuel-wrap" title="Fuel remaining">
+              <svg class="hud-inline-ico" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 10h10M13 8h2a2 2 0 0 1 2 2v6a2 2 0 0 0 4 0V9l-3-3M2 22h12"/></svg>
+              <span class="hud-fuel-pill" id="hud-fuel-readout">60.0 L</span>
+            </span>
             <span class="hud-compound-pill" id="hud-compound-pill">MED</span>
-            <span class="hud-fuel-pill" id="hud-fuel-readout">60.0 L</span>
+            <button type="button" class="hud-limiter-pill" id="hud-limiter-pill" title="Toggle pit speed limiter [L]">LIM</button>
+            <span class="hud-penalty-pill" id="hud-penalty-pill" style="display: none;">+0s</span>
           </div>
           <div class="hud-tyre-grid">
             <div class="hud-tyre-cell" id="hud-tyre-0">
-              <span class="tyre-pos">FL</span>
+              <span class="tyre-pos hud-sr-only">FL</span>
               <strong class="tyre-wear">100%</strong>
-              <span class="tyre-meta">80°C • 26.5</span>
+              <span class="tyre-meta">80°</span>
             </div>
             <div class="hud-tyre-cell" id="hud-tyre-1">
-              <span class="tyre-pos">FR</span>
+              <span class="tyre-pos hud-sr-only">FR</span>
               <strong class="tyre-wear">100%</strong>
-              <span class="tyre-meta">80°C • 26.5</span>
+              <span class="tyre-meta">80°</span>
             </div>
             <div class="hud-tyre-cell" id="hud-tyre-2">
-              <span class="tyre-pos">RL</span>
+              <span class="tyre-pos hud-sr-only">RL</span>
               <strong class="tyre-wear">100%</strong>
-              <span class="tyre-meta">80°C • 26.5</span>
+              <span class="tyre-meta">80°</span>
             </div>
             <div class="hud-tyre-cell" id="hud-tyre-3">
-              <span class="tyre-pos">RR</span>
+              <span class="tyre-pos hud-sr-only">RR</span>
               <strong class="tyre-wear">100%</strong>
-              <span class="tyre-meta">80°C • 26.5</span>
+              <span class="tyre-meta">80°</span>
             </div>
-          </div>
-          <div class="hud-pit-badges">
-            <button type="button" class="hud-limiter-pill" id="hud-limiter-pill" title="Toggle pit speed limiter [L]">LIM OFF</button>
-            <span class="hud-penalty-pill" id="hud-penalty-pill" style="display: none;">+0s</span>
           </div>
         </div>
 
         <!-- Bottom Right Dock: Interactive Pitstop Strategy MFD ([F] Toggle) -->
         <div class="hud-pit-menu" id="hud-pit-menu" style="display: none;">
           <div class="hud-pit-menu-hdr">
-            <span>PIT STRATEGY MFD</span>
+            <span id="hud-stop-title">PIT STRATEGY</span>
             <span id="hud-pit-est">EST 4.5s</span>
+          </div>
+          <div class="hud-pit-menu-row">
+            <span id="hud-stall">BOX</span>
+            <span id="hud-burn">MEASURING FUEL</span>
           </div>
           <div class="hud-pit-menu-row">
             <span>CHANGE TYRES</span>
@@ -413,15 +450,19 @@ export class HostHud {
             <button type="button" class="hud-mfd-btn" id="hud-mfd-compound">MEDIUM</button>
           </div>
           <div class="hud-pit-menu-row">
-            <span>REFUEL LOAD</span>
+            <span>ADD FUEL</span>
             <div class="hud-mfd-step">
-              <button type="button" class="hud-mfd-btn" id="hud-mfd-fuel-dec">-10L</button>
+              <button type="button" class="hud-mfd-btn" id="hud-mfd-fuel-dec" title="Shift-click for 1 litre">-10L</button>
               <span id="hud-mfd-fuel-val">40 L</span>
-              <button type="button" class="hud-mfd-btn" id="hud-mfd-fuel-inc">+10L</button>
+              <button type="button" class="hud-mfd-btn" id="hud-mfd-fuel-inc" title="Shift-click for 1 litre">+10L</button>
             </div>
           </div>
           <div class="hud-pit-menu-row">
-            <span>REPAIR / COOL</span>
+            <span>PROJECTED RANGE</span>
+            <span id="hud-range">—</span>
+          </div>
+          <div class="hud-pit-menu-row">
+            <span>COOL BRAKES</span>
             <button type="button" class="hud-mfd-btn is-on" id="hud-mfd-repair">ON</button>
           </div>
         </div>
@@ -437,34 +478,24 @@ export class HostHud {
           <button type="button" class="hud-garage-setup-btn" id="hud-garage-setup-btn">[Y] CAR SETUP</button>
         </div>
 
-        <!-- Center Bottom: Grouped Keyboard Controls -->
-        <div class="hud-footer-hints" aria-label="Driving controls">
+        <!-- Bottom Minimal Micro Keybind Strip -->
+        <div class="hud-footer-hints" aria-label="Controls">
           <div class="hud-control-group">
-            <span class="hud-control-group-title">DRIVE</span>
-            <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</span>
-            <span id="hud-space-hint"><kbd>SPACE</kbd> Handbrake</span>
-            <span><kbd>RMB</kbd> Free look</span>
-            <span><kbd>X</kbd> Center</span>
-          </div>
-          <div class="hud-control-group hud-control-group-manual">
-            <span class="hud-control-group-title">MANUAL</span>
-            <span id="hud-transmission-hint">[F2] Enable manual</span>
-          </div>
-          <div class="hud-control-group hud-control-group-system">
-            <span class="hud-control-group-title">SYSTEM</span>
-            <span><kbd>L</kbd> Limiter</span>
-            <span><kbd>F</kbd> Pit MFD</span>
+            <span><kbd>C</kbd> Cam</span>
+            <span><kbd>L</kbd> Lim</span>
+            <span><kbd>F</kbd> Pit</span>
             <span><kbd>N</kbd> Map</span>
-            <span><kbd>ESC</kbd> Settings</span>
-            <span><kbd>C</kbd> Camera</span>
+            <span id="hud-space-hint"><kbd>SPC</kbd></span>
+            <span id="hud-transmission-hint"><kbd>F2</kbd> Man</span>
             <span><kbd>F4</kbd> Perf</span>
+            <span><kbd>ESC</kbd></span>
           </div>
         </div>
 
         <!-- Phase 5D: F4 Live Performance Telemetry Overlay (hidden by default) -->
         <div
           id="hud-perf-overlay"
-          style="display: none; position: fixed; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(10, 14, 22, 0.82); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 6px 12px; font-family: monospace; font-size: 11px; color: #e2e8f0; z-index: 40; pointer-events: none; white-space: nowrap; backdrop-filter: blur(8px);"
+          style="display: none; position: fixed; top: 108px; left: 50%; transform: translateX(-50%); background: rgba(10, 14, 22, 0.82); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px; padding: 6px 12px; font-family: monospace; font-size: 11px; color: #e2e8f0; z-index: 40; pointer-events: none; white-space: nowrap; backdrop-filter: blur(8px);"
         >
           <span id="hud-perf-stats">FPS: -- | CALLS: -- | TRIS: -- | DPR: --</span>
         </div>
@@ -473,6 +504,7 @@ export class HostHud {
         <div class="hud-race-start-overlay" id="hud-race-start-overlay" style="display: none;">
           <div class="hud-lights-pod-row" id="hud-lights-pod-row"></div>
           <div class="hud-start-banner" id="hud-start-banner">GRID FORMED</div>
+          <div class="hud-start-rolling-meta" id="hud-start-rolling-meta" style="display: none;"></div>
         </div>
 
         <!-- Phase 4 Smart Near-Crash Track Recovery Notification Banner -->
@@ -539,6 +571,7 @@ export class HostHud {
     this.startOverlayEl = this.container.querySelector('#hud-race-start-overlay')!;
     this.startPodsRowEl = this.container.querySelector('#hud-lights-pod-row')!;
     this.startBannerEl = this.container.querySelector('#hud-start-banner')!;
+    this.startRollingMetaEl = this.container.querySelector('#hud-start-rolling-meta')!;
     this.notificationBannerEl = this.container.querySelector('#hud-notification-banner')!;
     this.wrongWayBannerEl = this.container.querySelector('#hud-wrong-way-banner')!;
 
@@ -551,6 +584,9 @@ export class HostHud {
       this.container.querySelector('#hud-tyre-2')!,
       this.container.querySelector('#hud-tyre-3')!,
     ];
+    this.tyrePosEls = this.tyreBoxes.map((b) => b?.querySelector('.tyre-pos') as HTMLElement | null);
+    this.tyreWearEls = this.tyreBoxes.map((b) => b?.querySelector('.tyre-wear') as HTMLElement | null);
+    this.tyreMetaEls = this.tyreBoxes.map((b) => b?.querySelector('.tyre-meta') as HTMLElement | null);
     this.tyreCompoundBadge = this.container.querySelector('#hud-compound-pill')!;
     this.fuelReadoutEl = this.container.querySelector('#hud-fuel-readout')!;
     this.limiterPillEl = this.container.querySelector('#hud-limiter-pill')!;
@@ -566,6 +602,7 @@ export class HostHud {
     this.pitEstEl = this.container.querySelector('#hud-pit-est')!;
     this.garageBannerEl = this.container.querySelector('#hud-garage-banner')!;
     this.garageBannerTitleEl = this.container.querySelector('#hud-garage-title')!;
+    this.blueFlagEl = this.container.querySelector('#race-blue-flag')!;
     this.timingTowerEl = this.container.querySelector('#hud-timing-tower')!;
     this.timingTowerRowsEl = this.container.querySelector('#hud-timing-rows')!;
     this.timingTowerModeEl = this.container.querySelector('#hud-timing-mode')!;
@@ -580,6 +617,29 @@ export class HostHud {
     this.perfOverlayEl = this.container.querySelector('#hud-perf-overlay');
     this.perfStatsTextEl = this.container.querySelector('#hud-perf-stats');
     this.chatButtonEl = this.container.querySelector<HTMLButtonElement>('#hud-chat-btn')!;
+    this.skipQualiBtnEl = this.container.querySelector<HTMLButtonElement>('#hud-skip-quali-btn')!;
+
+    // Sleek minimal transparent-center bezel for the live top-center rear-view camera screen
+    // Attached to document.body so it stays visible even in Clean Onboard [F9] mode.
+    const existingBezel = document.getElementById('hud-rear-mirror-bezel');
+    if (existingBezel) {
+      this.rearMirrorBezelEl = existingBezel;
+    } else {
+      const bezel = document.createElement('div');
+      bezel.id = 'hud-rear-mirror-bezel';
+      bezel.style.cssText =
+        'display:none;position:fixed;pointer-events:none;z-index:25;box-sizing:border-box;' +
+        'border:1px solid rgba(148,163,184,0.45);border-radius:3px;background:transparent;' +
+        'box-shadow:0 4px 18px rgba(0,0,0,0.45);';
+      const label = document.createElement('span');
+      label.textContent = 'REAR CAM';
+      label.style.cssText =
+        'position:absolute;top:2px;left:5px;font-family:monospace;font-size:8px;font-weight:700;' +
+        'letter-spacing:0.08em;color:rgba(226,232,240,0.78);text-shadow:0 1px 2px rgba(0,0,0,0.9);';
+      bezel.appendChild(label);
+      document.body.appendChild(bezel);
+      this.rearMirrorBezelEl = bezel;
+    }
     this.f1StripEl = this.container.querySelector('#hud-f1-strip')!;
     this.f1AeroBadgeEl = this.container.querySelector('#hud-f1-aero')!;
     this.f1ErsModeEl = this.container.querySelector('#hud-f1-ers-mode')!;
@@ -607,6 +667,10 @@ export class HostHud {
 
     this.container.querySelector('#hud-chat-btn')?.addEventListener('click', () => {
       this.onOpenChat?.();
+    });
+
+    this.container.querySelector('#hud-skip-quali-btn')?.addEventListener('click', () => {
+      this.onSkipQualifying?.();
     });
 
     this.container.querySelector('#hud-btn-weather')?.addEventListener('click', () => {
@@ -649,16 +713,16 @@ export class HostHud {
       this.syncPitMenuDom();
       this.onPitPlanChange?.({ compound: next });
     });
-    this.container.querySelector('#hud-mfd-fuel-dec')?.addEventListener('click', (e) => {
+    this.container.querySelector<HTMLButtonElement>('#hud-mfd-fuel-dec')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      const next = Math.max(0, this.currentPitPlan.refuelLiters - 10);
+      const next = Math.max(0, this.currentPitPlan.refuelLiters - (e.shiftKey ? 1 : 10));
       this.currentPitPlan.refuelLiters = next;
       this.syncPitMenuDom();
       this.onPitPlanChange?.({ refuelLiters: next });
     });
-    this.container.querySelector('#hud-mfd-fuel-inc')?.addEventListener('click', (e) => {
+    this.container.querySelector<HTMLButtonElement>('#hud-mfd-fuel-inc')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      const next = Math.min(110, this.currentPitPlan.refuelLiters + 10);
+      const next = Math.min(110, this.currentPitPlan.refuelLiters + (e.shiftKey ? 1 : 10));
       this.currentPitPlan.refuelLiters = next;
       this.syncPitMenuDom();
       this.onPitPlanChange?.({ refuelLiters: next });
@@ -717,7 +781,33 @@ export class HostHud {
   public hide(): void {
     this.isVisible = false;
     this.setWrongWay(false);
+    this.setRearMirrorVisible(false);
     this.syncVisibility();
+  }
+
+  public setRearMirrorVisible(
+    visible: boolean,
+    rect?: { x: number; yTop: number; width: number; height: number }
+  ): void {
+    if (!this.rearMirrorBezelEl) return;
+    const show = Boolean(visible && this.isVisible && rect);
+    if (!show) {
+      if (this.lastMirrorVisible !== false) {
+        this.lastMirrorVisible = false;
+        this.lastMirrorKey = '';
+        this.rearMirrorBezelEl.style.display = 'none';
+      }
+      return;
+    }
+    const key = `${rect!.x}|${rect!.yTop}|${rect!.width}|${rect!.height}`;
+    if (this.lastMirrorVisible === true && this.lastMirrorKey === key) return;
+    this.lastMirrorVisible = true;
+    this.lastMirrorKey = key;
+    this.rearMirrorBezelEl.style.display = 'block';
+    this.rearMirrorBezelEl.style.left = `${rect!.x}px`;
+    this.rearMirrorBezelEl.style.top = `${rect!.yTop}px`;
+    this.rearMirrorBezelEl.style.width = `${rect!.width}px`;
+    this.rearMirrorBezelEl.style.height = `${rect!.height}px`;
   }
 
   public setWrongWay(active: boolean): void {
@@ -746,14 +836,20 @@ export class HostHud {
     if (!this.startOverlayEl) return;
 
     if (!state.visible) {
-      this.startOverlayEl.style.display = 'none';
+      if (this.lastStartVisible !== false) {
+        this.lastStartVisible = false;
+        this.startOverlayEl.style.display = 'none';
+      }
       return;
     }
 
-    this.startOverlayEl.style.display = 'flex';
+    if (this.lastStartVisible !== true) {
+      this.lastStartVisible = true;
+      this.startOverlayEl.style.display = 'flex';
+    }
     const totalPods = state.format === 'standing_f1_5lights' ? 5 : 3;
 
-    // Render lights pods
+    // Render lights pods only when light state changes
     let podsHtml = '';
     for (let i = 0; i < totalPods; i++) {
       let podClass = '';
@@ -773,13 +869,36 @@ export class HostHud {
       }
       podsHtml += `<div class="hud-start-pod ${podClass}"></div>`;
     }
-    this.startPodsRowEl.innerHTML = podsHtml;
+    if (podsHtml !== this.lastPodsHtml) {
+      this.lastPodsHtml = podsHtml;
+      this.startPodsRowEl.innerHTML = podsHtml;
+    }
 
-    this.startBannerEl.textContent = state.bannerText;
-    if (state.jumpStartInfraction) {
-      this.startBannerEl.classList.add('banner-penalty');
-    } else {
-      this.startBannerEl.classList.remove('banner-penalty');
+    if (state.bannerText !== this.lastBannerText) {
+      this.lastBannerText = state.bannerText;
+      this.startBannerEl.textContent = state.bannerText;
+    }
+    if (state.jumpStartInfraction !== this.lastJumpPenalty) {
+      this.lastJumpPenalty = state.jumpStartInfraction;
+      if (state.jumpStartInfraction) {
+        this.startBannerEl.classList.add('banner-penalty');
+      } else {
+        this.startBannerEl.classList.remove('banner-penalty');
+      }
+    }
+
+    if (state.rollingGuidance) {
+      const g = state.rollingGuidance;
+      const warnClass = g.earlyPassWarning ? ' is-warn' : g.status === 'GREEN FLAG' ? ' is-green' : '';
+      const html = `<span class="rm-chip">${g.column} LINE</span><span class="rm-chip">${g.targetSpeedKmh} KM/H PACE</span><span class="rm-status${warnClass}">${escapeHtml(g.status)}</span><span class="rm-zone">${escapeHtml(g.landmark)}</span>`;
+      if (html !== this.lastRollingMetaHtml) {
+        this.lastRollingMetaHtml = html;
+        this.startRollingMetaEl.innerHTML = html;
+      }
+      this.startRollingMetaEl.style.display = 'flex';
+    } else if (this.startRollingMetaEl.style.display !== 'none') {
+      this.startRollingMetaEl.style.display = 'none';
+      this.lastRollingMetaHtml = '';
     }
   }
 
@@ -957,6 +1076,10 @@ export class HostHud {
     if (this.minimapTitleText) {
       this.minimapTitleText.textContent = this.minimapMode === 'gps_heading' ? 'GPS RADAR' : 'CIRCUIT OVERVIEW';
     }
+  }
+
+  public getMinimapMode(): 'gps_heading' | 'full_track' {
+    return this.minimapMode;
   }
 
   public toggleMinimapMode(): void {
@@ -1487,7 +1610,12 @@ export class HostHud {
     let flagBorder = '#22c55e';
     let flagColor = '#86efac';
 
-    if (flagStatus === 'FULL_YELLOW') {
+    if (flagStatus === 'BLUE') {
+      flagText = 'BLUE FLAG';
+      flagBg = '#144dba';
+      flagBorder = '#60adff';
+      flagColor = '#ffffff';
+    } else if (flagStatus === 'FULL_YELLOW') {
       flagText = 'FCY / VSC';
       flagBg = isFlashing ? 'rgba(234, 179, 8, 0.34)' : 'rgba(161, 98, 7, 0.2)';
       flagBorder = '#eab308';
@@ -1518,107 +1646,137 @@ export class HostHud {
     ctx.fillText(flagText, cw - 59, 18);
   }
 
+  private setText(key: string, el: HTMLElement | null | undefined, val: string): void {
+    if (!el) return;
+    if (this.hudTextCache.get(key) === val) return;
+    this.hudTextCache.set(key, val);
+    el.textContent = val;
+  }
+
   public update(data: HudData): void {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const speedKmh = Math.abs(Math.round(data.telemetry.speedKmh));
     const speedMs = (Math.abs(data.telemetry.speedKmh) / 3.6).toFixed(1);
 
-    this.speedDigits.innerText = speedKmh.toString();
-    this.speedMsDigits.innerText = `${speedMs} m/s`;
+    this.setText('speed', this.speedDigits, speedKmh.toString());
+    this.setText('speedMs', this.speedMsDigits, `${speedMs} m/s`);
 
     let gearText = 'N';
     if (data.telemetry.gear === -1) gearText = 'R';
     else if (data.telemetry.gear > 0) gearText = data.telemetry.gear.toString();
-    this.gearNumeral.innerText = gearText;
+    this.setText('gear', this.gearNumeral, gearText);
 
     const rpmPercent = Math.min(100, Math.max(0, data.telemetry.rpmRatio * 100));
-    this.rpmBar.style.width = `${rpmPercent}%`;
-
-    this.rpmBar.classList.remove('rpm-normal', 'rpm-warn', 'rpm-shift-flash');
-    if (data.telemetry.isShiftLightActive) {
-      this.rpmBar.classList.add('rpm-shift-flash');
-    } else if (rpmPercent > 85) {
-      this.rpmBar.classList.add('rpm-warn');
-    } else {
-      this.rpmBar.classList.add('rpm-normal');
+    const rpmWidthStr = `${rpmPercent.toFixed(1)}%`;
+    if (this.hudTextCache.get('rpmW') !== rpmWidthStr) {
+      this.hudTextCache.set('rpmW', rpmWidthStr);
+      this.rpmBar.style.width = rpmWidthStr;
     }
 
-    this.fpsDisplay.innerText = Math.round(data.fps).toString();
-    this.rttDisplay.innerText = data.netSummary ? data.netSummary : '-- ms';
+    const rpmClass = data.telemetry.isShiftLightActive
+      ? 'rpm-shift-flash'
+      : rpmPercent > 85
+        ? 'rpm-warn'
+        : 'rpm-normal';
+    if (this.hudTextCache.get('rpmC') !== rpmClass) {
+      this.hudTextCache.set('rpmC', rpmClass);
+      this.rpmBar.classList.remove('rpm-normal', 'rpm-warn', 'rpm-shift-flash');
+      this.rpmBar.classList.add(rpmClass);
+    }
 
-    this.camModeDisplay.innerText = `CAM: ${data.cameraMode.toUpperCase()}`;
+    this.setText('fps', this.fpsDisplay, Math.round(data.fps).toString());
+    this.setText('rtt', this.rttDisplay, data.netSummary ? data.netSummary : '-- ms');
+
+    this.setText('cam', this.camModeDisplay, data.cameraMode.toUpperCase());
 
     const isManual = data.telemetry.isManual ?? false;
     const clutchPressed = (data.telemetry.clutchInput ?? 0) > 0.5;
-    this.driveModeDisplay.innerText = isManual ? (clutchPressed ? 'MANUAL • CLUTCH' : 'MANUAL') : 'AUTO';
-    this.driveModeDisplay.style.color = isManual ? '#f87171' : '#a1a1aa';
-    this.driveModeDisplay.style.borderColor = isManual ? 'rgba(248, 113, 113, 0.55)' : 'rgba(255, 255, 255, 0.12)';
-    this.gearNumeral.style.color = isManual ? '#f87171' : '#eab308';
-    this.transmissionHint.innerText = isManual
-      ? 'Q/E SHIFT • SHIFT CLUTCH • Z N • R REVERSE @ STOP'
-      : '[F2] Enable manual';
+    const driveModeText = isManual ? (clutchPressed ? 'MANUAL • CLUTCH' : 'MANUAL') : 'AUTO';
+    if (this.hudTextCache.get('driveMode') !== driveModeText) {
+      this.hudTextCache.set('driveMode', driveModeText);
+      this.driveModeDisplay.textContent = driveModeText;
+      this.driveModeDisplay.style.color = isManual ? '#f87171' : '#a1a1aa';
+      this.driveModeDisplay.style.borderColor = isManual ? 'rgba(248, 113, 113, 0.55)' : 'rgba(255, 255, 255, 0.12)';
+      this.gearNumeral.style.color = isManual ? '#f87171' : '#eab308';
+    }
+    this.setText(
+      'transHint',
+      this.transmissionHint,
+      isManual ? 'Q/E SHIFT • SHIFT CLUTCH • Z N • R REVERSE @ STOP' : '[F2] Enable manual'
+    );
 
     const dist = data.telemetry.distanceM ?? 0;
-    if (dist >= 1000) {
-      this.distanceDisplay.innerText = `${(dist / 1000).toFixed(2)} km`;
-    } else {
-      this.distanceDisplay.innerText = `${Math.round(dist)} m`;
-    }
+    const distStr = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`;
+    this.setText('dist', this.distanceDisplay, distStr);
 
     if (this.currentTrackId !== 'proving_ground') {
-      this.distLabel.innerText = 'LAP DIST:';
-      this.landmarkRow.style.display = 'flex';
-      this.landmarkDisplay.innerText = data.landmarkName || '--';
-      this.lapRow.style.display = 'flex';
-      this.lapTimeDisplay.innerText = formatLapTime(data.lapTimeMs);
-      this.bestRow.style.display = 'flex';
-      this.bestTimeDisplay.innerText = formatLapTime(data.bestLapTimeMs);
-      this.lastTimeDisplay.innerText = formatLapTime(data.lastLapTimeMs);
-      this.sprintRow.style.display = 'none';
+      this.setText('distLbl', this.distLabel, 'LAP DIST:');
+      if (this.hudTextCache.get('trackMode') !== 'circuit') {
+        this.hudTextCache.set('trackMode', 'circuit');
+        this.landmarkRow.style.display = 'flex';
+        this.lapRow.style.display = 'flex';
+        this.bestRow.style.display = 'flex';
+        this.sprintRow.style.display = 'none';
+      }
+      this.setText('landmark', this.landmarkDisplay, data.landmarkName || '--');
+      this.setText('lapTime', this.lapTimeDisplay, formatLapTime(data.lapTimeMs));
+      this.setText('bestTime', this.bestTimeDisplay, formatLapTime(data.bestLapTimeMs));
+      this.setText('lastTime', this.lastTimeDisplay, formatLapTime(data.lastLapTimeMs));
 
-      if (data.isLapValid === false) {
-        this.lapStatusBadge.innerText = 'INVALID';
-        this.lapStatusBadge.style.background = '#ef4444';
-        this.lapStatusBadge.style.color = '#fff';
-      } else {
-        this.lapStatusBadge.innerText = 'VALID';
-        this.lapStatusBadge.style.background = '#22c55e';
+      const statusKey = data.pitState?.inPitLane ? 'PIT' : data.isLapValid === false ? 'INVALID' : 'VALID';
+      if (this.hudTextCache.get('lapStatus') !== statusKey) {
+        this.hudTextCache.set('lapStatus', statusKey);
+        this.lapStatusBadge.textContent = statusKey;
+        this.lapStatusBadge.style.background =
+          statusKey === 'PIT' ? '#0369a1' : statusKey === 'INVALID' ? '#ef4444' : '#22c55e';
         this.lapStatusBadge.style.color = '#fff';
       }
     } else {
-      this.distLabel.innerText = 'RUNWAY DIST:';
-      this.landmarkRow.style.display = 'none';
-      this.lapRow.style.display = 'none';
-      this.bestRow.style.display = 'none';
-      this.sprintRow.style.display = 'flex';
-
-      if (data.telemetry.sprint0to100Time !== null && data.telemetry.sprint0to100Time !== undefined) {
-        this.sprintTimeDisplay.innerText = `${data.telemetry.sprint0to100Time.toFixed(2)}s`;
-      } else {
-        this.sprintTimeDisplay.innerText = '--';
+      this.setText('distLbl', this.distLabel, 'RUNWAY DIST:');
+      if (this.hudTextCache.get('trackMode') !== 'pg') {
+        this.hudTextCache.set('trackMode', 'pg');
+        this.landmarkRow.style.display = 'none';
+        this.lapRow.style.display = 'none';
+        this.bestRow.style.display = 'none';
+        this.sprintRow.style.display = 'flex';
       }
 
-      if (data.telemetry.sprint0to200Time !== null && data.telemetry.sprint0to200Time !== undefined) {
-        this.sprint200TimeDisplay.innerText = `${data.telemetry.sprint0to200Time.toFixed(2)}s`;
-      } else {
-        this.sprint200TimeDisplay.innerText = '--';
-      }
+      this.setText(
+        'sprint100',
+        this.sprintTimeDisplay,
+        data.telemetry.sprint0to100Time !== null && data.telemetry.sprint0to100Time !== undefined
+          ? `${data.telemetry.sprint0to100Time.toFixed(2)}s`
+          : '--'
+      );
+      this.setText(
+        'sprint200',
+        this.sprint200TimeDisplay,
+        data.telemetry.sprint0to200Time !== null && data.telemetry.sprint0to200Time !== undefined
+          ? `${data.telemetry.sprint0to200Time.toFixed(2)}s`
+          : '--'
+      );
     }
 
     if (this.maxSpeedDisplay) {
-      const maxSpeed = Math.round(data.telemetry.maxSpeedKmh ?? 0);
-      this.maxSpeedDisplay.innerText = `${maxSpeed} km/h`;
+      this.setText('maxSpd', this.maxSpeedDisplay, `${Math.round(data.telemetry.maxSpeedKmh ?? 0)} km/h`);
     }
 
     // Live delta and circuit-specific sector timing breakdown
     const deltaMs = data.liveDeltaMs ?? data.telemetry.liveDeltaMs ?? null;
     if (deltaMs !== null && !isNaN(deltaMs)) {
       const sec = deltaMs / 1000.0;
-      this.liveDeltaBadge.innerText = `${sec > 0 ? '+' : ''}${sec.toFixed(2)}s`;
-      this.liveDeltaBadge.className =
-        sec <= 0 ? 'hud-delta-pill delta-faster' : 'hud-delta-pill delta-slower';
+      this.setText('delta', this.liveDeltaBadge, `${sec > 0 ? '+' : ''}${sec.toFixed(2)}s`);
+      const dClass = sec <= 0 ? 'hud-delta-pill delta-faster' : 'hud-delta-pill delta-slower';
+      if (this.hudTextCache.get('deltaC') !== dClass) {
+        this.hudTextCache.set('deltaC', dClass);
+        this.liveDeltaBadge.className = dClass;
+      }
     } else {
-      this.liveDeltaBadge.innerText = '--.--s';
-      this.liveDeltaBadge.className = 'hud-delta-pill';
+      this.setText('delta', this.liveDeltaBadge, '--.--s');
+      if (this.hudTextCache.get('deltaC') !== 'hud-delta-pill') {
+        this.hudTextCache.set('deltaC', 'hud-delta-pill');
+        this.liveDeltaBadge.className = 'hud-delta-pill';
+      }
     }
 
     const splits = data.sectorSplits ?? data.telemetry.sectorSplits;
@@ -1626,51 +1784,93 @@ export class HostHud {
     for (let i = 0; i < this.sectorBoxes.length; i++) {
       const box = this.sectorBoxes[i];
       const split = splits?.[i];
-      box.className = 'hud-sector-cell';
-      if (split && split.status !== 'pending') {
-        box.classList.add(`sector-${split.status}`);
-      } else if (i === activeSec) {
-        box.classList.add('sector-active');
+      const nextCls =
+        split && split.status !== 'pending'
+          ? `hud-sector-cell sector-${split.status}`
+          : i === activeSec
+            ? 'hud-sector-cell sector-active'
+            : 'hud-sector-cell';
+      const sKey = `secC${i}`;
+      if (this.hudTextCache.get(sKey) !== nextCls) {
+        this.hudTextCache.set(sKey, nextCls);
+        box.className = nextCls;
       }
     }
 
-    this.updateTimingTower(data.raceTiming ?? null, data.localPeerId, data.trackLengthM);
-
-    // Phase 3.3: Environment & Weather Summary
-    const weatherStr = data.weatherLabel || 'CLEAR';
-    const timeStr = data.timeOfDayLabel || '14:00';
-    const wetPct = Math.round((data.telemetry.surfaceWetness ?? 0) * 100);
-    const hydroTag = data.telemetry.isHydroplaning ? ' | HYDROPLANE' : '';
-    this.envSummaryEl.innerText =
-      wetPct > 0
-        ? `${weatherStr} (${wetPct}% WET) | ${timeStr}${hydroTag}`
-        : `${weatherStr} | ${timeStr}`;
-    this.envSummaryEl.style.color = data.telemetry.isHydroplaning ? '#ef4444' : '#f4f4f5';
-
-    // Dedicated Pit Lane & Service Status Indicator
-    const pitLabel = data.pitState?.statusLabel ?? data.pitStatusLabel;
-    if (pitLabel) {
-      this.pitRow.style.display = 'flex';
-      this.pitStatusDisplay.innerText = pitLabel;
-      if (pitLabel.includes('COMPLETE') || pitLabel.includes('GO GO GO')) {
-        this.pitStatusDisplay.style.background = 'rgba(34, 197, 94, 0.35)';
-        this.pitStatusDisplay.style.borderColor = '#22c55e';
-        this.pitStatusDisplay.style.color = '#86efac';
-      } else if (pitLabel.includes('SLOW DOWN')) {
-        this.pitStatusDisplay.style.background = 'rgba(220, 38, 38, 0.40)';
-        this.pitStatusDisplay.style.borderColor = '#ef4444';
-        this.pitStatusDisplay.style.color = '#fecaca';
-      } else {
-        this.pitStatusDisplay.style.background = 'rgba(234, 179, 8, 0.25)';
-        this.pitStatusDisplay.style.borderColor = '#eab308';
-        this.pitStatusDisplay.style.color = '#fef08a';
-      }
-    } else {
-      this.pitRow.style.display = 'none';
+    const penalty = data.penaltySeconds ?? 0;
+    this.blueFlagEl.hidden = !data.blueFlag && penalty<=0;
+    this.blueFlagEl.classList.toggle('penalty',!data.blueFlag && penalty>0);
+    if (!this.blueFlagEl.hidden) {
+      const title = data.blueFlag ? 'BLUE FLAG' : 'TRACK LIMITS';
+      if (this.blueFlagEl.firstElementChild!.textContent!==title) this.blueFlagEl.firstElementChild!.textContent=title;
+      if (!data.blueFlag) this.blueFlagEl.lastElementChild!.textContent = penalty.toFixed(1)+'s · HALF THROTTLE';
     }
+    if (data.blueFlag && this.blueFlagEl.lastElementChild!.textContent !== data.blueFlag)
+      this.blueFlagEl.lastElementChild!.textContent = data.blueFlag;
+    this.updateTimingTower(data.raceTiming ?? null, data.localPeerId, data.trackLengthM, nowMs);
 
-    // Stage 2: 4-corner Tyre Wear, Temp, Pressure, Compound, Fuel & Pit Limiter Panel
-    this.updateTyreAndPitPanel(data.telemetry, data.pitState ?? null);
+    // Phase 3.3 + Stage 2: Throttle slow-changing env, tyre & fuel DOM updates to ~15 Hz
+    const doSlow = nowMs - this.lastSlowHudUpdateMs >= 66;
+    if (doSlow) {
+      this.lastSlowHudUpdateMs = nowMs;
+      const weatherStr = data.weatherLabel || 'CLEAR';
+      const timeStr = data.timeOfDayLabel || '14:00';
+      const wetPct = Math.round((data.telemetry.surfaceWetness ?? 0) * 100);
+      const hydroTag = data.telemetry.isHydroplaning ? ' | HYDROPLANE' : '';
+      const tempPart =
+        typeof data.ambientTempC === 'number' && typeof data.trackTempC === 'number'
+          ? ` · ${Math.round(data.ambientTempC)}°/${Math.round(data.trackTempC)}°C`
+          : '';
+      const elevPart = typeof data.elevationM === 'number' ? ` · ${Math.round(data.elevationM)}m` : '';
+      const envText =
+        wetPct > 0
+          ? `${weatherStr} (${wetPct}% WET)${tempPart}${elevPart} | ${timeStr}${hydroTag}`
+          : `${weatherStr}${tempPart}${elevPart} | ${timeStr}`;
+      this.setText('env', this.envSummaryEl, envText);
+      const envCol = data.telemetry.isHydroplaning ? '#ef4444' : '#f4f4f5';
+      if (this.hudTextCache.get('envCol') !== envCol) {
+        this.hudTextCache.set('envCol', envCol);
+        this.envSummaryEl.style.color = envCol;
+      }
+
+      // Dedicated Pit Lane & Service Status Indicator
+      this.localInPits = !!data.pitState?.inPitLane;
+      const pitLabel = data.pitState?.statusLabel ?? data.pitStatusLabel;
+      if (pitLabel) {
+        if (this.hudTextCache.get('pitVis') !== 'flex') {
+          this.hudTextCache.set('pitVis', 'flex');
+          this.pitRow.style.display = 'flex';
+        }
+        this.setText('pitLbl', this.pitStatusDisplay, pitLabel);
+        const pitTone = pitLabel.includes('COMPLETE') || pitLabel.includes('GO GO GO')
+          ? 'ok'
+          : pitLabel.includes('SLOW DOWN')
+            ? 'bad'
+            : 'warn';
+        if (this.hudTextCache.get('pitTone') !== pitTone) {
+          this.hudTextCache.set('pitTone', pitTone);
+          if (pitTone === 'ok') {
+            this.pitStatusDisplay.style.background = 'rgba(34, 197, 94, 0.35)';
+            this.pitStatusDisplay.style.borderColor = '#22c55e';
+            this.pitStatusDisplay.style.color = '#86efac';
+          } else if (pitTone === 'bad') {
+            this.pitStatusDisplay.style.background = 'rgba(220, 38, 38, 0.40)';
+            this.pitStatusDisplay.style.borderColor = '#ef4444';
+            this.pitStatusDisplay.style.color = '#fecaca';
+          } else {
+            this.pitStatusDisplay.style.background = 'rgba(234, 179, 8, 0.25)';
+            this.pitStatusDisplay.style.borderColor = '#eab308';
+            this.pitStatusDisplay.style.color = '#fef08a';
+          }
+        }
+      } else if (this.hudTextCache.get('pitVis') !== 'none') {
+        this.hudTextCache.set('pitVis', 'none');
+        this.pitRow.style.display = 'none';
+      }
+
+      // Stage 2: 4-corner Tyre Wear, Temp, Pressure, Compound, Fuel & Pit Limiter Panel
+      this.updateTyreAndPitPanel(data.telemetry, data.pitState ?? null);
+    }
     this.updateF1TelemetryStrip(data.telemetry);
   }
 
@@ -1682,19 +1882,36 @@ export class HostHud {
     }
     this.f1StripEl.style.display = 'flex';
 
-    const isStraight = telemetry.activeAeroMode === 'straightline';
-    this.f1AeroBadgeEl.textContent = isStraight ? 'X-MODE [TAB]' : 'Z-MODE [TAB]';
-    this.f1AeroBadgeEl.style.background = isStraight ? 'rgba(16, 185, 129, 0.25)' : 'rgba(30, 41, 59, 0.9)';
-    this.f1AeroBadgeEl.style.color = isStraight ? '#6ee7b7' : '#94a3b8';
-    this.f1AeroBadgeEl.style.borderColor = isStraight ? '#10b981' : 'rgba(148, 163, 184, 0.35)';
+    const hasActiveAero = telemetry.activeAeroMode !== undefined;
+    if (hasActiveAero) {
+      const isStraight = telemetry.activeAeroMode === 'straightline';
+      this.f1AeroBadgeEl.style.display = '';
+      this.f1AeroBadgeEl.textContent = isStraight ? 'X-MODE [TAB]' : 'Z-MODE [TAB]';
+      this.f1AeroBadgeEl.style.background = isStraight ? 'rgba(16, 185, 129, 0.25)' : 'rgba(30, 41, 59, 0.9)';
+      this.f1AeroBadgeEl.style.color = isStraight ? '#6ee7b7' : '#94a3b8';
+      this.f1AeroBadgeEl.style.borderColor = isStraight ? '#10b981' : 'rgba(148, 163, 184, 0.35)';
+    } else {
+      this.f1AeroBadgeEl.style.display = 'none';
+    }
 
     const ersMode = telemetry.ersMode ?? 'balanced';
+    const ersPrefix = hasActiveAero ? 'ERS' : 'MGU-K';
     this.f1ErsModeEl.textContent =
-      ersMode === 'harvest' ? 'ERS HRV [1-3]' : ersMode === 'attack' ? 'ERS ATK [1-3]' : 'ERS BAL [1-3]';
+      ersMode === 'harvest'
+        ? `${ersPrefix} HRV [1-3]`
+        : ersMode === 'attack'
+          ? `${ersPrefix} ATK [1-3]`
+          : `${ersPrefix} BAL [1-3]`;
     this.f1ErsModeEl.style.color = ersMode === 'attack' ? '#facc15' : ersMode === 'harvest' ? '#4ade80' : '#38bdf8';
 
     const boostOn = Boolean(telemetry.ersBoostActive);
-    this.f1BoostBadgeEl.textContent = boostOn ? 'OVERTAKE ON' : 'OVERTAKE [ALT]';
+    this.f1BoostBadgeEl.textContent = hasActiveAero
+      ? boostOn
+        ? 'OVERTAKE ON'
+        : 'OVERTAKE [ALT]'
+      : boostOn
+        ? 'PUSH ON'
+        : 'PUSH [ALT]';
     this.f1BoostBadgeEl.style.background = boostOn ? 'rgba(236, 72, 153, 0.32)' : 'rgba(30, 41, 59, 0.9)';
     this.f1BoostBadgeEl.style.color = boostOn ? '#f9a8d4' : '#64748b';
     this.f1BoostBadgeEl.style.borderColor = boostOn ? '#ec4899' : 'rgba(100, 116, 139, 0.3)';
@@ -1764,7 +1981,11 @@ export class HostHud {
     this.pitTiresBtn.textContent = this.currentPitPlan.changeTires ? 'ON' : 'OFF';
     this.pitTiresBtn.classList.toggle('is-on', this.currentPitPlan.changeTires);
     this.pitCompoundBtn.textContent = this.formatCompoundTag(this.currentPitPlan.compound);
-    this.pitFuelValEl.textContent = `${this.currentPitPlan.refuelLiters} L`;
+    const locked = this.currentPitPlan.series==='f1';
+    this.container.querySelector<HTMLElement>('#hud-stop-title')!.textContent =
+      (this.currentPitPlan.series ?? 'open').toUpperCase()+' · PIT STRATEGY';
+    this.pitFuelValEl.textContent = locked ? 'NO REFUEL' : '+'+this.currentPitPlan.refuelLiters+' L';
+    this.container.querySelectorAll<HTMLButtonElement>('#hud-mfd-fuel-dec,#hud-mfd-fuel-inc').forEach(btn=>{btn.disabled=locked;btn.hidden=locked});
     this.pitRepairBtn.textContent = this.currentPitPlan.repairAndCool ? 'ON' : 'OFF';
     this.pitRepairBtn.classList.toggle('is-on', this.currentPitPlan.repairAndCool);
     this.pitEstEl.textContent = `EST ${computeEstimatedServiceSec(this.currentPitPlan).toFixed(1)}s`;
@@ -1792,21 +2013,35 @@ export class HostHud {
       else if (tempC > 105) cell.classList.add('temp-hot');
       else cell.classList.add('temp-opt');
 
-      const wearEl = cell.querySelector('.tyre-wear') as HTMLElement | null;
-      const metaEl = cell.querySelector('.tyre-meta') as HTMLElement | null;
-      const posEl = cell.querySelector('.tyre-pos') as HTMLElement | null;
-      if (posEl) posEl.textContent = labels[i];
+      const posEl = this.tyrePosEls[i];
+      const wearEl = this.tyreWearEls[i];
+      const metaEl = this.tyreMetaEls[i];
+      this.setText(`tPos${i}`, posEl, labels[i]);
       if (wearEl) {
-        wearEl.textContent = `${health}%`;
-        wearEl.style.color = health > 65 ? '#f8fafc' : health > 35 ? '#facc15' : '#ef4444';
+        this.setText(`tWear${i}`, wearEl, `${health}%`);
+        const wCol = health > 65 ? '#f8fafc' : health > 35 ? '#facc15' : '#ef4444';
+        if (this.hudTextCache.get(`tCol${i}`) !== wCol) {
+          this.hudTextCache.set(`tCol${i}`, wCol);
+          wearEl.style.color = wCol;
+        }
       }
-      if (metaEl) metaEl.textContent = `${tempC}°C • ${psi}`;
+      this.setText(`tMeta${i}`, metaEl, `${tempC}°`);
+      cell.title = `${labels[i]} · ${tempC}°C · ${psi} PSI`;
     }
 
     const compTag = this.formatCompoundTag(telemetry.tireCompound);
     this.tyreCompoundBadge.textContent = compTag;
     this.tyreCompoundBadge.className = `hud-compound-pill compound-${compTag.toLowerCase()}`;
     const fuelL = telemetry.fuelLiters ?? 60;
+    if (this.pitMenuOpen && pitState) {
+      const rate=pitState.litresPerLap;
+      const total=Math.min(110,fuelL+this.currentPitPlan.refuelLiters);
+      this.pitMenuEl.querySelector<HTMLElement>('#hud-stall')!.textContent='BOX '+(pitState.boxNumber ?? '—');
+      this.pitMenuEl.querySelector<HTMLElement>('#hud-burn')!.textContent=rate ? rate.toFixed(2)+' L/LAP' : 'AWAITING LAP';
+      this.pitMenuEl.querySelector<HTMLElement>('#hud-range')!.textContent=rate ? (total/rate).toFixed(1)+' LAPS' : '—';
+      const work=computeEstimatedServiceSec({...this.currentPitPlan,refuelLiters:total-fuelL});
+      this.pitEstEl.textContent=pitState.pitStopActive ? pitState.pitStopRemainingSec.toFixed(1)+'s' : 'EST '+work.toFixed(1)+'s';
+    }
     this.fuelReadoutEl.textContent = `${fuelL.toFixed(1)} L`;
     this.fuelReadoutEl.style.color = fuelL < 8 ? '#ef4444' : '#e2e8f0';
 
@@ -1819,9 +2054,9 @@ export class HostHud {
       this.limiterPillEl.textContent = `SPEEDING >${limSpeed}`;
     } else if (limOn) {
       this.limiterPillEl.classList.add('is-active');
-      this.limiterPillEl.textContent = `PIT LIM ${limSpeed}`;
+      this.limiterPillEl.textContent = `LIM ${limSpeed}`;
     } else {
-      this.limiterPillEl.textContent = 'LIM [L] OFF';
+      this.limiterPillEl.textContent = 'LIM';
     }
 
     const totalPen = pitState?.totalPenaltySec ?? 0;
@@ -1946,15 +2181,20 @@ export class HostHud {
   private updateTimingTower(
     snapshot: RaceTimingSnapshot | null,
     localPeerId?: string,
-    trackLengthM = 5000
+    trackLengthM = 5000,
+    nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
   ): void {
     if (!snapshot || snapshot.isFinal || snapshot.standings.length === 0) {
       this.timingTowerEl.style.display = 'none';
       if (this.relativeBoxEl) this.relativeBoxEl.style.display = 'none';
       this.lastTimingSnapshot = null;
+      this.lastTimingHtml = '';
+      this.lastRelativeHtml = '';
       return;
     }
     if (snapshot === this.lastTimingSnapshot) return;
+    if (this.lastTimingSnapshot !== null && nowMs - this.lastTimingDomUpdateMs < 500) return;
+    this.lastTimingDomUpdateMs = nowMs;
     this.lastTimingSnapshot = snapshot;
     this.timingTowerEl.style.display = 'block';
     this.updateRelativeBox(snapshot, localPeerId, trackLengthM);
@@ -1968,38 +2208,42 @@ export class HostHud {
     this.timingTowerLapEl.textContent = snapshot.mode === 'qualifying'
       ? 'SESSION'
       : `LAP ${currentLap}/${snapshot.totalLaps}`;
-    this.timingTowerClockEl.textContent = formatRaceTimeMs(snapshot.sessionElapsedMs ?? 0);
+    const remaining = snapshot.qualifyingDurationMs === undefined ? undefined :
+      snapshot.qualifyingDurationMs - (snapshot.sessionElapsedMs ?? 0);
+    this.timingTowerClockEl.textContent = remaining !== undefined && remaining <= 0
+      ? 'FLAG' : formatRaceTimeMs(remaining ?? snapshot.sessionElapsedMs ?? 0);
     this.timingTowerGapLabelEl.textContent = snapshot.mode === 'qualifying' ? 'GAP' : 'INT';
 
     const sectorCount = this.currentSectorDefinitions.length;
-    const localIndex = localPeerId
-      ? snapshot.standings.findIndex((entry) => entry.peerId === localPeerId)
-      : -1;
-    const rowLimit = 10;
-    const visibleEntries = snapshot.standings.slice(0, rowLimit);
-    if (localIndex >= rowLimit) {
-      visibleEntries.push(snapshot.standings[localIndex]);
+    const multi = snapshot.standings.some(row=>row.division);
+    const classes = new Set(snapshot.standings.map(row=>row.division)).size;
+    const compact = innerHeight<910;
+    this.timingTowerEl.classList.toggle('compact',compact);
+    const budget = Math.floor((innerHeight-305-(multi ? classes*20 : 0))/(compact?19:22));
+    const groups = towerGroups(snapshot.standings,localPeerId,Math.min(20,Math.max(5,budget)));
+    this.timingTowerEl.classList.toggle('is-multiclass',multi);
+    if (multi) {
+      this.timingTowerGapLabelEl.textContent = 'GAP';
+      const local = snapshot.standings.find(row => row.peerId === localPeerId);
+      if (local?.division) this.timingTowerModeEl.textContent = local.division + ' P' + local.classPosition;
     }
-
-    this.timingTowerRowsEl.innerHTML = visibleEntries.map((entry) => {
+    const nextTimingHtml = groups.map(({division,all,visible})=>{
+      const colour = classColor[division] ?? '#f3474a';
+      const heading = division ? `<div class="tower-division" style="--division:${colour}"><strong>${escapeHtml(division)}</strong><span>${all.length} CARS</span></div>` : '';
+      return heading+visible.map((entry) => {
       const standingsIndex = snapshot.standings.indexOf(entry);
       const isLocal = entry.peerId === localPeerId;
-      const isLeader = standingsIndex === 0;
-      let gap = '--';
-      if (entry.status === 'dnf' || entry.status === 'finished') {
-        gap = '--';
-      } else if (isLeader) {
-        gap = snapshot.mode === 'qualifying' ? 'POLE' : 'LEADER';
-      } else if (snapshot.mode === 'qualifying' && entry.gapToLeaderMs !== null) {
-        gap = `+${(entry.gapToLeaderMs / 1000).toFixed(3)}`;
-      } else if (entry.intervalMs !== null) {
-        gap = `+${(entry.intervalMs / 1000).toFixed(3)}`;
-      } else if (entry.gapToLeaderMs !== null) {
-        gap = `+${(entry.gapToLeaderMs / 1000).toFixed(3)}`;
-      } else if (entry.completedLaps < leader.completedLaps) {
-        const lapsBehind = leader.completedLaps - entry.completedLaps;
-        gap = `+${lapsBehind} LAP${lapsBehind === 1 ? '' : 'S'}`;
-      }
+      const isLeader = entry===all[0];
+      const deficit = lapsDown(all[0],entry);
+      const gapMs = multi ? entry.classGapMs : snapshot.mode==='qualifying' ? entry.gapToLeaderMs : entry.intervalMs ?? entry.gapToLeaderMs;
+      let gap = '—';
+      if (entry.status === 'dnf') gap='DNF';
+      else if (entry.status==='finished') gap='FIN';
+      else if (entry.inPits || (isLocal && this.localInPits)) gap='PIT';
+      else if (snapshot.mode==='qualifying' && entry.runPhase && entry.runPhase!=='PUSH' && entry.bestLapTimeMs===null) gap=entry.runPhase;
+      else if (isLeader) gap=snapshot.mode==='qualifying'?'POLE':'LEADER';
+      else if (snapshot.mode==='race' && deficit>=1) gap='+'+deficit+' LAP'+(deficit>1?'S':'');
+      else if (gapMs!=null) gap='+'+(gapMs/1000).toFixed(3);
 
       let lastLapClass = '';
       if (
@@ -2049,13 +2293,12 @@ export class HostHud {
         : 'is-invalid';
 
       return `
-        <div class="hud-timing-row ${isLocal ? 'timing-row-local' : ''} ${isLeader ? 'timing-row-leader' : ''} ${entry.status === 'dnf' ? 'timing-row-dnf' : ''}">
-          <span class="timing-pos">${entry.finishPosition ?? standingsIndex + 1}</span>
+        <div style="--division:${colour}" class="hud-timing-row ${isLocal ? 'timing-row-local' : ''} ${isLeader ? 'timing-row-leader' : ''} ${entry.status === 'dnf' ? 'timing-row-dnf' : ''}">
+          <span class="timing-pos">${entry.classPosition ?? entry.finishPosition ?? standingsIndex + 1}</span>
           <span class="timing-driver">
             <span class="timing-driver-line">
               <span class="timing-car-number">#${escapeHtml(entry.carNumber)}</span>
-              <b>${getDriverCode(entry.driverTag)}</b>
-              <span class="timing-driver-tag">${escapeHtml(entry.driverTag)}</span>
+              <b>${escapeHtml(entry.driverTag.slice(0,10))}</b>
               ${isLocal ? '<em>YOU</em>' : ''}
             </span>
             <span class="timing-driver-meta">
@@ -2068,6 +2311,11 @@ export class HostHud {
         </div>
       `;
     }).join('');
+    }).join('');
+    if (nextTimingHtml !== this.lastTimingHtml) {
+      this.lastTimingHtml = nextTimingHtml;
+      this.timingTowerRowsEl.innerHTML = nextTimingHtml;
+    }
 
     const fastest = snapshot.standings.find((entry) => entry.peerId === snapshot.overallFastestLapPeerId);
     this.timingTowerFastestEl.classList.toggle('is-empty', snapshot.overallFastestLapMs === null);
@@ -2089,7 +2337,7 @@ export class HostHud {
       return;
     }
     this.relativeBoxEl.style.display = 'block';
-    this.relativeRowsEl.innerHTML = rows
+    const nextRelHtml = rows
       .map((row) => {
         const relClass =
           row.relation === 'self'
@@ -2113,6 +2361,10 @@ export class HostHud {
         `;
       })
       .join('');
+    if (nextRelHtml !== this.lastRelativeHtml) {
+      this.lastRelativeHtml = nextRelHtml;
+      this.relativeRowsEl.innerHTML = nextRelHtml;
+    }
   }
 
   public togglePerfOverlay(): boolean {
@@ -2130,6 +2382,7 @@ export class HostHud {
   public updatePerfStats(stats: {
     fps: number;
     frameMs: number;
+    passes?: string;
     drawCalls: number;
     triangles: number;
     dpr: number;
@@ -2139,8 +2392,9 @@ export class HostHud {
   }): void {
     if (!this.isPerfOverlayVisible || !this.perfStatsTextEl) return;
     const netPart = stats.netSummary ? ` | NET: ${stats.netSummary}` : '';
+    this.perfStatsTextEl.style.whiteSpace="pre-line";
     this.perfStatsTextEl.textContent =
-      `FPS: ${Math.round(stats.fps)} (${stats.frameMs.toFixed(1)}ms) | CALLS: ${stats.drawCalls} | TRIS: ${(stats.triangles / 1000).toFixed(0)}k | DPR: ${stats.dpr.toFixed(2)} | ${stats.preset.toUpperCase()} | ${stats.sceneName}${netPart}`;
+      `FPS: ${Math.round(stats.fps)} (peak ${stats.frameMs.toFixed(1)}ms) | CALLS: ${stats.drawCalls} | TRIS: ${(stats.triangles / 1000).toFixed(0)}k | DPR: ${stats.dpr.toFixed(2)} | ${stats.preset.toUpperCase()} | ${stats.sceneName}${netPart}\n${stats.passes ?? ""}`;
   }
 
   public setPaintName(name: string): void {

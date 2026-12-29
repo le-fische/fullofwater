@@ -1,0 +1,192 @@
+{
+  "id": "aston_martin_valkyrie_lmh",
+  "name": "Aston Martin Valkyrie LMH",
+  "class": "Hypercar",
+  "category": "prototype",
+  "trim": "race",
+  "year": 2026,
+  "description": "Aston Martin Valkyrie LMH with a 6.5L naturally aspirated V12 and The Heart of Racing colours.",
+  "modelPath": "/assets/cars/aston_martin_valkyrie_lmh/model.glb",
+  "modelOffset": [
+    0,
+    -0.41,
+    0
+  ],
+  "wrapBounds": {
+    "zMin": -2.42,
+    "zMax": 2.68,
+    "yMin": 0.06,
+    "yMax": 1.06,
+    "xMin": -1,
+    "xMax": 1,
+    "frontBumperZ": 2.12,
+    "frontBumperYMax": 0.56
+  },
+  "cockpitType": "prototype",
+  "cockpitEyeOffset": [
+    0.16,
+    0.42,
+    0.38
+  ],
+  "audioProfile": {
+    "architecture": "v12",
+    "baseFreqHz": 168,
+    "cylinders": 12,
+    "turboBoost": 1,
+    "redlineRpm": 9500
+  },
+  "specs": {
+    "engine": "6.5L naturally aspirated V12",
+    "powerPS": 680,
+    "torqueNm": 635,
+    "weightKg": 1030,
+    "topSpeedKmh": 340,
+    "topSpeedDrsKmh": 340
+  },
+  "chassis": {
+    "massKg": 1030,
+    "cgHeightM": 0.31,
+    "frontWeightFraction": 0.468,
+    "wheelbaseM": 3.18,
+    "trackFrontM": 1.645,
+    "trackRearM": 1.64,
+    "inertiaTensor": [
+      1320,
+      340,
+      1540
+    ]
+  },
+  "suspension": {
+    "front": {
+      "springNPerM": 112000,
+      "bumpNsPerM": 13800,
+      "reboundNsPerM": 15800,
+      "travelM": 0.086,
+      "antiRollNmPerRad": 76000
+    },
+    "rear": {
+      "springNPerM": 138000,
+      "bumpNsPerM": 15800,
+      "reboundNsPerM": 18200,
+      "travelM": 0.086,
+      "antiRollNmPerRad": 104000
+    }
+  },
+  "tires": {
+    "compound": "slick_medium",
+    "front": {
+      "radiusM": 0.355,
+      "widthM": 0.31,
+      "pacejkaLat": {
+        "B": 14.4,
+        "C": 1.88,
+        "D": 1.84,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 15.2,
+        "C": 1.7,
+        "D": 1.82,
+        "E": 0.95
+      }
+    },
+    "rear": {
+      "radiusM": 0.355,
+      "widthM": 0.34,
+      "pacejkaLat": {
+        "B": 14.4,
+        "C": 1.88,
+        "D": 1.83,
+        "E": 0.95
+      },
+      "pacejkaLong": {
+        "B": 15.2,
+        "C": 1.7,
+        "D": 1.8,
+        "E": 0.95
+      }
+    }
+  },
+  "steering": {
+    "maxWheelAngleDeg": 25,
+    "maxRateDegPerS": 440,
+    "highSpeedLockFraction": 0.4,
+    "speedSensitivityStartKmh": 72
+  },
+  "engine": {
+    "type": "ice",
+    "idleRpm": 2430,
+    "redlineRpm": 9500,
+    "limiterRpm": 9776,
+    "inertiaKgM2": 0.082,
+    "engineBrakeNm": 62,
+    "regenBrakeNm": 0,
+    "torqueCurve": [
+      [
+        2430,
+        415
+      ],
+      [
+        3866,
+        509
+      ],
+      [
+        5523,
+        569
+      ],
+      [
+        7180,
+        589
+      ],
+      [
+        8395,
+        558
+      ],
+      [
+        9279,
+        514
+      ],
+      [
+        9776,
+        454
+      ]
+    ]
+  },
+  "transmission": {
+    "type": "sequential",
+    "auto": true,
+    "ratios": [
+      3.12,
+      2.38,
+      1.92,
+      1.59,
+      1.35,
+      1.17,
+      1
+    ],
+    "reverse": -3.25,
+    "finalDrive": 3.513,
+    "shiftTimeS": 0.026,
+    "upshiftRpm": 9224,
+    "downshiftRpm": 6462
+  },
+  "brakes": {
+    "maxTorqueNm": 6600,
+    "frontBias": 0.545,
+    "padFrictionCoeff": 0.52,
+    "initialTempC": 300
+  },
+  "aero": {
+    "dragCdA": 0.78,
+    "downforceClA": 3.78,
+    "aeroBalanceFront": 0.468
+  },
+  "assists": {
+    "tractionControl": 0.45,
+    "abs": false,
+    "stability": 0.32,
+    "counterSteer": 0.3,
+    "throttleRampS": 0.12,
+    "brakeRampS": 0.085
+  }
+}

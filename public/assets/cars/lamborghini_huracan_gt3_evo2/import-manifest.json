@@ -1,0 +1,54 @@
+{
+  "vehicleId": "lamborghini_huracan_gt3_evo2",
+  "outputPath": "public/assets/cars/lamborghini_huracan_gt3_evo2/model.glb",
+  "bytes": 5839540,
+  "mb": 5.57,
+  "parts": 72,
+  "tris": 320282,
+  "images": 68,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.806,
+      0.332,
+      1.443
+    ],
+    "FR": [
+      0.805,
+      0.332,
+      1.443
+    ],
+    "RL": [
+      -0.791,
+      0.342,
+      -1.129
+    ],
+    "RR": [
+      0.79,
+      0.342,
+      -1.129
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.082,
+      0.0,
+      -2.035
+    ],
+    "max": [
+      1.082,
+      1.533,
+      2.545
+    ],
+    "size": [
+      2.164,
+      1.533,
+      4.58
+    ]
+  }
+}

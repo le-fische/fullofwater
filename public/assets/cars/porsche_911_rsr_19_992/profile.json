@@ -24,9 +24,9 @@
   },
   "cockpitType": "gt",
   "cockpitEyeOffset": [
-    0.35,
-    0.7,
-    -0.26
+    0.31,
+    0.53,
+    0.08
   ],
   "audioProfile": {
     "architecture": "flat6",

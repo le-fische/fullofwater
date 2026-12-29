@@ -37,126 +37,6 @@ export const RB22_LIVERIES: Rb22LiveryTheme[] = [
     preserveOriginalTextures: true,
     compatibleVehicles: [RB22_VEHICLE_ID],
   },
-  {
-    id: 'rb22_camo_testing_2026',
-    name: 'RB22 Silverstone Camo Bull',
-    team: 'Red Bull Ford Powertrains',
-    carNumber: '3',
-    primaryColor: '#0f172a',
-    secondaryColor: '#38bdf8',
-    accentColor: '#ef4444',
-    caliperColor: '#38bdf8',
-    rimColor: '#09090b',
-    carbonFinish: 'matte',
-    decalType: 'stripes',
-    preserveOriginalTextures: false,
-    compatibleVehicles: [RB22_VEHICLE_ID],
-  },
-  {
-    id: 'rb22_white_heritage_2026',
-    name: 'RB22 White Bull Tribute',
-    team: 'Oracle Red Bull Racing',
-    carNumber: '3',
-    primaryColor: '#f8fafc',
-    secondaryColor: '#dc2626',
-    accentColor: '#eab308',
-    caliperColor: '#dc2626',
-    rimColor: '#f8fafc',
-    carbonFinish: 'gloss',
-    decalType: 'stripes',
-    preserveOriginalTextures: false,
-    compatibleVehicles: [RB22_VEHICLE_ID],
-  },
-  {
-    id: 'rb22_miami_vice_2026',
-    name: 'RB22 Miami Vice Special',
-    team: 'Oracle Red Bull Racing',
-    carNumber: '3',
-    primaryColor: '#0f172a',
-    secondaryColor: '#ec4899',
-    accentColor: '#22d3ee',
-    caliperColor: '#ec4899',
-    rimColor: '#18181b',
-    carbonFinish: 'matte',
-    decalType: 'stealth',
-    preserveOriginalTextures: false,
-    compatibleVehicles: [RB22_VEHICLE_ID],
-  },
-  {
-    id: 'rb22_vegas_neon_2026',
-    name: 'RB22 Las Vegas Neon Gold',
-    team: 'Oracle Red Bull Racing',
-    carNumber: '3',
-    primaryColor: '#09090b',
-    secondaryColor: '#9333ea',
-    accentColor: '#facc15',
-    caliperColor: '#facc15',
-    rimColor: '#facc15',
-    carbonFinish: 'gloss',
-    decalType: 'grello',
-    preserveOriginalTextures: false,
-    compatibleVehicles: [RB22_VEHICLE_ID],
-  },
-  {
-    id: 'rb22_monza_gold_2026',
-    name: 'RB22 Monza Carbon Gold',
-    team: 'Oracle Red Bull Racing',
-    carNumber: '3',
-    primaryColor: '#111827',
-    secondaryColor: '#f59e0b',
-    accentColor: '#ef4444',
-    caliperColor: '#f59e0b',
-    rimColor: '#ca8a04',
-    carbonFinish: 'matte',
-    decalType: 'stripes',
-    preserveOriginalTextures: false,
-    compatibleVehicles: [RB22_VEHICLE_ID],
-  },
-  {
-    id: 'rb22_suzuka_crimson_2026',
-    name: 'RB22 Suzuka Crimson Rising',
-    team: 'Oracle Red Bull Racing',
-    carNumber: '3',
-    primaryColor: '#b91c1c',
-    secondaryColor: '#f8fafc',
-    accentColor: '#18181b',
-    caliperColor: '#f8fafc',
-    rimColor: '#f8fafc',
-    carbonFinish: 'gloss',
-    decalType: 'weissach',
-    preserveOriginalTextures: false,
-    compatibleVehicles: [RB22_VEHICLE_ID],
-  },
-  {
-    id: 'rb22_papaya_aero_2026',
-    name: 'RB22 Papaya Aero Concept',
-    team: 'Red Bull Ford Powertrains',
-    carNumber: '3',
-    primaryColor: '#f97316',
-    secondaryColor: '#09090b',
-    accentColor: '#38bdf8',
-    caliperColor: '#38bdf8',
-    rimColor: '#18181b',
-    carbonFinish: 'matte',
-    decalType: 'stealth',
-    preserveOriginalTextures: false,
-    compatibleVehicles: [RB22_VEHICLE_ID],
-  },
-  {
-    id: 'rb22_emerald_stealth_2026',
-    name: 'RB22 Emerald Stealth',
-    team: 'Red Bull Ford Powertrains',
-    carNumber: '3',
-    primaryColor: '#022c22',
-    secondaryColor: '#10b981',
-    accentColor: '#a3e635',
-    caliperColor: '#a3e635',
-    rimColor: '#09090b',
-    carbonFinish: 'matte',
-    decalType: 'grello',
-    preserveOriginalTextures: false,
-    compatibleVehicles: [RB22_VEHICLE_ID],
-  },
 ];
 
 const originalMaterialMap = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>();
@@ -255,11 +135,21 @@ export function restoreOriginalModelMaterials(
   caliperMaterial.needsUpdate = true;
 
   rimMaterial.color.set(livery.rimColor);
-  rimMaterial.roughness = 0.3;
+  rimMaterial.roughness = 0.28;
   rimMaterial.metalness = 0.85;
   rimMaterial.needsUpdate = true;
 
   setFactoryDecalsVisible(model, true, customCarNumber);
+
+  const finish = livery.paintFinish ?? (livery.carbonFinish === 'matte' ? 'matte' : 'gloss');
+  const finishProps =
+    finish === 'matte'
+      ? { roughness: 0.62, metalness: 0.14, clearcoat: 0.08, clearcoatRoughness: 0.55, envMapIntensity: 1.1 }
+      : finish === 'satin'
+        ? { roughness: 0.36, metalness: 0.26, clearcoat: 0.38, clearcoatRoughness: 0.28, envMapIntensity: 1.35 }
+        : finish === 'metallic'
+          ? { roughness: 0.22, metalness: 0.58, clearcoat: 1.0, clearcoatRoughness: 0.06, envMapIntensity: 1.85 }
+          : { roughness: 0.16, metalness: 0.25, clearcoat: 1.0, clearcoatRoughness: 0.05, envMapIntensity: 1.7 };
 
   model.traverse((child) => {
     if (!(child instanceof THREE.Mesh)) return;
@@ -277,12 +167,16 @@ export function restoreOriginalModelMaterials(
       child.material = origMat;
       if (!Array.isArray(origMat) && origMat instanceof THREE.MeshStandardMaterial) {
         const mName = (origMat.name || '').toLowerCase();
-        if (mName.includes('paint')) {
-          origMat.roughness = livery.carbonFinish === 'matte' ? 0.38 : 0.22;
-          origMat.metalness = 0.22;
+        const isPaintSlot =
+          /paint|carpaint|body|livery/.test(mName) &&
+          !/glass|window|light|lamp|brake|tire|tyre|rim|wheel|caliper|disc|carbon|interior|cockpit|seat|mirror|dash|steer|decal|sticker/.test(mName);
+        if (isPaintSlot) {
+          origMat.roughness = finishProps.roughness;
+          origMat.metalness = finishProps.metalness;
+          origMat.envMapIntensity = finishProps.envMapIntensity;
           if (origMat instanceof THREE.MeshPhysicalMaterial) {
-            origMat.clearcoat = livery.carbonFinish === 'matte' ? 0.35 : 1.0;
-            origMat.clearcoatRoughness = livery.carbonFinish === 'matte' ? 0.24 : 0.06;
+            origMat.clearcoat = finishProps.clearcoat;
+            origMat.clearcoatRoughness = finishProps.clearcoatRoughness;
           }
           origMat.needsUpdate = true;
         }
@@ -290,9 +184,11 @@ export function restoreOriginalModelMaterials(
     }
 
     const name = child.name.toLowerCase();
+    const origHasMap =
+      Boolean(origMat && !Array.isArray(origMat) && origMat instanceof THREE.MeshStandardMaterial && origMat.map);
     if (name.includes('caliper')) {
       child.material = caliperMaterial;
-    } else if (name.includes('rim')) {
+    } else if (name.includes('rim') && !origHasMap) {
       child.material = rimMaterial;
     }
   });

@@ -34,3 +34,11 @@ scratch/osm-map-scans/
 scratch/dem-tiles/
 scratch/osm-raw/
 scratch/car-imports/
+scratch/audio_ref/
+scratch/free-engines/
+scratch/audio_preview/
+
+# Local environment secrets (e.g. SKETCHFAB_TOKEN)
+.env
+.env.local
+.env.*.local

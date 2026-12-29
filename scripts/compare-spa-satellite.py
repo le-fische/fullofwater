@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """
-Generate pixel-exact EPSG:3812 side-by-side satellite verification overlays for
+Generate EPSG:3812 side-by-side aerial comparisons for
 Circuit de Spa-Francorchamps using live SPW Wallonia 25cm IMAGERIE/ORTHO_LAST.
 
-Outputs 8 sector comparison JPGs into artifacts/aerial/satellite/:
-  LEFT  = raw 25cm orthophoto
-  RIGHT = orthophoto + our exact centerline widths, runoffs, barrier lines,
+Outputs 16 detail views and one full-lap JPG into artifacts/aerial/satellite/:
+  LEFT  = orthophoto resampled to the viewport
+  RIGHT = orthophoto + source centerline, estimated widths, runoffs, barrier lines,
           pit roadway, outer/inner pit walls, Belgian patches, and bridges.
 """
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import math
@@ -105,6 +106,10 @@ def spa_width_at(dist_m: float, total_m: float) -> float:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cached", action="store_true",
+                        help="Read the raw left panel from existing comparisons with identical bounds")
+    args = parser.parse_args()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     osm = json.loads((SPA_DIR / "osm_spa_francorchamps.json").read_text(encoding="utf-8"))
     feat = json.loads((SPA_DIR / "features.json").read_text(encoding="utf-8"))
@@ -168,6 +173,15 @@ def main() -> None:
         ("06_pouhon", 3700, 4220, 45),
         ("07_fagnes_stavelot", 4420, 5480, 50),
         ("08_blanchimont", 5980, 6500, 45),
+        ("09_endurance", 480, 1060, 55),
+        ("10_kemmel", 1550, 2370, 50),
+        ("11_malmedy", 2700, 3000, 50),
+        ("12_pouhon", 3400, 3750, 50),
+        ("13_fagnes", 4160, 4500, 40),
+        ("14_paul", 5450, 6030, 50),
+        ("15_bus", 6450, 6710, 45),
+        ("16_lap", 0, 6994, 95),
+        ("17_merge", 1340, 1610, 40),
     ]
 
     pit_pts = feat.get("pitLane", {}).get("roadwayPoints", [])
@@ -182,14 +196,19 @@ def main() -> None:
         min_lx, max_lx = cx - span * 0.5, cx + span * 0.5
         min_ly, max_ly = cy - span * 0.5, cy + span * 0.5
 
-        w_px = 1000
+        w_px = 2300 if name == "16_lap" else 1000
         url = (
             f"https://geoservices.wallonie.be/arcgis/rest/services/{SERVICE}/MapServer/export"
             f"?bbox={min_lx:.2f},{min_ly:.2f},{max_lx:.2f},{max_ly:.2f}"
             f"&bboxSR=3812&imageSR=3812&size={w_px},{w_px}&format=png&f=image"
         )
         req = urllib.request.Request(url, headers={"User-Agent": "SpaSatelliteVerifier/1.0"})
-        base = Image.open(io.BytesIO(urllib.request.urlopen(req, timeout=25).read())).convert("RGBA")
+        if args.cached:
+            with Image.open(OUT_DIR / f"{name}.jpg") as previous:
+                assert previous.size == (2 * w_px, w_px)
+                base = previous.crop((0, 0, w_px, w_px)).convert("RGBA")
+        else:
+            base = Image.open(io.BytesIO(urllib.request.urlopen(req, timeout=25).read())).convert("RGBA")
 
         def to_px(x: float, z: float) -> tuple[float, float]:
             lx, ly = xz_to_3812(x, z)
@@ -210,13 +229,31 @@ def main() -> None:
             if not (min_lx - 80 <= a["lx"] <= max_lx + 80 and min_ly - 80 <= a["ly"] <= max_ly + 80):
                 continue
             for side_sign, skey, bkey in [(-1, "surfL", "barL"), (1, "surfR", "barR")]:
-                sc = a[skey]
-                if sc in surf_colors:
-                    p0 = to_px(a["x"] + side_sign * a["drx"] * (a["hw"] + 1.25), a["z"] + side_sign * a["drz"] * (a["hw"] + 1.25))
-                    p1 = to_px(a["x"] + side_sign * a["drx"] * (a["hw"] + 1.25 + a[bkey]), a["z"] + side_sign * a["drz"] * (a["hw"] + 1.25 + a[bkey]))
-                    p2 = to_px(b["x"] + side_sign * b["drx"] * (b["hw"] + 1.25 + b[bkey]), b["z"] + side_sign * b["drz"] * (b["hw"] + 1.25 + b[bkey]))
-                    p3 = to_px(b["x"] + side_sign * b["drx"] * (b["hw"] + 1.25), b["z"] + side_sign * b["drz"] * (b["hw"] + 1.25))
-                    dr.polygon([p0, p1, p2, p3], fill=surf_colors[sc])
+                side = "right" if side_sign == 1 else "left"
+
+                def section(s):
+                    zone = next((z for z in feat["kerbZones"] if z["driverSide"] == side
+                                 and z["startM"] <= s["d"] <= z["endM"]), None)
+                    kerb = zone["widthM"] if zone else 1.25
+                    split = kerb
+                    for apron in feat.get("runoffAprons", []):
+                        if apron["driverSide"] != side:
+                            continue
+                        keys = apron["widths"]
+                        for (x, y), (x1, y1) in zip(keys, keys[1:]):
+                            if x <= s["d"] <= x1:
+                                split = y + (y1 - y) * (s["d"] - x) / (x1 - x)
+                    def at(offset):
+                        r = side_sign * (s["hw"] + offset)
+                        return to_px(s["x"] + r * s["drx"], s["z"] + r * s["drz"])
+                    return at(0), at(kerb), at(split), at(kerb + s[bkey]), zone
+
+                aa, bb = section(a), section(b)
+                if a[skey] in surf_colors:
+                    dr.polygon([aa[2], aa[3], bb[3], bb[2]], fill=surf_colors[a[skey]])
+                    dr.polygon([aa[1], aa[2], bb[2], bb[1]], fill=surf_colors[2])
+                if aa[4]:
+                    dr.polygon([aa[0], aa[1], bb[1], bb[0]], fill=(255, 50, 100, 220))
 
         # Track edges (lime) & outer barriers (yellow)
         for i in range(n):

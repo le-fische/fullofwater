@@ -3,6 +3,7 @@ import {
   TrackSectorDefinition,
   getSectorIndexAtDistance,
   getTrackSectorDefinitions,
+  getTrackSectorLayout,
 } from '../../common/track-sectors';
 
 export interface CompletedLap {
@@ -45,8 +46,19 @@ export class TrackLapTimer {
   private isLapValid = true;
 
   private prevDistance = 0;
+  private prevTimeMs: number | null = null;
+  private stationScale = 1;
+  public get timingLengthM(): number { return this.totalLengthM; }
   private hasPassedHalfway = false;
-  private totalLengthM: number;
+  private totalLengthM = 0;
+  // Spa's source stations already follow cumulative 3D arc length. Convert
+  // only at the timing boundary so pits, AI and world-space triggers stay put.
+  private configureDistance(length: number): void {
+    const source = Math.max(100, length);
+    this.totalLengthM = this.trackMode === TrackMode.SPA_FRANCORCHAMPS
+      ? getTrackSectorLayout(this.trackMode).totalLengthM : source;
+    this.stationScale = this.totalLengthM / source;
+  }
   private sectorDefinitions: TrackSectorDefinition[];
   private sectorCount: number;
 
@@ -60,14 +72,14 @@ export class TrackLapTimer {
   private lastSectorDeltaMs: number | null = null;
 
   constructor(totalLengthM = 20710, private trackMode: TrackMode = TrackMode.NORDSCHLEIFE) {
-    this.totalLengthM = Math.max(100, totalLengthM);
+    this.configureDistance(totalLengthM);
     this.sectorDefinitions = getTrackSectorDefinitions(trackMode, this.totalLengthM);
     this.sectorCount = this.sectorDefinitions.length;
     this.allocateSectorArrays();
   }
 
   public setTotalLength(totalLengthM: number): void {
-    this.totalLengthM = Math.max(100, totalLengthM);
+    this.configureDistance(totalLengthM);
     this.sectorDefinitions = getTrackSectorDefinitions(this.trackMode, this.totalLengthM);
     this.sectorCount = this.sectorDefinitions.length;
     this.allocateSectorArrays();
@@ -190,6 +202,15 @@ export class TrackLapTimer {
   }
 
   public update(trackDistanceM: number, isOffTrack: boolean, nowMs = performance.now()): LapTelemetry {
+    trackDistanceM *= this.stationScale;
+    const elapsed = this.prevTimeMs === null ? 0 : nowMs - this.prevTimeMs;
+    const advance = trackDistanceM - this.prevDistance;
+    const span = advance < 0 ? this.totalLengthM + advance : advance;
+    // Interpolate ordinary forward crossings only. Never interpolate a reset.
+    const interpolate = this.trackMode === TrackMode.SPA_FRANCORCHAMPS &&
+      elapsed > 0 && elapsed <= 250 && span > 0 && span <= 0.13 * elapsed + 0.5;
+    const crossingMs = interpolate && advance < 0 ? nowMs - elapsed * trackDistanceM / span : nowMs;
+    this.prevTimeMs = nowMs;
     if (isOffTrack && this.lapStartTime !== null) {
       this.isLapValid = false;
     }
@@ -208,7 +229,7 @@ export class TrackLapTimer {
       (crossedStartLineFromOutLap ||
         (trackDistanceM > 10 && trackDistanceM < startGateThreshold))
     ) {
-      this.lapStartTime = nowMs;
+      this.lapStartTime = crossingMs;
       this.lapCount = 1;
       this.isLapValid = true;
       this.hasPassedHalfway = false;
@@ -236,10 +257,11 @@ export class TrackLapTimer {
 
         for (let step = 0; step < steps; step++) {
           const sectorIndex = this.currentSectorIndex + step;
-          this.recordSectorCompletion(
-            sectorIndex,
-            previousCumulative + perStepMs * (step + 1)
-          );
+          const gate = this.sectorDefinitions[sectorIndex].endDistanceM;
+          const split = interpolate && advance > 0 && this.prevDistance <= gate && gate <= trackDistanceM
+            ? this.currentLapTime - elapsed * (trackDistanceM - gate) / span
+            : previousCumulative + perStepMs * (step + 1);
+          this.recordSectorCompletion(sectorIndex, split);
         }
         this.currentSectorIndex = newSectorIndex;
       }
@@ -255,7 +277,7 @@ export class TrackLapTimer {
       trackDistanceM < finishGateThreshold;
 
     if (crossedFinishLine && this.hasPassedHalfway && this.lapStartTime !== null) {
-      this.lastLapTime = this.currentLapTime;
+      this.lastLapTime = crossingMs - this.lapStartTime;
       const completedLapValidity = this.isLapValid;
 
       let previousCumulative = 0;
@@ -309,12 +331,12 @@ export class TrackLapTimer {
         timeMs: this.lastLapTime,
         isValid: completedLapValidity,
         sectorTimesMs: [...this.currentSectorTimesMs],
-        completedAtMs: nowMs,
+        completedAtMs: crossingMs,
       };
 
       this.lapCount++;
-      this.lapStartTime = nowMs;
-      this.currentLapTime = 0;
+      this.lapStartTime = crossingMs;
+      this.currentLapTime = nowMs - crossingMs;
       this.isLapValid = true;
       this.hasPassedHalfway = false;
       this.currentSectorIndex = 0;
@@ -384,6 +406,7 @@ export class TrackLapTimer {
     this.isLapValid = true;
     this.hasPassedHalfway = false;
     this.prevDistance = 0;
+    this.prevTimeMs = null;
     this.currentSectorIndex = 0;
     this.currentSectorTimesMs.fill(null);
     this.bestLapSectorTimesMs.fill(null);

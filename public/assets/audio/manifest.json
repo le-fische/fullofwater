@@ -1,0 +1,580 @@
+{
+  "f1_v6t_hybrid": {
+    "onThrottleSamples": [
+      {
+        "rpm": 4000,
+        "url": "/assets/audio/f1_v6t_hybrid/on_00.wav"
+      },
+      {
+        "rpm": 5600,
+        "url": "/assets/audio/f1_v6t_hybrid/on_01.wav"
+      },
+      {
+        "rpm": 7400,
+        "url": "/assets/audio/f1_v6t_hybrid/on_02.wav"
+      },
+      {
+        "rpm": 9400,
+        "url": "/assets/audio/f1_v6t_hybrid/on_03.wav"
+      },
+      {
+        "rpm": 11400,
+        "url": "/assets/audio/f1_v6t_hybrid/on_04.wav"
+      },
+      {
+        "rpm": 13400,
+        "url": "/assets/audio/f1_v6t_hybrid/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 4000,
+        "url": "/assets/audio/f1_v6t_hybrid/off_00.wav"
+      },
+      {
+        "rpm": 6000,
+        "url": "/assets/audio/f1_v6t_hybrid/off_01.wav"
+      },
+      {
+        "rpm": 8200,
+        "url": "/assets/audio/f1_v6t_hybrid/off_02.wav"
+      },
+      {
+        "rpm": 10500,
+        "url": "/assets/audio/f1_v6t_hybrid/off_03.wav"
+      },
+      {
+        "rpm": 12800,
+        "url": "/assets/audio/f1_v6t_hybrid/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/f1_v6t_hybrid/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/f1_v6t_hybrid/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/f1_v6t_hybrid/downshift.wav"
+    ],
+    "deploySampleUrl": "/assets/audio/f1_v6t_hybrid/mguk_deploy.wav",
+    "regenSampleUrl": "/assets/audio/f1_v6t_hybrid/mguk_regen.wav"
+  },
+  "hypercar_v6t_ferrari": {
+    "onThrottleSamples": [
+      {
+        "rpm": 2200,
+        "url": "/assets/audio/hypercar_v6t_ferrari/on_00.wav"
+      },
+      {
+        "rpm": 3300,
+        "url": "/assets/audio/hypercar_v6t_ferrari/on_01.wav"
+      },
+      {
+        "rpm": 4600,
+        "url": "/assets/audio/hypercar_v6t_ferrari/on_02.wav"
+      },
+      {
+        "rpm": 5900,
+        "url": "/assets/audio/hypercar_v6t_ferrari/on_03.wav"
+      },
+      {
+        "rpm": 7100,
+        "url": "/assets/audio/hypercar_v6t_ferrari/on_04.wav"
+      },
+      {
+        "rpm": 8200,
+        "url": "/assets/audio/hypercar_v6t_ferrari/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 2200,
+        "url": "/assets/audio/hypercar_v6t_ferrari/off_00.wav"
+      },
+      {
+        "rpm": 3600,
+        "url": "/assets/audio/hypercar_v6t_ferrari/off_01.wav"
+      },
+      {
+        "rpm": 5100,
+        "url": "/assets/audio/hypercar_v6t_ferrari/off_02.wav"
+      },
+      {
+        "rpm": 6500,
+        "url": "/assets/audio/hypercar_v6t_ferrari/off_03.wav"
+      },
+      {
+        "rpm": 7900,
+        "url": "/assets/audio/hypercar_v6t_ferrari/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/hypercar_v6t_ferrari/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/hypercar_v6t_ferrari/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/hypercar_v6t_ferrari/downshift.wav"
+    ],
+    "deploySampleUrl": "/assets/audio/hypercar_v6t_ferrari/mguk_deploy.wav",
+    "regenSampleUrl": "/assets/audio/hypercar_v6t_ferrari/mguk_regen.wav"
+  },
+  "hypercar_v8_crossplane": {
+    "onThrottleSamples": [
+      {
+        "rpm": 1800,
+        "url": "/assets/audio/hypercar_v8_crossplane/on_00.wav"
+      },
+      {
+        "rpm": 2900,
+        "url": "/assets/audio/hypercar_v8_crossplane/on_01.wav"
+      },
+      {
+        "rpm": 4200,
+        "url": "/assets/audio/hypercar_v8_crossplane/on_02.wav"
+      },
+      {
+        "rpm": 5600,
+        "url": "/assets/audio/hypercar_v8_crossplane/on_03.wav"
+      },
+      {
+        "rpm": 6900,
+        "url": "/assets/audio/hypercar_v8_crossplane/on_04.wav"
+      },
+      {
+        "rpm": 8200,
+        "url": "/assets/audio/hypercar_v8_crossplane/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 1800,
+        "url": "/assets/audio/hypercar_v8_crossplane/off_00.wav"
+      },
+      {
+        "rpm": 3200,
+        "url": "/assets/audio/hypercar_v8_crossplane/off_01.wav"
+      },
+      {
+        "rpm": 4700,
+        "url": "/assets/audio/hypercar_v8_crossplane/off_02.wav"
+      },
+      {
+        "rpm": 6200,
+        "url": "/assets/audio/hypercar_v8_crossplane/off_03.wav"
+      },
+      {
+        "rpm": 7600,
+        "url": "/assets/audio/hypercar_v8_crossplane/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/hypercar_v8_crossplane/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/hypercar_v8_crossplane/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/hypercar_v8_crossplane/downshift.wav"
+    ],
+    "deploySampleUrl": "/assets/audio/hypercar_v8_crossplane/mguk_deploy.wav",
+    "regenSampleUrl": "/assets/audio/hypercar_v8_crossplane/mguk_regen.wav"
+  },
+  "hypercar_v8_flatplane": {
+    "onThrottleSamples": [
+      {
+        "rpm": 2000,
+        "url": "/assets/audio/hypercar_v8_flatplane/on_00.wav"
+      },
+      {
+        "rpm": 3100,
+        "url": "/assets/audio/hypercar_v8_flatplane/on_01.wav"
+      },
+      {
+        "rpm": 4400,
+        "url": "/assets/audio/hypercar_v8_flatplane/on_02.wav"
+      },
+      {
+        "rpm": 5700,
+        "url": "/assets/audio/hypercar_v8_flatplane/on_03.wav"
+      },
+      {
+        "rpm": 7000,
+        "url": "/assets/audio/hypercar_v8_flatplane/on_04.wav"
+      },
+      {
+        "rpm": 8200,
+        "url": "/assets/audio/hypercar_v8_flatplane/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 2000,
+        "url": "/assets/audio/hypercar_v8_flatplane/off_00.wav"
+      },
+      {
+        "rpm": 3400,
+        "url": "/assets/audio/hypercar_v8_flatplane/off_01.wav"
+      },
+      {
+        "rpm": 4900,
+        "url": "/assets/audio/hypercar_v8_flatplane/off_02.wav"
+      },
+      {
+        "rpm": 6400,
+        "url": "/assets/audio/hypercar_v8_flatplane/off_03.wav"
+      },
+      {
+        "rpm": 7800,
+        "url": "/assets/audio/hypercar_v8_flatplane/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/hypercar_v8_flatplane/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/hypercar_v8_flatplane/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/hypercar_v8_flatplane/downshift.wav"
+    ],
+    "deploySampleUrl": "/assets/audio/hypercar_v8_flatplane/mguk_deploy.wav",
+    "regenSampleUrl": "/assets/audio/hypercar_v8_flatplane/mguk_regen.wav"
+  },
+  "lmp_v8_gibson": {
+    "onThrottleSamples": [
+      {
+        "rpm": 2200,
+        "url": "/assets/audio/lmp_v8_gibson/on_00.wav"
+      },
+      {
+        "rpm": 3400,
+        "url": "/assets/audio/lmp_v8_gibson/on_01.wav"
+      },
+      {
+        "rpm": 4800,
+        "url": "/assets/audio/lmp_v8_gibson/on_02.wav"
+      },
+      {
+        "rpm": 6200,
+        "url": "/assets/audio/lmp_v8_gibson/on_03.wav"
+      },
+      {
+        "rpm": 7500,
+        "url": "/assets/audio/lmp_v8_gibson/on_04.wav"
+      },
+      {
+        "rpm": 8600,
+        "url": "/assets/audio/lmp_v8_gibson/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 2200,
+        "url": "/assets/audio/lmp_v8_gibson/off_00.wav"
+      },
+      {
+        "rpm": 3700,
+        "url": "/assets/audio/lmp_v8_gibson/off_01.wav"
+      },
+      {
+        "rpm": 5300,
+        "url": "/assets/audio/lmp_v8_gibson/off_02.wav"
+      },
+      {
+        "rpm": 6800,
+        "url": "/assets/audio/lmp_v8_gibson/off_03.wav"
+      },
+      {
+        "rpm": 8200,
+        "url": "/assets/audio/lmp_v8_gibson/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/lmp_v8_gibson/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/lmp_v8_gibson/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/lmp_v8_gibson/downshift.wav"
+    ]
+  },
+  "gt3_flat6": {
+    "onThrottleSamples": [
+      {
+        "rpm": 2000,
+        "url": "/assets/audio/gt3_flat6/on_00.wav"
+      },
+      {
+        "rpm": 3100,
+        "url": "/assets/audio/gt3_flat6/on_01.wav"
+      },
+      {
+        "rpm": 4400,
+        "url": "/assets/audio/gt3_flat6/on_02.wav"
+      },
+      {
+        "rpm": 5800,
+        "url": "/assets/audio/gt3_flat6/on_03.wav"
+      },
+      {
+        "rpm": 7200,
+        "url": "/assets/audio/gt3_flat6/on_04.wav"
+      },
+      {
+        "rpm": 8500,
+        "url": "/assets/audio/gt3_flat6/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 2000,
+        "url": "/assets/audio/gt3_flat6/off_00.wav"
+      },
+      {
+        "rpm": 3400,
+        "url": "/assets/audio/gt3_flat6/off_01.wav"
+      },
+      {
+        "rpm": 4900,
+        "url": "/assets/audio/gt3_flat6/off_02.wav"
+      },
+      {
+        "rpm": 6500,
+        "url": "/assets/audio/gt3_flat6/off_03.wav"
+      },
+      {
+        "rpm": 8000,
+        "url": "/assets/audio/gt3_flat6/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/gt3_flat6/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/gt3_flat6/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/gt3_flat6/downshift.wav"
+    ]
+  },
+  "gt3_v10": {
+    "onThrottleSamples": [
+      {
+        "rpm": 2000,
+        "url": "/assets/audio/gt3_v10/on_00.wav"
+      },
+      {
+        "rpm": 3200,
+        "url": "/assets/audio/gt3_v10/on_01.wav"
+      },
+      {
+        "rpm": 4500,
+        "url": "/assets/audio/gt3_v10/on_02.wav"
+      },
+      {
+        "rpm": 5800,
+        "url": "/assets/audio/gt3_v10/on_03.wav"
+      },
+      {
+        "rpm": 7100,
+        "url": "/assets/audio/gt3_v10/on_04.wav"
+      },
+      {
+        "rpm": 8400,
+        "url": "/assets/audio/gt3_v10/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 2000,
+        "url": "/assets/audio/gt3_v10/off_00.wav"
+      },
+      {
+        "rpm": 3500,
+        "url": "/assets/audio/gt3_v10/off_01.wav"
+      },
+      {
+        "rpm": 5000,
+        "url": "/assets/audio/gt3_v10/off_02.wav"
+      },
+      {
+        "rpm": 6500,
+        "url": "/assets/audio/gt3_v10/off_03.wav"
+      },
+      {
+        "rpm": 7900,
+        "url": "/assets/audio/gt3_v10/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/gt3_v10/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/gt3_v10/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/gt3_v10/downshift.wav"
+    ]
+  },
+  "gt3_v8_crossplane": {
+    "onThrottleSamples": [
+      {
+        "rpm": 1600,
+        "url": "/assets/audio/gt3_v8_crossplane/on_00.wav"
+      },
+      {
+        "rpm": 2600,
+        "url": "/assets/audio/gt3_v8_crossplane/on_01.wav"
+      },
+      {
+        "rpm": 3800,
+        "url": "/assets/audio/gt3_v8_crossplane/on_02.wav"
+      },
+      {
+        "rpm": 5000,
+        "url": "/assets/audio/gt3_v8_crossplane/on_03.wav"
+      },
+      {
+        "rpm": 6200,
+        "url": "/assets/audio/gt3_v8_crossplane/on_04.wav"
+      },
+      {
+        "rpm": 7300,
+        "url": "/assets/audio/gt3_v8_crossplane/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 1600,
+        "url": "/assets/audio/gt3_v8_crossplane/off_00.wav"
+      },
+      {
+        "rpm": 2900,
+        "url": "/assets/audio/gt3_v8_crossplane/off_01.wav"
+      },
+      {
+        "rpm": 4300,
+        "url": "/assets/audio/gt3_v8_crossplane/off_02.wav"
+      },
+      {
+        "rpm": 5600,
+        "url": "/assets/audio/gt3_v8_crossplane/off_03.wav"
+      },
+      {
+        "rpm": 6900,
+        "url": "/assets/audio/gt3_v8_crossplane/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/gt3_v8_crossplane/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/gt3_v8_crossplane/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/gt3_v8_crossplane/downshift.wav"
+    ]
+  },
+  "gt3_v8_flatplane": {
+    "onThrottleSamples": [
+      {
+        "rpm": 1900,
+        "url": "/assets/audio/gt3_v8_flatplane/on_00.wav"
+      },
+      {
+        "rpm": 3000,
+        "url": "/assets/audio/gt3_v8_flatplane/on_01.wav"
+      },
+      {
+        "rpm": 4200,
+        "url": "/assets/audio/gt3_v8_flatplane/on_02.wav"
+      },
+      {
+        "rpm": 5500,
+        "url": "/assets/audio/gt3_v8_flatplane/on_03.wav"
+      },
+      {
+        "rpm": 6800,
+        "url": "/assets/audio/gt3_v8_flatplane/on_04.wav"
+      },
+      {
+        "rpm": 8000,
+        "url": "/assets/audio/gt3_v8_flatplane/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 1900,
+        "url": "/assets/audio/gt3_v8_flatplane/off_00.wav"
+      },
+      {
+        "rpm": 3300,
+        "url": "/assets/audio/gt3_v8_flatplane/off_01.wav"
+      },
+      {
+        "rpm": 4700,
+        "url": "/assets/audio/gt3_v8_flatplane/off_02.wav"
+      },
+      {
+        "rpm": 6100,
+        "url": "/assets/audio/gt3_v8_flatplane/off_03.wav"
+      },
+      {
+        "rpm": 7500,
+        "url": "/assets/audio/gt3_v8_flatplane/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/gt3_v8_flatplane/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/gt3_v8_flatplane/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/gt3_v8_flatplane/downshift.wav"
+    ]
+  },
+  "gt3_v6_i6_turbo": {
+    "onThrottleSamples": [
+      {
+        "rpm": 1800,
+        "url": "/assets/audio/gt3_v6_i6_turbo/on_00.wav"
+      },
+      {
+        "rpm": 2800,
+        "url": "/assets/audio/gt3_v6_i6_turbo/on_01.wav"
+      },
+      {
+        "rpm": 4000,
+        "url": "/assets/audio/gt3_v6_i6_turbo/on_02.wav"
+      },
+      {
+        "rpm": 5200,
+        "url": "/assets/audio/gt3_v6_i6_turbo/on_03.wav"
+      },
+      {
+        "rpm": 6400,
+        "url": "/assets/audio/gt3_v6_i6_turbo/on_04.wav"
+      },
+      {
+        "rpm": 7600,
+        "url": "/assets/audio/gt3_v6_i6_turbo/on_05.wav"
+      }
+    ],
+    "offThrottleSamples": [
+      {
+        "rpm": 1800,
+        "url": "/assets/audio/gt3_v6_i6_turbo/off_00.wav"
+      },
+      {
+        "rpm": 3100,
+        "url": "/assets/audio/gt3_v6_i6_turbo/off_01.wav"
+      },
+      {
+        "rpm": 4500,
+        "url": "/assets/audio/gt3_v6_i6_turbo/off_02.wav"
+      },
+      {
+        "rpm": 5900,
+        "url": "/assets/audio/gt3_v6_i6_turbo/off_03.wav"
+      },
+      {
+        "rpm": 7200,
+        "url": "/assets/audio/gt3_v6_i6_turbo/off_04.wav"
+      }
+    ],
+    "whineSampleUrl": "/assets/audio/gt3_v6_i6_turbo/gearbox_whine.wav",
+    "upshiftSamples": [
+      "/assets/audio/gt3_v6_i6_turbo/upshift.wav"
+    ],
+    "downshiftSamples": [
+      "/assets/audio/gt3_v6_i6_turbo/downshift.wav"
+    ]
+  }
+}

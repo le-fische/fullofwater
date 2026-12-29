@@ -1,0 +1,54 @@
+{
+  "vehicleId": "ferrari_sf26_2026",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/ferrari_sf26_2026/model.glb",
+  "bytes": 6104028,
+  "mb": 5.82,
+  "parts": 45,
+  "tris": 272038,
+  "images": 33,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.781,
+      0.358,
+      1.879
+    ],
+    "FR": [
+      0.781,
+      0.355,
+      1.879
+    ],
+    "RL": [
+      -0.746,
+      0.35,
+      -1.573
+    ],
+    "RR": [
+      0.746,
+      0.349,
+      -1.573
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.955,
+      0.0,
+      -2.284
+    ],
+    "max": [
+      0.955,
+      1.196,
+      3.116
+    ],
+    "size": [
+      1.911,
+      1.196,
+      5.4
+    ]
+  }
+}

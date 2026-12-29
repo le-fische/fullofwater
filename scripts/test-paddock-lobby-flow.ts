@@ -279,6 +279,25 @@ async function runTests() {
     lobby.launchHostQualifying();
     assert(qualiStarted, 'Host can launch Qualifying when both drivers are ready even without open DataChannel');
 
+    lobby.lobbyConfig.circuit = TrackMode.SPA_FRANCORCHAMPS;
+    lobby.lobbyConfig.fieldMode = 'wec';
+    lobby.getHostQualiTimes = () => ({ ai_slot_0: 118500 });
+    lobby.launchHostQualifying();
+    lobby.advanceSpaQualifying(600, true);
+    assert(!lobby.getRaceTimingSnapshot()?.isFinal, 'Host waits for push laps at the flag');
+    lobby.advanceSpaQualifying(1, false);
+    assert(lobby.getRaceTimingSnapshot()?.isFinal === true, 'Session completes after the final flying lap');
+    const table = {innerHTML:''};
+    (lobby as any).gridRosterTableEl = table;
+    lobby.refreshGridStagingUI();
+    assert(table.innerHTML.match(/class="webrtc-grid-row/g)?.length === 36 &&
+      table.innerHTML.includes('LMGT3 P1') && table.innerHTML.includes('1:58.500'),
+      'Grid staging includes all 36 WEC seats, class positions and measured AI times');
+    lobby.launchHostRaceFromGrid();
+    assert(lobby.lobbyConfig.qualiTimesMs?.ai_slot_0 === 118500, 'Race preserves frozen staging times');
+    lobby.lobbyConfig.fieldMode = 'off';
+    lobby.getHostQualiTimes = undefined;
+
     // Host launches Race directly from Paddock -> must include full gridOrder with both connected peers
     lobby.launchHostRace();
     assert(
@@ -429,6 +448,27 @@ async function runTests() {
         guestSentTypes.includes('webrtc_offer_request'),
         'Passive guest proactively sends webrtc_offer_request when seeing an unconnected host'
       );
+
+      const q = guestLobby.beginTimingSession('qualifying', 'spa-live', 3, TrackMode.SPA_FRANCORCHAMPS);
+      let fields = 0;
+      guestLobby.onFieldFrame = () => { fields++; };
+      const relay = (from: string, sessionId?: string) => (guestLobby as any).handleIncomingBrokerMessage({
+        type: 'ai_field_frame', from, payload: {sessionId, frame:{ms:20,rows:[]}}
+      });
+      await relay('FRIEND_2',q.sessionId);
+      await relay('HOST_1','stale');
+      await relay('HOST_1');
+      await relay('HOST_1',q.sessionId);
+      assert(fields === 1, 'Only the current host with the active session ID can send AI traffic');
+      const final = {kind:'race_timing_snapshot',sessionId:q.sessionId,snapshot:{...q,isFinal:true},
+        qualiTimesMs:{ai_slot_0:119500},field:{ms:30,rows:[]}};
+      const sendFinal = (from:string) => (guestLobby as any).handleTimingMessage({peerId:from},final);
+      sendFinal('FRIEND_2');
+      assert(!guestLobby.getRaceTimingSnapshot()?.isFinal, 'Non-host timing cannot finalize the session');
+      sendFinal('HOST_1');
+      await relay('HOST_1',q.sessionId);
+      assert(fields === 2 && guestLobby.lobbyConfig.qualiTimesMs?.ai_slot_0 === 119500,
+        'Guest applies the final field and qualifying grid once and ignores traffic after the flag');
 
       // Verify 6s binary pose silence hides mesh without evicting peer during track loading
       const hostSession = (guestLobby as any).peers.get('HOST_1');

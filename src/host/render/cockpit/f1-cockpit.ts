@@ -9,7 +9,7 @@ export class F1Cockpit implements CockpitRig {
 
   // F1 low, reclined driver eye position directly along centerline
   readonly driverEyeOffset = new THREE.Vector3(0, 0.65, -0.24);
-  readonly verticalFov = 82;
+  readonly verticalFov = 85;
 
   private wheelMesh!: THREE.Mesh;
   private dashCanvas!: HTMLCanvasElement;
@@ -20,6 +20,7 @@ export class F1Cockpit implements CockpitRig {
   private lastRenderedGear = -99;
   private lastRenderedSpeed = -99;
   private lastRenderedRpm = -99;
+  private lcdAccum = 999;
 
   constructor() {
     this.buildMonocoqueAndHalo();
@@ -180,7 +181,7 @@ export class F1Cockpit implements CockpitRig {
     this.dashTexture.needsUpdate = true;
   }
 
-  update(telemetry: VehicleTelemetry, steerAngleDeg: number, _dt: number): void {
+  update(telemetry: VehicleTelemetry, steerAngleDeg: number, dt: number): void {
     const steerRad = steerAngleDeg * (Math.PI / 180);
     this.wheelMesh.rotation.z = -steerRad * 3.4;
 
@@ -191,14 +192,21 @@ export class F1Cockpit implements CockpitRig {
       this.ledMaterials[i].color.setHex(rpm >= th ? col : 0x18181b);
     }
 
+    this.lcdAccum += dt;
+    const gearChanged = telemetry.gear !== this.lastRenderedGear;
+    if (!gearChanged && this.lcdAccum < 0.05) {
+      return;
+    }
+
     const speedInt = Math.round(Math.abs(telemetry.speedKmh));
     const rpmInt = Math.round(telemetry.rpm / 50) * 50;
 
     if (
-      telemetry.gear !== this.lastRenderedGear ||
+      gearChanged ||
       speedInt !== this.lastRenderedSpeed ||
       rpmInt !== this.lastRenderedRpm
     ) {
+      this.lcdAccum = 0;
       this.lastRenderedGear = telemetry.gear;
       this.lastRenderedSpeed = speedInt;
       this.lastRenderedRpm = rpmInt;

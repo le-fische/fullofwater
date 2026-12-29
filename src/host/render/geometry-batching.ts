@@ -1,9 +1,18 @@
+import { compactStaticGeometry } from './compact-geometry';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export interface MergeStaticGroupOptions {
   skip?: Set<THREE.Object3D>;
   namePrefix?: string;
+  /**
+   * Spatial bucketing cell size (meters) along X/Z so large circuits remain
+   * frustum-culled instead of merging an entire track into a single draw call.
+   * Set to 0 to disable spatial bucketing. Defaults to 400m.
+   */
+  spatialCellSizeM?: number;
+  /** Combine compatible cells using multi-draw. Caller must dispose the BatchedMesh. */
+  batchCells?: boolean;
 }
 
 interface StaticMeshBucket {
@@ -24,6 +33,7 @@ export function mergeStaticGroupByMaterial(
 ): THREE.BufferGeometry[] {
   const skip = options.skip;
   const namePrefix = options.namePrefix ?? 'Static_Merged';
+  const cellSize = options.spatialCellSizeM ?? 400;
 
   root.updateMatrixWorld(true);
   const invRoot = root.matrixWorld.clone().invert();
@@ -31,6 +41,8 @@ export function mergeStaticGroupByMaterial(
   const materialIds = new Map<THREE.Material, number>();
   let nextMaterialId = 1;
   const buckets = new Map<string, StaticMeshBucket>();
+  const scratchMat = new THREE.Matrix4();
+  const scratchCenter = new THREE.Vector3();
 
   const visit = (node: THREE.Object3D): void => {
     if (skip?.has(node)) return;
@@ -38,6 +50,7 @@ export function mergeStaticGroupByMaterial(
     if (
       node instanceof THREE.Mesh &&
       !(node instanceof THREE.InstancedMesh) &&
+      !(node instanceof THREE.BatchedMesh) &&
       !(node as THREE.Mesh & { isSkinnedMesh?: boolean }).isSkinnedMesh &&
       node.geometry &&
       node.material &&
@@ -49,8 +62,25 @@ export function mergeStaticGroupByMaterial(
         materialIds.set(node.material, matId);
       }
 
+      let spatialKey = '';
+      if (cellSize > 0) {
+        if (!node.geometry.boundingBox) {
+          node.geometry.computeBoundingBox();
+        }
+        if (node.geometry.boundingBox) {
+          node.geometry.boundingBox.getCenter(scratchCenter);
+        } else {
+          scratchCenter.set(0, 0, 0);
+        }
+        scratchMat.copy(invRoot).multiply(node.matrixWorld);
+        scratchCenter.applyMatrix4(scratchMat);
+        const cellX = Math.floor(scratchCenter.x / cellSize);
+        const cellZ = Math.floor(scratchCenter.z / cellSize);
+        spatialKey = `|${cellX},${cellZ}`;
+      }
+
       const attrKey = Object.keys(node.geometry.attributes).sort().join(',');
-      const key = `${matId}|${attrKey}|${node.receiveShadow ? 1 : 0}|${node.castShadow ? 1 : 0}`;
+      const key = `${matId}|${attrKey}|${node.receiveShadow ? 1 : 0}|${node.castShadow ? 1 : 0}${spatialKey}`;
       let bucket = buckets.get(key);
       if (!bucket) {
         bucket = {
@@ -76,23 +106,26 @@ export function mergeStaticGroupByMaterial(
   const mergedMeshes = new Set<THREE.Mesh>();
   const createdGeometries: THREE.BufferGeometry[] = [];
   const relMatrix = new THREE.Matrix4();
+  const cellLists = new Map<string, THREE.Mesh[]>();
+  const minimum = options.batchCells ? 1 : 2;
   let bucketIdx = 0;
 
   for (const bucket of buckets.values()) {
     bucketIdx++;
-    if (bucket.meshes.length < 2) continue;
+    if (bucket.meshes.length < minimum) continue;
 
     const candidateEntries: Array<{ mesh: THREE.Mesh; matrix: THREE.Matrix4 }> = [];
     for (const mesh of bucket.meshes) {
       const m = invRoot.clone().multiply(mesh.matrixWorld);
       if (m.determinant() < 0) {
         // Leave mirrored meshes unmerged rather than inverting winding order
+        mesh.frustumCulled = true;
         continue;
       }
       candidateEntries.push({ mesh, matrix: m });
     }
 
-    if (candidateEntries.length < 2) continue;
+    if (candidateEntries.length < minimum) continue;
 
     const allIndexed = candidateEntries.every((e) => e.mesh.geometry.index !== null);
     const bakedGeos: THREE.BufferGeometry[] = [];
@@ -120,6 +153,7 @@ export function mergeStaticGroupByMaterial(
 
     if (!merged) continue;
 
+    compactStaticGeometry(merged);
     merged.computeBoundingBox();
     merged.computeBoundingSphere();
 
@@ -128,12 +162,47 @@ export function mergeStaticGroupByMaterial(
     mergedMesh.castShadow = bucket.castShadow;
     mergedMesh.frustumCulled = true;
     mergedMesh.name = `${namePrefix}_${bucket.material.name || bucketIdx}`;
-    root.add(mergedMesh);
-    createdGeometries.push(merged);
+    if (options.batchCells) {
+      const layout = Object.keys(merged.attributes).sort().map(name => {
+        const a = mergedMesh.geometry.getAttribute(name);
+        return [name, a.itemSize, a.normalized, a.array.constructor.name].join('/');
+      });
+      const key = [bucket.material.uuid, bucket.castShadow, bucket.receiveShadow, !!merged.index, ...layout].join('|');
+      const list = cellLists.get(key);
+      if (list) list.push(mergedMesh);
+      else cellLists.set(key, [mergedMesh]);
+    } else {
+      root.add(mergedMesh);
+      createdGeometries.push(merged);
+    }
 
     for (const entry of candidateEntries) {
       mergedMeshes.add(entry.mesh);
     }
+  }
+
+  for (const cells of cellLists.values()) {
+    const first = cells[0];
+    if (cells.length === 1) {
+      root.add(first);
+      createdGeometries.push(first.geometry);
+      continue;
+    }
+    // Each cell retains its own bounds for the main camera, rear camera and sun.
+    const vertices = cells.reduce((n, c) => n + c.geometry.getAttribute('position').count, 0);
+    const indices = cells.reduce((n, c) => n + (c.geometry.index?.count ?? 0), 0);
+    const batch = new THREE.BatchedMesh(cells.length, vertices, indices, first.material as THREE.Material);
+    batch.name = first.name;
+    batch.castShadow = first.castShadow;
+    batch.receiveShadow = first.receiveShadow;
+    batch.sortObjects = (first.material as THREE.Material).transparent;
+    for (const cell of cells) {
+      batch.addInstance(batch.addGeometry(cell.geometry));
+      cell.geometry.dispose();
+    }
+    batch.computeBoundingSphere();
+    root.add(batch);
+    createdGeometries.push(batch.geometry);
   }
 
   if (mergedMeshes.size === 0) {

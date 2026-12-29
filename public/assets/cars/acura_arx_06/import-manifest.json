@@ -1,0 +1,54 @@
+{
+  "vehicleId": "acura_arx_06",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/acura_arx_06/model.glb",
+  "bytes": 3409140,
+  "mb": 3.25,
+  "parts": 125,
+  "tris": 683755,
+  "images": 1,
+  "wheelParts": {
+    "FL": 5,
+    "FR": 5,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.831,
+      0.378,
+      1.745
+    ],
+    "FR": [
+      0.831,
+      0.378,
+      1.745
+    ],
+    "RL": [
+      -0.838,
+      0.351,
+      -1.462
+    ],
+    "RR": [
+      0.838,
+      0.351,
+      -1.462
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.016,
+      0.0,
+      -2.312
+    ],
+    "max": [
+      1.016,
+      1.199,
+      2.788
+    ],
+    "size": [
+      2.031,
+      1.199,
+      5.1
+    ]
+  }
+}

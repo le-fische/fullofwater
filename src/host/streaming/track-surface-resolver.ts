@@ -1,6 +1,7 @@
 import {
   CircuitFeatures,
   getExplicitKerbZoneAt,
+  pavedRunoffWidth,
   isDistanceInWrappedRange,
   KerbProfileStyle,
   mapRunoffCodeToSurface,
@@ -20,6 +21,10 @@ function getKerbWidthForStyle(style?: KerbProfileStyle): number {
       return 1.45;
     case 'sawtooth_fia':
       return 1.35;
+    case 'nordschleife_high_step':
+      return 1.15;
+    case 'brick_drain':
+      return 1.05;
     case 'low_profile':
       return 1.20;
     case 'flat_modern':
@@ -168,8 +173,11 @@ export function createTrackSurfaceResolver(
     // Per-corner kerb strip adjacent to road edge takes priority right on the track boundary
     // so driving over wide exit or apex kerbs always gives 'rumble_kerb' even next to a pit exit wall.
     const hasExplicitKerbs = Boolean(features?.kerbZones && features.kerbZones.length > 0);
+    // Resolve the wheel between 5 m stations, especially on tapered aprons.
+    const station = features?.runoffAprons
+      ? sp.distance + dx * sp.tangent.x + dz * sp.tangent.z : sp.distance;
     const kerbZone = hasExplicitKerbs
-      ? getExplicitKerbZoneAt(features, sp.distance, meshSide, totalLengthM)
+      ? getExplicitKerbZoneAt(features, station, meshSide, totalLengthM)
       : null;
     const activeKerbW = kerbZone
       ? Math.max(KERB_WIDTH_M, kerbZone.widthM ?? getKerbWidthForStyle(kerbZone.style))
@@ -188,6 +196,12 @@ export function createTrackSurfaceResolver(
       const pit = features.pitLane;
       const pitMeshSide: 'left' | 'right' = pit.side === 'right' ? 'left' : 'right';
       if (pitRoadway && pitRoadway.length >= 2) {
+        // Paved tapers continue from the surveyed endpoints to the Armco.
+        if (circuitId === 'spa_francorchamps' && meshSide === pitMeshSide && absLat <= halfW + 4 &&
+            pit.barrierBypassRanges?.some(r =>
+              isDistanceInWrappedRange(sp.distance, r.startM, pitRoadway[0].trackDistM, totalLengthM) ||
+              isDistanceInWrappedRange(sp.distance, pitRoadway[pitRoadway.length - 1].trackDistM, r.endM, totalLengthM)
+            )) return 'asphalt';
         if (gx >= pitMinX && gx <= pitMaxX && gz >= pitMinZ && gz <= pitMaxZ) {
           for (let i = 0; i < pitRoadway.length - 1; i++) {
             const a = pitRoadway[i];
@@ -277,6 +291,9 @@ export function createTrackSurfaceResolver(
         ? (features?.leftSurface?.[bestIdx] ?? features?.defaultRunoffSurface ?? 0)
         : (features?.rightSurface?.[bestIdx] ?? features?.defaultRunoffSurface ?? 0);
 
+    if (code === 1 && absLat - halfW < pavedRunoffWidth(features, station, meshSide === 'left' ? 'right' : 'left')) {
+      return 'asphalt';
+    }
     return mapRunoffCodeToSurface(code);
   };
 }

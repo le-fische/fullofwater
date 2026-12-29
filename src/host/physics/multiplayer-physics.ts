@@ -1,11 +1,30 @@
 import { clamp } from '../../common/math';
 
+export interface ContactKick {
+  x:number;
+  z:number;
+  yaw:number;
+  fault:'local'|'peer'|'unclear';
+}
+
 export interface PeerPhysicsSnapshot {
+  receiveOnly?: boolean;
+  onImpact?: (kick:ContactKick)=>void;
   peerId: string;
   pos: [number, number, number];
   quat: [number, number, number, number];
   vel: [number, number, number];
   speedKmh: number;
+  massKg?: number;
+  halfWidthM?: number;
+  halfLengthM?: number;
+}
+
+export interface LocalContactSpec {
+  massKg?: number;
+  halfWidthM?: number;
+  halfLengthM?: number;
+  canPushXZ?: (nx: number, nz: number, dist: number) => boolean;
 }
 
 export interface SlipstreamState {
@@ -20,6 +39,8 @@ export interface PeerContactResult {
   collided: boolean;
   maxPenetrationM: number;
   maxClosingSpeedMs: number;
+  impactIntensity?: number;
+  isScrape?: boolean;
 }
 
 export interface MutableChassisBody {
@@ -42,12 +63,13 @@ export const ZERO_SLIPSTREAM: SlipstreamState = Object.freeze({
 
 const CAR_HALF_WIDTH_M = 0.94;
 const CAR_HALF_LENGTH_M = 2.22;
+const DEFAULT_CAR_MASS_KG = 1200;
 const VERTICAL_CONTACT_TOLERANCE_M = 1.35;
 const MAX_PEER_SPEED_COMPONENT_MS = 120.0;
-const COLLISION_RESTITUTION = 0.16;
-const MAX_IMPULSE_DELTA_MS = 10.0;
-const TANGENT_FRICTION_MU = 0.14;
-const MAX_YAW_NUDGE_RAD_S = 0.85;
+const MAX_IMPULSE_DELTA_MS = 8.5;
+const TANGENT_FRICTION_MU = 0.16;
+const MAX_RUB_YAW_NUDGE_RAD_S = 0.32;
+const MAX_HARD_YAW_NUDGE_RAD_S = 0.95;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / Math.max(1e-6, edge1 - edge0), 0, 1);
@@ -163,21 +185,33 @@ export function computeMultiplayerSlipstream(
 }
 
 /**
- * Resolves car-to-car contacts against remote peers using planar XZ OBB SAT + soft equal-mass impulses.
- * Keeps vertical coordinates and pitch/roll unperturbed so collisions feel clean rather than launching cars skyward.
+ * Resolves car-to-car contacts against remote peers / AI using planar XZ OBB SAT,
+ * mass-weighted velocity impulse exchange, velocity-level Baumgarte separation, and
+ * Coulomb side-rub friction (iRacing / ACC-inspired model).
+ * Never teleports the rigid body into barriers or beneath road decks.
  */
 export function resolvePeerVehicleContacts(
   chassisBody: MutableChassisBody,
   peers: readonly PeerPhysicsSnapshot[],
-  dt: number
+  _dt: number,
+  localSpec?: LocalContactSpec
 ): PeerContactResult {
   if (peers.length === 0) {
-    return { collided: false, maxPenetrationM: 0, maxClosingSpeedMs: 0 };
+    return { collided: false, maxPenetrationM: 0, maxClosingSpeedMs: 0, impactIntensity: 0, isScrape: false };
   }
 
   let collided = false;
   let maxPenetrationM = 0;
   let maxClosingSpeedMs = 0;
+  let maxImpactIntensity = 0;
+  let anyScrape = false;
+
+  const localHalfW = localSpec?.halfWidthM ?? CAR_HALF_WIDTH_M;
+  const localHalfL = localSpec?.halfLengthM ?? CAR_HALF_LENGTH_M;
+  const localMassKg = Math.max(400, localSpec?.massKg ?? DEFAULT_CAR_MASS_KG);
+  const invMassA = 1.0 / localMassKg;
+  // Approximate yaw moment of inertia Iz = m * ((2L)^2 + (2W)^2) / 12
+  const yawInertiaA = (localMassKg * ((2 * localHalfL) ** 2 + (2 * localHalfW) ** 2)) / 12;
 
   let pos = chassisBody.translation();
   const rot = chassisBody.rotation();
@@ -185,7 +219,6 @@ export function resolvePeerVehicleContacts(
   let aw = chassisBody.angvel();
 
   const localAxes = extractHorizontalAxes(rot);
-  const maxStepPush = Math.max(0.02, Math.min(0.1, 14.0 * dt));
 
   for (let i = 0; i < peers.length; i++) {
     const peer = peers[i];
@@ -194,8 +227,10 @@ export function resolvePeerVehicleContacts(
 
     const dx = pos.x - peer.pos[0];
     const dz = pos.z - peer.pos[2];
-    // Quick broadphase reject before SAT
-    if (dx * dx + dz * dz > 26.0) continue;
+    const peerHalfW = peer.halfWidthM ?? CAR_HALF_WIDTH_M;
+    const peerHalfL = peer.halfLengthM ?? CAR_HALF_LENGTH_M;
+    const broadRad = Math.hypot(localHalfL, localHalfW) + Math.hypot(peerHalfL, peerHalfW) + 0.4;
+    if (dx * dx + dz * dz > broadRad * broadRad) continue;
 
     const peerAxes = extractHorizontalAxes(peer.quat);
     const axesX = [localAxes.fx, localAxes.rx, peerAxes.fx, peerAxes.rx];
@@ -211,11 +246,11 @@ export function resolvePeerVehicleContacts(
       const uz = axesZ[a];
       const projDist = Math.abs(dx * ux + dz * uz);
       const ra =
-        CAR_HALF_LENGTH_M * Math.abs(localAxes.fx * ux + localAxes.fz * uz) +
-        CAR_HALF_WIDTH_M * Math.abs(localAxes.rx * ux + localAxes.rz * uz);
+        localHalfL * Math.abs(localAxes.fx * ux + localAxes.fz * uz) +
+        localHalfW * Math.abs(localAxes.rx * ux + localAxes.rz * uz);
       const rb =
-        CAR_HALF_LENGTH_M * Math.abs(peerAxes.fx * ux + peerAxes.fz * uz) +
-        CAR_HALF_WIDTH_M * Math.abs(peerAxes.rx * ux + peerAxes.rz * uz);
+        peerHalfL * Math.abs(peerAxes.fx * ux + peerAxes.fz * uz) +
+        peerHalfW * Math.abs(peerAxes.rx * ux + peerAxes.rz * uz);
       const overlap = ra + rb - projDist;
       if (overlap <= 0) {
         separated = true;
@@ -239,54 +274,117 @@ export function resolvePeerVehicleContacts(
     collided = true;
     if (minOverlap > maxPenetrationM) maxPenetrationM = minOverlap;
 
-    // 1. Planar horizontal de-penetration (never perturb Y height)
-    const pushDist = Math.min(minOverlap * 0.45, maxStepPush);
-    pos = {
-      x: pos.x + mtvX * pushDist,
-      y: pos.y,
-      z: pos.z + mtvZ * pushDist,
-    };
-    chassisBody.setTranslation(pos, true);
+    const peerMassKg = Math.max(400, peer.massKg ?? DEFAULT_CAR_MASS_KG);
+    const invMassB = peer.receiveOnly ? 0 : 1.0 / peerMassKg;
+    const invMassSum = invMassA + invMassB;
+    const weightA = invMassSum > 0 ? invMassA / invMassSum : 0.5;
+    const weightB = invMassSum > 0 ? invMassB / invMassSum : 0.5;
 
-    // 2. Soft equal-mass momentum exchange in XZ plane
+    // 1. Velocity-level Baumgarte separation (replaces teleporting setTranslation into walls/decks).
+    // Only apply tiny emergency positional relief when deeply overlapped AND raycast confirms clear space.
+    const sepSpeedA = clamp(minOverlap * 8.5, 0.35, 3.2) * (peer.receiveOnly ? 1.0 : weightA * 1.15);
+    const sepPushAllow = !localSpec?.canPushXZ || localSpec.canPushXZ(mtvX, mtvZ, 0.25);
+    if (minOverlap > 0.35 && sepPushAllow) {
+      const relief = Math.min(0.016, (minOverlap - 0.35) * 0.30 * weightA);
+      pos = {
+        x: pos.x + mtvX * relief,
+        y: pos.y,
+        z: pos.z + mtvZ * relief,
+      };
+      chassisBody.setTranslation(pos, true);
+    }
+
+    // 2. Mass-weighted momentum exchange in XZ plane with speed-adaptive restitution
     const pvx = clamp(peer.vel[0] || 0, -MAX_PEER_SPEED_COMPONENT_MS, MAX_PEER_SPEED_COMPONENT_MS);
     const pvz = clamp(peer.vel[2] || 0, -MAX_PEER_SPEED_COMPONENT_MS, MAX_PEER_SPEED_COMPONENT_MS);
     const rvx = lv.x - pvx;
     const rvz = lv.z - pvz;
     const vn = rvx * mtvX + rvz * mtvZ;
+    const tx = -mtvZ;
+    const tz = mtvX;
+    const vt = rvx * tx + rvz * tz;
 
     let newVx = lv.x;
     let newVz = lv.z;
     let newYawVel = aw.y;
 
-    if (vn < 0) {
+    // Apply gentle Baumgarte separation nudge only when already separating too slowly (vn >= 0);
+    // during active impacts (vn < 0) the momentum-conserving impulse handles separation cleanly.
+    if (vn >= 0 && vn < sepSpeedA && sepPushAllow) {
+      const addSep = Math.min(1.6, sepSpeedA - vn);
+      newVx += mtvX * addSep * 0.5;
+      newVz += mtvZ * addSep * 0.5;
+    }
+
+    if (vn < 0 && !peer.receiveOnly) {
       const closing = -vn;
       if (closing > maxClosingSpeedMs) maxClosingSpeedMs = closing;
+      const intensity = clamp(closing / 12.0, 0, 1);
+      if (intensity > maxImpactIntensity) maxImpactIntensity = intensity;
+      if (closing < 2.2 && Math.abs(vt) > 1.5) anyScrape = true;
 
-      const jn = Math.min(MAX_IMPULSE_DELTA_MS, -(1.0 + COLLISION_RESTITUTION) * vn * 0.5);
-      const tx = -mtvZ;
-      const tz = mtvX;
-      const vt = rvx * tx + rvz * tz;
-      const jt = clamp(vt * 0.35, -jn * TANGENT_FRICTION_MU, jn * TANGENT_FRICTION_MU);
+      // Low restitution on light rubs (0.08), moderate damped bounce on hard impacts (0.22)
+      const restitution = 0.08 + 0.14 * smoothstep(2.0, 6.0, closing);
+      const totalImpulse = Math.min(
+        MAX_IMPULSE_DELTA_MS / Math.max(invMassA, 1e-6),
+        (-(1.0 + restitution) * vn) / Math.max(invMassSum, 1e-6)
+      );
+      const jnA = Math.min(MAX_IMPULSE_DELTA_MS, totalImpulse * invMassA);
+      const jnB = Math.min(MAX_IMPULSE_DELTA_MS, totalImpulse * invMassB);
+      const jtMax = jnA * TANGENT_FRICTION_MU;
+      const jt = clamp(vt * 0.35, -jtMax, jtMax);
 
-      newVx += mtvX * jn - tx * jt;
-      newVz += mtvZ * jn - tz * jt;
+      newVx += mtvX * jnA - tx * jt;
+      newVz += mtvZ * jnA - tz * jt;
 
-      // Subtle yaw nudge around Y only — zero roll/pitch torque spikes
-      const offX = clamp(-dx * 0.5, -CAR_HALF_LENGTH_M, CAR_HALF_LENGTH_M);
-      const offZ = clamp(-dz * 0.5, -CAR_HALF_LENGTH_M, CAR_HALF_LENGTH_M);
+      // Yaw torque scaled by real vehicle yaw inertia (prevents instant pinball spins)
+      const offX = clamp(-dx * 0.5, -localHalfL, localHalfL);
+      const offZ = clamp(-dz * 0.5, -localHalfL, localHalfL);
       const lever = offZ * mtvX - offX * mtvZ;
-      const deltaYaw = clamp(lever * jn * 0.05, -MAX_YAW_NUDGE_RAD_S, MAX_YAW_NUDGE_RAD_S);
-      newYawVel = clamp(aw.y + deltaYaw, -3.5, 3.5);
+      const yawCap = lerpNum(MAX_RUB_YAW_NUDGE_RAD_S, MAX_HARD_YAW_NUDGE_RAD_S, smoothstep(2.0, 7.0, closing));
+      const rawDeltaYaw = (lever * (jnA * localMassKg)) / Math.max(400, yawInertiaA) * 0.55;
+      const deltaYaw = clamp(rawDeltaYaw, -yawCap, yawCap);
+      newYawVel = clamp(aw.y + deltaYaw, -3.2, 3.2);
+
+      if (peer.onImpact) {
+        const bx = -mtvX * jnB + tx * jt * (weightB / Math.max(0.05, weightA));
+        const bz = -mtvZ * jnB + tz * jt * (weightB / Math.max(0.05, weightA));
+        const aligned = localAxes.fx * peerAxes.fx + localAxes.fz * peerAxes.fz > 0.94;
+        const frontal = mtvX * localAxes.fx + mtvZ * localAxes.fz;
+        const forwards = lv.x * localAxes.fx + lv.z * localAxes.fz > 0 && pvx * peerAxes.fx + pvz * peerAxes.fz >= 0;
+        const fault =
+          aligned && forwards && Math.abs(frontal) > 0.95 && closing > 3
+            ? frontal < 0
+              ? 'local'
+              : 'peer'
+            : 'unclear';
+        // Immediately update peer proxy velocity so subsequent 240 Hz substeps separate cleanly (no 16x stacking)
+        peer.vel[0] = clamp(peer.vel[0] + bx, -MAX_PEER_SPEED_COMPONENT_MS, MAX_PEER_SPEED_COMPONENT_MS);
+        peer.vel[2] = clamp(peer.vel[2] + bz, -MAX_PEER_SPEED_COMPONENT_MS, MAX_PEER_SPEED_COMPONENT_MS);
+        peer.onImpact({ x: bx, z: bz, yaw: deltaYaw, fault });
+      }
+    } else if (collided && Math.abs(vt) > 1.5) {
+      anyScrape = true;
+      if (maxImpactIntensity < 0.14) maxImpactIntensity = 0.14;
     }
 
     // 3. Anti-launch vertical & roll/pitch clamp while overlapping
-    const clampedVy = Math.min(lv.y, 0.4);
+    const clampedVy = clamp(lv.y, -1.2, 0.35);
     lv = { x: newVx, y: clampedVy, z: newVz };
-    aw = { x: aw.x * 0.85, y: newYawVel, z: aw.z * 0.85 };
+    aw = { x: aw.x * 0.78, y: newYawVel, z: aw.z * 0.78 };
     chassisBody.setLinvel(lv, true);
     chassisBody.setAngvel(aw, true);
   }
 
-  return { collided, maxPenetrationM, maxClosingSpeedMs };
+  return {
+    collided,
+    maxPenetrationM,
+    maxClosingSpeedMs,
+    impactIntensity: maxImpactIntensity,
+    isScrape: anyScrape,
+  };
+}
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }

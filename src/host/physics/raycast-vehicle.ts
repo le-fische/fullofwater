@@ -1,3 +1,4 @@
+import { compoundFactors, fuelFlow, tyreWear, wearGrip } from './race-consumables';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CarProfile, CarSetup, SteeringInputMode, VehicleTelemetry } from '../../common/types';
 import { createDefaultCarSetup, getDefaultRideHeightsForClass, sanitizeCarSetup } from '../../common/car-setup';
@@ -11,6 +12,7 @@ import { BrakeSystem } from './brakes';
 import { TrackDryingLine } from './drying-line';
 import { SlipstreamState, ZERO_SLIPSTREAM } from './multiplayer-physics';
 import { Rb22F1Systems, type ErsMode } from '../../vehicles/redbull-rb22/rb22-f1-systems';
+import { P963HybridSystems } from '../../vehicles/porsche-963/p963-hybrid-systems';
 
 export const FUEL_DENSITY_KG_PER_LITER = 0.75; // 0.75 kg/L motorsport E20/racing fuel
 
@@ -50,11 +52,16 @@ export class RaycastVehicle {
   public assists: DrivingAssists;
   public brakes: BrakeSystem;
   private f1Systems?: Rb22F1Systems;
+  private lmdhHybrid?: P963HybridSystems;
 
   public wheels: WheelState[];
 
   // Phase 3 & 5: Consumables, Fuel Mass & Pit Auto-Stop
   public fuelLiters = 60.0;
+  private lapBurnL=0;
+  public litresPerLap=0;
+  public beginFuelLap() { this.lapBurnL=0; }
+  private readonly wearCategory: string;
   public fuelCapacityLiters = 110.0;
   public consumablesEnabled = false; // Enabled dynamically in Phase 5 simulation
   public wearRateMultiplier = 0.0;
@@ -72,6 +79,28 @@ export class RaycastVehicle {
   private slipstreamState: SlipstreamState = ZERO_SLIPSTREAM;
 
   private world: RAPIER.World;
+  private sweepShapes: RAPIER.Collider[] = [];
+
+  // High-speed Rapier CCD against the full circuit can exceed the 240 Hz
+  // step budget. Sweep both chassis boxes first and run hard CCD whenever
+  // either sweep approaches geometry. Keep speculative contacts throughout.
+  public enableCircuitSweeps(): void {
+    const body = this.chassisBody;
+    this.sweepShapes = Array.from({length:body.numColliders()}, (_,i) => body.collider(i));
+    body.setSoftCcdPrediction(.45);
+  }
+
+  private prepareCircuitSweep(dt: number, velocity: RAPIER.Vector, angular: RAPIER.Vector) {
+    const body = this.chassisBody;
+    const rotationMargin = 3 * dt * Math.hypot(angular.x,angular.y,angular.z);
+    let hard = rotationMargin > .10 || Math.abs(velocity.y) > 18;
+    for (const collider of this.sweepShapes) {
+      if (hard) break;
+      hard = !!this.world.castShape(collider.translation(),collider.rotation(),velocity,
+        collider.shape, .025 + rotationMargin, dt, true, undefined, undefined, undefined, body);
+    }
+    if (hard !== body.isCcdEnabled()) body.enableCcd(hard);
+  }
   public rapier: typeof RAPIER;
   private surfaceResolver?: (worldX: number, worldZ: number) => SurfaceType;
   private wheelTravelDist: [number, number, number, number] = [0, 0, 0, 0];
@@ -82,6 +111,7 @@ export class RaycastVehicle {
   private lateralG = 0;
   private longitudinalG = 0;
   private prevForwardSpeedMs = 0;
+  private prevLatVel = 0;
   private frontZ = 1.43;
   private rearZ = -1.08;
   private baseFrontHeightMm = 60;
@@ -118,14 +148,18 @@ export class RaycastVehicle {
     this.baseFrontHeightMm = baseHeights.frontMm;
     this.baseRearHeightMm = baseHeights.rearMm;
     this.setup = createDefaultCarSetup(this.profile);
+    this.wearCategory = this.profile.class==='Formula 1' ? 'f1' :
+      ['Hypercar','GTP','LMP2','LMP3'].includes(this.profile.class) ? 'prototype' : 'gt';
     this.fuelLiters = this.setup.fuelLoadL;
 
     this.drivetrain = new Drivetrain(this.profile);
     this.aero = new Aerodynamics(this.profile);
     this.assists = new DrivingAssists(this.profile);
     this.brakes = new BrakeSystem(this.profile.brakes);
-    if (this.profile.activeAero || this.profile.ers) {
+    if (this.profile.activeAero) {
       this.f1Systems = new Rb22F1Systems(this.profile);
+    } else if (this.profile.ers) {
+      this.lmdhHybrid = new P963HybridSystems(this.profile);
     }
     this.lastAeroBalanceFrontPct = Number((this.profile.aero.aeroBalanceFront * 100).toFixed(1));
 
@@ -137,7 +171,7 @@ export class RaycastVehicle {
       .setRotation(spawnQuat)
       .setCanSleep(false)
       .setLinearDamping(0.001) // Minimal numerical damping: authentic aerodynamic drag (Cd*A) governs equilibrium top speed
-      .setAngularDamping(2.0)  // Heavy rotational damping to eliminate chassis roll/pitch wobbling
+      .setAngularDamping(0.85) // Realistic motorsport pitch/roll response without frozen hovercraft feel
       .setCcdEnabled(true);
 
     this.chassisBody = world.createRigidBody(bodyDesc);
@@ -442,7 +476,7 @@ export class RaycastVehicle {
   /**
    * Pit stop service: fits fresh tires (0% wear), resets brake temps, and refuels to target load.
    */
-  public serviceCar(freshTires = true, targetFuelLiters?: number): void {
+  public serviceCar(freshTires = true, targetFuelLiters?: number, coolBrakes = true): void {
     if (freshTires) {
       for (const w of this.wheels) {
         w.slipEnergyJ = 0;
@@ -451,33 +485,17 @@ export class RaycastVehicle {
       }
     }
     if (targetFuelLiters !== undefined) {
-      this.setup.fuelLoadL = clamp(targetFuelLiters, 5, this.fuelCapacityLiters);
-      this.fuelLiters = this.setup.fuelLoadL;
-    } else {
-      this.fuelLiters = this.setup.fuelLoadL;
+      this.fuelLiters = clamp(targetFuelLiters, this.fuelLiters, this.fuelCapacityLiters);
     }
-    this.brakes.reset(120);
+    if (coolBrakes) this.brakes.reset(120);
     this.updateDynamicMassAndBalance();
-    this.applySetup(this.setup);
   }
 
   /**
    * Returns compound grip & wear rate characteristics.
    */
   public getCompoundCharacteristics(): { gripScale: number; wearRateScale: number } {
-    switch (this.setup.tireCompound) {
-      case 'slick_soft':
-        return { gripScale: 1.07, wearRateScale: 1.50 };
-      case 'slick_hard':
-        return { gripScale: 0.94, wearRateScale: 0.62 };
-      case 'intermediate':
-        return { gripScale: 0.96, wearRateScale: 1.08 };
-      case 'wet':
-        return { gripScale: 0.92, wearRateScale: 1.15 };
-      case 'slick_medium':
-      default:
-        return { gripScale: 1.00, wearRateScale: 1.00 };
-    }
+    return compoundFactors(this.setup.tireCompound,!!this.dryingLine);
   }
 
   /**
@@ -487,8 +505,7 @@ export class RaycastVehicle {
   public getEffectiveWheelGripMultiplier(wheelIndex: number): number {
     const w = this.wheels[wheelIndex];
     const { gripScale } = this.getCompoundCharacteristics();
-    // Wear reduces peak Pacejka D by up to 35% at 100% wear
-    const wearPenalty = 1.0 - 0.35 * clamp(w.tireWear, 0.0, 1.0);
+    const wearPenalty = wearGrip(w.tireWear);
     // Hot pressure optimal window (~26.5 PSI dry slick, ~27.8 PSI inter, ~29.2 PSI wet)
     const hotPsi = this.getWheelHotPressurePsi(wheelIndex);
     const optimalPsi =
@@ -526,6 +543,7 @@ export class RaycastVehicle {
     const chassisRot = this.chassisBody.rotation();
     const chassisLinvel = this.chassisBody.linvel();
     const chassisAngvel = this.chassisBody.angvel();
+    if (this.sweepShapes.length) this.prepareCircuitSweep(dt, chassisLinvel, chassisAngvel);
 
     // Compute chassis orientation vectors in world coordinates
     // Quaternion to forward (+Z), up (+Y), right (+X)
@@ -555,13 +573,22 @@ export class RaycastVehicle {
     this.prevForwardSpeedMs = this.currentForwardSpeedMs;
 
     const latVel = chassisLinvel.x * rightX + chassisLinvel.y * rightY + chassisLinvel.z * rightZ;
+    const chassisYawRateRadPerS = chassisAngvel.x * upX + chassisAngvel.y * upY + chassisAngvel.z * upZ;
+    const rawLatDeriv = clamp((latVel - this.prevLatVel) / dt, -80, 80);
+    this.prevLatVel = latVel;
+    // Right-turn-positive motorsport lateral G (+X is local left, so right turn has negative yawRate)
+    const rawLatAccel = clamp(
+      -(rawLatDeriv + this.currentForwardSpeedMs * chassisYawRateRadPerS) / 9.81,
+      -12,
+      12
+    );
 
     if (Math.abs(this.currentForwardSpeedMs) < 0.25) {
       this.longitudinalG = 0;
       this.lateralG = 0;
     } else {
       this.longitudinalG = lerp(this.longitudinalG, rawLongAccel, 1 - Math.exp(-14 * dt));
-      this.lateralG = lerp(this.lateralG, (latVel * chassisAngvel.y) / 9.81, 1 - Math.exp(-14 * dt));
+      this.lateralG = lerp(this.lateralG, rawLatAccel, 1 - Math.exp(-14 * dt));
     }
 
     // Chassis sideslip angle beta = atan2(vy, vx)
@@ -570,6 +597,8 @@ export class RaycastVehicle {
 
     // 1. Process driver assists & pedal ramps with Counter-Steer Assist
     let { throttle, brake } = this.assists.processPedalRamps(dt, rawThrottleInput, rawBrakeInput);
+    const outOfFuel = this.consumablesEnabled && this.fuelLiters <= 0;
+    if (outOfFuel) throttle = 0;
     this.lastBrakeInput = brake;
 
     // Realistic Ignition-Cut Pit Speed Limiter: tapers/cuts forward throttle at the limit without
@@ -620,7 +649,6 @@ export class RaycastVehicle {
       : rawSteerAngleRad;
 
     // 2. Active Stability Control (ESP): Apply yaw damping moment (disabled in F1 Donuts mode, relaxed on GT handbrake)
-    const chassisYawRateRadPerS = chassisAngvel.x * upX + chassisAngvel.y * upY + chassisAngvel.z * upZ;
     const isHandbraking = !isF1Vehicle && handbrake && Math.abs(this.currentSpeedKmh) > 12.0;
     const espMult = isF1DonutRevving ? 0.0 : isHandbraking ? 0.35 : 1.0;
     const espStabilizingTorque =
@@ -639,6 +667,20 @@ export class RaycastVehicle {
         },
         true
       );
+    }
+
+    // Dedicated yaw-axis damping (1.15 s^-1 + 0.85 body damping = 2.0 s^-1 OG yaw stability)
+    // while leaving pitch & roll free at 0.85 s^-1 for tangible chassis weight transfer.
+    if (!isF1DonutRevving) {
+      const yawInertia = this.profile.chassis.inertiaTensor[2] || 1850;
+      const yawDampCoeff = isHandbraking ? 0.35 : 1.15;
+      const yawDampTorque = clamp(-yawDampCoeff * yawInertia * chassisYawRateRadPerS, -6000, 6000);
+      if (Math.abs(yawDampTorque) > 0.1) {
+        this.chassisBody.addTorque(
+          { x: upX * yawDampTorque, y: upY * yawDampTorque, z: upZ * yawDampTorque },
+          true
+        );
+      }
     }
 
     if (isF1DonutRevving) {
@@ -676,7 +718,7 @@ export class RaycastVehicle {
 
     // 3. Aerodynamics: Apply front and rear downforce at axle hardpoints (with live rake + peer wake dirty air + active aero)
     const rearAvgSpeedPre = (this.wheels[2].angularVelocity + this.wheels[3].angularVelocity) / 2.0;
-    const f1Out = this.f1Systems?.step(dt, {
+    const hybridInput = {
       speedKmh: this.currentSpeedKmh,
       throttle,
       brake,
@@ -684,7 +726,9 @@ export class RaycastVehicle {
       lateralG: this.lateralG,
       gear: this.lastDrivetrainInfo.gear,
       rearWheelOmega: rearAvgSpeedPre,
-    });
+    };
+    const f1Out = this.f1Systems?.step(dt, hybridInput);
+    const lmdhOut = this.lmdhHybrid?.step(dt, hybridInput);
     const avgFrontComp = (this.wheels[0].suspensionCompression + this.wheels[1].suspensionCompression) * 0.5;
     const avgRearComp = (this.wheels[2].suspensionCompression + this.wheels[3].suspensionCompression) * 0.5;
     const liveFrontHeightMm = Math.max(25, this.setup.frontRideHeightMm - avgFrontComp * 450);
@@ -742,11 +786,17 @@ export class RaycastVehicle {
       isF1DonutRevving
     );
     this.lastDrivetrainInfo = dtInfo;
-    const f1MgukTorqueNm = f1Out?.mgukWheelTorqueNm ?? 0;
-    const isF1BrakingHarvest = Boolean(this.f1Systems && f1Out?.isBrakingHarvest && dtInfo.gear !== -1 && !isF1DonutRevving);
+    const f1MgukTorqueNm = f1Out?.mgukWheelTorqueNm ?? lmdhOut?.mgukWheelTorqueNm ?? 0;
+    const hasBbwHybrid = Boolean(this.f1Systems || this.lmdhHybrid);
+    const isF1BrakingHarvest = Boolean(
+      hasBbwHybrid &&
+      (f1Out?.isBrakingHarvest || lmdhOut?.isBrakingHarvest) &&
+      dtInfo.gear !== -1 &&
+      !isF1DonutRevving
+    );
     // When F1 Brake-By-Wire is active under braking, MGU-K harvest torque is blended inside the rear
     // brake budget rather than stacked on top of driveTorqueOnWheel + hydraulic calipers.
-    const totalDriveWheelTorqueNm = isF1BrakingHarvest
+    const totalDriveWheelTorqueNm = outOfFuel || isF1BrakingHarvest
       ? 0
       : dtInfo.wheelTorqueNm + f1MgukTorqueNm;
 
@@ -872,8 +922,8 @@ export class RaycastVehicle {
         const wheelHorizontalSpeed = Math.hypot(chassisLinvel.x, chassisLinvel.z);
         this.wheelTravelDist[i] += wheelHorizontalSpeed * dt;
 
-        // Smooth asphalt stays 0.0 (eliminates artificial oscillation on racing surfaces);
-        // kerbs, grass, and gravel impart realistic speed-coupled micro-relief excitation.
+        // Real kerb, grass, and gravel relief excitation plus subtle aggregate tarmac grain
+        // above 25 km/h so the chassis feels planted and tactile on asphalt.
         let bumpOffset = 0.0;
         if (surfaceProp.bumpAmplitudeM > 0 && wheelHorizontalSpeed > 0.5) {
           const speedFactor = clamp(wheelHorizontalSpeed / 8.0, 0, 1);
@@ -885,6 +935,14 @@ export class RaycastVehicle {
                 : 1.1;
           const phase = (this.wheelTravelDist[i] / wavelengthM) * Math.PI * 2 + i * 1.17;
           bumpOffset = surfaceProp.bumpAmplitudeM * 0.55 * speedFactor * Math.sin(phase);
+        } else if (surfaceProp.type === 'asphalt' && wheelHorizontalSpeed > 7.0) {
+          const speedFactor = clamp((wheelHorizontalSpeed - 7.0) / 35.0, 0, 1);
+          const dist = this.wheelTravelDist[i] + i * 2.13;
+          const grain =
+            Math.sin(dist * 1.85) * 0.55 +
+            Math.sin(dist * 4.7) * 0.30 +
+            Math.sin(dist * 9.3) * 0.15;
+          bumpOffset = 0.0016 * speedFactor * grain;
         }
 
         // Compression: deflection from rest with tactile road micro-undulations
@@ -931,8 +989,8 @@ export class RaycastVehicle {
               ? this.setup.frontReboundFast
               : this.setup.rearReboundFast;
         const baseDamper = suspVel > 0 ? suspConfig.bumpNsPerM : suspConfig.reboundNsPerM;
-        const slowRate = Math.max(0.55 * cCrit, baseDamper * slowMult);
-        const fastRate = Math.max(0.40 * cCrit, baseDamper * 0.72 * fastMult);
+        const slowRate = Math.max(0.48 * cCrit, baseDamper * slowMult);
+        const fastRate = Math.max(0.35 * cCrit, baseDamper * 0.72 * fastMult);
         const vKnee = 0.06;
         const absSuspVel = Math.abs(suspVel);
         const rawDamperForce =
@@ -1023,7 +1081,7 @@ export class RaycastVehicle {
 
         let effectiveBrakeTorque = 0;
         let thermalHydraulicTorque = 0;
-        if (this.f1Systems && !isFront && effectiveBrakePedal > 0.01 && !inReverse) {
+        if (hasBbwHybrid && !isFront && effectiveBrakePedal > 0.01 && !inReverse) {
           // Electronic Brake-By-Wire (BBW): blends rear MGU-K regen seamlessly within rear brake bias
           // budget and modulates rear slip at -0.13 to prevent rear-first lockup on trail-braking.
           const mgukSharePerWheel = f1MgukTorqueNm < 0 ? Math.min(Math.abs(f1MgukTorqueNm) * 0.5, rawBrakeTorque * 0.90) : 0;
@@ -1034,7 +1092,7 @@ export class RaycastVehicle {
           effectiveBrakeTorque = Math.max(modulatedTarget, handbrakeTorque);
           thermalHydraulicTorque = Math.max(0, effectiveBrakeTorque - mgukSharePerWheel);
         } else if (
-          this.f1Systems &&
+          hasBbwHybrid &&
           isFront &&
           steeringInputMode === 'keyboard' &&
           effectiveBrakePedal > 0.01 &&
@@ -1152,26 +1210,6 @@ export class RaycastVehicle {
           camberGripFactor
         );
 
-        // Phase 3.2: Slip energy wear accumulation E_slip = integral |F_tire * v_slip| dt
-        if (this.consumablesEnabled && Math.abs(vx) > 0.5) {
-          const vSlipLong = Math.abs(w.angularVelocity * w.radius - vx);
-          const vSlipLat = Math.abs(vy);
-          const slipPowerWatts = Math.abs(tireForces.fx) * vSlipLong + Math.abs(tireForces.fy) * vSlipLat;
-          const deltaEnergyJ = slipPowerWatts * dt;
-          w.slipEnergyJ += deltaEnergyJ;
-
-          const { wearRateScale } = this.getCompoundCharacteristics();
-          // Full tread life ~ 18 MJ of cumulative slip work per tire
-          const wearIncrement = (deltaEnergyJ / 18_000_000) * wearRateScale * this.wearRateMultiplier;
-          w.tireWear = clamp(w.tireWear + wearIncrement, 0.0, 1.0);
-
-          // Update tire carcass temperature from slip power, brake radiation, and convective air cooling
-          const targetAmbient = this.currentSurfaceWetness > 0.2 ? 45 : 68;
-          const heatGainC = (slipPowerWatts * dt) / 2800 + this.brakes.getBrakeHeatRadiationC(i, dt);
-          const coolLossC = (w.tireTempC - targetAmbient) * 0.028 * dt;
-          w.tireTempC = clamp(w.tireTempC + heatGainC - coolLossC, 25, 145);
-        }
-
         if (!w.isDriven && effectiveBrakePedal <= 0.01) {
           // Free-rolling wheel produces zero longitudinal braking drag (only rolling resistance applies)
           tireForces.fx = 0;
@@ -1229,6 +1267,40 @@ export class RaycastVehicle {
         );
         tireForces.fx = combinedForces.fx;
         tireForces.fy = combinedForces.fy;
+
+        // Prevent 240 Hz explicit-Euler Nyquist lateral flip-flop on high-grip slicks at standstill
+        if (Math.abs(vx) < 0.5 && Math.abs(vy) < 0.5) {
+          const maxStandstillLatForce = (this.getTotalMassKg() * 0.25 * Math.abs(vy) * 0.65) / dt;
+          if (Math.abs(tireForces.fy) > maxStandstillLatForce) {
+            tireForces.fy = Math.sign(tireForces.fy) * maxStandstillLatForce;
+          }
+        }
+
+        // Phase 3.2: Slip energy wear accumulation E_slip = integral |F_tire * v_slip| dt
+        if (this.consumablesEnabled && Math.abs(vx) > 0.5) {
+          // The traction assist imposes 9% spin even at light loads. Weight that
+          // synthetic component by delivered traction, retaining real wheelspin.
+          const slip = Math.abs(w.angularVelocity * w.radius - vx);
+          const assisted = w.isDriven && isDrivingThrottle && !isHandbraking &&
+            !isF1DonutSpinning && effectiveBrakePedal <= .01 ? Math.min(slip,.09*Math.abs(vx)) : 0;
+          const vSlipLong = slip-assisted*(1-clamp(Math.abs(tireForces.fx)/Math.max(1,suspForce),0,1));
+          const vSlipLat = Math.abs(vy);
+          const slipPowerWatts = Math.abs(tireForces.fx) * vSlipLong + Math.abs(tireForces.fy) * vSlipLat;
+          const deltaEnergyJ = slipPowerWatts * dt;
+          w.slipEnergyJ += deltaEnergyJ;
+
+          const { wearRateScale } = this.getCompoundCharacteristics();
+          const wearIncrement = tyreWear(deltaEnergyJ,Math.abs(vx)*dt,w.tireTempC,wearRateScale,
+            this.setup.tireCompound==='wet' || this.setup.tireCompound==='intermediate',this.currentSurfaceWetness, this.wearCategory)
+            * this.wearRateMultiplier;
+          w.tireWear = clamp(w.tireWear + wearIncrement, 0.0, 1.0);
+
+          // Update tire carcass temperature from slip power, brake radiation, and convective air cooling
+          const targetAmbient = this.currentSurfaceWetness > 0.2 ? 45 : 68;
+          const heatGainC = (slipPowerWatts * dt) / 2800 + this.brakes.getBrakeHeatRadiationC(i, dt);
+          const coolLossC = (w.tireTempC - targetAmbient) * 0.028 * dt;
+          w.tireTempC = clamp(w.tireTempC + heatGainC - coolLossC, 25, 145);
+        }
 
         w.slipRatio = tireForces.slipRatio;
         w.slipAngleRad = tireForces.slipAngle;
@@ -1307,11 +1379,10 @@ export class RaycastVehicle {
 
     // Phase 3.2: Dynamic Fuel Mass Depletion (0.75 kg/L, modulated by active ECU map)
     if (this.consumablesEnabled && this.fuelLiters > 0) {
-      const idleBurnLPerS = 0.004;
-      const loadBurnLPerS = 0.042 * throttle * Math.max(0.25, dtInfo.rpmRatio);
       const ecuFuelScale = this.drivetrain.getFuelBurnMultiplier();
-      const burnedLiters = (idleBurnLPerS + loadBurnLPerS) * ecuFuelScale * this.fuelBurnMultiplier * dt;
+      const burnedLiters = fuelFlow(this.profile.class, throttle * tcFactor, dtInfo.rpmRatio, ecuFuelScale) * this.fuelBurnMultiplier * dt;
       const prevMassInt = Math.round(this.getTotalMassKg() * 100);
+      this.lapBurnL+=Math.min(this.fuelLiters,burnedLiters);
       this.fuelLiters = Math.max(0, this.fuelLiters - burnedLiters);
       const newMassInt = Math.round(this.getTotalMassKg() * 100);
       if (newMassInt !== prevMassInt) {
@@ -1348,7 +1419,7 @@ export class RaycastVehicle {
       const linvel = this.chassisBody.linvel();
       const angvel = this.chassisBody.angvel();
       // If brakes are applied even lightly, stop firmly; if coasting, apply smooth low-speed deceleration to 0
-      const holdDamping = effectiveBrakeInput > 0.02
+      const holdDamping = effectiveBrakeInput > 0.5 && Math.hypot(linvel.x,linvel.z)<.35 ? 0 : effectiveBrakeInput > 0.02
         ? 0.75
         : (Math.abs(this.currentForwardSpeedMs) < 0.35 ? 0.88 : 0.95);
 
@@ -1442,6 +1513,7 @@ export class RaycastVehicle {
       aeroBalanceFrontPct: this.lastAeroBalanceFrontPct,
       isHydroplaning: this.isHydroplaningNow,
       surfaceWetness: this.currentSurfaceWetness,
+      wheelSurfaces: this.wheels.map((w) => w.lastSurface ?? 'asphalt'),
       isDownshiftBlip: dtInfo.isDownshiftBlip,
       isShifting: dtInfo.isShifting,
       isManual: dtInfo.isManual,
@@ -1453,6 +1525,7 @@ export class RaycastVehicle {
       rttMs: 0,
     };
     this.f1Systems?.populateTelemetry(telemetry);
+    this.lmdhHybrid?.populateTelemetry(telemetry);
     return telemetry;
   }
 
@@ -1536,14 +1609,20 @@ export class RaycastVehicle {
     this.chassisBody.setRotation(q, true);
     this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.prevForwardSpeedMs = 0;
+    this.prevLatVel = 0;
+    this.longitudinalG = 0;
+    this.lateralG = 0;
 
     this.drivetrain.reset();
     this.assists.reset();
     if (resetConsumables) {
       this.brakes.reset();
       this.f1Systems?.reset();
+      this.lmdhHybrid?.reset();
     } else {
       this.f1Systems?.resetTransient();
+      this.lmdhHybrid?.resetTransient();
     }
     this.lastDrivetrainInfo = {
       wheelTorqueNm: 0,
@@ -1604,18 +1683,27 @@ export class RaycastVehicle {
 
   public setBoostOverride(active: boolean): void {
     this.f1Systems?.setBoostOverride(active);
+    this.lmdhHybrid?.setBoostOverride(active);
   }
 
   public setErsMode(mode: ErsMode): void {
     this.f1Systems?.setErsMode(mode);
+    this.lmdhHybrid?.setErsMode(mode);
   }
 
   public onNewLap(): void {
+    if(this.lapBurnL>.1) this.litresPerLap=this.litresPerLap ? .65*this.litresPerLap+.35*this.lapBurnL : this.lapBurnL;
+    this.beginFuelLap();
     this.f1Systems?.onNewLap();
+    this.lmdhHybrid?.onNewLap();
   }
 
   public getF1Systems(): Rb22F1Systems | undefined {
     return this.f1Systems;
+  }
+
+  public getLmdhHybrid(): P963HybridSystems | undefined {
+    return this.lmdhHybrid;
   }
 
   public setManualMode(enabled: boolean): void {
@@ -1641,6 +1729,10 @@ export class RaycastVehicle {
     const speedMs = Math.hypot(vel.x, vel.z);
     this.currentForwardSpeedMs = speedMs;
     this.currentSpeedKmh = speedMs * 3.6;
+    this.prevForwardSpeedMs = speedMs;
+    this.prevLatVel = 0;
+    this.longitudinalG = 0;
+    this.lateralG = 0;
     this.drivetrain.setGearAndRpm(gear, rpm);
     this.lastDrivetrainInfo.gear = gear;
     this.lastDrivetrainInfo.rpm = rpm;

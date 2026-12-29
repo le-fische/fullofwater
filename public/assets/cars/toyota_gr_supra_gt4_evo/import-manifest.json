@@ -1,0 +1,54 @@
+{
+  "vehicleId": "toyota_gr_supra_gt4_evo",
+  "outputPath": "public/assets/cars/toyota_gr_supra_gt4_evo/model.glb",
+  "bytes": 3542460,
+  "mb": 3.38,
+  "parts": 22,
+  "tris": 357094,
+  "images": 14,
+  "wheelParts": {
+    "FL": 1,
+    "FR": 1,
+    "RL": 1,
+    "RR": 1
+  },
+  "hubs": {
+    "FL": [
+      -0.819,
+      0.319,
+      1.297
+    ],
+    "FR": [
+      0.818,
+      0.352,
+      1.294
+    ],
+    "RL": [
+      -0.818,
+      0.348,
+      -1.295
+    ],
+    "RR": [
+      0.818,
+      0.348,
+      -1.295
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.016,
+      0.0,
+      -2.197
+    ],
+    "max": [
+      1.016,
+      1.373,
+      2.263
+    ],
+    "size": [
+      2.031,
+      1.373,
+      4.46
+    ]
+  }
+}

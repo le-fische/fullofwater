@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { VehicleRegistry } from '../../src/common/vehicle-registry';
 import { generateSpecGlb, SpecGlbStyle } from './build-spec-glb';
+import { buildPorsche963Glb } from './build-p963-glb';
 
 const STYLES: Record<string, SpecGlbStyle> = {
-  formula_apex_2026: { silhouette: 'formula_2026', primaryHex: 0x0ea5e9, accentHex: 0xf8fafc },
+  // formula_apex_2026 removed — replaced by real 2026 F1 team grid
   porsche_963_lmdh: { silhouette: 'hypercar_lmh_lmdh', primaryHex: 0xdc2626, accentHex: 0xf8fafc },
   oreca_07_gibson: { silhouette: 'lmp_prototype', primaryHex: 0x0284c7, accentHex: 0xf8fafc },
   ferrari_296_gt3: { silhouette: 'gt_mid_engine', primaryHex: 0xdc2626, accentHex: 0xfacc15 },
@@ -42,6 +43,15 @@ async function main(): Promise<void> {
   const wrapOverrides: Record<string, { wrapBounds: unknown; modelOffset: [number, number, number] }> = {};
 
   for (const entry of VehicleRegistry.getAllVehicles()) {
+    if (entry.id === 'porsche_963_lmdh') {
+      const p963Path = await buildPorsche963Glb();
+      const sizeKb = (fs.statSync(p963Path).size / 1024).toFixed(1);
+      console.log(`Generated porsche_963_lmdh via sculpted builder: ${p963Path} (${sizeKb} KB)`);
+      attributionLines.push(
+        `| \`${entry.id}\` | \`public${entry.modelPath}\` | \`procedural_spec\` | MIT (in-repo) | Sculpted 1:1 Porsche 963 LMDh GLB (\`scripts/car-pipeline/build-p963-glb.ts\`) |`
+      );
+      continue;
+    }
     const style = STYLES[entry.id];
     if (!style) {
       continue;

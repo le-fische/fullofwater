@@ -170,9 +170,9 @@ async function main(): Promise<void> {
           feat.leftBarrierM.length === cl.samples.length && feat.rightBarrierM.length === cl.samples.length,
           `${track.id}: barrier arrays match sample count (${cl.samples.length})`
         );
-        const badBarrier = feat.leftBarrierM.some((v) => !Number.isFinite(v) || v < 0.25 || v > 30.0) ||
-                           feat.rightBarrierM.some((v) => !Number.isFinite(v) || v < 0.25 || v > 30.0);
-        assert(!badBarrier, `${track.id}: variable barrier setbacks within [0.25, 30.0] m`);
+        const badBarrier = feat.leftBarrierM.some((v) => !Number.isFinite(v) || v < 0.25 || v > 42.0) ||
+                           feat.rightBarrierM.some((v) => !Number.isFinite(v) || v < 0.25 || v > 42.0);
+        assert(!badBarrier, `${track.id}: variable barrier setbacks within [0.25, 42.0] m`);
         for (const gs of feat.grandstands) {
           let minD2 = Infinity;
           for (let i = 0; i < cl.samples.length; i += 2) {

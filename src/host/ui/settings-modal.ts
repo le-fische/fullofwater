@@ -416,7 +416,7 @@ export class SettingsModal {
                   <div class="settings-card-header">
                     <div>
                       <span class="settings-card-title">ENGINE COMBUSTION</span>
-                      <span class="settings-card-desc">Flat-six cylinder firing, revs, and exhaust rumble</span>
+                      <span class="settings-card-desc">Recorded engine, revs and exhaust</span>
                     </div>
                     <span class="settings-val-badge" id="settings-engine-val">${enginePct}%</span>
                   </div>
@@ -472,6 +472,7 @@ export class SettingsModal {
                   />
                 </div>
               </div>
+              <a class="settings-card-desc" href="/audio/credits.txt" target="_blank" rel="noopener">Engine recording credits</a>
             </section>
 
             <section class="settings-page ${this.activePage === 'controls' ? 'is-active' : ''}" data-settings-page-panel="controls" aria-labelledby="settings-controls-heading">

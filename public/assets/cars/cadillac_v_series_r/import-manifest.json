@@ -1,0 +1,54 @@
+{
+  "vehicleId": "cadillac_v_series_r",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/cadillac_v_series_r/model.glb",
+  "bytes": 3814252,
+  "mb": 3.64,
+  "parts": 109,
+  "tris": 440584,
+  "images": 11,
+  "wheelParts": {
+    "FL": 5,
+    "FR": 5,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.822,
+      0.392,
+      1.742
+    ],
+    "FR": [
+      0.825,
+      0.392,
+      1.742
+    ],
+    "RL": [
+      -0.811,
+      0.364,
+      -1.459
+    ],
+    "RR": [
+      0.813,
+      0.364,
+      -1.459
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.02,
+      0.0,
+      -2.315
+    ],
+    "max": [
+      1.02,
+      1.376,
+      2.785
+    ],
+    "size": [
+      2.04,
+      1.376,
+      5.1
+    ]
+  }
+}

@@ -1,3 +1,8 @@
+import type { SpatialOpponentSnapshot } from '../audio/spatial-audio';
+import { QualifyingClock, SPA_QUALIFYING_SECONDS } from '../gameplay/qualifying-clock';
+import { applyQualifyingOrder, sharedGrid, type FieldDriver, type FieldMode } from '../gameplay/ai-grid';
+import { resolveStartFormat, type StartFormat, type StartFormatPreference } from '../gameplay/race-start';
+import type { FieldFrame } from '../gameplay/shared-field';
 import * as THREE from 'three';
 import { TrackMode } from '../../common/types';
 import {
@@ -32,7 +37,7 @@ import {
   createEmptyRemoteWheelState,
 } from '../render/remote-car-rig';
 import { getCachedIceServers, getIceServers, prefetchIceServers } from '../../common/ice-servers';
-import { PeerPhysicsSnapshot } from '../physics/multiplayer-physics';
+import type { ContactKick, MutableChassisBody, PeerPhysicsSnapshot } from '../physics/multiplayer-physics';
 
 export interface StagedGridPose {
   pos: [number, number, number];
@@ -81,13 +86,19 @@ export interface LobbyConfig {
   maxDrivers: number;        // 2 to 10
   collisionEnabled: boolean; // false = Ghost Mode, true = Kinematic Impulse
   isPublic?: boolean;
-  startFormat: 'standing_f1_5lights';
+  startFormat: StartFormat;
+  startPreference?: StartFormatPreference;
   sessionStage?: 'lobby' | 'paddock' | 'qualifying' | 'grid_staging' | 'race' | 'results';
   isRandomGrid?: boolean;
   startHoldDurationSec?: number;
   timingSessionId?: string;
   qualiLapCount?: number;
   qualiTimeLimitSec?: number;
+  fieldMode?: FieldMode;
+  fieldSeed?: number;
+  fieldDrivers?: FieldDriver[];
+  qualiTimesMs?: Record<string, number>;
+  rotateDrivers?: boolean;
 }
 
 export interface RaceTimingMessage {
@@ -95,6 +106,8 @@ export interface RaceTimingMessage {
   sessionId: string;
   update?: DriverRaceTimingUpdate;
   snapshot?: RaceTimingSnapshot;
+  field?: FieldFrame;
+  qualiTimesMs?: Record<string, number>;
 }
 
 export interface PaddockRosterEntry {
@@ -102,6 +115,7 @@ export interface PaddockRosterEntry {
   driverTag: string;
   carNumber: string;
   liveryIndex: number;
+  vehicleId?: string;
   isReady: boolean;
   isHost: boolean;
   isConnected: boolean;
@@ -668,6 +682,11 @@ interface RemotePeerSession {
   interpolator: HermiteTrajectoryInterpolator;
   clock: StablePeerClock;
   lastPoseSequence: number | null;
+  lastHitSeq?: number;
+  lastHitAt?: number;
+  pendingHit?: ContactKick & {received:number};
+  hitSentAt?: number;
+  predictedKick?: ContactKick;
   evaluation: HermiteEvaluation;
   createdAtMs: number;
   lastOfferRequestMs: number;
@@ -715,6 +734,21 @@ export class WebRTCMultiplayerLobby {
   private roomGeneration = 0;
   private processedBrokerMessageIds = new Set<string>();
   private peers: Map<string, RemotePeerSession> = new Map();
+
+  public getSpatialOpponentSnapshots(): SpatialOpponentSnapshot[] {
+    const out: SpatialOpponentSnapshot[] = [];
+    for (const p of this.peers.values()) {
+      if (!p.meshGroup?.visible) continue;
+      const pos = p.meshGroup.position;
+      out.push({
+        id: p.peerId, vehicleId: p.vehicleId,
+        position: { x: pos.x, y: pos.y, z: pos.z },
+        velocity: { x: p.vel?.[0] ?? 0, y: p.vel?.[1] ?? 0, z: p.vel?.[2] ?? 0 },
+        speedKmh: p.speedKmh ?? 0,
+      });
+    }
+    return out;
+  }
   private pendingIceCandidates = new Map<string, Array<{ epoch?: number; candidate: RTCIceCandidateInit }>>();
   private pendingPeerReady = new Map<string, boolean>();
   private pendingPeerCustomization = new Map<
@@ -744,8 +778,10 @@ export class WebRTCMultiplayerLobby {
     sessionStage: 'lobby',
     collisionEnabled: false, // Default: Ghost Mode
     startFormat: 'standing_f1_5lights',
+    startPreference: 'auto',
     qualiLapCount: 3,
-    qualiTimeLimitSec: 360,
+    // Spa uses the simulation clock. Other circuits keep the lap/time rule.
+    fieldMode: 'off',
   };
 
   // Callbacks for 2-Stage Multiplayer Flow & Paddock
@@ -758,6 +794,23 @@ export class WebRTCMultiplayerLobby {
   public onSessionLocked?: (message: string) => void;
   public onRaceTimingUpdate?: (snapshot: RaceTimingSnapshot) => void;
   public onRaceTimingFinal?: (snapshot: RaceTimingSnapshot) => void;
+  public onFieldFrame?: (frame: FieldFrame, final?: boolean) => void;
+  public captureFinalField?: () => FieldFrame | undefined;
+  private spaClock?: QualifyingClock;
+  private sessionHostId?: string;
+  private roomHostId?: string;
+
+  public advanceSpaQualifying(dt: number, aiOnPush: boolean): void {
+    if (!this.isHost || !this.spaClock || this.timingSnapshot?.isFinal) return;
+    if (this.spaClock.advance(dt, this.timingEntries.values(), aiOnPush)) this.finalizeTimingSession();
+  }
+
+  private acceptsHostPacket(peerId: string, sid?: string): boolean {
+    return !this.isHost && !!sid && sid === this.timingSessionId && !this.timingSnapshot?.isFinal &&
+      peerId === this.sessionHostId;
+  }
+  public getHostQualiTimes?: () => Record<string, number>;
+  private lastFieldFrameRelayMs = 0;
   public onPeerWorldRecord?: (info: {
     driverTag: string;
     circuitId: string;
@@ -1060,7 +1113,6 @@ export class WebRTCMultiplayerLobby {
       if (!this.circuitSelectEl) return;
       this.updateLobbyConfig({
         circuit: this.circuitSelectEl.value as TrackMode,
-        startFormat: 'standing_f1_5lights',
       });
     });
 
@@ -1274,6 +1326,7 @@ export class WebRTCMultiplayerLobby {
       driverTag: this.driverTag || this.localPeerId,
       carNumber: this.localCarNumber,
       liveryIndex: this.localLiveryIndex,
+      vehicleId: this.localVehicleId,
       isReady: this.isLocalReady,
       isHost: this.isHost,
       isConnected: true,
@@ -1287,6 +1340,7 @@ export class WebRTCMultiplayerLobby {
         driverTag: session.driverTag || session.peerId,
         carNumber: session.carNumber || '80',
         liveryIndex: session.liveryIndex ?? 0,
+        vehicleId: session.vehicleId || this.localVehicleId,
         isReady: session.isReady,
         isHost: session.isHost,
         isConnected: isOpen,
@@ -1295,6 +1349,84 @@ export class WebRTCMultiplayerLobby {
       });
     }
     return list;
+  }
+
+  public getFieldDrivers(): FieldDriver[] {
+    const list: FieldDriver[] = [
+      {
+        peerId: this.localPeerId,
+        vehicleId: this.localVehicleId,
+        carNumber: this.localCarNumber || '80',
+      },
+    ];
+    for (const session of this.peers.values()) {
+      if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) continue;
+      list.push({
+        peerId: session.peerId,
+        vehicleId: session.vehicleId || this.localVehicleId,
+        carNumber: session.carNumber || '80',
+      });
+    }
+    list.sort((a, b) => a.peerId.localeCompare(b.peerId));
+    return list;
+  }
+
+  private prepareSharedFieldConfig(includeQualiTimes: boolean): boolean {
+    const mode = this.lobbyConfig.fieldMode ?? 'off';
+    if (mode === 'off') {
+      this.lobbyConfig.fieldDrivers = undefined;
+      this.lobbyConfig.qualiTimesMs = undefined;
+      return true;
+    }
+    const drivers = this.getFieldDrivers();
+    const seed = this.lobbyConfig.fieldSeed ?? Math.floor(1 + Math.random() * 99999);
+    try {
+      sharedGrid(mode, drivers, this.localPeerId, seed, this.lobbyConfig.collisionEnabled);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Incompatible cars for selected AI field.';
+      this.notifySessionLocked(msg);
+      return false;
+    }
+    this.lobbyConfig.fieldSeed = seed;
+    this.lobbyConfig.fieldDrivers = drivers;
+    if (includeQualiTimes) {
+      const merged: Record<string, number> = { ...(this.getHostQualiTimes?.() ?? {}) };
+      for (const [peerId, res] of this.qualiResults.entries()) {
+        if (Number.isFinite(res.bestLapMs) && res.bestLapMs > 10_000) {
+          merged[peerId] = Math.round(res.bestLapMs);
+        }
+      }
+      this.lobbyConfig.qualiTimesMs = Object.keys(merged).length > 0 ? merged : undefined;
+    } else {
+      this.lobbyConfig.qualiTimesMs = undefined;
+    }
+    return true;
+  }
+
+  public broadcastFieldFrame(frame: FieldFrame): void {
+    if (!this.isHost || !this.timingSessionId) return;
+    const message = { kind: 'ai_field_frame', sessionId: this.timingSessionId, frame };
+    const payload = JSON.stringify(message);
+    let hasRelayPeer = false;
+    for (const session of this.peers.values()) {
+      if (session.peerId === 'RSR-PACE-91' || session.peerId.startsWith('MANUAL-')) continue;
+      if (session.dc?.readyState === 'open') {
+        try {
+          session.dc.send(payload);
+          continue;
+        } catch {
+          // Fall through to relay
+        }
+      }
+      hasRelayPeer = true;
+    }
+    if (hasRelayPeer && this.isConnectedToRoom()) {
+      const now = performance.now();
+      if (this.lastFieldFrameRelayMs === 0 || now - this.lastFieldFrameRelayMs >= 750) {
+        this.lastFieldFrameRelayMs = now;
+        void this.sendSignalBrokerMessage('ai_field_frame', message);
+      }
+    }
   }
 
   public getTransportSummary(): {
@@ -1408,6 +1540,7 @@ export class WebRTCMultiplayerLobby {
     this.lastTimingUpdateRelayMs = 0;
     this.lastTimingSnapshotRelayMs = 0;
     this.signalRejoinInFlight = false;
+    this.roomHostId = undefined;
     this.resetSessionState();
   }
 
@@ -1440,10 +1573,21 @@ export class WebRTCMultiplayerLobby {
       this.notifySessionLocked('All drivers in the room must be ready before the race can start.');
       return;
     }
+    const hasQuali = this.qualiResults.size > 0 || Boolean(this.getHostQualiTimes && Object.keys(this.getHostQualiTimes()).length > 0);
+    if (!this.prepareSharedFieldConfig(hasQuali)) return;
     this.closeModal();
     this.closeGridModal();
     this.lobbyConfig.sessionStage = 'race';
-    this.lobbyConfig.startHoldDurationSec = 0.4 + Math.random() * 2.0;
+    this.lobbyConfig.startFormat = resolveStartFormat({
+      track: this.lobbyConfig.circuit,
+      vehicleCategory: VehicleRegistry.getVehicle(this.localVehicleId).category,
+      gridMode: this.lobbyConfig.fieldMode === 'off' ? undefined : this.lobbyConfig.fieldMode,
+      preference: this.lobbyConfig.startPreference ?? 'auto',
+    });
+    this.lobbyConfig.startHoldDurationSec =
+      this.lobbyConfig.startFormat === 'rolling_3lights'
+        ? 0.2 + Math.random() * 0.6
+        : 0.4 + Math.random() * 2.0;
     this.beginTimingSession('race');
     this.lastLaunchedTimingSessionId = this.timingSessionId;
     const gridOrder =
@@ -1539,6 +1683,9 @@ export class WebRTCMultiplayerLobby {
     this.isLocalReady = false;
     this.isGridReady = false;
     this.customGridOrder = null;
+    this.lobbyConfig.qualiTimesMs = undefined;
+    this.lobbyConfig.fieldDrivers = undefined;
+    this.lobbyConfig.fieldSeed = undefined;
     this.qualiResults.clear();
     this.clearTimingSession();
     this.lobbyConfig.sessionStage = 'lobby';
@@ -1562,12 +1709,13 @@ export class WebRTCMultiplayerLobby {
   }
 
   private getTimingElapsedMs(): number {
+    if (this.spaClock) return this.isHost ? this.spaClock.elapsed * 1000 : this.timingSnapshot?.sessionElapsedMs ?? 0;
     return this.timingStartedAtMs > 0
       ? Math.max(0, performance.now() - this.timingStartedAtMs)
       : 0;
   }
 
-  public beginTimingSession(mode: RaceTimingMode, sessionId?: string, totalLaps?: number): RaceTimingSnapshot {
+  public beginTimingSession(mode: RaceTimingMode, sessionId?: string, totalLaps?: number, circuit = this.lobbyConfig.circuit): RaceTimingSnapshot {
     if (this.timingSessionId && this.timingSessionId === sessionId && this.timingMode === mode && this.timingSnapshot) {
       return this.timingSnapshot;
     }
@@ -1575,6 +1723,14 @@ export class WebRTCMultiplayerLobby {
     this.clearTimingSession();
     this.timingSessionId = sessionId ?? createTimingSessionId();
     this.timingMode = mode;
+    this.sessionHostId = this.isHost ? this.localPeerId : this.roomHostId;
+    if (mode === 'qualifying') {
+      this.qualiResults.clear();
+      this.customGridOrder = null;
+      this.lobbyConfig.qualiTimesMs = undefined;
+      if (circuit === TrackMode.SPA_FRANCORCHAMPS)
+        this.spaClock = new QualifyingClock(Math.max(60, this.lobbyConfig.qualiTimeLimitSec ?? SPA_QUALIFYING_SECONDS));
+    }
     this.timingTotalLaps = mode === 'qualifying'
       ? Math.max(1, Math.floor(totalLaps ?? this.lobbyConfig.qualiLapCount ?? 3))
       : Math.max(1, Math.floor(totalLaps ?? this.lobbyConfig.lapCount));
@@ -1616,6 +1772,7 @@ export class WebRTCMultiplayerLobby {
       liveryIndex: this.localLiveryIndex,
     });
     const merged = mergeTimingUpdate(current, update, true);
+    if (this.isHost && this.spaClock && !this.spaClock.accepts(merged)) return;
     this.timingEntries.set(this.localPeerId, merged);
 
     if (merged.status === 'finished' && this.timingFirstFinishAtMs === null) {
@@ -1637,6 +1794,7 @@ export class WebRTCMultiplayerLobby {
       Date.now(),
       this.getTimingElapsedMs()
     );
+    if (this.spaClock) this.timingSnapshot.qualifyingDurationMs = this.spaClock.duration * 1000;
     this.onRaceTimingUpdate?.(this.timingSnapshot);
     this.sendTimingUpdateToPeers(update);
   }
@@ -1648,6 +1806,7 @@ export class WebRTCMultiplayerLobby {
 
   private maybeFinalizeTiming(): void {
     if (!this.timingSessionId || this.timingSnapshot?.isFinal) return;
+    if (this.spaClock) return;
     const shouldFinalize = shouldFinalizeTiming(
       this.timingEntries.values(),
       this.timingMode,
@@ -1671,6 +1830,7 @@ export class WebRTCMultiplayerLobby {
       Date.now(),
       this.getTimingElapsedMs()
     );
+    if (this.spaClock) this.timingSnapshot.qualifyingDurationMs = this.spaClock.duration * 1000;
     this.sendTimingSnapshotToPeers(this.timingSnapshot);
     this.onRaceTimingUpdate?.(this.timingSnapshot);
   }
@@ -1696,11 +1856,17 @@ export class WebRTCMultiplayerLobby {
           });
         }
       }
+      if (this.lobbyConfig.fieldDrivers?.length) {
+        const times = { ...this.getHostQualiTimes?.() };
+        for (const [id, result] of this.qualiResults) times[id] = Math.round(result.bestLapMs);
+        this.lobbyConfig.qualiTimesMs = times;
+      }
       this.lobbyConfig.sessionStage = 'grid_staging';
     } else {
       this.lobbyConfig.sessionStage = 'results';
     }
 
+    if (this.spaClock) this.timingSnapshot.qualifyingDurationMs = this.spaClock.duration * 1000;
     this.sendTimingSnapshotToPeers(this.timingSnapshot);
     this.onRaceTimingUpdate?.(this.timingSnapshot);
     if (!this.timingFinalNotified) {
@@ -1710,6 +1876,13 @@ export class WebRTCMultiplayerLobby {
   }
 
   private clearTimingSession(): void {
+    for (const p of this.peers.values()) {
+      p.pendingHit=p.predictedKick=undefined;
+      p.lastHitSeq=p.lastHitAt=p.hitSentAt=undefined;
+    }
+    this.lastIncident=undefined;
+    this.spaClock = undefined;
+    this.sessionHostId = undefined;
     this.timingSessionId = null;
     this.timingSnapshot = null;
     this.timingEntries.clear();
@@ -1759,6 +1932,8 @@ export class WebRTCMultiplayerLobby {
       kind: 'race_timing_snapshot',
       sessionId: snapshot.sessionId,
       snapshot,
+      field: snapshot.isFinal ? this.captureFinalField?.() : undefined,
+      qualiTimesMs: snapshot.isFinal && snapshot.mode === 'qualifying' ? this.lobbyConfig.qualiTimesMs : undefined,
     };
     const payload = JSON.stringify(message);
     let hasRelayPeer = false;
@@ -1788,7 +1963,7 @@ export class WebRTCMultiplayerLobby {
   }
 
   private handleTimingMessage(session: RemotePeerSession, message: RaceTimingMessage): void {
-    if (!this.timingSessionId || message.sessionId !== this.timingSessionId) return;
+    if (!this.timingSessionId || message.sessionId !== this.timingSessionId || this.timingSnapshot?.isFinal) return;
 
     if (message.kind === 'race_timing_update' && this.isHost && message.update) {
       const current = this.timingEntries.get(session.peerId) ?? createDriverRaceTiming({
@@ -1798,6 +1973,7 @@ export class WebRTCMultiplayerLobby {
         liveryIndex: session.liveryIndex ?? 0,
       });
       const merged = mergeTimingUpdate(current, message.update, true);
+      if (this.spaClock && !this.spaClock.accepts(merged)) return;
       this.timingEntries.set(session.peerId, merged);
       if (merged.status === 'finished' && this.timingFirstFinishAtMs === null) {
         this.timingFirstFinishAtMs = performance.now();
@@ -1811,6 +1987,11 @@ export class WebRTCMultiplayerLobby {
       return;
     }
 
+    if (!this.acceptsHostPacket(session.peerId, message.sessionId)) return;
+    if (message.snapshot.isFinal) {
+      if (message.field) this.onFieldFrame?.(message.field, true);
+      if (this.timingMode === 'qualifying') this.lobbyConfig.qualiTimesMs = message.qualiTimesMs;
+    }
     this.timingSnapshot = message.snapshot;
     for (const entry of message.snapshot.standings) {
       this.timingEntries.set(entry.peerId, { ...entry });
@@ -1855,6 +2036,52 @@ export class WebRTCMultiplayerLobby {
 
   public isLocalGhostInvulnerableActive(): boolean {
     return this.isLocalGhostInvulnerable;
+  }
+
+  private hitSeq=0;
+  public lastIncident?: {peer:string;fault:ContactKick['fault'];at:number};
+
+  // One authority per directly connected pair. The receiver still separates
+  // overlapping bodies locally, but never applies the velocity exchange twice.
+  public prepareContacts(body:MutableChassisBody, peers:PeerPhysicsSnapshot[]) {
+    if (!this.lobbyConfig.collisionEnabled || this.isLocalGhostInvulnerable) return;
+    const now=performance.now(), local=body.translation();
+    for(const peer of peers) {
+      const p=this.peers.get(peer.peerId);
+      if (!p || p.dc?.readyState!=='open') continue; // relay peers solve their own half
+      const hit=p.pendingHit;
+      p.pendingHit=undefined;
+      if(Math.hypot(local.x-peer.pos[0],local.z-peer.pos[2])>9 || Math.abs(local.y-peer.pos[1])>1.5) continue;
+      if(this.localPeerId>p.peerId) {
+        peer.receiveOnly=true;
+        if(!hit || now-hit.received>120) continue;
+        const v=body.linvel(),w=body.angvel();
+        body.setLinvel({x:v.x+hit.x,y:v.y,z:v.z+hit.z},true);
+        body.setAngvel({x:w.x,y:Math.max(-3.5,Math.min(3.5,w.y+hit.yaw)),z:w.z},true);
+        this.lastIncident={peer:p.peerId,fault:hit.fault,at:now};
+      } else {
+        // Compensate for the interpolated remote pose until a new velocity arrives.
+        if (now-(p.hitSentAt ?? -Infinity)<100 && p.predictedKick) {
+          peer.vel[0]+=p.predictedKick.x;
+          peer.vel[2]+=p.predictedKick.z;
+          peer.receiveOnly=true;
+        }
+        peer.onImpact=kick=>{
+          if(Math.hypot(kick.x,kick.z)<.05) return;
+          p.predictedKick=kick;
+          p.hitSentAt=now;
+          peer.receiveOnly=true;
+          this.lastIncident={peer:p.peerId,fault:kick.fault,at:now};
+          const packet=JSON.stringify({kind:'contact',timingSessionId:this.timingSessionId,
+            payload:{...kick,seq:++this.hitSeq}});
+          try {
+            p.dc?.send(packet);
+            // Telemetry is unordered and unreliable. The receiver deduplicates by sequence.
+            p.dc?.send(packet);
+          } catch { /* A disconnected peer returns to local relay prediction. */ }
+        };
+      }
+    }
   }
 
   public getActivePeerPhysicsStates(): PeerPhysicsSnapshot[] {
@@ -2077,6 +2304,7 @@ export class WebRTCMultiplayerLobby {
       type === 'peer_ready_sync' ||
       type === 'race_timing_update' ||
       type === 'race_timing_snapshot' ||
+      type === 'ai_field_frame' ||
       type === 'race_grid_loaded' ||
       type === 'quali_lap_result' ||
       type === 'grid_ready_sync' ||
@@ -2286,6 +2514,11 @@ export class WebRTCMultiplayerLobby {
   ): Promise<void> {
     const detailsMap = new Map<string, { driverTag?: string; isHost?: boolean }>();
     if (Array.isArray(peerDetails)) {
+      const host = peerDetails.find(detail => detail.isHost);
+      if (host) {
+        this.roomHostId = host.peerId;
+        if (!this.isHost && this.timingSessionId) this.sessionHostId = host.peerId;
+      }
       for (const detail of peerDetails) {
         if (detail?.peerId && detail.peerId !== this.localPeerId) {
           detailsMap.set(detail.peerId, detail);
@@ -2652,6 +2885,7 @@ export class WebRTCMultiplayerLobby {
       for (const session of this.peers.values()) {
         session.isHost = session.peerId === hostPeerId;
       }
+      this.roomHostId = this.sessionHostId = hostPeerId;
       this.setIsHost(promoted);
       if (promoted) {
         this.broadcastLobbyConfig();
@@ -2768,6 +3002,12 @@ export class WebRTCMultiplayerLobby {
       if (session && timingPayload?.kind) {
         this.handleTimingMessage(session, timingPayload);
       }
+    } else if (msg.type === 'ai_field_frame' && !this.isHost) {
+      const frame = (msg.payload?.frame ?? msg.frame) as FieldFrame | undefined;
+      const sid = msg.payload?.sessionId ?? msg.sessionId;
+      if (frame && msg.from && this.acceptsHostPacket(msg.from, sid)) {
+        this.onFieldFrame?.(frame);
+      }
     } else if (msg.type === 'lobby_config_update' && (msg.config || msg.payload?.config)) {
       this.applyIncomingLobbyConfig(msg.config || msg.payload?.config);
     } else if (msg.type === 'peer_ready_sync' && msg.from) {
@@ -2835,7 +3075,7 @@ export class WebRTCMultiplayerLobby {
       this.applyIncomingLobbyConfig(config);
       this.beginTimingSession('qualifying', config.timingSessionId);
       this.onStartQualifying?.(this.lobbyConfig);
-    } else if (msg.type === 'quali_lap_result' && msg.from) {
+    } else if (msg.type === 'quali_lap_result' && msg.from && !this.spaClock && !this.timingSnapshot?.isFinal) {
       this.recordQualiResult(msg.from, msg.carNumber || msg.payload?.carNumber, msg.bestLapMs || msg.payload?.bestLapMs);
     } else if (msg.type === 'grid_ready_sync' && msg.from) {
       const isGridReady = !!(msg.isReady ?? msg.payload?.isReady);
@@ -2862,6 +3102,7 @@ export class WebRTCMultiplayerLobby {
       this.closeModal();
       this.closeGridModal();
       this.lobbyConfig.sessionStage = 'race';
+      this.lobbyConfig.qualiTimesMs = config.qualiTimesMs;
       this.applyIncomingLobbyConfig(config);
       this.beginTimingSession('race', config.timingSessionId);
       this.prepareGridSync(gridOrder);
@@ -2919,8 +3160,9 @@ export class WebRTCMultiplayerLobby {
       this.notifySessionLocked('All drivers in the room must be ready before qualifying can start.');
       return;
     }
-    this.closeModal();
     this.qualiResults.clear();
+    if (!this.prepareSharedFieldConfig(false)) return;
+    this.closeModal();
     this.lobbyConfig.sessionStage = 'qualifying';
     this.beginTimingSession('qualifying');
     void this.sendSignalBrokerMessage('race_start_qualifying', { config: this.lobbyConfig });
@@ -3012,10 +3254,10 @@ export class WebRTCMultiplayerLobby {
         <header class="webrtc-modal-header">
           <div>
             <span class="webrtc-eyebrow">STAGE 2 • POST-QUALIFYING GRID</span>
-            <h2 class="webrtc-title">OFFICIAL STARTING GRID (SEEDED P1–P10)</h2>
+            <h2 class="webrtc-title">STARTING GRID</h2>
           </div>
           <div class="webrtc-header-right">
-            <span class="webrtc-badge">10-CAR CHAMPIONSHIP</span>
+            <span class="webrtc-badge">QUALIFYING RESULTS</span>
             <button type="button" id="webrtc-grid-close-btn" class="webrtc-close-btn" aria-label="Close Grid Dialog">✕</button>
           </div>
         </header>
@@ -3082,12 +3324,26 @@ export class WebRTCMultiplayerLobby {
 
   public refreshGridStagingUI(): void {
     if (!this.gridRosterTableEl) return;
-    const grid = this.getSeededGridOrder();
-    let poleMs: number | null = grid[0]?.lapMs ?? null;
-
+    const { fieldMode, fieldDrivers, fieldSeed, collisionEnabled, qualiTimesMs } = this.lobbyConfig;
+    const base = fieldMode && fieldDrivers?.length
+      ? sharedGrid(fieldMode, fieldDrivers, this.localPeerId, fieldSeed ?? 25, collisionEnabled) : undefined;
+    const seeded = base && applyQualifyingOrder(base, new Map(Object.entries(qualiTimesMs ?? {})));
+    const names = new Map(this.getPaddockRoster().map(d => [d.peerId, d.driverTag]));
+    const grid = seeded ? seeded.entries.map((e, i) => ({
+      gridPos: i + 1, carNumber: e.number, lapMs: e.qualifyingMs,
+      name: e.peerId ? names.get(e.peerId) ?? e.peerId : e.crew[0].tag,
+      division: e.division, simulated: e.simulatedTime, local: e.peerId === this.localPeerId,
+    })) : this.getSeededGridOrder().map(e => ({
+      ...e, name: names.get(e.peerId) ?? e.peerId, division: '', simulated: false, local: e.peerId === this.localPeerId,
+    }));
+    const counts = new Map<string, number>();
+    let poleMs: number | null = null;
     const rows = grid.map((entry) => {
-      const posLabel = `P${entry.gridPos}`;
-      const isPole = entry.gridPos === 1;
+      const place = (counts.get(entry.division) ?? 0) + 1;
+      counts.set(entry.division, place);
+      const posLabel = entry.division ? entry.division + ' P' + place : 'P' + entry.gridPos;
+      const isPole = place === 1;
+      if (isPole) poleMs = entry.lapMs;
       let timeStr = '--:--.---';
       let gapStr = isPole ? 'POLE' : '--';
 
@@ -3105,9 +3361,9 @@ export class WebRTCMultiplayerLobby {
 
       return `
         <div class="webrtc-grid-row ${isPole ? 'grid-row-pole' : ''}">
-          <span class="grid-pos">${posLabel}</span>
-          <span class="grid-driver">${entry.peerId} (#${entry.carNumber})</span>
-          <span class="grid-time">${timeStr}</span>
+          <span class="grid-pos">${escapeHtml(posLabel)}</span>
+          <span class="grid-driver">${entry.local ? 'YOU' : escapeHtml(entry.name)} (#${escapeHtml(entry.carNumber)})</span>
+          <span class="grid-time">${entry.simulated ? 'SIM ' : ''}${timeStr}</span>
           <span class="grid-gap">${gapStr}</span>
         </div>
       `;
@@ -3126,7 +3382,7 @@ export class WebRTCMultiplayerLobby {
     `;
 
     if (this.gridShuffleBtnEl) {
-      this.gridShuffleBtnEl.style.display = this.isHost ? 'inline-block' : 'none';
+      this.gridShuffleBtnEl.style.display = this.isHost && !seeded ? 'inline-block' : 'none';
     }
     if (this.gridLaunchBtnEl) {
       this.gridLaunchBtnEl.style.display = this.isHost ? 'inline-block' : 'none';
@@ -3156,10 +3412,20 @@ export class WebRTCMultiplayerLobby {
       this.notifySessionLocked('All drivers in the room must be ready before the race can start.');
       return;
     }
+    if (!this.prepareSharedFieldConfig(false)) return;
     this.closeModal();
     this.closeGridModal();
     this.lobbyConfig.sessionStage = 'race';
-    this.lobbyConfig.startHoldDurationSec = 0.4 + Math.random() * 2.0;
+    this.lobbyConfig.startFormat = resolveStartFormat({
+      track: this.lobbyConfig.circuit,
+      vehicleCategory: VehicleRegistry.getVehicle(this.localVehicleId).category,
+      gridMode: this.lobbyConfig.fieldMode === 'off' ? undefined : this.lobbyConfig.fieldMode,
+      preference: this.lobbyConfig.startPreference ?? 'auto',
+    });
+    this.lobbyConfig.startHoldDurationSec =
+      this.lobbyConfig.startFormat === 'rolling_3lights'
+        ? 0.2 + Math.random() * 0.6
+        : 0.4 + Math.random() * 2.0;
     this.beginTimingSession('race');
     this.lastLaunchedTimingSessionId = this.timingSessionId;
     const gridOrder = this.getRandomGridOrder();
@@ -3177,10 +3443,27 @@ export class WebRTCMultiplayerLobby {
       this.notifySessionLocked('All drivers in the room must be ready before the race can start.');
       return;
     }
+    // Retain the exact seats and times shown in staging. A changed roster
+    // would reassign slot-indexed AI lap times to different drivers.
+    if (this.lobbyConfig.fieldDrivers?.length && this.lobbyConfig.qualiTimesMs) {
+      if (JSON.stringify(this.getFieldDrivers()) !== JSON.stringify(this.lobbyConfig.fieldDrivers)) {
+        this.notifySessionLocked('The roster changed. Return to the paddock and restart qualifying.');
+        return;
+      }
+    } else if (!this.prepareSharedFieldConfig(true)) return;
     this.closeModal();
     this.closeGridModal();
     this.lobbyConfig.sessionStage = 'race';
-    this.lobbyConfig.startHoldDurationSec = 0.4 + Math.random() * 2.0;
+    this.lobbyConfig.startFormat = resolveStartFormat({
+      track: this.lobbyConfig.circuit,
+      vehicleCategory: VehicleRegistry.getVehicle(this.localVehicleId).category,
+      gridMode: this.lobbyConfig.fieldMode === 'off' ? undefined : this.lobbyConfig.fieldMode,
+      preference: this.lobbyConfig.startPreference ?? 'auto',
+    });
+    this.lobbyConfig.startHoldDurationSec =
+      this.lobbyConfig.startFormat === 'rolling_3lights'
+        ? 0.2 + Math.random() * 0.6
+        : 0.4 + Math.random() * 2.0;
     this.beginTimingSession('race');
     this.lastLaunchedTimingSessionId = this.timingSessionId;
     const gridOrder = this.getSeededGridOrder().map((d) => d.peerId);
@@ -3519,7 +3802,22 @@ export class WebRTCMultiplayerLobby {
             ts?: number;
             holdDurationSec?: number;
             timingSessionId?: string;
+            sessionId?: string;
+            frame?: FieldFrame;
           };
+          if (message.kind==='contact') {
+            const k=message.payload, now=performance.now();
+            if (session.dc!==dc || this.peers.get(session.peerId)!==session || session.peerId>=this.localPeerId ||
+              !this.lobbyConfig.collisionEnabled || this.isLocalGhostInvulnerable ||
+              message.timingSessionId!==this.timingSessionId || !k || !Number.isSafeInteger(k.seq) ||
+              k.seq<=(session.lastHitSeq ?? -1) || now-(session.lastHitAt ?? -Infinity)<70 ||
+              ![k.x,k.z,k.yaw].every(Number.isFinite) || Math.hypot(k.x,k.z)>10.6 || Math.abs(k.yaw)>.85) return;
+            session.lastHitSeq=k.seq;
+            session.lastHitAt=now;
+            session.pendingHit={x:k.x,z:k.z,yaw:k.yaw,received:now,
+              fault:k.fault==='local'?'peer':k.fault==='peer'?'local':'unclear'};
+            return;
+          }
           if (message.kind === '__ping' && typeof message.ts === 'number') {
             try {
               session.dc?.send(JSON.stringify({ kind: '__pong', ts: message.ts }));
@@ -3544,6 +3842,10 @@ export class WebRTCMultiplayerLobby {
           }
           if (message.kind === 'race_timing_update' || message.kind === 'race_timing_snapshot') {
             this.handleTimingMessage(session, message as RaceTimingMessage);
+          } else if (message.kind === 'ai_field_frame' && !this.isHost && message.frame) {
+            if (this.acceptsHostPacket(session.peerId, message.sessionId)) {
+              this.onFieldFrame?.(message.frame as FieldFrame);
+            }
           } else if (message.kind === 'race_grid_loaded') {
             this.handleGridLoadedSignal(message.peerId || session.peerId, message.timingSessionId);
           } else if (message.kind === 'race_lights_go') {

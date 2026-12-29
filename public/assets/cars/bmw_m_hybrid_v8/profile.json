@@ -9,7 +9,7 @@
   "modelPath": "/assets/cars/bmw_m_hybrid_v8/model.glb",
   "modelOffset": [
     0,
-    -0.395,
+    -0.41,
     0
   ],
   "wrapBounds": {
@@ -24,9 +24,9 @@
   },
   "cockpitType": "prototype",
   "cockpitEyeOffset": [
-    0,
-    0.72,
-    -0.28
+    0.16,
+    0.42,
+    0.42
   ],
   "audioProfile": {
     "architecture": "v8turbo",
@@ -38,150 +38,166 @@
   "specs": {
     "engine": "4.0L Twin-Turbo V8 Hybrid",
     "powerPS": 680,
-    "torqueNm": 615,
+    "torqueNm": 635,
     "weightKg": 1030,
-    "topSpeedKmh": 339
+    "topSpeedKmh": 340,
+    "topSpeedDrsKmh": 340
   },
   "chassis": {
     "massKg": 1030,
-    "cgHeightM": 0.34,
-    "frontWeightFraction": 0.45,
+    "cgHeightM": 0.31,
+    "frontWeightFraction": 0.468,
     "wheelbaseM": 3.148,
     "trackFrontM": 1.62,
     "trackRearM": 1.6,
     "inertiaTensor": [
-      1368,
-      348,
-      1534
+      1320,
+      340,
+      1540
     ]
   },
   "suspension": {
     "front": {
-      "springNPerM": 107069,
-      "bumpNsPerM": 11457,
-      "reboundNsPerM": 13449,
-      "travelM": 0.092,
-      "antiRollNmPerRad": 77090
+      "springNPerM": 112000,
+      "bumpNsPerM": 13800,
+      "reboundNsPerM": 15800,
+      "travelM": 0.086,
+      "antiRollNmPerRad": 76000
     },
     "rear": {
-      "springNPerM": 130862,
-      "bumpNsPerM": 14003,
-      "reboundNsPerM": 16438,
-      "travelM": 0.092,
-      "antiRollNmPerRad": 94221
+      "springNPerM": 138000,
+      "bumpNsPerM": 15800,
+      "reboundNsPerM": 18200,
+      "travelM": 0.086,
+      "antiRollNmPerRad": 104000
     }
   },
   "tires": {
     "compound": "slick_medium",
     "front": {
       "radiusM": 0.355,
-      "widthM": 0.305,
+      "widthM": 0.31,
       "pacejkaLat": {
-        "B": 12.8,
-        "C": 1.85,
-        "D": 1.85,
+        "B": 14.4,
+        "C": 1.88,
+        "D": 1.84,
         "E": 0.95
       },
       "pacejkaLong": {
-        "B": 14.5,
-        "C": 1.65,
-        "D": 1.776,
+        "B": 15.2,
+        "C": 1.7,
+        "D": 1.82,
         "E": 0.95
       }
     },
     "rear": {
       "radiusM": 0.355,
-      "widthM": 0.315,
+      "widthM": 0.34,
       "pacejkaLat": {
-        "B": 12.8,
-        "C": 1.85,
-        "D": 1.9240000000000002,
+        "B": 14.4,
+        "C": 1.88,
+        "D": 1.83,
         "E": 0.95
       },
       "pacejkaLong": {
-        "B": 14.5,
-        "C": 1.65,
-        "D": 1.813,
+        "B": 15.2,
+        "C": 1.7,
+        "D": 1.8,
         "E": 0.95
       }
     }
   },
   "steering": {
-    "maxWheelAngleDeg": 22,
+    "maxWheelAngleDeg": 25,
     "maxRateDegPerS": 440,
-    "highSpeedLockFraction": 0.34,
-    "speedSensitivityStartKmh": 80
+    "highSpeedLockFraction": 0.4,
+    "speedSensitivityStartKmh": 72
   },
   "engine": {
     "type": "hybrid",
-    "idleRpm": 2400,
+    "idleRpm": 2200,
     "redlineRpm": 8600,
     "limiterRpm": 8850,
-    "inertiaKgM2": 0.085,
-    "engineBrakeNm": 80,
-    "regenBrakeNm": 240,
+    "inertiaKgM2": 0.082,
+    "engineBrakeNm": 62,
+    "regenBrakeNm": 0,
     "torqueCurve": [
       [
-        2400,
-        344
+        2200,
+        420
       ],
       [
-        5004,
-        529
+        3500,
+        515
       ],
       [
-        6616,
-        615
+        5000,
+        575
       ],
       [
-        7856,
-        584
+        6500,
+        595
       ],
       [
-        8600,
-        555
+        7600,
+        565
+      ],
+      [
+        8400,
+        520
       ],
       [
         8850,
-        455
+        460
       ]
     ]
+  },
+  "ers": {
+    "batteryCapacityMj": 4.86,
+    "maxLapHarvestMj": 9,
+    "maxDeployKw": 50,
+    "maxHarvestKw": 200,
+    "standardTaperStartKmh": 312,
+    "standardTaperEndKmh": 328,
+    "overtakeHoldKmh": 322,
+    "overtakeTaperEndKmh": 332,
+    "maxMgukWheelTorqueNm": 1150
   },
   "transmission": {
     "type": "sequential",
     "auto": true,
     "ratios": [
-      3.18,
-      2.32,
-      1.82,
-      1.5,
-      1.26,
-      1.08,
-      0.95
+      3.12,
+      2.38,
+      1.92,
+      1.59,
+      1.35,
+      1.17,
+      1
     ],
-    "reverse": -3.2,
-    "finalDrive": 3.24,
-    "shiftTimeS": 0.042,
-    "upshiftRpm": 8342,
-    "downshiftRpm": 5848
+    "reverse": -3.25,
+    "finalDrive": 3.18,
+    "shiftTimeS": 0.026,
+    "upshiftRpm": 8350,
+    "downshiftRpm": 5850
   },
   "brakes": {
     "maxTorqueNm": 7600,
-    "frontBias": 0.54,
-    "padFrictionCoeff": 0.49,
-    "initialTempC": 190
+    "frontBias": 0.545,
+    "padFrictionCoeff": 0.52,
+    "initialTempC": 300
   },
   "aero": {
-    "dragCdA": 0.95,
-    "downforceClA": 4.05,
-    "aeroBalanceFront": 0.45
+    "dragCdA": 0.78,
+    "downforceClA": 3.78,
+    "aeroBalanceFront": 0.468
   },
   "assists": {
-    "tractionControl": 0.55,
+    "tractionControl": 0.45,
     "abs": false,
-    "stability": 0.38,
-    "counterSteer": 0.28,
-    "throttleRampS": 0.06,
-    "brakeRampS": 0.05
+    "stability": 0.32,
+    "counterSteer": 0.3,
+    "throttleRampS": 0.12,
+    "brakeRampS": 0.085
   }
 }

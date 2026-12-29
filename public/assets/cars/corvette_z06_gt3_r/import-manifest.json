@@ -1,0 +1,54 @@
+{
+  "vehicleId": "corvette_z06_gt3_r",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/corvette_z06_gt3_r/model.glb",
+  "bytes": 4178248,
+  "mb": 3.98,
+  "parts": 90,
+  "tris": 233047,
+  "images": 25,
+  "wheelParts": {
+    "FL": 6,
+    "FR": 6,
+    "RL": 6,
+    "RR": 6
+  },
+  "hubs": {
+    "FL": [
+      -0.84,
+      0.337,
+      1.491
+    ],
+    "FR": [
+      0.84,
+      0.337,
+      1.491
+    ],
+    "RL": [
+      -0.833,
+      0.348,
+      -1.165
+    ],
+    "RR": [
+      0.832,
+      0.348,
+      -1.165
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.077,
+      0.0,
+      -2.061
+    ],
+    "max": [
+      1.077,
+      1.359,
+      2.619
+    ],
+    "size": [
+      2.154,
+      1.359,
+      4.68
+    ]
+  }
+}

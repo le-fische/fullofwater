@@ -10,6 +10,7 @@ export interface RemoteWheelVisualState {
 
 export const REMOTE_FLAG_BRAKE_LIGHTS = 1 << 4;
 export const REMOTE_FLAG_HEADLIGHTS = 1 << 5;
+export const REMOTE_FLAG_FLASH = 1 << 6;
 
 export const createEmptyRemoteWheelState = (): RemoteWheelVisualState => ({
   steerRad: [0, 0, 0, 0],
@@ -26,7 +27,12 @@ const WHEEL_LAYOUT: [number, number, number][] = [
 ];
 
 export class RemoteCarRig {
-  public readonly root = new THREE.Group();
+  public readonly root = new class extends THREE.Group {
+    override updateMatrixWorld(force?: boolean) {
+      // Three normally walks even hidden hierarchies in every render pass.
+      if (this.visible) super.updateMatrixWorld(force);
+    }
+  }();
   public readonly state = createEmptyRemoteWheelState();
 
   private readonly fallbackGroup = new THREE.Group();
@@ -45,14 +51,14 @@ export class RemoteCarRig {
     roughness: 0.08,
     metalness: 0.1,
   });
-  private readonly taillightMaterial = new THREE.MeshStandardMaterial({
+  readonly taillightMaterial = new THREE.MeshStandardMaterial({
     color: 0xdc2626,
     emissive: 0xff1e1e,
     emissiveIntensity: 1.4,
     roughness: 0.15,
     metalness: 0.1,
   });
-  private readonly brakeLightMaterial = new THREE.MeshStandardMaterial({
+  readonly brakeLightMaterial = new THREE.MeshStandardMaterial({
     color: 0x991b1b,
     emissive: 0xff0000,
     emissiveIntensity: 0.25,
@@ -60,10 +66,13 @@ export class RemoteCarRig {
     metalness: 0.1,
   });
 
+  private nameplateSprite: THREE.Sprite | null = null;
   private nameplateMaterial: THREE.SpriteMaterial | null = null;
   private nameplateTexture: THREE.CanvasTexture | null = null;
   private identityNumber = '92';
   private identityTag = '';
+  private wheelsActive = true;
+  private shadowsActive = false;
 
   constructor(peerId: string, vehicleId = 'porsche_911_rsr_19_992', carNumber?: string, driverTag?: string) {
     this.catalogEntry = VehicleRegistry.getVehicle(vehicleId);
@@ -93,6 +102,7 @@ export class RemoteCarRig {
       child.userData.sharedVehicleGeometry = true;
       if (vehicleId === 'porsche_911_rsr_19_992') child.userData.sharedPorscheGeometry = true;
       if (child instanceof THREE.Mesh) {
+        child.castShadow = false;
         const name = child.name.toLowerCase();
         const matName = (!Array.isArray(child.material) ? child.material?.name || '' : '').toLowerCase();
         if (
@@ -116,9 +126,46 @@ export class RemoteCarRig {
       }
     });
     this.mountedModel = model;
+    this.mountedModel.visible = true;
+    this.shadowsActive = false;
     this.root.add(model);
     this.extractVehicleWheels(model);
     this.fallbackGroup.visible = false;
+  }
+
+  public setDetail(_high: boolean): void {
+    if (!this.mountedModel) return;
+    // Never swap back to the blocky red box fallback once the real GLB is mounted.
+    this.mountedModel.visible = true;
+    this.fallbackGroup.visible = false;
+  }
+
+  // Batched cars have no visible rig hierarchy. Keep the original label
+  // in world space, including at the near/far transition and driver swaps.
+  public updateFieldLabel(scene: THREE.Scene, visible: boolean): void {
+    const sprite=this.nameplateSprite;
+    if (!sprite) return;
+    if (sprite.parent!==scene) scene.add(sprite);
+    sprite.visible=visible;
+    if (visible) sprite.position.set(0,1.62,0).applyQuaternion(this.root.quaternion).add(this.root.position);
+  }
+
+  public setDistanceLod(distSq: number, allowShadow?: boolean): void {
+    if (this.mountedModel) {
+      this.mountedModel.visible = true;
+      this.fallbackGroup.visible = false;
+    }
+    this.wheelsActive = distSq < 140 ** 2;
+    if (this.nameplateSprite) {
+      this.nameplateSprite.visible = distSq < 110 ** 2;
+    }
+    const wantShadow = allowShadow !== undefined ? allowShadow : distSq < 45 ** 2;
+    if (this.mountedModel && wantShadow !== this.shadowsActive) {
+      this.shadowsActive = wantShadow;
+      this.mountedModel.traverse((child) => {
+        if (child instanceof THREE.Mesh) child.castShadow = wantShadow;
+      });
+    }
   }
 
   public setDriverIdentity(carNumber: string, driverTag: string): void {
@@ -146,26 +193,29 @@ export class RemoteCarRig {
   }
 
   public update(): void {
-    for (let i = 0; i < 4; i++) {
-      const wheelGroup = this.wheelGroups[i];
-      const steerGroup = this.steerGroups[i];
-      const spinGroup = this.spinGroups[i];
-      const inContact = (this.state.contactMask & (1 << i)) !== 0;
-      const compression = inContact ? this.state.compression[i] : 0;
-      wheelGroup.position.y = this.wheelBaseY[i] + compression;
-      steerGroup.rotation.y = i < 2 ? this.state.steerRad[i] : 0;
-      spinGroup.rotation.x = this.state.spinRad[i];
+    if (this.wheelsActive) {
+      for (let i = 0; i < 4; i++) {
+        const wheelGroup = this.wheelGroups[i];
+        const steerGroup = this.steerGroups[i];
+        const spinGroup = this.spinGroups[i];
+        const inContact = (this.state.contactMask & (1 << i)) !== 0;
+        const compression = inContact ? this.state.compression[i] : 0;
+        wheelGroup.position.y = this.wheelBaseY[i] + compression;
+        steerGroup.rotation.y = i < 2 ? this.state.steerRad[i] : 0;
+        spinGroup.rotation.x = this.state.spinRad[i];
+      }
     }
 
     const isBraking = (this.state.contactMask & REMOTE_FLAG_BRAKE_LIGHTS) !== 0;
     const headlightsOn = (this.state.contactMask & REMOTE_FLAG_HEADLIGHTS) !== 0;
+    const flashOn = (this.state.contactMask & REMOTE_FLAG_FLASH) !== 0;
     this.taillightMaterial.emissiveIntensity = isBraking ? 1.95 : headlightsOn ? 1.6 : 1.1;
     this.brakeLightMaterial.emissiveIntensity = isBraking
       ? 3.8
       : headlightsOn
       ? 0.65
       : 0.22;
-    this.headlightLensMaterial.emissiveIntensity = headlightsOn ? 3.2 : 0.12;
+    this.headlightLensMaterial.emissiveIntensity = flashOn ? 6.8 : headlightsOn ? 3.2 : 0.12;
   }
 
   public dispose(): void {
@@ -174,6 +224,7 @@ export class RemoteCarRig {
     this.headlightLensMaterial.dispose();
     this.taillightMaterial.dispose();
     this.brakeLightMaterial.dispose();
+    this.nameplateSprite?.removeFromParent();
     if (this.nameplateTexture) {
       this.nameplateTexture.dispose();
       this.nameplateTexture = null;
@@ -215,6 +266,7 @@ export class RemoteCarRig {
     sprite.name = 'Peer_Driver_Nameplate';
     sprite.position.set(0, 1.62, 0);
     sprite.scale.set(2.15, 0.47, 1);
+    this.nameplateSprite = sprite;
     this.nameplateTexture = texture;
     this.nameplateMaterial = material;
     this.root.add(sprite);

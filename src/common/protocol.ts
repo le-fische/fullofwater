@@ -24,6 +24,7 @@ export type RaceTimingMode = 'race' | 'qualifying';
 export type RaceTimingStatus = 'racing' | 'finished' | 'dnf';
 
 export interface DriverRaceTimingUpdate {
+  runPhase?: 'OUT' | 'PUSH' | 'IN' | 'PIT';
   completedLaps: number;
   currentLapTimeMs: number;
   lastLapTimeMs: number | null;
@@ -37,6 +38,11 @@ export interface DriverRaceTimingUpdate {
 }
 
 export interface DriverRaceTiming extends DriverRaceTimingUpdate {
+  division?: string;
+  classPosition?: number;
+  simulatedTime?: boolean;
+  inPits?: boolean;
+  classGapMs?: number;
   peerId: string;
   driverTag: string;
   carNumber: string;
@@ -53,6 +59,7 @@ export interface RaceTimingSnapshot {
   totalLaps: number;
   updatedAtMs: number;
   sessionElapsedMs?: number;
+  qualifyingDurationMs?: number;
   isFinal: boolean;
   standings: DriverRaceTiming[];
   overallFastestLapMs: number | null;

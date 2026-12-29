@@ -3,6 +3,7 @@ import { clamp, lerp } from '../../common/math';
 export interface WetGripEvaluation {
   effectiveFrictionMultiplier: number;
   localWaterDepth: number; // 0.0 (bone dry) to 1.0 (standing water)
+  localSnowCover?: number; // 0.0 (clear) to 1.0 (snow-covered)
   isHydroplaning: boolean;
   hydroplaningFactor: number; // 0.0 (full contact) to 0.70 (severe aquaplaning)
 }
@@ -11,7 +12,7 @@ export interface WetGripEvaluation {
  * 2D Dynamic Drying Line & Wet Surface Physics Engine.
  * Maintains a 2D occupancy/moisture grid (longitudinal track distance x lateral offset)
  * where rainfall accumulates water across the track and passing vehicles displace
- * standing water along the racing groove.
+ * standing water along the racing groove. Also tracks snow cover & melt conversion.
  */
 export class TrackDryingLine {
   public readonly numLongBins: number;
@@ -19,14 +20,18 @@ export class TrackDryingLine {
   public readonly maxLateralM: number = 6.0; // -6.0m to +6.0m across road ribbon
   private totalLengthM: number;
   private grid: Float32Array;
+  private snowGrid: Float32Array;
   private baseWetness = 0.0;
+  private baseSnowCover = 0.0;
   private rainIntensity = 0.0;
+  private snowIntensity = 0.0;
 
   constructor(totalLengthM = 20710, numLongBins = 512, numLatBins = 15) {
     this.totalLengthM = Math.max(100, totalLengthM);
     this.numLongBins = numLongBins;
     this.numLatBins = numLatBins;
     this.grid = new Float32Array(numLongBins * numLatBins);
+    this.snowGrid = new Float32Array(numLongBins * numLatBins);
   }
 
   public setRainIntensity(rainIntensity: number): void {
@@ -37,12 +42,71 @@ export class TrackDryingLine {
     }
   }
 
+  public setSnowIntensity(snowIntensity: number): void {
+    this.snowIntensity = clamp(snowIntensity, 0.0, 1.0);
+  }
+
   public getAmbientWetness(): number {
     return this.baseWetness;
   }
 
+  public getBaseSnowCover(): number {
+    return this.baseSnowCover;
+  }
+
+  public fillUniformSnow(snowCover: number): void {
+    const s = clamp(snowCover, 0.0, 1.0);
+    this.baseSnowCover = s;
+    this.snowGrid.fill(s);
+  }
+
   public step(dt: number): void {
     this.stepEnvironment(dt, this.rainIntensity);
+  }
+
+  /**
+   * Full physical weather evolution: rainfall accumulation, snowfall accumulation,
+   * snow-to-water melt when trackTempC > 1.5°C, and solar/wind evaporation.
+   */
+  public stepWeather(
+    dt: number,
+    rainIntensity: number,
+    snowIntensity: number,
+    _ambientTempC: number,
+    trackTempC: number,
+    windSpeedMs: number,
+    sunElevationSin: number
+  ): void {
+    if (dt <= 0) return;
+    this.rainIntensity = clamp(rainIntensity, 0.0, 1.0);
+    this.snowIntensity = clamp(snowIntensity, 0.0, 1.0);
+
+    // Physical evaporation boosted by solar heat, wind, and warm asphalt
+    const tempScale = clamp((trackTempC + 2) / 36, 0.05, 1.8);
+    const sunBoost = 1.0 + Math.max(0, sunElevationSin) * 1.4;
+    const windBoost = 1.0 + Math.max(0, windSpeedMs) * 0.08;
+    const evapRate = 0.0028 * tempScale * sunBoost * windBoost * (1.0 - this.rainIntensity * 0.68);
+
+    const meltRate = trackTempC > 1.5 ? clamp((trackTempC - 1.5) * 0.0022, 0, 0.025) : 0;
+    const snowAccum = this.snowIntensity * 0.016;
+    const rainAccum = this.rainIntensity * 0.032;
+
+    const snowDelta = (snowAccum - meltRate) * dt;
+    const waterDelta = (rainAccum - evapRate + (this.baseSnowCover > 0.001 ? meltRate * 0.85 : 0)) * dt;
+
+    if (Math.abs(snowDelta) > 1e-6) {
+      for (let i = 0; i < this.snowGrid.length; i++) {
+        this.snowGrid[i] = clamp(this.snowGrid[i] + snowDelta, 0.0, 1.0);
+      }
+      this.baseSnowCover = clamp(this.baseSnowCover + snowDelta, 0.0, 1.0);
+    }
+
+    if (Math.abs(waterDelta) > 1e-6) {
+      for (let i = 0; i < this.grid.length; i++) {
+        this.grid[i] = clamp(this.grid[i] + waterDelta, 0.0, 1.0);
+      }
+      this.baseWetness = clamp(this.baseWetness + waterDelta, 0.0, 1.0);
+    }
   }
 
   public setTotalLength(totalLengthM: number): void {
@@ -118,6 +182,7 @@ export class TrackDryingLine {
         const falloff = dLat === 0 ? 1.0 : 0.45;
         const cellIdx = longIdx * this.numLatBins + lBin;
         this.grid[cellIdx] = Math.max(0.0, this.grid[cellIdx] - removal * centerWeight * falloff);
+        this.snowGrid[cellIdx] = Math.max(0.0, this.snowGrid[cellIdx] - removal * 0.55 * centerWeight * falloff);
       }
     }
   }
@@ -151,6 +216,30 @@ export class TrackDryingLine {
     const w0 = lerp(w00, w10, tLong);
     const w1 = lerp(w01, w11, tLong);
     return clamp(lerp(w0, w1, tLat), 0.0, 1.0);
+  }
+
+  public getSnowCoverAt(distanceM: number, lateralOffsetM: number): number {
+    if (Math.abs(lateralOffsetM) > this.maxLateralM) {
+      return this.baseSnowCover;
+    }
+    const longIdx = this.getLongBin(distanceM);
+    const latIdx = this.getLatBin(lateralOffsetM);
+    return this.snowGrid[longIdx * this.numLatBins + latIdx];
+  }
+
+  public getVisualSurfaceSummary(): {
+    ambientWetness: number;
+    grooveWetness: number;
+    offlineWetness: number;
+    snowCover: number;
+  } {
+    const g = this.getGrooveVsOfflineSummary();
+    return {
+      ambientWetness: this.baseWetness,
+      grooveWetness: g.grooveWetness,
+      offlineWetness: g.offlineWetness,
+      snowCover: this.baseSnowCover,
+    };
   }
 
   /**
@@ -187,60 +276,72 @@ export class TrackDryingLine {
     tireCompound: 'slick_soft' | 'slick_medium' | 'slick_hard' | 'intermediate' | 'wet' = 'slick_medium'
   ): WetGripEvaluation {
     const waterDepth = this.getWaterDepthAt(distanceM, lateralOffsetM);
+    const snowCover = this.getSnowCoverAt(distanceM, lateralOffsetM);
 
-    if (waterDepth <= 0.001) {
+    if (waterDepth <= 0.001 && snowCover <= 0.001) {
       // Bone-dry surface: grooved rain/inter tires have slightly softer/squirmier blocks on dry tarmac
-      const dryCompoundScale = tireCompound === 'wet' ? 0.91 : tireCompound === 'intermediate' ? 0.95 : 1.0;
+      const dryCompoundScale = tireCompound === 'wet' ? 0.88 : tireCompound === 'intermediate' ? 0.94 : 1.0;
       return {
         effectiveFrictionMultiplier: baseDryFriction * dryCompoundScale,
         localWaterDepth: 0.0,
+        localSnowCover: 0.0,
         isHydroplaning: false,
         hydroplaningFactor: 0.0,
       };
     }
 
-    // 1. Baseline 40% surface friction reduction at full wetness (1.0 -> 0.60)
-    const wetSurfaceMultiplier = 1.0 - 0.40 * waterDepth;
-
-    // 2. Slick-tire hydroplaning vs Intermediate vs Full Wet water evacuation
+    // Authoritative wet/snow surface grip model (no double compound penalty when dryingLine is active)
+    const snowPenalty = 1.0 - 0.52 * snowCover;
+    const absSpeed = Math.abs(speedKmh);
     let hydroplaningFactor = 0.0;
     let isHydroplaning = false;
-    let compoundWetScale = 1.0;
+    let effectiveWetFactor = 1.0;
 
     if (tireCompound === 'wet') {
-      // Deep monsoon grooved rain tires channel heavy standing water and eliminate aquaplaning
-      compoundWetScale = lerp(0.91, 1.24, waterDepth);
-    } else if (tireCompound === 'intermediate') {
-      // Intermediate chevron grooves excel in damp / light-to-medium rain (waterDepth <= 0.55)
-      if (waterDepth <= 0.55) {
-        compoundWetScale = lerp(0.95, 1.18, clamp(waterDepth / 0.45, 0, 1));
-      } else {
-        compoundWetScale = lerp(1.18, 1.05, clamp((waterDepth - 0.55) / 0.45, 0, 1));
+      // Deep monsoon grooved rain tires evacuate heavy standing water with ZERO aquaplaning
+      // and deliver 0.84-0.88 grip even on drenched tracks (>2.1x slick grip in heavy rain!)
+      effectiveWetFactor = lerp(0.88, 0.84, waterDepth);
+      if (snowCover > 0.01) {
+        effectiveWetFactor *= 1.0 + 0.45 * Math.min(1, snowCover * 2.5);
       }
-      const absSpeed = Math.abs(speedKmh);
-      if (waterDepth > 0.58 && absSpeed > 175.0) {
-        const waterExcess = (waterDepth - 0.58) / 0.42;
-        const speedExcess = clamp((absSpeed - 175.0) / 85.0, 0.0, 1.0);
+    } else if (tireCompound === 'intermediate') {
+      // Intermediates peak in damp/light rain (0.85-0.90), tapering to 0.68 in deep standing water
+      if (waterDepth <= 0.58) {
+        effectiveWetFactor = lerp(0.92, 0.85, clamp(waterDepth / 0.58, 0, 1));
+      } else {
+        effectiveWetFactor = lerp(0.85, 0.68, clamp((waterDepth - 0.58) / 0.42, 0, 1));
+      }
+      if (waterDepth > 0.62 && absSpeed > 170.0) {
+        const waterExcess = (waterDepth - 0.62) / 0.38;
+        const speedExcess = clamp((absSpeed - 170.0) / 85.0, 0.0, 1.0);
         hydroplaningFactor = clamp(waterExcess * speedExcess * 0.28, 0.0, 0.28);
         isHydroplaning = hydroplaningFactor > 0.08;
       }
+      if (snowCover > 0.01) {
+        effectiveWetFactor *= 1.0 + 0.32 * Math.min(1, snowCover * 2.5);
+      }
     } else {
-      // Slick tires suffer severe aquaplaning when water depth > 0.25 and speed > 145 km/h
-      const absSpeed = Math.abs(speedKmh);
-      if (waterDepth > 0.25 && absSpeed > 145.0) {
-        const waterExcess = (waterDepth - 0.25) / 0.75;
-        const speedExcess = clamp((absSpeed - 145.0) / 85.0, 0.0, 1.0);
-        hydroplaningFactor = clamp(waterExcess * speedExcess * 0.65, 0.0, 0.65);
+      // Slicks lose severe mechanical grip in rain (1.0 -> 0.38 drenched) AND hydroplane above 105 km/h
+      effectiveWetFactor = 1.0 - 0.62 * waterDepth;
+      if (snowCover > 0.01) {
+        // Immediate slick loss on cold snow/slush film
+        effectiveWetFactor *= lerp(1.0, 0.72, clamp(snowCover / 0.12, 0, 1));
+      }
+      if (waterDepth > 0.22 && absSpeed > 105.0) {
+        const waterExcess = (waterDepth - 0.22) / 0.78;
+        const speedExcess = clamp((absSpeed - 105.0) / 95.0, 0.0, 1.0);
+        hydroplaningFactor = clamp(waterExcess * speedExcess * 0.72, 0.0, 0.72);
         isHydroplaning = hydroplaningFactor > 0.08;
       }
     }
 
     const effectiveFrictionMultiplier =
-      baseDryFriction * wetSurfaceMultiplier * compoundWetScale * (1.0 - hydroplaningFactor);
+      baseDryFriction * effectiveWetFactor * snowPenalty * (1.0 - hydroplaningFactor);
 
     return {
       effectiveFrictionMultiplier: Math.max(0.12, effectiveFrictionMultiplier),
       localWaterDepth: waterDepth,
+      localSnowCover: snowCover,
       isHydroplaning,
       hydroplaningFactor,
     };

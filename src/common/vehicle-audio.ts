@@ -1,3 +1,4 @@
+import { recordingConfig } from './recorded-audio';
 import type { VehicleAudioProfile, VehicleCatalogEntry } from './vehicle-registry';
 
 export interface RpmSampleBand {
@@ -22,6 +23,7 @@ export interface VehicleEngineFallbackSpec {
 export interface VehicleEngineAudioSpec {
   idleRpm: number;
   redlineRpm: number;
+  limiterRpm: number;
   firingOrdersPerRev: number;
   onThrottleSamples: RpmSampleBand[];
   offThrottleSamples: RpmSampleBand[];
@@ -69,6 +71,7 @@ export interface VehicleIgnitionAudioSpec {
 
 export interface VehicleAudioManifest {
   version: 1;
+  orderFamily?: AudioFamilyKey;
   vehicleId: string;
   displayName: string;
   engine: VehicleEngineAudioSpec;
@@ -108,6 +111,10 @@ export function computeRpmBandWeights(
   if (!bands || bands.length === 0) return [];
   const safeRpm = Math.max(400, rpm);
   const clampRate = (rate: number) => Math.max(0.55, Math.min(1.85, rate));
+  const smoothstep01 = (t: number) => {
+    const u = Math.max(0, Math.min(1, (t - 0.15) / 0.70));
+    return u * u * (3 - 2 * u);
+  };
 
   if (bands.length === 1) {
     return [
@@ -150,7 +157,9 @@ export function computeRpmBandWeights(
     if (safeRpm >= low.band.rpm && safeRpm <= high.band.rpm) {
       const span = Math.max(1, high.band.rpm - low.band.rpm);
       const t = (safeRpm - low.band.rpm) / span;
-      const angle = t * (Math.PI * 0.5);
+      // Raised-cosine plateau around each band center avoids dual-voice comb-filtering
+      // at steady RPM while staying equal-power (sum(w^2) === 1.0) and symmetric at t = 0.5.
+      const angle = smoothstep01(t) * (Math.PI * 0.5);
       return [
         {
           index: low.origIndex,
@@ -247,41 +256,6 @@ export const VEHICLE_AUDIO_MANIFESTS: Record<string, DeepPartialManifest> = {
     ignition: { crankHz: 185, flareRpm: 6800 },
   },
 
-  formula_apex_2026: {
-    engine: {
-      firingOrdersPerRev: 3.0,
-      fallback: {
-        harmonicMultipliers: [1.0, 1.5, 3.0],
-        harmonicWeights: [0.95, 0.65, 0.58],
-        subWeight: 0.24,
-        waveshaperDrive: 14,
-        formantHz: 2250,
-        formantQ: 2.6,
-        intakeResonanceHz: 1450,
-        overrunCrackleGain: 0.14,
-        revUpGain: 0.36,
-        revDownGain: 0.18,
-      },
-    },
-    drivetrain: {
-      gearMeshTeeth: 39,
-      gearMeshRatios: [1.0, 1.04, 1.09, 1.13, 1.18, 1.22, 1.27, 1.32],
-      diffWhineRatio: 15.2,
-      straightCutGain: 0.78,
-      overrunChatterGain: 0.55,
-      lowPassCutoffHz: 3800,
-    },
-    shifts: {
-      ignitionCutMs: 12,
-      upshiftPopGain: 0.12,
-      downshiftBlipGain: 0.34,
-      dogRingClashHz: 3100,
-      pneumaticHissGain: 0.14,
-    },
-    hybrid: { enabled: true, baseFreqHz: 520, maxFreqHz: 2950, deployGain: 0.22, regenGain: 0.26 },
-    ignition: { crankHz: 210, flareRpm: 6200 },
-  },
-
   porsche_963_lmdh: {
     engine: {
       firingOrdersPerRev: 4.0,
@@ -314,7 +288,7 @@ export const VEHICLE_AUDIO_MANIFESTS: Record<string, DeepPartialManifest> = {
       pneumaticHissGain: 0.24,
     },
     hybrid: { enabled: true, baseFreqHz: 380, maxFreqHz: 2250, deployGain: 0.18, regenGain: 0.24 },
-    ignition: { crankHz: 135, flareRpm: 3800 },
+    ignition: { crankHz: 118, flareRpm: 3400 },
   },
 
   oreca_07_gibson: {
@@ -1033,6 +1007,7 @@ function createDefaultManifestForVehicle(entry: VehicleCatalogEntry): VehicleAud
     engine: {
       idleRpm,
       redlineRpm,
+      limiterRpm: entry.engine.limiterRpm,
       firingOrdersPerRev: cylinders / 2,
       onThrottleSamples: [],
       offThrottleSamples: [],
@@ -1094,10 +1069,22 @@ export function mergeVehicleAudioManifest(
     engine: {
       ...base.engine,
       ...override.engine,
-      onThrottleSamples: override.engine?.onThrottleSamples ?? base.engine.onThrottleSamples,
-      offThrottleSamples: override.engine?.offThrottleSamples ?? base.engine.offThrottleSamples,
-      revUpSamples: override.engine?.revUpSamples ?? base.engine.revUpSamples,
-      revDownSamples: override.engine?.revDownSamples ?? base.engine.revDownSamples,
+      onThrottleSamples:
+        override.engine?.onThrottleSamples && override.engine.onThrottleSamples.length > 0
+          ? override.engine.onThrottleSamples
+          : base.engine.onThrottleSamples,
+      offThrottleSamples:
+        override.engine?.offThrottleSamples && override.engine.offThrottleSamples.length > 0
+          ? override.engine.offThrottleSamples
+          : base.engine.offThrottleSamples,
+      revUpSamples:
+        override.engine?.revUpSamples && override.engine.revUpSamples.length > 0
+          ? override.engine.revUpSamples
+          : base.engine.revUpSamples,
+      revDownSamples:
+        override.engine?.revDownSamples && override.engine.revDownSamples.length > 0
+          ? override.engine.revDownSamples
+          : base.engine.revDownSamples,
       fallback: {
         ...base.engine.fallback,
         ...override.engine?.fallback,
@@ -1106,13 +1093,22 @@ export function mergeVehicleAudioManifest(
     drivetrain: {
       ...base.drivetrain,
       ...override.drivetrain,
-      gearMeshRatios: override.drivetrain?.gearMeshRatios ?? base.drivetrain.gearMeshRatios,
+      gearMeshRatios:
+        override.drivetrain?.gearMeshRatios && override.drivetrain.gearMeshRatios.length > 0
+          ? override.drivetrain.gearMeshRatios
+          : base.drivetrain.gearMeshRatios,
     },
     shifts: {
       ...base.shifts,
       ...override.shifts,
-      upshiftSamples: override.shifts?.upshiftSamples ?? base.shifts.upshiftSamples,
-      downshiftSamples: override.shifts?.downshiftSamples ?? base.shifts.downshiftSamples,
+      upshiftSamples:
+        override.shifts?.upshiftSamples && override.shifts.upshiftSamples.length > 0
+          ? override.shifts.upshiftSamples
+          : base.shifts.upshiftSamples,
+      downshiftSamples:
+        override.shifts?.downshiftSamples && override.shifts.downshiftSamples.length > 0
+          ? override.shifts.downshiftSamples
+          : base.shifts.downshiftSamples,
     },
     hybrid: {
       ...base.hybrid,
@@ -1125,23 +1121,79 @@ export function mergeVehicleAudioManifest(
   };
 }
 
+import engineOrders from './engine-orders.json';
+
+type AudioFamilyKey = keyof typeof engineOrders;
+
+export function getAudioFamilyForVehicle(entry: VehicleCatalogEntry): AudioFamilyKey | null {
+  if (entry.audioProfile?.architecture==='v12') return null;
+  const id = entry.id.toLowerCase();
+  if (entry.category === 'f1' || id.endsWith('_2026')) return 'f1_v6t_hybrid';
+  if (id === 'cadillac_v_series_r' || id === 'bmw_m_hybrid_v8') return 'hypercar_v8_crossplane';
+  if (id === 'porsche_963_lmdh' || id === 'lamborghini_sc63') {
+    return 'hypercar_v8_flatplane';
+  }
+  if (
+    id === 'ferrari_499p' ||
+    id === 'ferrari_296_gt3' ||
+    id === 'toyota_gr010' ||
+    id === 'acura_arx_06' ||
+    id === 'alpine_a424' ||
+    id === 'peugeot_9x8_2024'
+  ) {
+    return 'hypercar_v6t_ferrari';
+  }
+  if (id === 'oreca_07_gibson' || id === 'ligier_js_p320') return 'lmp_v8_gibson';
+  if (id === 'porsche_911_rsr_19_992' || id === 'porsche_718_cayman_gt4_rs') return 'gt3_flat6';
+  if (id === 'lamborghini_huracan_gt3_evo2' || id === 'audi_r8_lms_gt3_evo2') return 'gt3_v10';
+  if (id === 'aston_martin_vantage_gt3_evo' || id === 'lexus_rc_f_gt3' || id === 'mercedes_amg_gt3_evo' || id === 'ford_mustang_gt3') return 'gt3_v8_crossplane';
+  if (id === 'corvette_z06_gt3_r' || id === 'mclaren_720s_gt3_evo') {
+    return 'gt3_v8_flatplane';
+  }
+  return 'gt3_v6_i6_turbo';
+}
+
 export function resolveVehicleAudioManifest(
   entry: VehicleCatalogEntry,
   jsonOverride?: DeepPartialManifest | null
 ): VehicleAudioManifest {
   const base = createDefaultManifestForVehicle(entry);
   const codeOverride = VEHICLE_AUDIO_MANIFESTS[entry.id];
-  const withCode = mergeVehicleAudioManifest(base, codeOverride);
-  return mergeVehicleAudioManifest(withCode, jsonOverride);
+  const manifest = mergeVehicleAudioManifest(mergeVehicleAudioManifest(base, codeOverride), jsonOverride);
+  // Even legacy per-car overrides must not start an RPM loop alongside the crank.
+  manifest.engine.redlineRpm = entry.engine.redlineRpm;
+  manifest.engine.limiterRpm = entry.engine.limiterRpm;
+  manifest.engine.onThrottleSamples = [];
+  manifest.engine.offThrottleSamples = [];
+  manifest.engine.revUpSamples = [];
+  manifest.engine.revDownSamples = [];
+  manifest.drivetrain.whineSampleUrl = undefined;
+  const family = getAudioFamilyForVehicle(entry);
+  if (family) {
+    manifest.orderFamily = family;
+    const root = '/assets/audio/' + family;
+    manifest.shifts.upshiftSamples = [root + '/upshift.wav'];
+    manifest.shifts.downshiftSamples = [root + '/downshift.wav'];
+  }
+  return manifest;
 }
 
+// Estimated V12 response. No matching reference recording in the project.
+const v12Orders = {
+  on: [[1800,.85,.36,.24,.12],[5500,.73,.5,.38,.25],[9500,.55,.58,.49,.32]],
+  off: [[1800,.91,.32,.12,.07],[9500,.81,.4,.22,.14]],
+};
+
 export interface WorkletEngineConfig {
+  recording?: ReturnType<typeof recordingConfig>;
+  orders?: { on: number[][]; off: number[][] };
   vehicleId: string;
   cylinders: number;
   firingAnglesDeg: number[];       // length === cylinders, values in [0, 720)
   cylinderBanks: number[];         // length === cylinders, 0 = Left bank, 1 = Right bank
   idleRpm: number;
   redlineRpm: number;
+  limiterRpm: number;
   headerLeftMs: number;            // primary L header delay (1.4 - 3.6 ms)
   headerRightMs: number;           // primary R header delay (slight asymmetry for boxer/cross-plane)
   collectorMs: number;             // collector + tailpipe waveguide delay (2.0 - 5.5 ms)
@@ -1198,16 +1250,16 @@ export function buildWorkletVehicleConfig(
   let collectorMs = clampWorklet(4.25 / Math.sqrt(formantRatio), 2.75, 5.8);
   let headerFeedback = -0.32;
   let collectorFeedback = -0.39;
-  let pipeDampingHz = clampWorklet(2550 + (fb.formantHz - 750) * 0.85, 2400, 4100);
+  let pipeDampingHz = clampWorklet(3600 + (fb.formantHz - 750) * 1.15, 3400, 5600);
   let intakeHelmholtzHz = clampWorklet(fb.intakeResonanceHz * 0.72, 260, 1450);
-  let exhaustFormantHz = clampWorklet(fb.formantHz * 0.68, 380, 2100);
+  let exhaustFormantHz = clampWorklet(fb.formantHz * 0.72, 420, 2250);
   let exhaustFormantQ = clampWorklet(fb.formantQ, 1.2, 3.0);
-  let micCrunchDrive = clampWorklet(1.18 + (fb.waveshaperDrive - 12) * 0.03, 1.15, 1.85);
+  let micCrunchDrive = clampWorklet(1.22 + (fb.waveshaperDrive - 12) * 0.03, 1.18, 1.85);
   let combustionSharpness = sharpnessFromDrive;
-  let intakePresence = clampWorklet(0.72 + fb.revUpGain * 1.25, 0.52, 1.25);
-  let straightCutGain = dt.straightCutGain;
-  let overrunChatterGain = dt.overrunChatterGain;
-  let gearLowPassHz = Math.min(dt.lowPassCutoffHz, 3600);
+  let intakePresence = clampWorklet(0.76 + fb.revUpGain * 1.25, 0.56, 1.25);
+  let straightCutGain = clampWorklet(dt.straightCutGain * 0.52, 0.18, 0.62);
+  let overrunChatterGain = clampWorklet(dt.overrunChatterGain * 0.58, 0.18, 0.60);
+  let gearLowPassHz = Math.min(dt.lowPassCutoffHz, 3400);
 
   if (vehicleId === 'porsche_911_rsr_19_992') {
     // Calibrated directly to Driver's Eye Porsche 911 GT3 R Nordschleife onboard:
@@ -1221,16 +1273,16 @@ export function buildWorkletVehicleConfig(
     collectorMs = 3.85;
     headerFeedback = -0.34;
     collectorFeedback = -0.40;
-    pipeDampingHz = 3400;
+    pipeDampingHz = 4400;
     intakeHelmholtzHz = 410;
-    exhaustFormantHz = 1180;
+    exhaustFormantHz = 1220;
     exhaustFormantQ = 1.85;
-    micCrunchDrive = 1.52;
-    combustionSharpness = 1.08;
+    micCrunchDrive = 1.54;
+    combustionSharpness = 1.10;
     intakePresence = 1.24;
-    straightCutGain = 0.88;
-    overrunChatterGain = 0.82;
-    gearLowPassHz = 3400;
+    straightCutGain = 0.52;
+    overrunChatterGain = 0.54;
+    gearLowPassHz = 3200;
   } else if (arch === 'flat6') {
     cylinders = 6;
     firingAnglesDeg = [0, 120, 240, 360, 480, 600];
@@ -1241,7 +1293,7 @@ export function buildWorkletVehicleConfig(
     collectorMs = clampWorklet(3.9 / Math.sqrt(formantRatio), 3.05, 4.75);
     headerFeedback = -0.33;
     collectorFeedback = -0.40;
-    pipeDampingHz = 3300;
+    pipeDampingHz = 4350;
     combustionSharpness = 1.05;
     intakePresence = 1.16;
   } else if (arch === 'v8flat') {
@@ -1254,7 +1306,7 @@ export function buildWorkletVehicleConfig(
     collectorMs = 3.55;
     headerFeedback = -0.35;
     collectorFeedback = -0.42;
-    pipeDampingHz = 3650;
+    pipeDampingHz = 4850;
     combustionSharpness = 1.12;
     intakePresence = 1.08;
     micCrunchDrive = 1.50;
@@ -1270,7 +1322,13 @@ export function buildWorkletVehicleConfig(
     collectorMs = isHighRevLmp2 ? 3.72 : clampWorklet(4.75 + (950 - Math.min(950, fb.formantHz)) * 0.0018, 4.3, 5.6);
     headerFeedback = -0.34;
     collectorFeedback = -0.42;
-    pipeDampingHz = isHighRevLmp2 ? 3550 : 2750;
+    pipeDampingHz = isHighRevLmp2 ? 4700 : 3850;
+    if (vehicleId === 'cadillac_v_series_r') {
+      // Retain the bank rumble without burying the exhaust edge under 500 Hz.
+      exhaustFormantHz = 1150;
+      pipeDampingHz = 5100;
+      exhaustFormantQ = 2.7;
+    }
     combustionSharpness = isHighRevLmp2 ? 1.12 : 1.02;
     micCrunchDrive = isHighRevLmp2 ? 1.50 : 1.46;
   } else if (arch === 'v8turbo') {
@@ -1287,9 +1345,19 @@ export function buildWorkletVehicleConfig(
     collectorMs = isFlatPlaneTurbo ? 3.85 : 4.85;
     headerFeedback = -0.30;
     collectorFeedback = -0.37;
-    pipeDampingHz = clampWorklet(2650 + (fb.formantHz - 800) * 0.65, 2400, 3450);
+    pipeDampingHz = clampWorklet(3650 + (fb.formantHz - 800) * 0.90, 3400, 4550);
     combustionSharpness = 0.90;
     micCrunchDrive = 1.40;
+  } else if (arch === 'v12') {
+    cylinders = 12;
+    firingAnglesDeg = Array.from({length:12}, (_,i)=>i*60);
+    cylinderBanks = firingAnglesDeg.map((_,i)=>i%2);
+    headerLeftMs = 2.05;
+    headerRightMs = 2.12;
+    collectorMs = 3.05;
+    pipeDampingHz = 5600;
+    combustionSharpness = 1.1;
+    turboFactor = 0;
   } else if (arch === 'v10na') {
     cylinders = 10;
     // Odd-fire 54° / 90° V10 crank intervals
@@ -1301,7 +1369,7 @@ export function buildWorkletVehicleConfig(
     collectorMs = 3.25;
     headerFeedback = -0.35;
     collectorFeedback = -0.42;
-    pipeDampingHz = 3950;
+    pipeDampingHz = 5200;
     combustionSharpness = 1.12;
     intakePresence = 1.12;
     micCrunchDrive = 1.48;
@@ -1315,8 +1383,8 @@ export function buildWorkletVehicleConfig(
     collectorMs = clampWorklet(3.75 / Math.sqrt(formantRatio), 2.7, 4.7);
     headerFeedback = -0.31;
     collectorFeedback = -0.38;
-    pipeDampingHz = clampWorklet(2750 + (fb.formantHz - 1000) * 0.75, 2450, 3900);
-    combustionSharpness = vehicleId === 'formula_apex_2026' ? 1.05 : 0.92;
+    pipeDampingHz = clampWorklet(3850 + (fb.formantHz - 1000) * 0.95, 3500, 5200);
+    combustionSharpness = vehicleId === 'redbull_rb22_2026' ? 1.05 : 0.92;
     micCrunchDrive = 1.35;
   } else if (arch === 'inline6turbo') {
     cylinders = 6;
@@ -1329,7 +1397,7 @@ export function buildWorkletVehicleConfig(
     collectorMs = clampWorklet(4.55 / Math.sqrt(formantRatio), 3.6, 5.5);
     headerFeedback = -0.29;
     collectorFeedback = -0.36;
-    pipeDampingHz = 2650;
+    pipeDampingHz = 3650;
     combustionSharpness = 0.88;
     micCrunchDrive = 1.34;
   } else {
@@ -1342,11 +1410,14 @@ export function buildWorkletVehicleConfig(
 
   return {
     vehicleId,
+    recording: recordingConfig(manifest, cylinders),
+    orders: manifest.orderFamily ? engineOrders[manifest.orderFamily] : arch === 'v12' ? v12Orders : undefined,
     cylinders,
     firingAnglesDeg,
     cylinderBanks,
     idleRpm: manifest.engine.idleRpm,
     redlineRpm: manifest.engine.redlineRpm,
+    limiterRpm: manifest.engine.limiterRpm,
     headerLeftMs: Number(headerLeftMs.toFixed(3)),
     headerRightMs: Number(headerRightMs.toFixed(3)),
     collectorMs: Number(collectorMs.toFixed(3)),

@@ -1,4 +1,8 @@
+import { buildGrid, fieldLabels, gridModes, driverIndex, type FieldMode, type Grid, type GridMode } from '../gameplay/ai-grid';
+import { getRollingStartProfile, resolveStartFormat, type StartFormatPreference } from '../gameplay/race-start';
+import { VehicleRegistry } from '../../common/vehicle-registry';
 import { CarSetup, TrackMode, WeatherCondition } from '../../common/types';
+import { formatWeatherLabel } from '../../common/weather-system';
 import {
   CAR_CONTENT,
   DEFAULT_CAR_ID,
@@ -9,19 +13,11 @@ import {
   isDevOnlyTrack,
 } from '../../common/content-registry';
 import {
-  CustomLiveryConfig,
-  CustomLiveryPattern,
-  LiveryTheme,
   PRESET_LIVERIES,
-  buildCustomLiveryTheme,
-  customConfigFromLivery,
   getCompatibleLiveryIndices,
   getDefaultLiveryIndexForVehicle,
   isLiveryCompatibleWithVehicle,
-  loadSavedCustomLivery,
-  saveCustomLivery,
 } from '../render/livery-system';
-import { ColorWheelWidget } from './color-wheel';
 import type { ProjectedTrackPin, ShowroomStageMode } from '../render/showroom-stage';
 import { DriverManager } from '../auth/driver-manager';
 import { isDeveloperTag } from '../../common/auth/driver-types';
@@ -45,10 +41,13 @@ export interface MainMenuOptions {
     timeOfDayHours: number,
     lapCount: number,
     mode: string,
-    vehicleId: string
+    vehicleId: string,
+    timeScale?: number,
+    aiPreview?: Grid,
+    runQualifying?: boolean,
+    startPreference?: StartFormatPreference
   ) => void;
   onLiveryChanged: (liveryIndex: number, carNumber: string) => void;
-  onCustomLiveryChanged?: (theme: LiveryTheme | null, carNumber: string) => void;
   onTireCompoundChanged?: (compound: CarSetup['tireCompound'], vehicleId: string) => void;
   getActiveTireCompound?: (vehicleId?: string) => CarSetup['tireCompound'];
   onCarChanged?: (vehicleId: string) => void;
@@ -97,7 +96,7 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#039;');
 }
 
-const CAR_CLASS_FILTERS = ['ALL', 'GT3', 'HYPERCAR', 'F1', 'LMP2', 'GT4'] as const;
+const CAR_CLASS_FILTERS = ['ALL', 'F1', 'HYPERCAR', 'LMP', 'GT3', 'GT4'] as const;
 const TRACK_DISCIPLINE_FILTERS = ['ALL', 'F1 / GP', 'ENDURANCE', 'GT / SPRINT', 'IMSA / US'] as const;
 const MENU_COMPOUND_OPTIONS: ReadonlyArray<{ id: CarSetup['tireCompound']; label: string; color: string }> = [
   { id: 'slick_soft', label: 'SOFT', color: '#ef4444' },
@@ -105,20 +104,6 @@ const MENU_COMPOUND_OPTIONS: ReadonlyArray<{ id: CarSetup['tireCompound']; label
   { id: 'slick_hard', label: 'HARD', color: '#f8fafc' },
   { id: 'intermediate', label: 'INTER', color: '#22c55e' },
   { id: 'wet', label: 'WET', color: '#38bdf8' },
-];
-type CustomColorChannel = 'primaryColor' | 'secondaryColor' | 'accentColor' | 'rimColor';
-const CUSTOM_CHANNELS: ReadonlyArray<{ key: CustomColorChannel; label: string }> = [
-  { key: 'primaryColor', label: 'BASE' },
-  { key: 'secondaryColor', label: 'STRIPE' },
-  { key: 'accentColor', label: 'ACCENT' },
-  { key: 'rimColor', label: 'RIMS' },
-];
-const CUSTOM_PATTERNS: ReadonlyArray<{ id: CustomLiveryPattern; label: string }> = [
-  { id: 'stripes', label: 'STRIPES' },
-  { id: 'stealth', label: 'AERO CUT' },
-  { id: 'grello', label: 'CHEVRON' },
-  { id: 'weissach', label: 'WEISSACH' },
-  { id: 'rothmans', label: 'TWO-TONE' },
 ];
 
 function matchesTrackFilter(track: TrackContent, filter: string): boolean {
@@ -140,7 +125,7 @@ function matchesCarFilter(carClass: string, category: string, filter: string): b
   if (filter === 'GT3') return cls.includes('GT3') || cls.includes('GTE') || cls === 'RSR';
   if (filter === 'HYPERCAR') return cls.includes('LMH') || cls.includes('LMDH') || cls === 'GTP' || cat.includes('HYPERCAR');
   if (filter === 'F1') return cls.includes('F1') || cat.includes('FORMULA');
-  if (filter === 'LMP2') return cls.includes('LMP');
+  if (filter === 'LMP' || filter === 'LMP2') return cls.includes('LMP');
   if (filter === 'GT4') return cls.includes('GT4');
   return true;
 }
@@ -167,17 +152,98 @@ export class MainMenu {
   private selectedCarId: string = DEFAULT_CAR_ID;
   private carPreviewIndex = Math.max(0, CAR_CONTENT.findIndex((car) => car.id === DEFAULT_CAR_ID));
   private carClassFilter: string = 'ALL';
+  private carSearchQuery: string = '';
+  private isGarageDrawerOpen = true;
   private selectedLiveryIndex = 0;
-  private customLiveryOpen = false;
-  private customLiveryActive = false;
-  private activeCustomChannel: CustomColorChannel = 'primaryColor';
-  private customLiveryConfig: CustomLiveryConfig = customConfigFromLivery(PRESET_LIVERIES[0]);
-  private colorWheelWidget: ColorWheelWidget | null = null;
   private selectedCarNumber: string = PRESET_LIVERIES[0].carNumber;
   private selectedMode = 'quick_race';
+  private aiMode: GridMode = 'off';
+  private qualiMode: 'skip' | 'live' = 'skip';
+  private startPreference: StartFormatPreference = 'auto';
+  private aiSeed = 25;
+  private rotateDrivers = false;
+  private contact = true;
+  private limits = false;
+  private aiSeat?: number;
+
+  private selectedGrid(): Grid | undefined {
+    if (this.selectedMode !== 'quick_race' || this.aiMode === 'off' ||
+        !gridModes(this.selectedCarId,this.selectedTrack).includes(this.aiMode)) return;
+    const grid = buildGrid(this.aiMode,this.selectedCarId,this.aiSeed,
+      ['light_rain','heavy_rain','drizzle','storm'].includes(this.selectedWeather));
+    if (this.aiSeat !== undefined && (grid.entries[this.aiSeat]?.division === grid.entries[grid.playerSlot].division ||
+        (grid.entries[grid.playerSlot].division==='GTD PRO' && grid.entries[this.aiSeat]?.division==='GTD'))) {
+      grid.entries[grid.playerSlot].player = false;
+      grid.playerSlot = this.aiSeat;
+      grid.entries[grid.playerSlot].player = true;
+    }
+    grid.contact = this.contact;
+    grid.limits = this.limits;
+    grid.rotate = this.rotateDrivers && this.selectedLapCount>=3;
+    return grid;
+  }
+
+  private openGridPreview() {
+    const grid = this.selectedGrid();
+    if (!grid) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'ai-roster';
+    const division = grid.entries[grid.playerSlot].division;
+    const eligible = (name:string) => name===division || (name.startsWith('GTD') && division.startsWith('GTD'));
+    const historical = grid.mode === 'spa25';
+    const endurance = grid.mode === 'wec' || grid.mode === 'imsa';
+    const schedule = (entry: Grid['entries'][number]) => {
+      const counts = entry.crew.map(()=>0);
+      for (let lap=0;lap<this.selectedLapCount;lap++) counts[grid.rotate ? driverIndex(entry.minutes,this.selectedLapCount,lap) : 0]++;
+      return entry.crew.map((d,j)=>counts[j] ? d.tag+(endurance?' · '+d.rating+' / '+counts[j]+'L':''):'').filter(Boolean).join(' → ');
+    };
+    dialog.innerHTML = `
+      <header><strong>${historical ? 'SPA 2025 · QUALIFYING' : 'STARTING GRID'}</strong>
+        <button type="button" data-close>DONE</button></header>
+      <p>Select a seat in ${division.startsWith('GTD')?'GTD or GTD Pro':division}. You replace its driver for the whole race. Unranked race.</p>
+      <p>${historical ? '2025 Belgian GP qualifying before penalties. Q1 fastest 1:41.010 · 107% threshold 1:48.081. Estimated team pace, shared car model.' :
+        'Simulated qualifying · shared performance by class.'}
+      ${endurance ? ' Bronze / Silver / Gold / Platinum ratings. Driver changes use whole laps.' : ''}</p>
+      <div class="grid-rules">
+      <label><input type="checkbox" id="ai-contact" ${grid.contact?'checked':''}> Car-to-car contact</label>
+      <label><input type="checkbox" id="ai-limits" ${grid.limits?'checked':''}> Track limits · 3 strikes, 5s half throttle on straights</label>
+      ${endurance?`<label class="ai-swap"><input type="checkbox" id="ai-swap" ${grid.rotate?'checked':''} ${this.selectedLapCount<3?'disabled':''}> Rotate AI drivers · 3+ laps</label>`:''}
+      </div><table><thead><tr><th>Grid</th><th>Class</th><th>Team</th><th>Drivers in order</th><th>${historical?'Session':'Class gap'}</th></tr></thead><tbody>
+      ${grid.entries.map((e,i)=>{
+        const first = grid.entries.find(row=>row.division===e.division)!;
+        const time = historical ? 'Q'+e.phase+' · '+Math.floor(e.qualifyingMs/60000)+':'+((e.qualifyingMs%60000)/1000).toFixed(3).padStart(6,'0') :
+          '+'+((e.qualifyingMs/first.qualifyingMs-1)*100).toFixed(2)+'%';
+        return `<tr class="${e.player?'picked':''}"><td><label><input type="radio" name="ai-seat" value="${i}" ${e.player?'checked':''} ${!eligible(e.division)?'disabled':''}> P${i+1}</label></td>
+          <td>${e.division}</td><td>${e.team}${endurance?' · '+e.tier:''}</td><td>${schedule(e)}</td><td>${time}</td></tr>`;
+      }).join('')}</tbody></table>
+      ${historical?'':'<button type="button" data-reroll>RUN QUALIFYING AGAIN</button>'}`;
+    dialog.querySelector('[data-close]')?.addEventListener('click',()=>dialog.close());
+    dialog.querySelector('[data-reroll]')?.addEventListener('click',()=>{
+      this.aiSeed++;
+      this.aiSeat = undefined;
+      dialog.close();
+      this.openGridPreview();
+    });
+    dialog.querySelector('#ai-contact')?.addEventListener('change',()=>{ this.contact=!this.contact; });
+    dialog.querySelector('#ai-limits')?.addEventListener('change',()=>{ this.limits=!this.limits; });
+    dialog.querySelector('#ai-swap')?.addEventListener('change',()=>{
+      this.rotateDrivers = !this.rotateDrivers;
+      dialog.close();
+      this.openGridPreview();
+    });
+    dialog.querySelectorAll<HTMLInputElement>('input[name=ai-seat]').forEach(input=>input.onchange=()=>{
+      this.aiSeat = Number(input.value);
+      dialog.querySelector('.picked')?.classList.remove('picked');
+      input.closest('tr')?.classList.add('picked');
+    });
+    dialog.onclose=()=>dialog.remove();
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
   private selectedLapCount = 3;
   private selectedWeather: WeatherCondition = 'clear';
   private selectedTimeOfDay: number = 19.5;
+  private selectedTimeScale: number = 0;
   private isTrackMotionPaused = false;
 
   // Pooled DOM refs for zero-churn 3D track label updates
@@ -413,6 +479,11 @@ export class MainMenu {
     const weather = isTimeTrial ? 'clear' : this.selectedWeather;
     const timeOfDay = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
 
+    const isSpaLiveQuali =
+      this.selectedMode === 'quick_race' &&
+      this.selectedTrack === TrackMode.SPA_FRANCORCHAMPS &&
+      this.qualiMode === 'live';
+
     this.options.onStartRace(
       this.selectedTrack,
       this.selectedLiveryIndex,
@@ -421,7 +492,11 @@ export class MainMenu {
       timeOfDay,
       this.selectedLapCount,
       this.selectedMode,
-      this.selectedCarId
+      this.selectedCarId,
+      isTimeTrial ? 0 : this.selectedTimeScale,
+      this.selectedGrid(),
+      isSpaLiveQuali,
+      this.startPreference
     );
   }
 
@@ -444,11 +519,9 @@ export class MainMenu {
 
   public selectLivery(index: number): void {
     if (index < 0 || index >= PRESET_LIVERIES.length) return;
-    this.customLiveryActive = false;
     this.selectedLiveryIndex = index;
     const liv = PRESET_LIVERIES[index];
     this.selectedCarNumber = liv.carNumber;
-    this.options.onCustomLiveryChanged?.(null, this.selectedCarNumber);
     this.options.onLiveryChanged(index, this.selectedCarNumber);
 
     const titleEl = this.rootElement.querySelector('#menu-active-livery-name');
@@ -459,7 +532,6 @@ export class MainMenu {
       const btnIdx = Number(btn.getAttribute('data-livery-idx') || '-1');
       btn.classList.toggle('livery-swatch-active', btnIdx === index);
     });
-    this.rootElement.querySelector('#menu-custom-livery-toggle')?.classList.remove('is-active');
 
     this.syncCarNumberUI(true);
   }
@@ -469,38 +541,13 @@ export class MainMenu {
     return preview && preview.status === 'available' ? preview.id : this.selectedCarId;
   }
 
-  private applyAndNotifyCustomLivery(carId: string): void {
-    this.customLiveryActive = true;
-    saveCustomLivery(carId, this.customLiveryConfig);
-    const theme = buildCustomLiveryTheme(this.customLiveryConfig, carId, this.selectedCarNumber);
-    this.options.onCustomLiveryChanged?.(theme, this.selectedCarNumber);
-
-    const titleEl = this.rootElement.querySelector('#menu-active-livery-name');
-    if (titleEl) titleEl.textContent = theme.name;
-    this.rootElement.querySelectorAll('.livery-swatch-btn').forEach((btn) => btn.classList.remove('livery-swatch-active'));
-    this.rootElement.querySelector('#menu-custom-livery-toggle')?.classList.add('is-active');
-    this.syncCustomChannelPips();
-  }
-
-  private syncCustomChannelPips(): void {
-    this.rootElement.querySelectorAll<HTMLElement>('[data-custom-channel]').forEach((btn) => {
-      const ch = btn.dataset.customChannel as CustomColorChannel | undefined;
-      if (!ch) return;
-      btn.classList.toggle('is-active', ch === this.activeCustomChannel);
-      const pip = btn.querySelector<HTMLElement>('.custom-channel-pip');
-      const hexEl = btn.querySelector<HTMLElement>('.custom-channel-hex');
-      const col = this.customLiveryConfig[ch];
-      if (pip) pip.style.background = col;
-      if (hexEl) hexEl.textContent = col.toUpperCase();
-    });
-  }
-
   private renderCompatibleSwatchesMarkup(carId: string, carClass?: string): string {
     const indices = getCompatibleLiveryIndices(carId, carClass);
-    const presetButtons = indices
+    if (indices.length <= 1) return '';
+    return indices
       .map((idx) => {
         const liv = PRESET_LIVERIES[idx];
-        const isActive = !this.customLiveryActive && idx === this.selectedLiveryIndex;
+        const isActive = idx === this.selectedLiveryIndex;
         return `
                     <button
                       class="livery-swatch-btn ${isActive ? 'livery-swatch-active' : ''}"
@@ -513,52 +560,6 @@ export class MainMenu {
                   `;
       })
       .join('');
-    const customToggle = `
-      <button
-        id="menu-custom-livery-toggle"
-        class="livery-custom-toggle-btn ${this.customLiveryActive || this.customLiveryOpen ? 'is-active' : ''}"
-        type="button"
-        aria-expanded="${this.customLiveryOpen ? 'true' : 'false'}"
-        title="Custom 4-Color Wheel Studio"
-      >
-        <span class="custom-wheel-mini-icon" aria-hidden="true"></span>
-        <span>CUSTOM</span>
-      </button>
-    `;
-    return presetButtons + customToggle;
-  }
-
-  private renderCustomLiveryStudioMarkup(): string {
-    if (!this.customLiveryOpen) return '';
-    return `
-      <div class="custom-livery-studio" id="custom-livery-studio">
-        <div class="custom-channel-tabs">
-          ${CUSTOM_CHANNELS.map((ch) => {
-            const val = this.customLiveryConfig[ch.key];
-            return `
-              <button type="button" class="custom-channel-btn ${ch.key === this.activeCustomChannel ? 'is-active' : ''}" data-custom-channel="${ch.key}">
-                <span class="custom-channel-pip" style="background:${val}" aria-hidden="true"></span>
-                <span class="custom-channel-name">${ch.label}</span>
-                <span class="custom-channel-hex">${val.toUpperCase()}</span>
-              </button>
-            `;
-          }).join('')}
-        </div>
-        <div id="custom-livery-wheel-host"></div>
-        <div class="custom-livery-meta-controls">
-          <div class="custom-pattern-row" role="group" aria-label="Livery Pattern">
-            ${CUSTOM_PATTERNS.map(
-              (p) => `<button type="button" class="custom-mini-pill ${this.customLiveryConfig.decalType === p.id ? 'is-active' : ''}" data-custom-pattern="${p.id}">${p.label}</button>`
-            ).join('')}
-          </div>
-          <div class="custom-finish-row">
-            <button type="button" class="custom-mini-pill ${this.customLiveryConfig.carbonFinish === 'matte' ? 'is-active' : ''}" data-custom-finish="matte">MATTE</button>
-            <button type="button" class="custom-mini-pill ${this.customLiveryConfig.carbonFinish === 'gloss' ? 'is-active' : ''}" data-custom-finish="gloss">GLOSS</button>
-            <button type="button" class="custom-mini-pill is-reset" id="custom-livery-seed-btn" title="Copy current preset colors">RESET PRESET</button>
-          </div>
-        </div>
-      </div>
-    `;
   }
 
   private renderTyreCompoundRowMarkup(carId: string): string {
@@ -586,25 +587,13 @@ export class MainMenu {
       this.options.onLiveryChanged(this.selectedLiveryIndex, this.selectedCarNumber);
     }
 
-    const savedCustom = loadSavedCustomLivery(car.id);
-    if (savedCustom) {
-      this.customLiveryConfig = savedCustom;
-      this.customLiveryActive = true;
-      this.options.onCustomLiveryChanged?.(
-        buildCustomLiveryTheme(savedCustom, car.id, this.selectedCarNumber),
-        this.selectedCarNumber
-      );
-    } else {
-      this.customLiveryActive = false;
-      this.customLiveryConfig = customConfigFromLivery(
-        PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]
-      );
-      this.options.onCustomLiveryChanged?.(null, this.selectedCarNumber);
-    }
-
-    const swatchContainer = this.rootElement.querySelector('.studio-swatches');
+    const swatchContainer = this.rootElement.querySelector('.studio-swatches') as HTMLElement | null;
     if (swatchContainer) {
-      swatchContainer.innerHTML = this.renderCompatibleSwatchesMarkup(car.id, car.class);
+      const html = this.renderCompatibleSwatchesMarkup(car.id, car.class);
+      swatchContainer.innerHTML = html;
+      swatchContainer.style.display = html ? '' : 'none';
+      const labelEl = this.rootElement.querySelector('.ac-strip-label');
+      if (labelEl) labelEl.textContent = html ? 'LIVERY' : 'NUMBER';
       this.bindLiveryAndCustomEvents(car.id);
     }
     const tyreHost = this.rootElement.querySelector('#menu-tyre-compound-row');
@@ -616,12 +605,8 @@ export class MainMenu {
     }
     const titleEl = this.rootElement.querySelector('#menu-active-livery-name');
     if (titleEl) {
-      titleEl.textContent = this.customLiveryActive
-        ? 'Custom Studio Wrap'
-        : (PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]).name;
+      titleEl.textContent = (PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]).name;
     }
-    this.colorWheelWidget?.setColor(this.customLiveryConfig[this.activeCustomChannel]);
-    this.syncCustomChannelPips();
     this.syncCarNumberUI(true);
   }
 
@@ -639,81 +624,6 @@ export class MainMenu {
         }
       });
     });
-
-    this.rootElement.querySelector('#menu-custom-livery-toggle')?.addEventListener('click', () => {
-      const targetCarId = this.getDisplayedCarId();
-      this.customLiveryOpen = !this.customLiveryOpen;
-      if (this.customLiveryOpen && !this.customLiveryActive) {
-        this.customLiveryConfig =
-          loadSavedCustomLivery(targetCarId) ??
-          customConfigFromLivery(PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]);
-        this.applyAndNotifyCustomLivery(targetCarId);
-      }
-      this.render();
-      this.bindEvents();
-    });
-
-    const wheelHost = this.rootElement.querySelector('#custom-livery-wheel-host') as HTMLElement | null;
-    if (this.customLiveryOpen && wheelHost) {
-      this.colorWheelWidget = new ColorWheelWidget(
-        wheelHost,
-        this.customLiveryConfig[this.activeCustomChannel],
-        (hex) => {
-          const activeCarId = this.getDisplayedCarId();
-          this.customLiveryConfig[this.activeCustomChannel] = hex;
-          if (this.activeCustomChannel === 'accentColor') {
-            this.customLiveryConfig.caliperColor = hex;
-          }
-          this.applyAndNotifyCustomLivery(activeCarId);
-        }
-      );
-
-      this.rootElement.querySelectorAll<HTMLButtonElement>('[data-custom-channel]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const ch = btn.dataset.customChannel as CustomColorChannel | undefined;
-          if (!ch) return;
-          this.activeCustomChannel = ch;
-          this.colorWheelWidget?.setColor(this.customLiveryConfig[ch]);
-          this.syncCustomChannelPips();
-        });
-      });
-
-      this.rootElement.querySelectorAll<HTMLButtonElement>('[data-custom-pattern]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const pattern = btn.dataset.customPattern as CustomLiveryPattern | undefined;
-          if (!pattern) return;
-          this.customLiveryConfig.decalType = pattern;
-          this.rootElement.querySelectorAll('[data-custom-pattern]').forEach((b) =>
-            b.classList.toggle('is-active', b === btn)
-          );
-          this.applyAndNotifyCustomLivery(this.getDisplayedCarId());
-        });
-      });
-
-      this.rootElement.querySelectorAll<HTMLButtonElement>('[data-custom-finish]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const finish = btn.dataset.customFinish === 'matte' ? 'matte' : 'gloss';
-          this.customLiveryConfig.carbonFinish = finish;
-          this.rootElement.querySelectorAll('[data-custom-finish]').forEach((b) =>
-            b.classList.toggle('is-active', b === btn)
-          );
-          this.applyAndNotifyCustomLivery(this.getDisplayedCarId());
-        });
-      });
-
-      this.rootElement.querySelector('#custom-livery-seed-btn')?.addEventListener('click', () => {
-        const activeCarId = this.getDisplayedCarId();
-        this.customLiveryConfig = customConfigFromLivery(
-          PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0]
-        );
-        this.colorWheelWidget?.setColor(this.customLiveryConfig[this.activeCustomChannel]);
-        this.applyAndNotifyCustomLivery(activeCarId);
-        this.render();
-        this.bindEvents();
-      });
-    } else {
-      this.colorWheelWidget = null;
-    }
 
     this.rootElement.querySelectorAll<HTMLButtonElement>('[data-menu-compound]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1158,7 +1068,7 @@ export class MainMenu {
 
   private renderTrackCardVisual(track: TrackContent): string {
     if (track.mapAsset) {
-      return `<img class="track-card-map-img" src="${escapeHtml(track.mapAsset)}" alt="${escapeHtml(track.name)} circuit layout" loading="lazy" draggable="false" />`;
+      return `<img class="track-card-map-img" src="${escapeHtml(track.mapAsset)}" alt="${escapeHtml(track.name)} circuit layout" draggable="false" />`;
     }
     return `
       <svg class="track-card-map-fallback" viewBox="0 0 200 124" aria-hidden="true">
@@ -1172,19 +1082,22 @@ export class MainMenu {
 
   private renderTrackFlashcard(item: TrackContent): string {
     const isSelected = item.id === this.selectedTrack;
+    const isUnderDev = item.status === 'under-development';
     const disciplineLabel = item.devOnly ? `[DEV] ${item.discipline}` : item.discipline;
     return `
       <button
-        class="track-flashcard ${isSelected ? 'is-selected' : ''}"
+        class="track-flashcard ${isSelected ? 'is-selected' : ''} ${isUnderDev ? 'is-under-dev' : ''}"
         type="button"
-        data-track-inspect="${item.id}"
-        style="--track-accent: ${item.accent};"
+        ${isUnderDev ? 'disabled aria-disabled="true"' : `data-track-inspect="${item.id}"`}
+        style="--track-accent: ${isUnderDev ? '#64748b' : item.accent};"
       >
         <div class="track-card-hero" style="background: ${item.gradient};">
           <div class="track-card-badges">
             <span class="track-card-discipline">${escapeHtml(disciplineLabel)}</span>
             ${
-              isSelected
+              isUnderDev
+                ? `<span class="track-card-dev-badge">UNDER DEVELOPMENT</span>`
+                : isSelected
                 ? `
                   <span class="track-card-selected-badge">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1237,10 +1150,10 @@ export class MainMenu {
             </div>
           </div>
 
-          <p class="track-card-desc">${escapeHtml(item.description)}</p>
+          <p class="track-card-desc">${escapeHtml(isUnderDev && item.statusNote ? item.statusNote : item.description)}</p>
 
           <div class="track-card-cta">
-            <span>${isSelected ? 'REVEAL 3D MAP' : 'INSPECT 3D MAP'}</span>
+            <span>${isUnderDev ? 'NOT RACEABLE YET' : isSelected ? 'REVEAL 3D MAP' : 'INSPECT 3D MAP'}</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="5" y1="12" x2="19" y2="12"></line>
               <polyline points="12 5 19 12 12 19"></polyline>
@@ -1485,7 +1398,8 @@ export class MainMenu {
   }
 
   private stepTrack(delta: number): void {
-    const tracks = this.getVisibleTracks();
+    const tracks = this.getVisibleTracks().filter((t) => t.status !== 'under-development');
+    if (tracks.length === 0) return;
     const currentIndex = Math.max(0, tracks.findIndex((track) => track.id === this.selectedTrack));
     const nextIndex = (currentIndex + delta + tracks.length) % tracks.length;
     this.selectedTrack = tracks[nextIndex].id;
@@ -1611,7 +1525,8 @@ export class MainMenu {
           if (didDrag) return;
           const trackId = card.dataset.trackInspect as TrackMode | undefined;
           const tracks = this.getVisibleTracks();
-          if (!trackId || !tracks.some((item) => item.id === trackId)) return;
+          const target = tracks.find((item) => item.id === trackId);
+          if (!trackId || !target || target.status === 'under-development') return;
           this.openTrackInspect(trackId);
         });
       });
@@ -1766,86 +1681,151 @@ export class MainMenu {
       this.selectedLiveryIndex = getDefaultLiveryIndexForVehicle(displayCar.id, displayCar.class);
       this.selectedCarNumber = PRESET_LIVERIES[this.selectedLiveryIndex]?.carNumber || this.selectedCarNumber;
     }
-    const activeLivery = this.customLiveryActive
-      ? buildCustomLiveryTheme(this.customLiveryConfig, displayCar.id, this.selectedCarNumber)
-      : PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
+    const activeLivery = PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
+    const query = this.carSearchQuery.trim().toLowerCase();
+    const filteredIndices = this.getFilteredCarIndices().filter((idx) => {
+      if (!query) return true;
+      const item = CAR_CONTENT[idx];
+      return (
+        item.name.toLowerCase().includes(query) ||
+        item.shortName.toLowerCase().includes(query) ||
+        item.class.toLowerCase().includes(query) ||
+        item.category.toLowerCase().includes(query)
+      );
+    });
 
     return `
-      <div class="sp-stage-view game-stage-row car-stage-row">
-        <aside class="studio-panel car-stage-panel">
-          <div class="studio-scroll">
-            <section class="studio-group">
-              <div class="studio-group-head">
-                <span>02 / CAR</span>
-              </div>
-              ${this.renderCarCarousel()}
-            </section>
+      <div class="sp-stage-view ac-garage-stage ${this.isGarageDrawerOpen ? 'is-drawer-open' : 'is-drawer-collapsed'}">
+        <aside class="ac-garage-drawer" aria-label="Garage car selector">
+          <div class="ac-drawer-head">
+            <div class="ac-drawer-title">
+              <span class="ac-eyebrow">02 / GARAGE</span>
+              <strong>${filteredIndices.length} CARS</strong>
+            </div>
+            <button id="ac-garage-toggle-btn" class="ac-icon-btn" type="button" aria-label="Toggle garage drawer">
+              ${this.isGarageDrawerOpen ? 'HIDE' : 'GARAGE'}
+            </button>
+          </div>
 
-            <section class="studio-group">
-              <div class="studio-group-head">
-                <span>LIVERY &amp; NUMBER</span>
-                <span id="menu-active-livery-name" class="studio-livery-label">${escapeHtml(activeLivery.name)}</span>
-              </div>
-              <div class="studio-livery-row">
-                <div class="studio-swatches">
+          <div class="ac-series-tabs" role="tablist" aria-label="Series filter">
+            ${CAR_CLASS_FILTERS.map((cls) => `
+              <button class="ac-series-pill ${this.carClassFilter === cls ? 'is-active' : ''}" type="button" data-car-filter="${cls}">${cls}</button>
+            `).join('')}
+          </div>
+
+          <div class="ac-search-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="ac-car-search" class="ac-search-input" type="search" value="${escapeHtml(this.carSearchQuery)}" placeholder="Search car or brand..." autocomplete="off" />
+          </div>
+
+          <div class="ac-car-grid" role="listbox" aria-label="Racecars">
+            ${filteredIndices.map((idx) => {
+              const item = CAR_CONTENT[idx];
+              const isAct = item.id === displayCar.id;
+              return `
+                <button
+                  class="ac-car-tile ${isAct ? 'is-active' : ''}"
+                  type="button"
+                  role="option"
+                  aria-selected="${isAct}"
+                  data-car-tile="${idx}"
+                  style="--tile-accent: ${item.accent};"
+                >
+                  <span class="ac-tile-bar" aria-hidden="true"></span>
+                  <div class="ac-tile-top">
+                    <span class="ac-tile-class">${escapeHtml(item.class)}</span>
+                    <span class="ac-tile-ps">${item.powerPs} PS</span>
+                  </div>
+                  <strong class="ac-tile-name">${escapeHtml(item.shortName)}</strong>
+                  <span class="ac-tile-meta">${item.weightKg} KG &bull; ${item.year}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </aside>
+
+        ${!this.isGarageDrawerOpen ? `
+          <button id="ac-garage-reopen-btn" class="ac-reopen-btn" type="button">
+            <span>GARAGE (${CAR_CONTENT.length})</span>
+          </button>
+        ` : ''}
+
+        <div class="ac-showroom-hint">
+          <span>DRAG TO ORBIT &bull; SCROLL TO ZOOM</span>
+        </div>
+
+        <footer class="ac-bottom-strip" style="--strip-accent: ${displayCar.accent};">
+          <div class="ac-strip-identity">
+            <span class="ac-strip-class">${escapeHtml(displayCar.class)}</span>
+            <div class="ac-strip-title-block">
+              <h2>${escapeHtml(displayCar.name)}</h2>
+              <p>${displayCar.powerPs} PS &bull; ${displayCar.weightKg} KG &bull; ${displayCar.year} &bull; <span id="menu-active-livery-name">${escapeHtml(activeLivery.name)}</span></p>
+            </div>
+          </div>
+
+          <div class="ac-strip-controls">
+            <div class="ac-strip-group">
+              <span class="ac-strip-label">${getCompatibleLiveryIndices(displayCar.id, displayCar.class).length > 1 ? 'LIVERY' : 'NUMBER'}</span>
+              <div class="ac-strip-livery-row">
+                <div class="studio-swatches"${getCompatibleLiveryIndices(displayCar.id, displayCar.class).length <= 1 ? ' style="display:none"' : ''}>
                   ${this.renderCompatibleSwatchesMarkup(displayCar.id, displayCar.class)}
                 </div>
-                <div class="studio-number-box">
+                <div class="studio-number-box ac-num-box">
                   <span>#</span>
                   <input type="text" id="custom-car-number-input" value="${escapeHtml(this.selectedCarNumber)}" maxlength="3" placeholder="80" autocomplete="off" />
                 </div>
               </div>
-              ${this.renderCustomLiveryStudioMarkup()}
-            </section>
-
-            <section class="studio-group">
-              <div class="studio-group-head">
-                <span>TYRE COMPOUND</span>
-                <span class="studio-livery-label">VISUAL &amp; GRIP</span>
-              </div>
+            </div>
+            <div class="ac-strip-group">
+              <span class="ac-strip-label">TYRE</span>
               ${this.renderTyreCompoundRowMarkup(displayCar.id)}
-            </section>
-
-            <section class="studio-group">
-              <div class="studio-group-head">
-                <span>CAR SETUP</span>
-                <span class="studio-livery-label">PRESETS &amp; ACC</span>
-              </div>
-              ${this.renderSetupEntryCardMarkup('menu-car-setup-btn', displayCar.id)}
-            </section>
+            </div>
           </div>
 
-          <div class="studio-footer stage-footer-split">
-            <button id="stage-prev-btn" class="stage-ghost-btn" type="button">&larr; TRACK</button>
-            <button id="stage-next-btn" class="stage-primary-btn" type="button">
-              <span>NEXT: SESSION</span>
+          <div class="ac-strip-actions">
+            <button id="menu-car-setup-btn" class="ac-ghost-btn" type="button">SETUP</button>
+            <button id="stage-prev-btn" class="ac-ghost-btn" type="button">&larr; TRACK</button>
+            <button id="stage-next-btn" class="stage-primary-btn ac-cta-btn" type="button">
+              <span>SESSION</span>
               <span aria-hidden="true">&rarr;</span>
             </button>
           </div>
-        </aside>
-
-        <div class="showroom-viewport-hint">
-          <span>DRAG TO ROTATE CAR &bull; SCROLL TO ZOOM</span>
-        </div>
+        </footer>
       </div>
     `;
+  }
+
+  private formatHoursHHMM(hours: number): string {
+    const mins = Math.round(((hours % 24) + 24) % 24 * 60) % (24 * 60);
+    return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
   }
 
   private getSessionSummaryText(): string {
     const isTimeTrial = this.selectedMode === 'time_attack';
     const weather = isTimeTrial ? 'clear' : this.selectedWeather;
     const timeOfDay = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
-    const timeLabel =
-      timeOfDay <= 8.0 ? 'DAWN 06:30' : timeOfDay <= 16.5 ? 'DAY 12:00' : timeOfDay <= 21.0 ? 'SUNSET 19:30' : 'NIGHT 23:30';
-    const weatherLabel = weather === 'heavy_rain' ? 'HEAVY RAIN' : weather === 'drizzle' ? 'DRIZZLE' : 'DRY';
+    const timeLabel = this.formatHoursHHMM(timeOfDay);
+    const scaleTag = !isTimeTrial && this.selectedTimeScale > 0 ? ` (${this.selectedTimeScale}×)` : '';
+    const weatherLabel = formatWeatherLabel(weather);
     const modeLabel =
       this.selectedMode === 'time_attack' ? 'TIME TRIAL' : this.selectedMode === 'practice' ? 'PRACTICE' : `RACE · ${this.selectedLapCount} LAPS`;
-    return `${modeLabel} · ${timeLabel} · ${weatherLabel}`;
+    return `${modeLabel} · ${timeLabel}${scaleTag} · ${weatherLabel}`;
   }
 
   private renderSessionStageView(): string {
     const track = getTrackContent(this.selectedTrack);
     const car = getCarContent(this.selectedCarId);
+    const gridLabels: Record<GridMode,string> = {off:'Solo',duel:'2 AI',class:'20 cars · Single class',wec:'36 cars · WEC',imsa:'61 cars · IMSA',spa25:'20 · F1 Spa 2025'};
+    const resolvedStart = resolveStartFormat({
+      track: this.selectedTrack,
+      vehicleCategory: VehicleRegistry.getVehicle(this.selectedCarId).category,
+      gridMode: this.aiMode,
+      preference: this.startPreference,
+    });
+    const rollingProfile = getRollingStartProfile(this.selectedTrack);
+    const startBadge = resolvedStart === 'rolling_3lights' ? 'ROLLING START' : '5-LIGHT START';
     const isTimeTrial = this.selectedMode === 'time_attack';
     const weather = isTimeTrial ? 'clear' : this.selectedWeather;
     const timeOfDay = isTimeTrial ? 12.0 : this.selectedTimeOfDay;
@@ -1855,15 +1835,34 @@ export class MainMenu {
         <div class="centered-stage-header">
           <span class="stage-eyebrow">03 / SESSION</span>
           <h1>RACE SETUP</h1>
+          <div class="race-venue">${track.name} <span> / </span> ${car.shortName}</div>
         </div>
 
         <div class="session-control-stack">
           <div class="conditions-block">
             <div class="session-block-head">
-              <span class="tel-label">MODE</span>
+              <span class="tel-label">SESSION</span>
               ${
                 this.selectedMode === 'quick_race'
                   ? `
+                ${[TrackMode.RED_BULL_RING, TrackMode.MONZA, TrackMode.SPA_FRANCORCHAMPS].includes(this.selectedTrack) ?
+                  `<div class="ai-field"><select aria-label="AI field" id="ai-preview">
+                    ${gridModes(this.selectedCarId,this.selectedTrack).map(m=>`<option value="${m}" ${m===this.aiMode?'selected':''}>${gridLabels[m]}</option>`).join('')}
+                  </select><button type="button" id="ai-roster" ${this.selectedGrid()?'':'disabled'}>GRID ↗</button></div>` : ''}
+                ${this.selectedTrack === TrackMode.SPA_FRANCORCHAMPS ?
+                  `<div class="ai-field"><label for="spa-quali-mode" style="font-size:10px;color:#94a3b8;font-weight:700;letter-spacing:0.06em;">QUALI</label>
+                  <select aria-label="Qualifying format" id="spa-quali-mode">
+                    <option value="skip" ${this.qualiMode === 'skip' ? 'selected' : ''}>Simulated (Skip Quali)</option>
+                    <option value="live" ${this.qualiMode === 'live' ? 'selected' : ''}>Live · 10 min · Out / Push / In</option>
+                  </select></div>` : ''}
+                <div class="ai-field">
+                  <label for="race-start-format" style="font-size:10px;color:#94a3b8;font-weight:700;letter-spacing:0.06em;">START</label>
+                  <select aria-label="Start procedure" id="race-start-format">
+                    <option value="auto" ${this.startPreference === 'auto' ? 'selected' : ''}>Auto (${resolvedStart === 'rolling_3lights' ? 'Rolling · ' + rollingProfile.paceSpeedKmh + ' km/h' : 'Standing · 5-Light'})</option>
+                    <option value="rolling" ${this.startPreference === 'rolling' ? 'selected' : ''}>Rolling Start (${rollingProfile.paceSpeedKmh} km/h · 2×2)</option>
+                    <option value="standing" ${this.startPreference === 'standing' ? 'selected' : ''}>Standing Start (F1 5-Light)</option>
+                  </select>
+                </div>
                 <div class="studio-stepper">
                   <button id="studio-laps-minus" class="stepper-btn" type="button" aria-label="Decrease laps">&minus;</button>
                   <span id="menu-lap-count-display">${this.selectedLapCount} LAPS</span>
@@ -1878,7 +1877,7 @@ export class MainMenu {
             <div class="mode-card-grid session-mode-grid">
               <button class="mode-card session-mode-card ${this.selectedMode === 'quick_race' ? 'is-active' : ''}" data-mode-id="quick_race" type="button">
                 <div class="mode-card-top">
-                  <span class="mode-card-badge">5-LIGHT START</span>
+                  <span class="mode-card-badge">${startBadge}</span>
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
                 </div>
                 <h2>RACE</h2>
@@ -1903,42 +1902,71 @@ export class MainMenu {
           </div>
 
           <div class="conditions-block ${isTimeTrial ? 'is-locked' : ''}">
-            <span class="tel-label">TIME</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+              <span class="tel-label">24H TIME</span>
+              <span id="conditions-time-readout" style="font-variant-numeric:tabular-nums;font-size:12px;font-weight:700;color:#e2e8f0;letter-spacing:0.06em;">${this.formatHoursHHMM(timeOfDay)}</span>
+            </div>
+            <input
+              id="conditions-time-slider"
+              type="range"
+              min="0"
+              max="23.92"
+              step="0.08"
+              value="${timeOfDay.toFixed(2)}"
+              aria-label="Time of day"
+              ${isTimeTrial ? 'disabled' : ''}
+              style="width:100%;margin:4px 0 8px;accent-color:#f97316;cursor:pointer;"
+            />
             <div class="conditions-tile-row">
-              <button class="condition-tile studio-pill ${timeOfDay === 6.5 ? 'is-active' : ''}" data-time="6.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+              <button class="condition-tile studio-pill ${Math.abs(timeOfDay - 6.5) < 0.2 ? 'is-active' : ''}" data-time="6.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
                 <strong>DAWN</strong>
                 <small>06:30</small>
               </button>
-              <button class="condition-tile studio-pill ${timeOfDay === 12.0 ? 'is-active' : ''}" data-time="12.0" type="button" ${isTimeTrial ? 'disabled' : ''}>
+              <button class="condition-tile studio-pill ${Math.abs(timeOfDay - 12.0) < 0.2 ? 'is-active' : ''}" data-time="12.0" type="button" ${isTimeTrial ? 'disabled' : ''}>
                 <strong>DAY</strong>
                 <small>12:00</small>
               </button>
-              <button class="condition-tile studio-pill ${timeOfDay === 19.5 ? 'is-active' : ''}" data-time="19.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+              <button class="condition-tile studio-pill ${Math.abs(timeOfDay - 19.5) < 0.2 ? 'is-active' : ''}" data-time="19.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
                 <strong>SUNSET</strong>
                 <small>19:30</small>
               </button>
-              <button class="condition-tile studio-pill ${timeOfDay === 23.5 ? 'is-active' : ''}" data-time="23.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+              <button class="condition-tile studio-pill ${Math.abs(timeOfDay - 23.5) < 0.2 ? 'is-active' : ''}" data-time="23.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
                 <strong>NIGHT</strong>
                 <small>23:30</small>
               </button>
+            </div>
+            <div class="conditions-tile-row" style="margin-top:8px;">
+              ${[
+                { s: 0, label: 'STATIC' },
+                { s: 1, label: '1×' },
+                { s: 15, label: '15×' },
+                { s: 60, label: '60×' },
+                { s: 180, label: '180×' },
+              ]
+                .map(
+                  (opt) => `<button class="condition-tile studio-pill ${this.selectedTimeScale === opt.s ? 'is-active' : ''}" data-timescale="${opt.s}" type="button" ${isTimeTrial ? 'disabled' : ''} style="padding:5px 8px;"><strong>${opt.label}</strong></button>`
+                )
+                .join('')}
             </div>
           </div>
 
           <div class="conditions-block ${isTimeTrial ? 'is-locked' : ''}">
             <span class="tel-label">WEATHER</span>
-            <div class="conditions-tile-row">
-              <button class="condition-tile studio-pill ${weather === 'clear' ? 'is-active' : ''}" data-weather="clear" type="button" ${isTimeTrial ? 'disabled' : ''}>
-                <strong>DRY</strong>
-                <small>OPTIMAL</small>
-              </button>
-              <button class="condition-tile studio-pill ${weather === 'drizzle' ? 'is-active' : ''}" data-weather="drizzle" type="button" ${isTimeTrial ? 'disabled' : ''}>
-                <strong>DRIZZLE</strong>
-                <small>DAMP</small>
-              </button>
-              <button class="condition-tile studio-pill ${weather === 'heavy_rain' ? 'is-active' : ''}" data-weather="heavy_rain" type="button" ${isTimeTrial ? 'disabled' : ''}>
-                <strong>HEAVY RAIN</strong>
-                <small>WET</small>
-              </button>
+            <div class="conditions-tile-row" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
+              ${[
+                { id: 'clear', label: 'DRY', sub: 'OPTIMAL' },
+                { id: 'overcast', label: 'OVERCAST', sub: 'COOL' },
+                { id: 'light_rain', label: 'LIGHT RAIN', sub: 'DAMP' },
+                { id: 'heavy_rain', label: 'HEAVY RAIN', sub: 'WET' },
+                { id: 'storm', label: 'STORM', sub: 'MONSOON' },
+                { id: 'fog', label: 'FOG', sub: 'LOW VIS' },
+                { id: 'snow', label: 'SNOW', sub: 'WINTER' },
+                { id: 'dynamic', label: 'DYNAMIC', sub: 'FORECAST' },
+              ]
+                .map(
+                  (w) => `<button class="condition-tile studio-pill ${weather === w.id ? 'is-active' : ''}" data-weather="${w.id}" type="button" ${isTimeTrial ? 'disabled' : ''}><strong>${w.label}</strong><small>${w.sub}</small></button>`
+                )
+                .join('')}
             </div>
           </div>
         </div>
@@ -2105,7 +2133,10 @@ export class MainMenu {
                 <span id="menu-active-livery-name" class="studio-livery-label">${activeLivery.name}</span>
               </div>
               <div class="studio-livery-row">
-                <div class="studio-swatches">
+                <div class="studio-swatches"${getCompatibleLiveryIndices(
+                  (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).id,
+                  (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).class
+                ).length <= 1 ? ' style="display:none"' : ''}>
                   ${this.renderCompatibleSwatchesMarkup(
                     (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).id,
                     (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).class
@@ -2143,6 +2174,20 @@ export class MainMenu {
                     (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.devOnly ? '[DEV] ' : ''}${t.name} (${t.length})</option>`
                   ).join('')}
                 </select>
+                ${[TrackMode.SPA_FRANCORCHAMPS, TrackMode.MONZA, TrackMode.RED_BULL_RING].includes(lobbyCfg.circuit) ? `
+                  <label for="paddock-field-mode" style="display:block;margin-top:8px;margin-bottom:4px;font-size:10px;font-weight:700;letter-spacing:0.08em;color:#94a3b8;">AI FIELD</label>
+                  <select id="paddock-field-mode" class="paddock-select">
+                    ${(Object.keys(fieldLabels) as FieldMode[]).map(
+                      (fm) => `<option value="${fm}" ${(lobbyCfg.fieldMode ?? 'off') === fm ? 'selected' : ''}>${fieldLabels[fm]}</option>`
+                    ).join('')}
+                  </select>
+                ` : ''}
+                <label for="paddock-start-format" style="display:block;margin-top:8px;margin-bottom:4px;font-size:10px;font-weight:700;letter-spacing:0.08em;color:#94a3b8;">START FORMAT</label>
+                <select id="paddock-start-format" class="paddock-select">
+                  <option value="auto" ${(lobbyCfg.startPreference ?? 'auto') === 'auto' ? 'selected' : ''}>Auto (Series Rule)</option>
+                  <option value="rolling" ${lobbyCfg.startPreference === 'rolling' ? 'selected' : ''}>Rolling Start (2×2)</option>
+                  <option value="standing" ${lobbyCfg.startPreference === 'standing' ? 'selected' : ''}>Standing Start (5-Light)</option>
+                </select>
                 <div class="studio-pill-row" style="margin-top: 8px;">
                   <button id="paddock-collision-toggle" class="studio-pill ${lobbyCfg.collisionEnabled ? 'is-active' : ''}" type="button">
                     ${lobbyCfg.collisionEnabled ? 'CONTACT: ON' : 'GHOST: DEFAULT'}
@@ -2161,7 +2206,7 @@ export class MainMenu {
                   <button id="paddock-settings-btn" class="paddock-tag-btn" type="button">P2P DETAILS</button>
                 </div>
                 <div class="paddock-readonly-meta">
-                  ${getTrackContent(lobbyCfg.circuit).name} &bull; ${lobbyCfg.lapCount} LAPS &bull; ${lobbyCfg.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}
+                  ${getTrackContent(lobbyCfg.circuit).name} &bull; ${lobbyCfg.lapCount} LAPS &bull; ${fieldLabels[lobbyCfg.fieldMode ?? 'off']} &bull; ${(lobbyCfg.startPreference ?? 'auto').toUpperCase()} START &bull; ${lobbyCfg.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}
                 </div>
               </section>
             `
@@ -2358,6 +2403,8 @@ export class MainMenu {
     const circuitSel = this.rootElement.querySelector('#paddock-circuit-select') as HTMLSelectElement | null;
     circuitSel?.addEventListener('change', () => {
       this.options.onUpdateLobbyConfig?.({ circuit: circuitSel.value as TrackMode });
+      this.render();
+      this.bindEvents();
     });
 
     const lapsMinus = this.rootElement.querySelector('#paddock-laps-minus');
@@ -2396,6 +2443,16 @@ export class MainMenu {
         readyBtn.classList.toggle('is-ready', this.paddockIsLocalReady);
         readyBtn.textContent = this.paddockIsLocalReady ? 'READY' : 'READY UP';
       }
+    });
+
+    this.rootElement.querySelector('#paddock-field-mode')?.addEventListener('change', (ev) => {
+      const value = (ev.target as HTMLSelectElement).value as FieldMode;
+      this.options.onUpdateLobbyConfig?.({ fieldMode: value });
+    });
+
+    this.rootElement.querySelector('#paddock-start-format')?.addEventListener('change', (ev) => {
+      const value = (ev.target as HTMLSelectElement).value as StartFormatPreference;
+      this.options.onUpdateLobbyConfig?.({ startPreference: value });
     });
 
     this.rootElement.querySelector('#paddock-start-quali-btn')?.addEventListener('click', () => {
@@ -2522,6 +2579,54 @@ export class MainMenu {
     }
 
     if (this.spStage === 'car') {
+      this.rootElement.querySelector('#ac-garage-toggle-btn')?.addEventListener('click', () => {
+        this.isGarageDrawerOpen = !this.isGarageDrawerOpen;
+        this.render();
+        this.bindEvents();
+      });
+      this.rootElement.querySelector('#ac-garage-reopen-btn')?.addEventListener('click', () => {
+        this.isGarageDrawerOpen = true;
+        this.render();
+        this.bindEvents();
+      });
+      this.rootElement.querySelectorAll<HTMLButtonElement>('.ac-series-tabs [data-car-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.carClassFilter = btn.dataset.carFilter || 'ALL';
+          this.render();
+          this.bindEvents();
+        });
+      });
+      const searchEl = this.rootElement.querySelector<HTMLInputElement>('#ac-car-search');
+      if (searchEl) {
+        searchEl.addEventListener('keydown', (e) => e.stopPropagation());
+        searchEl.addEventListener('keyup', (e) => e.stopPropagation());
+        searchEl.addEventListener('input', () => {
+          this.carSearchQuery = searchEl.value;
+          const pos = searchEl.selectionStart ?? searchEl.value.length;
+          this.render();
+          this.bindEvents();
+          const nextSearch = this.rootElement.querySelector<HTMLInputElement>('#ac-car-search');
+          nextSearch?.focus();
+          nextSearch?.setSelectionRange(pos, pos);
+        });
+      }
+      this.rootElement.querySelectorAll<HTMLButtonElement>('[data-car-tile]').forEach((tile) => {
+        tile.addEventListener('click', () => {
+          const idx = Number(tile.dataset.carTile);
+          const item = CAR_CONTENT[idx];
+          if (!item || item.status !== 'available') return;
+          this.carPreviewIndex = idx;
+          this.selectedCarId = item.id;
+          this.ensureCompatibleLiveryForVehicle(item.id);
+          this.options.onCarChanged?.(item.id);
+          this.options.onCarPreviewChanged?.(item.id);
+          this.render();
+          this.bindEvents();
+        });
+      });
+      this.rootElement.querySelector('#menu-car-setup-btn')?.addEventListener('click', () => {
+        this.options.onOpenCarSetup?.();
+      });
       this.bindCarCarouselEvents();
       this.bindLiveryAndCustomEvents(this.getDisplayedCarId());
 
@@ -2578,6 +2683,27 @@ export class MainMenu {
       });
     });
 
+    const ai = this.rootElement.querySelector<HTMLSelectElement>('#ai-preview');
+    const roster = this.rootElement.querySelector<HTMLButtonElement>('#ai-roster');
+    const qualiSel = this.rootElement.querySelector<HTMLSelectElement>('#spa-quali-mode');
+    const startSel = this.rootElement.querySelector<HTMLSelectElement>('#race-start-format');
+    ai?.addEventListener('change', () => {
+      this.aiMode = ai.value as GridMode;
+      this.aiSeat = undefined;
+      if (roster) roster.disabled = this.aiMode === 'off';
+      this.render();
+      this.bindEvents();
+    });
+    qualiSel?.addEventListener('change', () => {
+      this.qualiMode = qualiSel.value === 'live' ? 'live' : 'skip';
+    });
+    startSel?.addEventListener('change', () => {
+      const val = startSel.value;
+      this.startPreference = val === 'rolling' || val === 'standing' ? val : 'auto';
+      this.render();
+      this.bindEvents();
+    });
+    roster?.addEventListener('click',()=>this.openGridPreview());
     const lapsDisp = this.rootElement.querySelector('#menu-lap-count-display');
     const stepLaps = (delta: number) => {
       this.selectedLapCount = Math.max(1, Math.min(25, this.selectedLapCount + delta));
@@ -2592,7 +2718,33 @@ export class MainMenu {
         this.selectedTimeOfDay = parseFloat(btn.getAttribute('data-time') || '12.0');
         this.rootElement.querySelectorAll('.studio-pill[data-time]').forEach((b) => b.classList.remove('is-active'));
         btn.classList.add('is-active');
+        const slider = this.rootElement.querySelector('#conditions-time-slider') as HTMLInputElement | null;
+        if (slider) slider.value = this.selectedTimeOfDay.toFixed(2);
+        const readout = this.rootElement.querySelector('#conditions-time-readout');
+        if (readout) readout.textContent = this.formatHoursHHMM(this.selectedTimeOfDay);
         this.options.onConditionsPreviewChanged?.(this.selectedWeather, this.selectedTimeOfDay);
+        this.syncConditionsSummaryChip();
+      });
+    });
+
+    const timeSlider = this.rootElement.querySelector('#conditions-time-slider') as HTMLInputElement | null;
+    timeSlider?.addEventListener('input', () => {
+      this.selectedTimeOfDay = parseFloat(timeSlider.value);
+      const readout = this.rootElement.querySelector('#conditions-time-readout');
+      if (readout) readout.textContent = this.formatHoursHHMM(this.selectedTimeOfDay);
+      this.rootElement.querySelectorAll('.studio-pill[data-time]').forEach((b) => {
+        const target = parseFloat(b.getAttribute('data-time') || '-99');
+        b.classList.toggle('is-active', Math.abs(this.selectedTimeOfDay - target) < 0.2);
+      });
+      this.options.onConditionsPreviewChanged?.(this.selectedWeather, this.selectedTimeOfDay);
+      this.syncConditionsSummaryChip();
+    });
+
+    this.rootElement.querySelectorAll('.studio-pill[data-timescale]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedTimeScale = parseFloat(btn.getAttribute('data-timescale') || '0');
+        this.rootElement.querySelectorAll('.studio-pill[data-timescale]').forEach((b) => b.classList.remove('is-active'));
+        btn.classList.add('is-active');
         this.syncConditionsSummaryChip();
       });
     });

@@ -1,3 +1,5 @@
+import { addWaterDetail, HarborReflection } from './water';
+import { compactStaticGeometry } from './compact-geometry';
 import * as THREE from 'three';
 import { getSharedArdennesResources, getSharedSpruceResources } from '../streaming/forest-foliage';
 import { applyEifelAtmosphericFog } from './atmospheric-fog';
@@ -45,7 +47,9 @@ export class CircuitTerrain {
   private material: THREE.MeshStandardMaterial;
   private mountainSectors: THREE.InstancedMesh[] = [];
   private horizonMeshes: THREE.Mesh[] = [];
-  private waterMeshes: THREE.Mesh[] = [];
+  private waterMeshes: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>[] = [];
+  private reflection?: HarborReflection;
+  private terrainTiles: THREE.BufferGeometry[] = [];
   private sculptedHeights = new Float32Array(0);
   private demMeta = { x0: 0, z0: 0, step: 25, nx: 0, nz: 0 };
   private totalMountainTrees = 0;
@@ -179,10 +183,33 @@ export class CircuitTerrain {
         }
       }
     }
+    if (features?.inactiveBranches?.length) {
+      for (const br of features.inactiveBranches) {
+        for (const bp of br.points) {
+          const cx = Math.floor(bp.x / CELL);
+          const cz = Math.floor(bp.z / CELL);
+          for (let dx = -2; dx <= 2; dx++) {
+            for (let dz = -2; dz <= 2; dz++) {
+              const key = `${cx + dx},${cz + dz}`;
+              let list = trackGrid.get(key);
+              if (!list) {
+                list = [];
+                trackGrid.set(key, list);
+              }
+              list.push({ x: bp.x, y: bp.y, z: bp.z, idx: -2 });
+            }
+          }
+        }
+      }
+    }
 
     // 1. Populate heights & weld road corridor flush into 1:1 hillsides (no artificial valleys/moats)
+    const isEifelTerrain =
+      circuitId === 'nordschleife' || circuitId === '24h' || circuitId === 'gp_strecke';
     const minGridSafeR = Math.max(16.0, step * 0.78);
-    const cellBoxHalf = step * 0.52 + 4.0;
+    const cellBoxHalf = isEifelTerrain ? step * 0.62 + 6.0 : features ? step * 0.72 + 8.0 : step * 0.52 + 4.0;
+    const roadDepressionM = isEifelTerrain ? 1.40 : features ? 0.90 : 0.45;
+    const pitDepressionM = 0.85;
     const lockedMask = new Uint8Array(totalVerts);
     const ceilingY = new Float32Array(totalVerts).fill(Infinity);
     for (let iz = 0; iz < nz; iz++) {
@@ -243,7 +270,8 @@ export class CircuitTerrain {
 
           if (minHorizDist < outerBlendR) {
             const hasMultiLevelBelow = minStackY < nearestY - 3.5;
-            const targetY = (hasMultiLevelBelow ? minStackY : nearestY) - (nearestIdx === -2 ? 0.35 : 0.40);
+            const localDep = nearestIdx === -2 ? pitDepressionM : roadDepressionM;
+            const targetY = (hasMultiLevelBelow ? minStackY : nearestY) - localDep;
             if (minHorizDist <= corridorR) {
               wy = hasMultiLevelBelow ? Math.min(wy, targetY) : targetY;
             } else {
@@ -253,18 +281,29 @@ export class CircuitTerrain {
               wy = THREE.MathUtils.lerp(welded, wy, sBlend);
             }
           }
-          if (minHorizDist <= corridorR) {
-            ceilingY[idx] = Math.min(ceilingY[idx], (minStackY < nearestY - 3.5 ? minStackY : nearestY) - 0.40);
+          const ceilDep = nearestIdx === -2 ? pitDepressionM : roadDepressionM;
+          if (minHorizDist <= corridorR + step * 0.5) {
+            const baseCeil = (minStackY < nearestY - 3.5 ? minStackY : nearestY) - ceilDep;
+            const taper =
+              minHorizDist <= corridorR
+                ? 0
+                : ((minHorizDist - corridorR) / Math.max(0.01, step * 0.5)) * 0.45;
+            ceilingY[idx] = Math.min(ceilingY[idx], baseCeil + taper);
           }
           if (minCellY < Infinity) {
-            ceilingY[idx] = Math.min(ceilingY[idx], minCellY - 0.40);
+            // At Spa the 25 m DEM cell can contain both the bottom and the
+            // climb out of Eau Rouge. Avoid flattening the uphill vertices
+            // to the downhill elevation while retaining the local road cap.
+            const allowance = circuitId === 'spa_francorchamps' && (nearestIdx === -2 || inPitCorridor)
+              ? Math.min(0.9, Math.max(0, nearestY - minCellY) * 0.45) : 0;
+            ceilingY[idx] = Math.min(ceilingY[idx], minCellY - ceilDep + allowance);
             wy = Math.min(wy, ceilingY[idx]);
           }
           const tightLockR =
             nearestIdx === -2
-              ? 16.0
+              ? Math.max(18.0, step * 0.85)
               : features && nearestIdx >= 0
-                ? Math.min(34.0, 8.8 + maxBar + 4.0)
+                ? Math.min(54.0, 8.8 + maxBar + step * 0.85)
                 : 15.0;
           if (minHorizDist <= tightLockR || minCellY < Infinity) {
             lockedMask[idx] = 1;
@@ -298,6 +337,21 @@ export class CircuitTerrain {
         }
       }
       this.sculptedHeights.set(relaxBuf);
+    }
+
+    // Limit the slope at the edge of the Spa cut. Two directional sweeps
+    // only lower high neighbours, so the road clearance ceiling still holds.
+    if (circuitId === 'spa_francorchamps') {
+      const h = this.sculptedHeights;
+      const rise = step * 0.7;
+      for (let i = 0; i < totalVerts; i++) {
+        if (i % nx) h[i] = Math.min(h[i], h[i - 1] + rise);
+        if (i >= nx) h[i] = Math.min(h[i], h[i - nx] + rise);
+      }
+      for (let i = totalVerts - 1; i >= 0; i--) {
+        if ((i + 1) % nx) h[i] = Math.min(h[i], h[i + 1] + rise);
+        if (i + nx < totalVerts) h[i] = Math.min(h[i], h[i + nx] + rise);
+      }
     }
 
     for (let idx = 0; idx < totalVerts; idx++) {
@@ -452,6 +506,9 @@ export class CircuitTerrain {
       roughness: 0.94,
       metalness: 0.02,
       flatShading: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 6,
+      polygonOffsetUnits: 6,
     });
     applyEifelAtmosphericFog(
       material,
@@ -502,7 +559,7 @@ float tNoiseCoarse = eifelValueNoise( vTerrainWorldPos.xz * 0.045 );
 float tNoiseFine = eifelValueNoise( vTerrainWorldPos.xz * 0.22 );
 float organicGrain = 0.84 + 0.30 * ( tNoiseCoarse * 0.65 + tNoiseFine * 0.35 );
 diffuseColor.rgb *= organicGrain;
-float slateFactor = smoothstep( 0.86, 0.62, clamp( vTerrainWorldNormal.y, 0.0, 1.0 ) );
+float slateFactor = 1.0 - smoothstep( 0.62, 0.86, clamp( vTerrainWorldNormal.y, 0.0, 1.0 ) );
 float strata = 0.78 + 0.34 * sin( vTerrainWorldPos.y * 0.48 + tNoiseCoarse * 4.2 );
 vec3 slateTint = vec3( 0.14, 0.14, 0.13 ) * strata * ( 0.85 + 0.3 * tNoiseFine );
 diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
@@ -515,6 +572,10 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     mesh.name = `${circuitId}_TerrainLandscape`;
     if (circuitId === 'spa_francorchamps') {
       mesh.userData.acCollisionName = '1GRASS_SPA_TERRAIN';
+    } else if (circuitId === 'monza') {
+      mesh.userData.acCollisionName = '1GRASS_MONZA_TERRAIN';
+    } else if (circuitId === 'red_bull_ring') {
+      mesh.userData.acCollisionName = '1GRASS_RBR_TERRAIN';
     }
     mesh.receiveShadow = true;
     mesh.castShadow = false;
@@ -523,7 +584,50 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     this.buildArdennesHorizonRing(mesh, material, nx, nz, circuitId, dem);
     this.buildMountainForestSectors(mesh, geometry, positions, nx, nz, circuitId, dem, trackPointSets, config, features);
 
+    compactStaticGeometry(geometry);
+    this.tileGround(mesh, nx, nz);
     return { mesh, geometry, material };
+  }
+
+  /** Share vertex buffers across tiles and give each tile a tight culling sphere.
+   * The original grid stays addressable for height queries, without drawing it twice.
+   */
+  private tileGround(mesh: THREE.Mesh, nx: number, nz: number): void {
+    const grid = mesh.geometry;
+    if (nx * nz < 65536 || !grid.index) return;
+    const side = Math.max(96, Math.ceil(Math.max(nx, nz) / 7));
+    const indices = grid.index.array;
+    const point = new THREE.Vector3();
+    const positions = grid.getAttribute('position');
+    const bounds = new THREE.Box3();
+    for (let z = 0; z < nz - 1; z += side) {
+      for (let x = 0; x < nx - 1; x += side) {
+        const w = Math.min(side, nx - 1 - x);
+        const h = Math.min(side, nz - 1 - z);
+        const tile = new THREE.BufferGeometry();
+        const local = new Uint32Array(w * h * 6);
+        bounds.makeEmpty();
+        for (let j = 0; j <= h; ++j) {
+          const offset = ((z + j) * (nx - 1) + x) * 6;
+          if (j < h) local.set(indices.subarray(offset, offset + w * 6), j * w * 6);
+          for (let i = 0; i <= w; ++i) {
+            point.fromBufferAttribute(positions, (z + j) * nx + x + i);
+            bounds.expandByPoint(point);
+          }
+        }
+        for (const [name, attribute] of Object.entries(grid.attributes)) tile.setAttribute(name, attribute);
+        tile.setIndex(new THREE.BufferAttribute(local, 1));
+        tile.boundingBox = bounds.clone();
+        tile.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
+        const child = new THREE.Mesh(tile, mesh.material);
+        child.name = mesh.name + '_' + x + '_' + z;
+        child.receiveShadow = true;
+        mesh.add(child);
+        this.terrainTiles.push(tile);
+      }
+    }
+    grid.setIndex(null);
+    grid.setDrawRange(0, 0);
   }
 
   /**
@@ -546,10 +650,18 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     const halfX = spanX * 0.5;
     const halfZ = spanZ * 0.5;
 
-    if (circuitId !== 'spa_francorchamps') {
+    const isExtendedHorizon =
+      circuitId === 'spa_francorchamps' ||
+      circuitId === 'monza' ||
+      circuitId === 'red_bull_ring';
+    if (!isExtendedHorizon) {
       this.horizonRadiusM = Math.hypot(halfX, halfZ);
       return;
     }
+
+    const isMonza = circuitId === 'monza';
+    const isRbr = circuitId === 'red_bull_ring';
+    const fallbackBaseY = isMonza ? 182.0 : isRbr ? 682.0 : 415.0;
 
     const TARGET_RADIUS_M = 5500;
     const ANGULAR_SEGS = 96;
@@ -575,31 +687,61 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
         const rimDist = Math.min(txRect, tzRect);
         const rimX = cx + dx * rimDist;
         const rimZ = cz + dz * rimDist;
-        const rimY = this.sampleSculptedHeight(rimX, rimZ, 415.0);
+        const rimY = this.sampleSculptedHeight(rimX, rimZ, fallbackBaseY);
 
         const dist = rimDist + (TARGET_RADIUS_M - rimDist) * radialCurve;
         const wx = cx + dx * dist;
         const wz = cz + dz * dist;
 
-        // Multi-octave rolling Ardennes valley ridges (~365..520m matching Wallonia relief)
-        const hill =
-          Math.sin(wx * 0.0011 + 0.4) * Math.cos(wz * 0.0009 - 0.3) * 48.0 +
-          Math.sin(wx * 0.0023 - wz * 0.0019 + 1.2) * 24.0 +
-          Math.cos(wx * 0.00045 + wz * 0.00052) * 32.0 +
-          18.0;
-        const wy = THREE.MathUtils.lerp(rimY, Math.max(365.0, Math.min(525.0, 422.0 + hill)), smoothT);
+        let targetY: number;
+        if (isMonza) {
+          // Flat-to-gentle Lombard Plain rising toward distant northern Pre-Alps (-Z)
+          const northWeight = Math.max(0, Math.min(1, (-dz + 0.15) / 1.15));
+          const preAlps =
+            northWeight *
+            northWeight *
+            (40.0 + Math.sin(wx * 0.0014 + 0.7) * 20.0 + Math.cos(wx * 0.0029) * 10.0);
+          const plain = Math.sin(wx * 0.0009) * Math.cos(wz * 0.0008) * 6.0 + 3.0;
+          targetY = Math.max(170.0, Math.min(265.0, 182.0 + plain + preAlps * t));
+        } else if (isRbr) {
+          // Rolling Styrian Alps valley ridges surrounding Spielberg (~650..920m)
+          const ridge =
+            Math.sin(wx * 0.00095 + 0.3) * Math.cos(wz * 0.00085 - 0.5) * 95.0 +
+            Math.sin(wx * 0.0021 - wz * 0.0017 + 1.1) * 42.0 +
+            Math.cos(wx * 0.0005 + wz * 0.00045) * 58.0 +
+            70.0 * Math.pow(t, 1.1);
+          targetY = Math.max(645.0, Math.min(935.0, 690.0 + ridge));
+        } else {
+          // Multi-octave rolling Ardennes valley ridges (~365..520m matching Wallonia relief)
+          const hill =
+            Math.sin(wx * 0.0011 + 0.4) * Math.cos(wz * 0.0009 - 0.3) * 48.0 +
+            Math.sin(wx * 0.0023 - wz * 0.0019 + 1.2) * 24.0 +
+            Math.cos(wx * 0.00045 + wz * 0.00052) * 32.0 +
+            18.0;
+          targetY = Math.max(365.0, Math.min(525.0, 422.0 + hill));
+        }
+        const wy = THREE.MathUtils.lerp(rimY, targetY, smoothT);
 
         const vi = (r * vertsPerRing + a) * 3;
         positions[vi] = wx;
         positions[vi + 1] = wy;
         positions[vi + 2] = wz;
 
-        // Vertex-color scattering between lush Ardennes pine-forest green & mossy slate meadows
         const fNoise = 0.5 + 0.5 * Math.sin(wx * 0.0035 + wz * 0.0027);
         const shade = 0.80 + 0.24 * Math.sin(wx * 0.0061 - wz * 0.0049);
-        colors[vi] = THREE.MathUtils.lerp(0.08, 0.14, fNoise) * shade;
-        colors[vi + 1] = THREE.MathUtils.lerp(0.16, 0.24, fNoise) * shade;
-        colors[vi + 2] = THREE.MathUtils.lerp(0.07, 0.12, fNoise) * shade;
+        if (isMonza) {
+          colors[vi] = THREE.MathUtils.lerp(0.11, 0.17, fNoise) * shade;
+          colors[vi + 1] = THREE.MathUtils.lerp(0.19, 0.26, fNoise) * shade;
+          colors[vi + 2] = THREE.MathUtils.lerp(0.08, 0.13, fNoise) * shade;
+        } else if (isRbr) {
+          colors[vi] = THREE.MathUtils.lerp(0.09, 0.15, fNoise) * shade;
+          colors[vi + 1] = THREE.MathUtils.lerp(0.18, 0.27, fNoise) * shade;
+          colors[vi + 2] = THREE.MathUtils.lerp(0.07, 0.11, fNoise) * shade;
+        } else {
+          colors[vi] = THREE.MathUtils.lerp(0.08, 0.14, fNoise) * shade;
+          colors[vi + 1] = THREE.MathUtils.lerp(0.16, 0.24, fNoise) * shade;
+          colors[vi + 2] = THREE.MathUtils.lerp(0.07, 0.12, fNoise) * shade;
+        }
       }
     }
 
@@ -621,8 +763,16 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     hGeo.computeVertexNormals();
 
     const hMesh = new THREE.Mesh(hGeo, material);
-    hMesh.name = 'spa_francorchamps_Ardennes_Horizon_5km';
-    hMesh.userData.acCollisionName = '1GRASS_SPA_HORIZON_5KM';
+    if (isMonza) {
+      hMesh.name = 'monza_Parco_Horizon_5km';
+      hMesh.userData.acCollisionName = '1GRASS_MONZA_HORIZON_5KM';
+    } else if (isRbr) {
+      hMesh.name = 'red_bull_ring_Styrian_Horizon_5km';
+      hMesh.userData.acCollisionName = '1GRASS_RBR_HORIZON_5KM';
+    } else {
+      hMesh.name = 'spa_francorchamps_Ardennes_Horizon_5km';
+      hMesh.userData.acCollisionName = '1GRASS_SPA_HORIZON_5KM';
+    }
     hMesh.receiveShadow = true;
     hMesh.castShadow = false;
     hMesh.frustumCulled = false;
@@ -659,7 +809,10 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
       return;
     }
 
-    const isSpaArdennes = circuitId === 'spa_francorchamps';
+    const isSpaArdennes =
+      circuitId === 'spa_francorchamps' ||
+      circuitId === 'monza' ||
+      circuitId === 'red_bull_ring';
     const ardennesRes = isSpaArdennes ? getSharedArdennesResources() : null;
     const { geometry: spruceGeo, material: spruceMat } = ardennesRes
       ? { geometry: ardennesRes.lodGeometries[0], material: ardennesRes.material }
@@ -688,6 +841,51 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     for (const pts of trackPointSets) {
       addPoints(pts);
     }
+    const pitNodesForTrees = features?.pitLane?.roadwayPoints ?? [];
+    const branchPtsForTrees: Array<{ x: number; z: number; halfW: number }> = [];
+    if (features?.inactiveBranches?.length) {
+      for (const br of features.inactiveBranches) {
+        for (const bp of br.points) {
+          branchPtsForTrees.push({ x: bp.x, z: bp.z, halfW: (bp.widthM || 11.0) * 0.5 });
+        }
+      }
+    }
+    const structZones: Array<{ x: number; z: number; rSq: number }> = [];
+    if (features?.grandstands?.length) {
+      for (const gs of features.grandstands) {
+        const r = Math.hypot(gs.lengthM * 0.5, gs.widthM * 0.5) + 12.0;
+        structZones.push({ x: gs.x, z: gs.z, rSq: r * r });
+      }
+    }
+    if (features?.buildings?.length) {
+      for (const b of features.buildings) {
+        const r = Math.hypot(b.lengthM * 0.5, b.widthM * 0.5) + 10.0;
+        structZones.push({ x: b.x, z: b.z, rSq: r * r });
+      }
+    }
+    const isNearExcludedFeature = (tx: number, tz: number): boolean => {
+      for (let p = 0; p < pitNodesForTrees.length; p++) {
+        const wp = pitNodesForTrees[p];
+        const minR = wp.widthM * 0.5 + 8.0;
+        const dx = tx - wp.x;
+        const dz = tz - wp.z;
+        if (dx * dx + dz * dz < minR * minR) return true;
+      }
+      for (let p = 0; p < branchPtsForTrees.length; p++) {
+        const bp = branchPtsForTrees[p];
+        const minR = bp.halfW + 8.0;
+        const dx = tx - bp.x;
+        const dz = tz - bp.z;
+        if (dx * dx + dz * dz < minR * minR) return true;
+      }
+      for (let p = 0; p < structZones.length; p++) {
+        const sz = structZones[p];
+        const dx = tx - sz.x;
+        const dz = tz - sz.z;
+        if (dx * dx + dz * dz < sz.rSq) return true;
+      }
+      return false;
+    };
 
     const isNearTrackDist = (tx: number, tz: number): number => {
       const cx = Math.floor(tx / CELL);
@@ -757,6 +955,7 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
           const tz = z + Math.sin(angle) * rad;
 
           if (isNearTrack(tx, tz, 46.0)) continue;
+          if (isNearExcludedFeature(tx, tz)) continue;
           if (forestPolyBounds && !isPointInPolygons(tx, tz, forestPolyBounds)) continue;
 
           const ty = this.sampleSculptedHeight(tx, tz, y);
@@ -847,8 +1046,14 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
         sectorGeo.setAttribute('aTreeVariant', variantAttr);
 
         const sectorMesh = new THREE.InstancedMesh(sectorGeo, spruceMat, bucket.length);
+        const sectorPrefix =
+          circuitId === 'monza'
+            ? 'Monza_Parco_Forest'
+            : circuitId === 'red_bull_ring'
+              ? 'RBR_Styrian_Forest'
+              : 'Spa_Ardennes_Forest';
         sectorMesh.name = isSpaArdennes
-          ? `Spa_Ardennes_Forest_LOD${lodTier}_${sx}_${sz}`
+          ? `${sectorPrefix}_LOD${lodTier}_${sx}_${sz}`
           : `Eifel_Mountain_Forest_Sector_${sx}_${sz}`;
         sectorMesh.userData.lodTier = lodTier;
         sectorMesh.frustumCulled = true;
@@ -861,6 +1066,7 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
           variantArray[i] = bucket[i].variant;
         }
         sectorMesh.count = bucket.length;
+        sectorMesh.userData.fullCount = bucket.length;
         sectorMesh.instanceMatrix.needsUpdate = true;
         variantAttr.needsUpdate = true;
         if (sectorMesh.instanceColor) {
@@ -881,9 +1087,14 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
       const distAttr = new THREE.InstancedBufferAttribute(distVariants, 1);
       distGeo.setAttribute('aTreeVariant', distAttr);
       const distMesh = new THREE.InstancedMesh(distGeo, spruceMat, DIST_COUNT);
-      distMesh.name = 'Spa_Ardennes_Forest_LOD2_Horizon';
+      distMesh.name =
+        circuitId === 'monza'
+          ? 'Monza_Parco_Forest_LOD2_Horizon'
+          : circuitId === 'red_bull_ring'
+            ? 'RBR_Styrian_Forest_LOD2_Horizon'
+            : 'Spa_Ardennes_Forest_LOD2_Horizon';
       distMesh.userData.lodTier = 2;
-      distMesh.frustumCulled = false;
+      distMesh.frustumCulled = true;
       const rimR = Math.max(worldSpanX, worldSpanZ) * 0.52;
       for (let i = 0; i < DIST_COUNT; i++) {
         const a = (i / DIST_COUNT) * Math.PI * 2 + Math.sin(i * 3.7) * 0.08;
@@ -952,6 +1163,7 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
       transparent: true,
       opacity: 0.90,
     });
+    addWaterDetail(waterMat);
     const waterMesh = new THREE.Mesh(waterGeo, waterMat);
     waterMesh.name = `${circuitId}_WaterPlane`;
     waterMesh.position.set(centerX, waterY, centerZ);
@@ -961,11 +1173,40 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     this.waterMeshes.push(waterMesh);
   }
 
+  public setGraphicsPreset(preset: 'ultra' | 'high' | 'performance'): void {
+    const water = this.waterMeshes[0];
+    if (water) {
+      if (preset === 'ultra' && !this.reflection) {
+        const { width, height } = water.geometry.parameters;
+        this.reflection = new HarborReflection(width, height, water.material.color);
+        this.reflection.position.copy(water.position);
+        this.mesh.add(this.reflection);
+      } else if (preset !== 'ultra' && this.reflection) {
+        this.mesh.remove(this.reflection);
+        this.reflection.dispose();
+        this.reflection = undefined;
+      }
+      water.visible = !this.reflection;
+    }
+    const scale = preset === 'performance' ? 0.45 : preset === 'high' ? 0.78 : 1.0;
+    for (const sector of this.mountainSectors) {
+      const fullCount =
+        typeof sector.userData.fullCount === 'number'
+          ? sector.userData.fullCount
+          : sector.count;
+      sector.userData.fullCount = fullCount;
+      sector.count = Math.max(0, Math.round(fullCount * scale));
+    }
+  }
+
   public setEnabled(enabled: boolean): void {
     this.mesh.visible = enabled;
   }
 
   public dispose(): void {
+    this.reflection?.dispose();
+    for (const tile of this.terrainTiles) tile.dispose();
+    this.terrainTiles = [];
     for (const h of this.horizonMeshes) {
       h.geometry.dispose();
     }
@@ -976,6 +1217,7 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     }
     this.waterMeshes = [];
     for (const sector of this.mountainSectors) {
+      sector.geometry.dispose();
       sector.dispose();
     }
     this.mountainSectors = [];

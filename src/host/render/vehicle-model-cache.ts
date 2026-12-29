@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
-import { VehicleModelAdapter } from './livery-system';
+import { VehicleModelAdapter, vehiclePreservesOriginalTextures } from './livery-system';
 import { StandardWrapMapper } from './standard-wrap-mapper';
 import { backupOriginalModelState } from '../../vehicles/redbull-rb22/rb22-livery';
-import { RB22_VEHICLE_ID } from '../../vehicles/redbull-rb22/rb22-profile';
 
 const templates = new Map<string, THREE.Group>();
 const loading = new Map<string, Promise<THREE.Group>>();
@@ -25,14 +25,31 @@ export async function loadVehicleTemplate(vehicleId: string): Promise<THREE.Grou
     const draco = new DRACOLoader();
     draco.setDecoderPath('/draco/');
     loader.setDRACOLoader(draco);
+    loader.setMeshoptDecoder(MeshoptDecoder);
     loader.load(entry.modelPath, (gltf) => {
       const template = gltf.scene;
       template.position.set(0, 0, 0);
       template.rotation.set(0, 0, 0);
       template.scale.set(1, 1, 1);
+      // Maximize anisotropic filtering across all livery/decal/normal maps for razor-sharp oblique views
+      template.traverse((child) => {
+        if (!(child instanceof THREE.Mesh) || !child.material) return;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const mat of mats) {
+          const std = mat as THREE.MeshStandardMaterial;
+          for (const tex of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap, std.emissiveMap, std.aoMap]) {
+            if (tex) {
+              tex.anisotropy = 16;
+              tex.minFilter = THREE.LinearMipmapLinearFilter;
+              tex.magFilter = THREE.LinearFilter;
+              tex.needsUpdate = true;
+            }
+          }
+        }
+      });
       VehicleModelAdapter.sanitizeModel(template);
       backupOriginalModelState(template);
-      if (vehicleId !== RB22_VEHICLE_ID) {
+      if (!vehiclePreservesOriginalTextures(vehicleId, entry.class)) {
         StandardWrapMapper.applyToModel(template, entry.wrapBounds);
       }
       template.updateMatrixWorld(true);
@@ -56,11 +73,21 @@ export function cloneVehicleModel(vehicleId: string, sourceTemplate?: THREE.Grou
   const template = sourceTemplate ?? templates.get(vehicleId);
   if (!template) return null;
   const clone = template.clone(true);
+  // Deduplicate cloned materials per instance so draw-call merging works across shared GLB materials
+  const matClones = new Map<THREE.Material, THREE.Material>();
+  const getClonedMat = (mat: THREE.Material): THREE.Material => {
+    let cloned = matClones.get(mat);
+    if (!cloned) {
+      cloned = mat.clone();
+      matClones.set(mat, cloned);
+    }
+    return cloned;
+  };
   clone.traverse((child) => {
     if (child instanceof THREE.Mesh && child.material) {
       child.material = Array.isArray(child.material)
-        ? child.material.map((material) => material.clone())
-        : child.material.clone();
+        ? child.material.map(getClonedMat)
+        : getClonedMat(child.material);
       child.userData.sharedVehicleGeometry = true;
       if (vehicleId === 'porsche_911_rsr_19_992') child.userData.sharedPorscheGeometry = true;
     }

@@ -261,7 +261,7 @@ export function sanitizeCarSetup(
     steeringRatio: clamp(Number(asFiniteNumber(raw.steeringRatio, base.steeringRatio).toFixed(1)), 10.0, 18.0),
 
     frontBrakeBias: clamp(Number(asFiniteNumber(raw.frontBrakeBias, base.frontBrakeBias).toFixed(3)), 0.48, 0.68),
-    maxBrakeTorqueNm: clamp(Math.round(asFiniteNumber(raw.maxBrakeTorqueNm, base.maxBrakeTorqueNm)), 2500, 9000),
+    maxBrakeTorqueNm: clamp(Math.round(asFiniteNumber(raw.maxBrakeTorqueNm, base.maxBrakeTorqueNm)), 2500, 12000),
     brakePadCompound: clampedPad,
     brakeDuctFront: clamp(Math.round(asFiniteNumber(raw.brakeDuctFront, base.brakeDuctFront)), 0, 6),
     brakeDuctRear: clamp(Math.round(asFiniteNumber(raw.brakeDuctRear, base.brakeDuctRear)), 0, 6),

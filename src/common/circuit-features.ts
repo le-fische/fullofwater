@@ -92,7 +92,10 @@ export type CircuitLandmarkType =
   | 'daytona_stadium'
   | 'fuji_peak'
   | 'spa_raidillon'
-  | 'monza_banking';
+  | 'monza_banking'
+  | 'rbr_bull_monument'
+  | 'nurburg_castle'
+  | 'nurburgring_tuv_tower';
 
 export interface CircuitLandmark {
   type: CircuitLandmarkType;
@@ -109,7 +112,9 @@ export type KerbProfileStyle =
   | 'flat_modern'
   | 'high_sausage'
   | 'low_profile'
-  | 'wide_exit';
+  | 'wide_exit'
+  | 'nordschleife_high_step'
+  | 'brick_drain';
 
 export interface CircuitSausageKerb {
   startM: number;
@@ -286,12 +291,39 @@ export interface CircuitStreamCulvert {
   streamExtendM?: number;
 }
 
+export interface CircuitInactiveBranchPoint {
+  x: number;
+  y: number;
+  z: number;
+  widthM: number;
+}
+
+export interface CircuitInactiveBranch {
+  id: string;
+  label: string;
+  points: CircuitInactiveBranchPoint[];
+  hasKerbs?: boolean;
+  hasArmco?: boolean;
+}
+
+export interface CircuitBlockoffBarrier {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yawRad: number;
+  widthM: number;
+  style: 'tecpro_chevron' | 'armco_gate' | 'bollard_chicane';
+}
+
 export interface CircuitFeatures {
   circuitId: string;
   nightLighting: NightLightingMode;
   nightLitRanges?: Array<[number, number]>;
   kerbPalette: KerbPalette;
   kerbZones?: CircuitKerbZone[];
+  /** Station and paved distance from the white line to the gravel, in metres. */
+  runoffAprons?: { driverSide: 'left' | 'right'; widths: [number, number][] }[];
   sausageKerbs?: CircuitSausageKerb[];
   astroStrips?: CircuitAstroStrip[];
   drsZones?: CircuitDrsZone[];
@@ -300,6 +332,8 @@ export interface CircuitFeatures {
   brakingRubberZones?: CircuitDistanceBand[];
   barrierZones?: CircuitBarrierZone[];
   pitLane?: CircuitPitLaneConfig;
+  inactiveBranches?: CircuitInactiveBranch[];
+  blockoffBarriers?: CircuitBlockoffBarrier[];
   defaultRunoffSurface: RunoffSurfaceCode;
   leftBarrierM: number[];
   rightBarrierM: number[];
@@ -315,6 +349,7 @@ export interface CircuitFeatures {
   landmarks: CircuitLandmark[];
   startGantry?: CircuitStartGantryConfig;
   marshalLightPanels?: CircuitMarshalLightPanel[];
+  kmMarkers?: Array<{ distanceM: number; kmLabel: string; driverSide: 'left' | 'right' }>;
   endurancePitComplex?: CircuitEndurancePitComplex;
   streamCulvert?: CircuitStreamCulvert;
 }
@@ -437,4 +472,18 @@ export function isPointInPolygons(x: number, z: number, polygons: PolygonWithBou
     if (inside) return true;
   }
   return false;
+}
+
+export function pavedRunoffWidth(features: CircuitFeatures | undefined, d: number, side: 'left' | 'right'): number {
+  if (!features?.runoffAprons) return 0;
+  for (const { driverSide, widths } of features.runoffAprons) {
+    if (side !== driverSide || !widths.length || d < widths[0][0] || d > widths[widths.length - 1][0]) continue;
+    for (let i = 1; i < widths.length; i++) {
+      const [end, b] = widths[i];
+      if (d > end) continue;
+      const [start, a] = widths[i - 1];
+      return a + (b - a) * (d - start) / (end - start);
+    }
+  }
+  return 0;
 }

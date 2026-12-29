@@ -1,0 +1,1 @@
+[Kloofendal 48d Partly Cloudy](https://polyhaven.com/a/kloofendal_48d_partly_cloudy) by Greg Zaal, courtesy of Poly Haven. The 1K Radiance HDR panorama is distributed under [CC0](https://polyhaven.com/license).

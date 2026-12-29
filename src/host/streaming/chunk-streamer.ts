@@ -1,3 +1,5 @@
+import { FoliageCells } from './foliage-lod';
+import { compactStaticGeometry, splitRoadStrips, prepareRoadLod, updateRoadLod } from '../render/compact-geometry';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { NordschleifeCenterline } from './centerline';
@@ -13,7 +15,7 @@ import type {
 } from './track-mesh.worker';
 import { TrackSweeper, ChunkManifest } from '../../../scripts/track-pipeline/sweep-track';
 import { ForestFoliage } from './forest-foliage';
-import { applyEifelAtmosphericFog } from '../render/atmospheric-fog';
+import { applyEifelAtmosphericFog, updateGlobalWeatherUniforms } from '../render/atmospheric-fog';
 import { CircuitRuntimeConfig, DemGrid, getCircuitRuntimeConfig } from '../../common/circuit-registry';
 import type { CircuitFeatures, KerbPalette } from '../../common/circuit-features';
 
@@ -29,7 +31,7 @@ export interface ChunkStreamerOptions {
 export interface ActiveChunk {
   index: number;
   visualMesh: THREE.Mesh;
-  foliageMesh?: THREE.InstancedMesh;
+  foliageMesh?: FoliageCells;
   collisionCollider: RAPIER.Collider;
   startDistanceM: number;
   endDistanceM: number;
@@ -169,7 +171,10 @@ function createTrackDetailTexture(kerbPalette?: KerbPalette): THREE.Texture {
  * and subtle transverse tar-seam joints across the asphalt strip.
  */
 function createTrackNormalTexture(circuitId?: string): THREE.DataTexture {
-  const isSpa = circuitId === 'spa_francorchamps';
+  const isSpa =
+    circuitId === 'spa_francorchamps' ||
+    circuitId === 'monza' ||
+    circuitId === 'red_bull_ring';
   const width = 256;
   const height = 256;
   const heights = new Float32Array(width * height);
@@ -177,7 +182,7 @@ function createTrackNormalTexture(circuitId?: string): THREE.DataTexture {
   for (let y = 0; y < height; y++) {
     // Transverse tar-seam groove every 64 texels along V
     const seamDist = Math.min(y % 64, 64 - (y % 64));
-    const seamDip = seamDist < 2 ? -0.55 * (1.0 - seamDist / 2.0) : 0.0;
+    const seamDip = seamDist < 2 ? -0.045 * (1.0 - seamDist / 2.0) : 0.0;
 
     for (let x = 0; x < width; x++) {
       const u = x / (width - 1);
@@ -192,7 +197,7 @@ function createTrackNormalTexture(circuitId?: string): THREE.DataTexture {
         const rib = Math.sin((y / height) * Math.PI * 32.0) * 0.32;
         heights[y * width + x] = rib + (rand - 0.5) * 0.14;
       } else {
-        const grain = (rand - 0.5) * (isSpa ? 0.42 : 0.35) + Math.sin(x * 0.55) * 0.12 + Math.cos(y * 0.18) * 0.06;
+        const grain = (rand - 0.5) * (isSpa ? 0.42 : 0.35) + Math.sin(x * 0.55) * 0.01 + Math.cos(y * 0.18) * 0.01;
         heights[y * width + x] = grain + seamDip;
       }
     }
@@ -224,7 +229,7 @@ function createTrackNormalTexture(circuitId?: string): THREE.DataTexture {
   const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(12, 240);
+  texture.repeat.set(1, 0.95);
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
@@ -240,7 +245,10 @@ function createTrackNormalTexture(circuitId?: string): THREE.DataTexture {
  * - Outer grass/embankments (u < 0.25 or u > 0.75) remain matte (~0.98)
  */
 function createTrackRoughnessTexture(circuitId?: string): THREE.DataTexture {
-  const isSpa = circuitId === 'spa_francorchamps';
+  const isSpa =
+    circuitId === 'spa_francorchamps' ||
+    circuitId === 'monza' ||
+    circuitId === 'red_bull_ring';
   const width = 256;
   const height = 256;
   const data = new Uint8Array(width * height * 4);
@@ -282,7 +290,7 @@ function createTrackRoughnessTexture(circuitId?: string): THREE.DataTexture {
   const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(1, 180);
+  texture.repeat.set(1, 0.34);
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
@@ -300,6 +308,7 @@ export class NordschleifeChunkStreamer {
 
   public activeChunks = new Map<number, ActiveChunk>();
   public currentChunkIndex = -1;
+  public chunkWorkMs = 0;
   public totalChunks = TrackSweeper.CHUNK_COUNT; // 11 chunks
 
   private chunkCache = new Map<number, ActiveChunk>();
@@ -314,6 +323,7 @@ export class NordschleifeChunkStreamer {
   private pendingWorkerChunks = new Set<number>();
   private nextWorkerRequestId = 1;
   private disposed = false;
+  private graphicsPreset: 'ultra' | 'high' | 'performance' = 'high';
 
   constructor(
     scene: THREE.Scene,
@@ -354,9 +364,96 @@ export class NordschleifeChunkStreamer {
       envMapIntensity: 0.38,
       side: THREE.DoubleSide,
     });
-    applyEifelAtmosphericFog(this.trackMaterial, undefined, 'eifel_track_fog');
+    applyEifelAtmosphericFog(
+      this.trackMaterial,
+      (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec2 vTrackWeatherUv;')
+          .replace(
+            '#include <uv_vertex>',
+            '#include <uv_vertex>\nvTrackWeatherUv = uv;'
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform float uTrackAmbientWetness;
+uniform float uTrackGrooveWetness;
+uniform float uRainIntensityGlobal;
+uniform float uWeatherTime;
+varying vec2 vTrackWeatherUv;
 
-    if (typeof Worker !== 'undefined' && !options.disableWorker) {
+float trackHash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.5);
+  return fract(p.x * p.y);
+}
+float trackPuddleNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(trackHash21(i), trackHash21(i + vec2(1.0, 0.0)), u.x),
+    mix(trackHash21(i + vec2(0.0, 1.0)), trackHash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}`
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+float twU = fract(vTrackWeatherUv.x);
+float twAsphaltMask = smoothstep(0.30, 0.34, twU) * (1.0 - smoothstep(0.66, 0.70, twU));
+float twGrooveMask = smoothstep(0.36, 0.43, twU) * (1.0 - smoothstep(0.57, 0.64, twU));
+float twLocalWet = mix(uTrackAmbientWetness, uTrackGrooveWetness, twGrooveMask);
+if (twAsphaltMask > 0.01) {
+  // World coordinates keep patches continuous at chunk and UV boundaries.
+  vec2 road = vEifelWorldPos.xz;
+  float stone = trackPuddleNoise(road * 7.5);
+  float grit = texture2D(normalMap,road*.56).r - .5;
+  float tarPatch = trackPuddleNoise(road * .48);
+  float groove = abs(twU-.5)*13. - .94;
+  float wear = exp(-groove*groove);
+  diffuseColor.rgb *= mix(1., .97 + .22*(tarPatch-.5) + .29*(stone-.5) + .88*grit - .11*wear, twAsphaltMask);
+}
+if ((twU > .18 && twU < .23) || (twU > .77 && twU < .82)) {
+  vec2 verge = vEifelWorldPos.xz;
+  float clumps = trackPuddleNoise(verge*1.7);
+  float blades = texture2D(normalMap,verge*.48).g;
+  diffuseColor.rgb *= vec3(1.08,.98,.79) * (.51 + clumps*.56 + blades*.52);
+}
+if (twAsphaltMask > 0.01 && twLocalWet > 0.01) {
+  // Darken wet asphalt visibly more off-line while the drying racing groove lightens back toward dry!
+  float wetDarken = mix(1.0, 0.56, clamp(twLocalWet, 0.0, 1.0));
+  diffuseColor.rgb *= mix(1.0, wetDarken, twAsphaltMask);
+}`
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+float puddleMask = 0.;
+if (twAsphaltMask > 0.01 && twLocalWet > 0.02) {
+  float pn = trackPuddleNoise(vEifelWorldPos.xz * 0.085) * 0.65 + trackPuddleNoise(vEifelWorldPos.xz * 0.24) * 0.35;
+  puddleMask = smoothstep(0.58 - twLocalWet * 0.28, 0.76 - twLocalWet * 0.18, pn) * smoothstep(0.18, 0.55, twLocalWet) * (1.0 - twGrooveMask * 0.45);
+  float baseWetRough = mix(roughnessFactor, 0.26, twLocalWet);
+  roughnessFactor = mix(roughnessFactor, mix(baseWetRough, 0.07, puddleMask), twAsphaltMask);
+}`
+          )
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+#ifdef USE_NORMALMAP_TANGENTSPACE
+  // Use isotropic aggregate on the road and keep the aligned kerb ribs.
+  vec3 grain = texture2D(normalMap,vEifelWorldPos.xz*.42).xyz * 2. - 1.;
+  grain.xy *= normalScale * (.56 - .45*puddleMask);
+  float vergeMask = (twU > .17 && twU < .245) || (twU > .755 && twU < .83) ? 1. : 0.;
+  normal = normalize(mix(normal, tbn*grain, max(twAsphaltMask*.89,vergeMask)));
+#endif`)
+          .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1. - uSnowCover);`);
+      },
+      'eifel_track_weather_v1'
+    );
+
+    if (typeof Worker !== 'undefined' && !options.disableWorker && this.totalChunks > 4) {
       this.initMeshWorker();
     }
   }
@@ -366,12 +463,25 @@ export class NordschleifeChunkStreamer {
   }
 
   /**
-   * Scales track surface specular reflectivity and roughness across dry (0.0) to wet (1.0) states.
+   * Scales track surface specular reflectivity, drying-line contrast, puddles, and snow dusting.
    */
   public setTrackWetness(ambientTrackWetness: number): void {
-    const w = Math.max(0.0, Math.min(1.0, ambientTrackWetness));
+    this.setTrackSurfaceWeather(ambientTrackWetness, ambientTrackWetness, 0.0, 0.0, 0.0);
+  }
+
+  public setTrackSurfaceWeather(
+    ambientWetness: number,
+    grooveWetness: number,
+    snowCover: number,
+    rainIntensity: number,
+    timeSec: number
+  ): void {
+    const w = Math.max(0.0, Math.min(1.0, ambientWetness));
+    const g = Math.max(0.0, Math.min(1.0, grooveWetness));
+    const s = Math.max(0.0, Math.min(1.0, snowCover));
+    updateGlobalWeatherUniforms(w, g, s, rainIntensity, timeSec);
     this.trackMaterial.roughness = 0.92 + (0.34 - 0.92) * w;
-    this.trackMaterial.envMapIntensity = 0.38 + (1.8 - 0.38) * w;
+    this.trackMaterial.envMapIntensity = 0.38 + (1.85 - 0.38) * w;
     const normScale = 0.55 + (0.28 - 0.55) * w;
     this.trackMaterial.normalScale.set(normScale, normScale);
   }
@@ -386,7 +496,9 @@ export class NordschleifeChunkStreamer {
 
     if (centerChunk !== this.currentChunkIndex) {
       this.currentChunkIndex = centerChunk;
+      const start=performance.now();
       this.reconcileChunks(centerChunk);
+      this.chunkWorkMs+=performance.now()-start;
     }
   }
 
@@ -395,6 +507,18 @@ export class NordschleifeChunkStreamer {
    * Chunks are cached so crossing chunk boundaries is instant (zero GC, zero BVH rebuild).
    */
   private reconcileChunks(center: number): void {
+    // Keep compact circuits (<= 4 chunks: Spa, Monza, Red Bull Ring) fully resident
+    // to eliminate mid-lap chunk swaps, BVH toggles, and foliage hitches.
+    // splitRoadStrips and FoliageCells frustum-cull individual strips and 180m tree cells.
+    if (this.totalChunks <= 4) {
+      for (let idx = 0; idx < this.totalChunks; idx++) {
+        if (!this.activeChunks.has(idx)) {
+          this.activateChunk(idx);
+        }
+      }
+      return;
+    }
+
     const prev = (center - 1 + this.totalChunks) % this.totalChunks;
     const next = (center + 1) % this.totalChunks;
     const targetChunks = new Set<number>([prev, center, next]);
@@ -502,9 +626,11 @@ export class NordschleifeChunkStreamer {
     if (this.chunkCache.has(msg.chunkIndex)) return;
 
     const { startIdx, endIdx } = this.getChunkSampleRange(msg.chunkIndex);
+    const started=performance.now();
     const data = TrackMeshGenerator.buildChunkGeometryFromRawBuffers(msg.raw);
     const chunk = this.assembleChunkFromGeometryData(msg.chunkIndex, startIdx, endIdx, data, false);
     this.chunkCache.set(msg.chunkIndex, chunk);
+    this.chunkWorkMs+=performance.now()-started;
 
     if (this.isChunkInActiveWindow(msg.chunkIndex) && !this.activeChunks.has(msg.chunkIndex)) {
       this.activateChunk(msg.chunkIndex);
@@ -583,7 +709,10 @@ export class NordschleifeChunkStreamer {
       this.centerline.samples,
       startIdx,
       endIdx,
-      25, // ~100m collision overlap
+      // Spa keeps all four chunks loaded. Their inclusive end rows already
+      // meet; extra padding duplicated 250 m of CCD triangles at each join.
+      this.centerline.circuitId === 'spa_francorchamps' && this.totalChunks <= 4
+        ? 0 : this.manifest.collisionOverlapSamples,
       {
         circuitId: this.centerline.circuitId,
         config: this.config,
@@ -604,18 +733,31 @@ export class NordschleifeChunkStreamer {
     enabledInitially: boolean
   ): ActiveChunk {
     // Visual mesh
-    const visualMesh = new THREE.Mesh(data.visualGeometry, this.trackMaterial);
+    compactStaticGeometry(data.visualGeometry);
+    const strips = splitRoadStrips(data.visualGeometry);
+    if (this.centerline.circuitId === 'spa_francorchamps') strips.forEach(prepareRoadLod);
+    const visualMesh = new THREE.Mesh(strips[0], this.trackMaterial);
+    for (let i = 1; i < strips.length; ++i) {
+      const strip = new THREE.Mesh(strips[i], this.trackMaterial);
+      strip.receiveShadow = true;
+      visualMesh.add(strip);
+    }
     visualMesh.name = `${this.centerline.circuitId}_chunk_${index}`;
+    visualMesh.renderOrder = 0;
     if (this.centerline.circuitId === 'spa_francorchamps') {
       visualMesh.userData.acCollisionName = `1ROAD_SPA_CHUNK_${index}`;
+    } else if (this.centerline.circuitId === 'monza') {
+      visualMesh.userData.acCollisionName = `1ROAD_MONZA_CHUNK_${index}`;
+    } else if (this.centerline.circuitId === 'red_bull_ring') {
+      visualMesh.userData.acCollisionName = `1ROAD_RBR_CHUNK_${index}`;
     }
     visualMesh.receiveShadow = true;
     visualMesh.castShadow = false; // Optimize shadow map draw calls
 
     // Dense 3D circuit foliage (InstancedMesh)
-    let foliageMesh: THREE.InstancedMesh | undefined;
+    let foliageMesh: FoliageCells | undefined;
     try {
-      foliageMesh = ForestFoliage.createChunkFoliage(
+      const source = ForestFoliage.createChunkFoliage(
         this.centerline.samples,
         startIdx,
         endIdx,
@@ -628,6 +770,8 @@ export class NordschleifeChunkStreamer {
           sampleGroundY: this.sampleGroundY,
         }
       );
+      foliageMesh = new FoliageCells(source);
+      foliageMesh.setPreset(this.graphicsPreset);
     } catch (err) {
       console.warn(`[ChunkStreamer] Foliage creation skipped for chunk ${index}:`, err);
     }
@@ -652,6 +796,47 @@ export class NordschleifeChunkStreamer {
     };
   }
 
+  public updateFoliageLod(cameraPosition: THREE.Vector3): void {
+    for (const chunk of this.activeChunks.values()) {
+      chunk.foliageMesh?.updateLod(cameraPosition);
+      if (this.centerline.circuitId !== 'spa_francorchamps') continue;
+      updateRoadLod(chunk.visualMesh.geometry, cameraPosition);
+      for (const strip of chunk.visualMesh.children) {
+        if (strip instanceof THREE.Mesh) updateRoadLod(strip.geometry, cameraPosition);
+      }
+    }
+  }
+
+  private mirrorRoads: THREE.BufferGeometry[] = [];
+
+  private reduceMirrorRoad(geometry: THREE.BufferGeometry): void {
+    const full = geometry.userData.fullCount;
+    if (!full || !geometry.index || geometry.drawRange.start !== 0) return;
+    this.mirrorRoads.push(geometry);
+    geometry.setDrawRange(full, geometry.index.count - full);
+  }
+
+  public setMirrorPass(active: boolean): void {
+    for (const chunk of this.activeChunks.values()) {
+      chunk.foliageMesh?.setHiddenForMirror(active);
+      if (!active || this.centerline.circuitId !== 'spa_francorchamps') continue;
+      // Reuse the prebuilt far indices for the small mirror only.
+      this.reduceMirrorRoad(chunk.visualMesh.geometry);
+      for (const strip of chunk.visualMesh.children) {
+        if (strip instanceof THREE.Mesh) this.reduceMirrorRoad(strip.geometry);
+      }
+    }
+    if (!active) {
+      for (const geometry of this.mirrorRoads) geometry.setDrawRange(0, geometry.userData.fullCount);
+      this.mirrorRoads.length = 0;
+    }
+  }
+
+  public setGraphicsPreset(preset: 'ultra' | 'high' | 'performance'): void {
+    this.graphicsPreset = preset;
+    for (const chunk of this.chunkCache.values()) chunk.foliageMesh?.setPreset(preset);
+  }
+
   /**
    * Backward compatibility alias for loadChunk.
    */
@@ -669,7 +854,9 @@ export class NordschleifeChunkStreamer {
       this.deactivateChunk(idx, chunk);
     }
     for (const chunk of this.chunkCache.values()) {
-      chunk.visualMesh.geometry.dispose();
+      chunk.visualMesh.traverse(object => {
+        if (object instanceof THREE.Mesh) object.geometry.dispose();
+      });
       if (chunk.foliageMesh) {
         chunk.foliageMesh.dispose();
       }

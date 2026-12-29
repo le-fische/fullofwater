@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { WeatherCondition } from '../../common/types';
 
 export interface PmremRenderTargetLike {
@@ -17,6 +18,22 @@ export interface SkyLuminanceReport {
   horizonColorHex: number;
 }
 
+function cloudNoise(): THREE.Data3DTexture {
+  const size = 48;
+  const values = new Uint8Array(size ** 3);
+  let seed = 977;
+  for (let i = 0; i < values.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    values[i] = seed >>> 24;
+  }
+  const texture = new THREE.Data3DTexture(values, size, size, size);
+  texture.format = THREE.RedFormat;
+  texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 const SKY_DOME_VERTEX_SHADER = /* glsl */ `
   varying vec3 vDir;
   void main() {
@@ -32,12 +49,47 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
 
   uniform float uTime;
   uniform vec3 uSunDir;
+  uniform vec3 uMoonDir;
   uniform float uDayFactor;
   uniform float uSunsetFactor;
   uniform float uNightFactor;
   uniform float uCloudCoverage;
   uniform float uRainIntensity;
+  uniform float uSnowIntensity;
+  uniform float uLightningFlash;
   uniform float uIncludeSun;
+  uniform sampler2D uPanorama;
+  uniform float uPanoramaWeight;
+  uniform highp sampler3D uNoise;
+  uniform float uVolume;
+
+  float cloudField(vec3 p) {
+    return texture(uNoise,p).r*.59 + texture(uNoise,p*2.21).r*.28 + texture(uNoise,p*5.13).r*.13;
+  }
+
+  // March a shallow cloud layer, accumulating extinction front-to-back.
+  vec2 cloudVolume(vec3 dir, vec3 sun) {
+    vec3 ray = dir / max(dir.y + .09,.12);
+    vec3 drift = vec3(uTime*.00065,0.,uTime*.00029);
+    float transmission = 1.;
+    float lit = 0.;
+    for (int i=0; i<8; ++i) {
+      float h = (float(i)+.5)/8.;
+      vec3 p = ray * (.102 + h*.032) + drift;
+      p.y = .31 + h*.052;
+      float profile = 4.*h*(1.-h);
+      float field = cloudField(p);
+      float density = smoothstep(.63-.34*uCloudCoverage,.79-.28*uCloudCoverage,
+                                 field - .24*(1.-profile));
+      if (density < .001) continue;
+      float opacity = 1.-exp(-density*.68);
+      float sunlight = clamp(.52 + (h-.5)*.58 + (field-cloudField(p+sun*.012))*1.8,0.,1.);
+      lit += transmission*opacity*sunlight;
+      transmission *= 1.-opacity;
+      if (transmission < .025) break;
+    }
+    return vec2(1.-transmission,lit/max(.001,1.-transmission));
+  }
 
   float hash21(vec2 p) {
     p = fract(p * vec2(127.1, 311.7));
@@ -97,7 +149,7 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
     vec3 skyColor = mix(horizonCol, midCol, tHorizonToMid);
     skyColor = mix(skyColor, zenithCol, tMidToZenith);
     if (y < 0.0) {
-      skyColor = mix(horizonCol * 0.65, vec3(0.012, 0.016, 0.020), smoothstep(0.0, -0.25, y));
+      skyColor = mix(horizonCol * 0.65, vec3(0.012, 0.016, 0.020), smoothstep(0.0, 0.25, -y));
     }
 
     // Broad azimuthal sunset glow near the solar horizon (clamped strictly below white)
@@ -115,25 +167,40 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
       if (seed > 0.985) {
         float starDist = length(starFrac);
         float twinkle = 0.75 + 0.25 * sin(uTime * 1.4 + seed * 80.0);
-        float starMask = smoothstep(0.18, 0.02, starDist) * uNightFactor * (1.0 - uRainIntensity) * smoothstep(0.04, 0.22, y);
+        float starMask = (1.0 - smoothstep(0.02, 0.18, starDist)) * uNightFactor * (1.0 - uRainIntensity) * smoothstep(0.04, 0.22, y);
         skyColor += vec3(0.32, 0.38, 0.52) * starMask * twinkle;
       }
+    }
+
+    // Rotate the photographed sky with solar azimuth. Mask the original terrain
+    // and clip the photographed sun so only the game sun emits a bright disc.
+    if (uPanoramaWeight > 0. && y > .015) {
+      float azimuth = atan(dir.z,dir.x) - atan(sunDir.z,sunDir.x);
+      vec2 uv = vec2(fract(azimuth*.15915494 + .600), .5 + asin(min(1.,y))*.31830989);
+      vec3 photo = min(texture2D(uPanorama,uv).rgb,vec3(.94));
+      float blend = uPanoramaWeight*uDayFactor*(1.-uRainIntensity)*smoothstep(.015,.095,y);
+      skyColor = mix(skyColor,photo,blend);
     }
 
     // 2. Sculpted 4-octave FBM cloud deck with sunlit tops and dark backlit undersides
     float horizonFade = smoothstep(0.015, 0.20, dir.y);
     float zenithFade = 1.0 - smoothstep(0.68, 0.99, dir.y) * 0.35;
-    vec2 cloudUv = dir.xz / (max(dir.y, 0.03) + 0.20);
-    cloudUv *= 1.35;
-    cloudUv += vec2(uTime * 0.010, uTime * 0.005);
-
-    float cBase = fbm4(cloudUv);
-    float cDetail = fbm4(cloudUv * 2.4 - vec2(uTime * 0.007, 0.0));
-    float density = cBase * 0.70 + cDetail * 0.30;
-
-    float threshold = mix(0.60, 0.34, clamp(uCloudCoverage, 0.0, 1.0));
-    float cloudAlpha = smoothstep(threshold, threshold + 0.24, density) * horizonFade * zenithFade;
-    cloudAlpha *= mix(0.76, 0.92, uRainIntensity);
+    float cloudAlpha = 0.;
+    float thickness = 0.;
+    if (horizonFade > 0.) {
+      if (uVolume > .5) {
+        vec2 volume = cloudVolume(dir,sunDir);
+        cloudAlpha = volume.x * horizonFade;
+        thickness = 1. - volume.y;
+      } else {
+        vec2 cloudUv = dir.xz * 1.35 / (max(dir.y, .03) + .20) + vec2(.010,.005)*uTime;
+        float density = fbm4(cloudUv)*.7 + fbm4(cloudUv*2.4-vec2(uTime*.007,0.))*.3;
+        float threshold = mix(.60,.34,clamp(uCloudCoverage,0.,1.));
+        cloudAlpha = smoothstep(threshold,threshold+.24,density)*horizonFade*zenithFade;
+        cloudAlpha *= mix(.76,.92,uRainIntensity);
+        thickness = smoothstep(threshold,threshold+.34,density);
+      }
+    }
 
     vec3 dayCloudTop = mix(vec3(0.68, 0.73, 0.80), vec3(0.22, 0.25, 0.31), uRainIntensity * 0.82);
     vec3 dayCloudBelly = mix(vec3(0.20, 0.25, 0.33), vec3(0.08, 0.10, 0.13), uRainIntensity * 0.85);
@@ -145,7 +212,7 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
     vec3 cloudTop = dayCloudTop * uDayFactor + sunsetCloudRim * uSunsetFactor + nightCloudTop * uNightFactor;
     vec3 cloudBelly = dayCloudBelly * uDayFactor + sunsetCloudBelly * uSunsetFactor + nightCloudBelly * uNightFactor;
 
-    float thickness = smoothstep(threshold, threshold + 0.34, density);
+
     vec3 cloudColor = mix(cloudTop, cloudBelly, thickness * (0.58 + 0.32 * uSunsetFactor));
 
     float mieHalo = pow(sunCos, 10.0);
@@ -164,13 +231,33 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
     vec3 finalColor = ambientSky;
 
     // 3. Compact HDR Solar Disc & Tight Corona ONLY (only local sun disc triggers >1.45 bloom)
-    if (uIncludeSun > 0.5 && sunDir.y > -0.10 && uRainIntensity < 0.85) {
+    if (uIncludeSun > 0.5 && sunDir.y > -0.10 && uRainIntensity < 0.85 && uSnowIntensity < 0.7) {
       float cloudOcclusion = 1.0 - cloudAlpha * 0.72;
       float disc = smoothstep(0.99935, 0.99985, sunCos);
       float corona = pow(sunCos, 96.0);
       vec3 sunDiscCol = mix(vec3(1.0, 0.95, 0.84), vec3(1.0, 0.48, 0.14), uSunsetFactor);
-      float sunStrength = (1.0 - uRainIntensity * 0.85) * (1.0 - uNightFactor) * cloudOcclusion;
+      float sunStrength = (1.0 - max(uRainIntensity, uSnowIntensity) * 0.85) * (1.0 - uNightFactor) * cloudOcclusion;
       finalColor += sunDiscCol * (disc * 4.5 + corona * 1.45) * sunStrength;
+    }
+
+    // 4. Crisp Moon Disc & Subtle Halo on clear nights
+    if (uIncludeSun > 0.5 && uNightFactor > 0.25 && uMoonDir.y > 0.02 && uRainIntensity < 0.6) {
+      float moonCos = max(dot(dir, normalize(uMoonDir)), 0.0);
+      float moonDisc = smoothstep(0.99955, 0.99990, moonCos);
+      float moonHalo = pow(moonCos, 48.0);
+      float moonVis = uNightFactor * (1.0 - cloudAlpha * 0.8) * (1.0 - uRainIntensity);
+      finalColor += vec3(0.76, 0.84, 0.96) * (moonDisc * 1.35 + moonHalo * 0.16) * moonVis;
+    }
+
+    // 5. Cool winter snow diffuse overcast sky shift
+    if (uSnowIntensity > 0.02) {
+      vec3 snowSky = mix(vec3(0.46, 0.52, 0.60), vec3(0.05, 0.07, 0.11), uNightFactor);
+      finalColor = mix(finalColor, snowSky, uSnowIntensity * 0.62);
+    }
+
+    // 6. Thunderstorm lightning sheet flash
+    if (uLightningFlash > 0.01) {
+      finalColor += vec3(0.78, 0.86, 1.0) * uLightningFlash * (0.45 + 0.55 * cloudAlpha);
     }
 
     gl_FragColor = vec4(finalColor, 1.0);
@@ -209,7 +296,16 @@ export function evaluateSkyAmbientLuminance(
   weather: WeatherCondition = 'clear'
 ): SkyLuminanceReport {
   const { dayBand, sunsetBand, nightBand } = computeAtmosphereBands(sunElev);
-  const rainIntensity = weather === 'heavy_rain' ? 1.0 : weather === 'drizzle' ? 0.45 : 0.0;
+  const rainIntensity =
+    weather === 'storm'
+      ? 1.0
+      : weather === 'heavy_rain'
+        ? 0.9
+        : weather === 'drizzle' || weather === 'light_rain'
+          ? 0.45
+          : weather === 'overcast' || weather === 'fog' || weather === 'snow'
+            ? 0.25
+            : 0.0;
 
   // Compute maximum non-solar linear luminance across horizon, zenith, and cloud deck
   const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -273,6 +369,10 @@ export class SkyIblManager {
   public disposeCount = 0;
 
   private elapsedTime = 0;
+  private noise: THREE.Data3DTexture | null = null;
+  private panorama: THREE.DataTexture | null = null;
+  private loading = false;
+  private disposed = false;
 
   constructor(
     scene: THREE.Scene,
@@ -293,7 +393,8 @@ export class SkyIblManager {
     this.skyDome.scale.setScalar(22000);
     this.skyDome.name = 'Physical_Atmospheric_Sky_Dome';
     this.skyDome.frustumCulled = false;
-    this.skyDome.renderOrder = -2;
+    // Draw after opaque geometry to reject hidden cloud fragments in early depth testing.
+    this.skyDome.renderOrder = 900;
     this.scene.add(this.skyDome);
 
     // Isolated lightweight scene for throttled PMREMGenerator environment bakes
@@ -317,14 +418,52 @@ export class SkyIblManager {
       fog: false,
       uniforms: {
         uTime: { value: 0.0 },
+        uNoise: { value: null },
+        uVolume: { value: 0 },
+        uPanorama: { value: null },
+        uPanoramaWeight: { value: 0 },
         uSunDir: { value: new THREE.Vector3(0.4, 0.5, 0.7).normalize() },
+        uMoonDir: { value: new THREE.Vector3(-0.4, 0.5, -0.7).normalize() },
         uDayFactor: { value: 1.0 },
         uSunsetFactor: { value: 0.0 },
         uNightFactor: { value: 0.0 },
         uCloudCoverage: { value: 0.42 },
         uRainIntensity: { value: 0.0 },
+        uSnowIntensity: { value: 0.0 },
+        uLightningFlash: { value: 0.0 },
         uIncludeSun: { value: includeSun ? 1.0 : 0.0 },
       },
+    });
+  }
+
+  public setSkyQuality(preset: 'high' | 'ultra' | 'performance'): void {
+    const volume = preset === 'ultra';
+    if (volume && !this.noise) this.noise = cloudNoise();
+    if (!volume && this.noise) {
+      this.noise.dispose();
+      this.noise = null;
+    }
+    for (const mat of [this.skyMaterial, this.bakeSkyMaterial]) {
+      if (mat.uniforms.uVolume.value !== Number(volume)) this.lastBakedElevRad = null;
+      mat.uniforms.uVolume.value = Number(volume);
+      mat.uniforms.uNoise.value = volume ? this.noise : null;
+      mat.uniforms.uPanorama.value = this.pmremEnabled ? this.panorama : null;
+      mat.uniforms.uPanoramaWeight.value = this.panorama && this.pmremEnabled ? .69 : 0;
+    }
+    if (preset === 'performance' || this.loading || this.panorama || typeof window === 'undefined') return;
+    this.loading = true;
+    new HDRLoader().load('/assets/kloofendal_48d_partly_cloudy_1k.hdr', texture => {
+      this.loading = false;
+      if (this.disposed) { texture.dispose(); return; }
+      this.panorama = texture;
+      texture.wrapS = THREE.RepeatWrapping;
+      for (const mat of [this.skyMaterial, this.bakeSkyMaterial]) {
+        mat.uniforms.uPanorama.value = this.pmremEnabled ? texture : null;
+        mat.uniforms.uPanoramaWeight.value = this.pmremEnabled ? .69 : 0;
+      }
+      this.lastBakedElevRad = null;
+    }, undefined, () => {
+      this.loading = false; // Offline/missing asset: the procedural dome remains usable.
     });
   }
 
@@ -387,7 +526,10 @@ export class SkyIblManager {
     sunElev: number,
     weather: WeatherCondition,
     rainIntensity: number,
-    cloudCoverageOverride?: number
+    cloudCoverageOverride?: number,
+    snowIntensity = 0.0,
+    lightningFlash = 0.0,
+    moonDir?: THREE.Vector3
   ): boolean {
     this.elapsedTime += Math.max(0, dt) * 0.6;
 
@@ -402,16 +544,20 @@ export class SkyIblManager {
     const sunsetEnv = 0.20 * (1.0 - rainIntensity * 0.22);
     const nightEnv = 0.06;
     this.environmentIntensity =
-      dayEnv * dayBand + sunsetEnv * sunsetBand + nightEnv * nightBand;
+      dayEnv * dayBand + sunsetEnv * sunsetBand + nightEnv * nightBand + lightningFlash * 0.35;
     if (this.pmremEnabled) {
       this.scene.environmentIntensity = this.environmentIntensity;
     }
 
     const defaultCoverage =
-      weather === 'heavy_rain' ? 0.85 : weather === 'drizzle' ? 0.68 : 0.42;
+      weather === 'storm' || weather === 'heavy_rain' || weather === 'snow'
+        ? 0.90
+        : weather === 'overcast' || weather === 'fog' || weather === 'drizzle' || weather === 'light_rain'
+          ? 0.78
+          : 0.42;
     const cloudCoverage =
       cloudCoverageOverride !== undefined
-        ? THREE.MathUtils.clamp(cloudCoverageOverride, 0.0, 0.95)
+        ? THREE.MathUtils.clamp(cloudCoverageOverride, 0.0, 0.98)
         : defaultCoverage;
 
     this.applyUniformsToDome(
@@ -422,7 +568,10 @@ export class SkyIblManager {
       sunsetBand,
       nightBand,
       cloudCoverage,
-      rainIntensity
+      rainIntensity,
+      snowIntensity,
+      lightningFlash,
+      moonDir
     );
 
     const elevRad = Math.asin(THREE.MathUtils.clamp(sunElev, -1, 1));
@@ -435,7 +584,10 @@ export class SkyIblManager {
         sunsetBand,
         nightBand,
         cloudCoverage,
-        rainIntensity
+        rainIntensity,
+        snowIntensity,
+        0.0,
+        moonDir
       );
 
       const nextRT = this.pmremGenerator.fromScene(this.bakeScene, 0.04);
@@ -462,18 +614,29 @@ export class SkyIblManager {
     sunsetFactor: number,
     nightFactor: number,
     cloudCoverage: number,
-    rainIntensity: number
+    rainIntensity: number,
+    snowIntensity = 0.0,
+    lightningFlash = 0.0,
+    moonDir?: THREE.Vector3
   ): void {
     mat.uniforms.uTime.value = time;
     (mat.uniforms.uSunDir.value as THREE.Vector3).copy(sunDir).normalize();
+    if (moonDir) {
+      (mat.uniforms.uMoonDir.value as THREE.Vector3).copy(moonDir).normalize();
+    }
     mat.uniforms.uDayFactor.value = dayFactor;
     mat.uniforms.uSunsetFactor.value = sunsetFactor;
     mat.uniforms.uNightFactor.value = nightFactor;
     mat.uniforms.uCloudCoverage.value = cloudCoverage;
     mat.uniforms.uRainIntensity.value = rainIntensity;
+    mat.uniforms.uSnowIntensity.value = snowIntensity;
+    mat.uniforms.uLightningFlash.value = lightningFlash;
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.panorama?.dispose();
+    this.noise?.dispose();
     this.scene.remove(this.skyDome);
     this.scene.environment = null;
 

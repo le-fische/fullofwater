@@ -1,3 +1,4 @@
+import { shadeTree } from './foliage-lod';
 import * as THREE from 'three';
 import { SplinePoint } from './centerline';
 import { applyEifelAtmosphericFog } from '../render/atmospheric-fog';
@@ -33,6 +34,14 @@ function getTerrainElevation(dem: DemGrid, x: number, z: number, fallback = 600.
 function hash2f(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
   return n - Math.floor(n);
+}
+
+function clusterNoise(x: number, y: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  return THREE.MathUtils.lerp(
+    THREE.MathUtils.lerp(hash2f(ix, iy), hash2f(ix + 1, iy), fx),
+    THREE.MathUtils.lerp(hash2f(ix, iy + 1), hash2f(ix + 1, iy + 1), fx), fy);
 }
 
 /**
@@ -340,6 +349,20 @@ export function createArdennesSpeciesAtlasTexture(): THREE.DataTexture {
           }
         }
 
+        // Bake clusters of sunlit leaves, canopy gaps and shadowed branch
+        // undersides into the atlas. No extra texture reads while racing.
+        if (alpha && g > r) {
+          const ox = localX + variant * 81;
+          const crown = clusterNoise(ox / 29, py / 24);
+          const branch = clusterNoise(ox / 11, py / 7);
+          const leaf = clusterNoise(ox / 3, py / 2);
+          const light = .51 * crown + .32 * branch + .17 * leaf;
+          const tint = .56 + 1.58 * light * light + .47 * leaf;
+          r = Math.min(255, Math.round(r * tint * (1.32 + .34 * crown)));
+          g = Math.min(255, Math.round(g * tint * 1.27));
+          b = Math.min(255, Math.round(b * tint * 1.05));
+          if (light < .22 && distX > .10) alpha = 0;
+        }
         data[idx] = r;
         data[idx + 1] = g;
         data[idx + 2] = b;
@@ -392,23 +415,7 @@ export function getSharedArdennesResources(): {
     });
     applyEifelAtmosphericFog(
       sharedArdennesMaterial,
-      (shader) => {
-        shader.vertexShader = shader.vertexShader
-          .replace(
-            '#include <uv_pars_vertex>',
-            `#include <uv_pars_vertex>
-#ifdef USE_INSTANCING
-attribute float aTreeVariant;
-#endif`
-          )
-          .replace(
-            '#include <uv_vertex>',
-            `#include <uv_vertex>
-#if defined( USE_MAP ) && defined( USE_INSTANCING )
-  vMapUv.x = ( clamp( vMapUv.x, 0.015, 0.985 ) + clamp( floor( aTreeVariant + 0.5 ), 0.0, 3.0 ) ) * 0.25;
-#endif`
-          );
-      },
+      shadeTree,
       'spa_ardennes_species_atlas_v1'
     );
   }
@@ -456,23 +463,7 @@ export function getSharedSpruceResources(): {
     });
     applyEifelAtmosphericFog(
       sharedTreeMaterial,
-      (shader) => {
-        shader.vertexShader = shader.vertexShader
-          .replace(
-            '#include <uv_pars_vertex>',
-            `#include <uv_pars_vertex>
-#ifdef USE_INSTANCING
-attribute float aTreeVariant;
-#endif`
-          )
-          .replace(
-            '#include <uv_vertex>',
-            `#include <uv_vertex>
-#if defined( USE_MAP ) && defined( USE_INSTANCING )
-  vMapUv.x = ( clamp( vMapUv.x, 0.015, 0.985 ) + clamp( floor( aTreeVariant + 0.5 ), 0.0, 3.0 ) ) * 0.25;
-#endif`
-          );
-      },
+      shadeTree,
       'eifel_spruce_atlas_v1'
     );
   }
@@ -600,7 +591,15 @@ export class ForestFoliage {
     chunkIndex: number,
     options: ForestFoliageOptions = {}
   ): THREE.InstancedMesh {
-    const isSpaArdennes = options.circuitId === 'spa_francorchamps';
+    const isEifelCircuit =
+      options.circuitId === 'nordschleife' ||
+      options.circuitId === 'gp_strecke' ||
+      options.circuitId === '24h';
+    const isSpaArdennes =
+      options.circuitId === 'spa_francorchamps' ||
+      options.circuitId === 'monza' ||
+      options.circuitId === 'red_bull_ring' ||
+      isEifelCircuit;
     const ardennesRes = isSpaArdennes ? getSharedArdennesResources() : null;
     const baseRes = isSpaArdennes ? null : getSharedSpruceResources();
     const geometry = ardennesRes ? ardennesRes.lodGeometries[0] : baseRes!.geometry;
@@ -609,6 +608,9 @@ export class ForestFoliage {
     const dem = options.dem;
     const features = options.features;
     const pitNodes = isSpaArdennes ? features?.pitLane?.roadwayPoints : undefined;
+    const inactiveBranches = features?.inactiveBranches;
+    const forestGrandstands = features?.grandstands;
+    const forestBuildings = features?.buildings;
     const forestPolyBounds = features?.hasRealForestMap
       ? buildPolygonBounds(features.forestPolygons)
       : null;
@@ -669,6 +671,43 @@ export class ForestFoliage {
       return false;
     };
 
+    const isNearInactiveBranch = (tx: number, tz: number, margin: number): boolean => {
+      if (!inactiveBranches || inactiveBranches.length === 0) return false;
+      for (let b = 0; b < inactiveBranches.length; b++) {
+        const pts = inactiveBranches[b].points;
+        for (let p = 0; p < pts.length; p++) {
+          const bp = pts[p];
+          const minR = (bp.widthM || 11.0) * 0.5 + margin;
+          const dx = tx - bp.x;
+          const dz = tz - bp.z;
+          if (dx * dx + dz * dz < minR * minR) return true;
+        }
+      }
+      return false;
+    };
+
+    const isNearBuildingOrGrandstand = (tx: number, tz: number, canopyR: number): boolean => {
+      if (forestGrandstands) {
+        for (let k = 0; k < forestGrandstands.length; k++) {
+          const gs = forestGrandstands[k];
+          const r = Math.hypot(gs.lengthM * 0.5, gs.widthM * 0.5) + 4.0 + canopyR;
+          const dx = tx - gs.x;
+          const dz = tz - gs.z;
+          if (dx * dx + dz * dz < r * r) return true;
+        }
+      }
+      if (forestBuildings) {
+        for (let k = 0; k < forestBuildings.length; k++) {
+          const b = forestBuildings[k];
+          const r = Math.hypot(b.lengthM * 0.5, b.widthM * 0.5) + 3.0 + canopyR;
+          const dx = tx - b.x;
+          const dz = tz - b.z;
+          if (dx * dx + dz * dz < r * r) return true;
+        }
+      }
+      return false;
+    };
+
     const pickSpaSpecies = (): { variant: number; tint: THREE.Color } => {
       const r = rng();
       if (r < 0.45) {
@@ -703,9 +742,15 @@ export class ForestFoliage {
       const inPitZoneRight = sp.distance >= totalLengthM - 300.0 || sp.distance <= 320.0;
       const inSpaIconicForest =
         isSpaArdennes &&
-        ((sp.distance >= 1450 && sp.distance <= 2380) || // Kemmel Straight
-          (sp.distance >= 3500 && sp.distance <= 4350) || // Pouhon
-          (sp.distance >= 5300 && sp.distance <= 6550)); // Blanchimont
+        (isEifelCircuit
+          ? options.circuitId === 'nordschleife'
+            ? sp.distance >= 420 && sp.distance <= 18500
+            : options.circuitId === '24h'
+              ? sp.distance >= 4450 && sp.distance <= 23200
+              : false
+          : (sp.distance >= 1450 && sp.distance <= 2380) || // Kemmel Straight
+            (sp.distance >= 3500 && sp.distance <= 4350) || // Pouhon
+            (sp.distance >= 5300 && sp.distance <= 6550)); // Blanchimont
       const baseBarrierOffset = sp.trackWidth * 0.5 + 5.0;
 
       const getGroundY = (tx: number, tz: number, _latDist: number) => {
@@ -730,6 +775,12 @@ export class ForestFoliage {
 
         if (!grid.isNearAnyTrackSegment(treePos.x, treePos.z, minClearance, idx)) {
           if (isNearPitRoadway(treePos.x, treePos.z, 8.0 + canopyRadius)) {
+            return;
+          }
+          if (isNearInactiveBranch(treePos.x, treePos.z, 6.5 + canopyRadius)) {
+            return;
+          }
+          if (isNearBuildingOrGrandstand(treePos.x, treePos.z, canopyRadius)) {
             return;
           }
           if (forestPolyBounds && !isPointInPolygons(treePos.x, treePos.z, forestPolyBounds)) {

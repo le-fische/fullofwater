@@ -1,3 +1,4 @@
+import { buildBarrierStrips } from '../physics/barrier-strips';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
@@ -5,6 +6,7 @@ import {
   CircuitBarrierZone,
   CircuitFeatures,
   CircuitPitLaneConfig,
+  getExplicitKerbZoneAt,
   isDistanceInWrappedRange,
 } from '../../common/circuit-features';
 import type { SplinePoint } from '../streaming/centerline';
@@ -553,23 +555,8 @@ function createBarrierCollidersAlongPath(
   heightM: number,
   stridePoints = 1
 ): void {
-  for (let i = 0; i < pts.length - 1; i += stridePoints) {
-    const p0 = pts[i];
-    const p1 = pts[Math.min(pts.length - 1, i + stridePoints)];
-    const seg = new THREE.Vector3().subVectors(p1, p0);
-    const len = seg.length();
-    if (len < 0.25) continue;
-    seg.normalize();
-    const mid = new THREE.Vector3().lerpVectors(p0, p1, 0.5);
-    const yaw = Math.atan2(seg.x, seg.z);
-    const rb = rapierWorld.createRigidBody(
-      RAPIER.RigidBodyDesc.fixed()
-        .setTranslation(mid.x, mid.y + heightM * 0.5, mid.z)
-        .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) })
-    );
-    const col = RAPIER.ColliderDesc.cuboid(halfWidthM, heightM * 0.55, len * 0.56).setFriction(0.6);
-    colliders.push(rapierWorld.createCollider(col, rb));
-  }
+  buildBarrierStrips(rapierWorld, colliders, pts, halfWidthM, heightM*.55, heightM*.5,
+    .56, .6, 0, stridePoints, 0);
 }
 
 /**
@@ -810,7 +797,7 @@ export function buildModularBarrierZones(
           block.scale.set(0.85, blockH + 0.18, 1.42);
           block.position.set(mid.x, mid.y + (blockH - 0.18) * 0.5, mid.z);
           block.quaternion.setFromRotationMatrix(buildBasis(segFwd));
-          block.castShadow = true;
+          block.castShadow = false;
           block.receiveShadow = true;
           ctx.group.add(block);
         }
@@ -826,7 +813,7 @@ export function buildModularBarrierZones(
           tyreBeltMat
         );
         belt.name = `Modular_TyreWall_Belt_${zi}_${side}`;
-        belt.castShadow = true;
+        belt.castShadow = false;
         belt.receiveShadow = true;
         ctx.group.add(belt);
 
@@ -1145,13 +1132,9 @@ export function buildModularPitComplex(
     const canopyCenter = frontFacePos.clone().addScaledVector(pitDir, -0.22);
     const canopyDepthM = 0.65;
 
-    // Outward spawn direction pointing out of garage toward pit fast lane and angled toward pit exit
-    const outwardDir = pitDir.clone().negate();
-    const spawnForward = outwardDir
-      .clone()
-      .multiplyScalar(0.92)
-      .addScaledVector(tangent, 0.39)
-      .normalize();
+    // Spawn straight out of the garage bay, strictly perpendicular to the pit lane
+    const outwardDir = new THREE.Vector3(-pitDir.x, 0, -pitDir.z).normalize();
+    const spawnForward = outwardDir.clone();
     const spawnPos = frontFacePos.clone().addScaledVector(pitDir, buildingDepth * 0.44);
     spawnPos.y += 0.42;
 
@@ -1407,17 +1390,27 @@ export function buildModularPitComplex(
     glassBand.quaternion.setFromRotationMatrix(rotMat);
     ctx.group.add(glassBand);
 
-    // Spa-specific modern angled glass-and-concrete mullions along upper F1 pit building facade
-    if (ctx.circuitId === 'spa_francorchamps') {
+    // Circuit-specific architectural facade mullions along upper F1 pit building glass band
+    if (ctx.circuitId === 'spa_francorchamps' || ctx.circuitId === 'monza') {
+      const isSpa = ctx.circuitId === 'spa_francorchamps';
       for (const mSide of [-0.34, 0, 0.34]) {
         const mullionPos = frontFacePos.clone().addScaledVector(hTan, bayLen * mSide);
         const mullion = new THREE.Mesh(boxGeo, pitConcreteMat);
         mullion.scale.set(0.32, 2.65, 0.22);
         mullion.position.set(mullionPos.x, mullionPos.y + 6.05, mullionPos.z);
         mullion.quaternion.setFromRotationMatrix(rotMat);
-        mullion.rotateZ(0.22);
+        if (isSpa) mullion.rotateZ(0.22);
         ctx.group.add(mullion);
       }
+    } else if (ctx.circuitId === 'red_bull_ring') {
+      // Swept cantilevered Red Bull Wing upper fascia fin
+      const wingPos = frontFacePos.clone().addScaledVector(pitDir, -0.78);
+      const wingFin = new THREE.Mesh(boxGeo, pitRoofMat);
+      wingFin.scale.set(1.65, 0.22, bayLen * 1.005);
+      wingFin.position.set(wingPos.x, wingPos.y + 7.25, wingPos.z);
+      wingFin.quaternion.setFromRotationMatrix(rotMat);
+      wingFin.rotateZ(-0.14);
+      ctx.group.add(wingFin);
     }
 
     const canopy = new THREE.Mesh(boxGeo, pitRoofMat);
@@ -1482,29 +1475,40 @@ export function buildModularPitComplex(
   towerRoof.quaternion.setFromRotationMatrix(rotMat);
   ctx.group.add(towerRoof);
 
-  // Elevated Spa FIA Podium balcony on upper terrace strictly behind pit-lane front edge (reuses existing materials = 0 extra draw calls)
-  if (ctx.circuitId === 'spa_francorchamps') {
+  // Elevated FIA Podium balcony on upper terrace strictly behind pit-lane front edge (reuses existing materials = 0 extra draw calls)
+  if (
+    ctx.circuitId === 'spa_francorchamps' ||
+    ctx.circuitId === 'monza' ||
+    ctx.circuitId === 'red_bull_ring'
+  ) {
+    const podiumName =
+      ctx.circuitId === 'spa_francorchamps'
+        ? 'Spa_F1_Podium'
+        : ctx.circuitId === 'monza'
+          ? 'Monza_F1_Podium'
+          : 'RBR_F1_Podium';
     const podiumFrontOff = towerPitPose ? towerPitPose.widthM * 0.5 + 2.0 : frontLatM;
+    const isMonza = ctx.circuitId === 'monza';
     const podiumCenter = towerBasePose.position
       .clone()
-      .addScaledVector(towerPitDir, podiumFrontOff + 1.35);
+      .addScaledVector(towerPitDir, podiumFrontOff + (isMonza ? 0.65 : 1.35));
     const podiumY = podiumCenter.y + 8.55;
 
     const podiumDeck = new THREE.Mesh(boxGeo, pitConcreteMat);
-    podiumDeck.name = 'Spa_F1_Podium';
-    podiumDeck.scale.set(2.4, 0.34, 10.5);
+    podiumDeck.name = podiumName;
+    podiumDeck.scale.set(isMonza ? 3.2 : 2.4, 0.34, isMonza ? 12.2 : 10.5);
     podiumDeck.position.set(podiumCenter.x, podiumY, podiumCenter.z);
     podiumDeck.quaternion.setFromRotationMatrix(rotMat);
     ctx.group.add(podiumDeck);
 
-    const railPos = podiumCenter.clone().addScaledVector(towerPitDir, -1.08);
+    const railPos = podiumCenter.clone().addScaledVector(towerPitDir, isMonza ? -1.48 : -1.08);
     const podiumRail = new THREE.Mesh(boxGeo, pitGlassMat);
-    podiumRail.scale.set(0.10, 1.05, 10.3);
+    podiumRail.scale.set(0.10, 1.05, isMonza ? 12.0 : 10.3);
     podiumRail.position.set(railPos.x, podiumY + 0.68, railPos.z);
     podiumRail.quaternion.setFromRotationMatrix(rotMat);
     ctx.group.add(podiumRail);
 
-    const backdropPos = podiumCenter.clone().addScaledVector(towerPitDir, 1.05);
+    const backdropPos = podiumCenter.clone().addScaledVector(towerPitDir, isMonza ? 1.35 : 1.05);
     const podiumBackdrop = new THREE.Mesh(boxGeo, pitRoofMat);
     podiumBackdrop.scale.set(0.24, 2.55, 8.2);
     podiumBackdrop.position.set(backdropPos.x, podiumY + 1.44, backdropPos.z);
@@ -1859,8 +1863,8 @@ export function buildPhase2TrackMarkingsAndSpecialKerbs(
     roughness: 0.95,
     metalness: 0.0,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
     name: 'AstroTurf_Green_Strip',
   });
   const whitePaintMat = new THREE.MeshStandardMaterial({
@@ -1868,8 +1872,8 @@ export function buildPhase2TrackMarkingsAndSpecialKerbs(
     roughness: 0.85,
     metalness: 0.0,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
     name: 'Track_Marking_White_Paint',
   });
   const yellowPaintMat = new THREE.MeshStandardMaterial({
@@ -1877,8 +1881,8 @@ export function buildPhase2TrackMarkingsAndSpecialKerbs(
     roughness: 0.85,
     metalness: 0.0,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
     name: 'Track_Marking_Yellow_Paint',
   });
   const greenPaintMat = new THREE.MeshStandardMaterial({
@@ -1886,8 +1890,8 @@ export function buildPhase2TrackMarkingsAndSpecialKerbs(
     roughness: 0.85,
     metalness: 0.0,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
     name: 'Track_Marking_Green_Paint',
   });
   const postMat = new THREE.MeshStandardMaterial({
@@ -1916,27 +1920,42 @@ export function buildPhase2TrackMarkingsAndSpecialKerbs(
       );
       const mesh = new THREE.Mesh(geometry, sausageMat);
       mesh.name = `Modular_Sausage_Kerb_${i + 1}`;
-      mesh.castShadow = true;
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       mesh.userData = { surface: 'rumble_kerb', phase2: 'sausage_kerb' };
       ctx.group.add(mesh);
 
-      const halfH = Math.min(0.036, heightM * 0.48);
-      const rb = ctx.rapierWorld.createRigidBody(
-        RAPIER.RigidBodyDesc.fixed()
-          .setTranslation(colliderCenter.x, colliderCenter.y + halfH, colliderCenter.z)
-          .setRotation({
-            x: 0,
-            y: Math.sin(colliderYaw * 0.5),
-            z: 0,
-            w: Math.cos(colliderYaw * 0.5),
-          })
-      );
-      const col = ctx.rapierWorld.createCollider(
-        RAPIER.ColliderDesc.cuboid(widthM * 0.48, halfH, Math.max(0.8, colliderLen * 0.46)).setFriction(0.78),
-        rb
-      );
-      ctx.colliders.push(col);
+      // Exact curved trimesh collider matching the visual sausage kerb geometry (never cuts a straight chord across curved apexes!)
+      const posAttr = geometry.getAttribute('position');
+      const idxAttr = geometry.getIndex();
+      if (posAttr && idxAttr && idxAttr.count >= 3) {
+        const verts = new Float32Array(posAttr.array);
+        // Slightly recess skirt bottom and keep smooth apex relief (capped +0.06m max)
+        const inds = new Uint32Array(idxAttr.array);
+        const col = ctx.rapierWorld.createCollider(
+          RAPIER.ColliderDesc.trimesh(verts, inds).setFriction(0.78)
+        );
+        (col as any).userData = { surface: 'rumble_kerb', phase2: 'sausage_kerb' };
+        ctx.colliders.push(col);
+      } else {
+        const halfH = Math.min(0.036, heightM * 0.48);
+        const rb = ctx.rapierWorld.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed()
+            .setTranslation(colliderCenter.x, colliderCenter.y + halfH, colliderCenter.z)
+            .setRotation({
+              x: 0,
+              y: Math.sin(colliderYaw * 0.5),
+              z: 0,
+              w: Math.cos(colliderYaw * 0.5),
+            })
+        );
+        const col = ctx.rapierWorld.createCollider(
+          RAPIER.ColliderDesc.cuboid(widthM * 0.48, halfH, Math.max(0.8, colliderLen * 0.46)).setFriction(0.78),
+          rb
+        );
+        (col as any).userData = { surface: 'rumble_kerb', phase2: 'sausage_kerb' };
+        ctx.colliders.push(col);
+      }
       stats.sausageKerbCount++;
     }
   }
@@ -1946,7 +1965,10 @@ export function buildPhase2TrackMarkingsAndSpecialKerbs(
     for (let i = 0; i < features.astroStrips.length; i++) {
       const strip = features.astroStrips[i];
       const sign = strip.driverSide === 'right' ? 1 : -1;
-      const innerOff = Math.max(1.25, strip.innerOffsetM);
+      const midDist = 0.5 * (strip.startM + strip.endM);
+      const kerbZone = getExplicitKerbZoneAt(features, midDist, strip.driverSide, ctx.totalLengthM);
+      const kerbClear = kerbZone ? (kerbZone.widthM ?? 1.35) + 0.04 : 1.25;
+      const innerOff = Math.max(1.25, kerbClear, strip.innerOffsetM);
       const geo = buildSurfaceRibbonGeometry(
         ctx,
         strip.startM,

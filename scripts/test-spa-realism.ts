@@ -15,6 +15,9 @@
  */
 
 import * as THREE from 'three';
+import { TrackLapTimer } from '../src/host/streaming/lap-timer';
+import { TrackMode } from '../src/common/types';
+import { getTrackSectorDefinitions } from '../src/common/track-sectors';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CircuitCenterline } from '../src/host/streaming/centerline';
 import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
@@ -101,10 +104,36 @@ async function runTests(): Promise<void> {
   const features = assets.features!;
   const spline = new CircuitCenterline('spa_francorchamps', assets.rawData, assets.config);
 
+  // The FIA map places S1 145 m before T5 and S2 48 m before T15.
+  // Use physical arc length to verify both the registry and painted gates.
+  const timer = new TrackLapTimer(spline.totalLengthM, TrackMode.SPA_FRANCORCHAMPS);
+  const length = spline.samples.reduce((sum, p, i) =>
+    sum + p.position.distanceTo(spline.samples[(i + 1) % spline.samples.length].position), 0);
+  const sectors = getTrackSectorDefinitions(TrackMode.SPA_FRANCORCHAMPS);
+  assert(timer.timingLengthM === 7004, 'Spa timing reports the official 7,004 m length');
+  for (const [index, apex, before] of [[0, 485, 145], [1, 1036, 48]]) {
+    const fraction = sectors[index].endDistanceM / 7004;
+    const offset = (spline.samples[apex].distance / spline.totalLengthM - fraction) * length;
+    assert(Math.abs(offset - before) < 0.1 && Math.abs(assets.config.sectorFractions![index + 1] - fraction) < 1e-7,
+      `S${index + 1} paint and clock agree, ${before} m before the modelled apex`);
+  }
+  const tick = (d: number, time: number) => timer.update(d * spline.totalLengthM / 7004, false, time);
+  tick(7002, 0);
+  tick(2, 100);
+  for (const [i, time] of [[0, 35000], [1, 85000]]) {
+    tick(sectors[i].endDistanceM - 2, time);
+    const pass = tick(sectors[i].endDistanceM + 2, time + 100);
+    assert(Math.abs(pass.currentSectorTimesMs[i]! - (i ? 50000 : 35000)) < 0.01, 'Sub-frame sector crossing ' + (i + 1));
+  }
+  tick(7002, 120000);
+  const finish = tick(2, 120100);
+  assert(Math.abs(finish.lastLapTimeMs! - 120000) < 0.01 && Math.abs(finish.currentLapTimeMs - 50) < 0.01 &&
+    Math.abs(finish.trackDistanceM - 2) < 0.01, 'Lap rollover preserves time and calibrated distance');
+
   // 1. Scale, Full-Lap 7 km Elevation Quality, Widths, Landmarks & Clean Buildings
   assert(
-    spline.totalLengthM >= 6950 && spline.totalLengthM <= 7050,
-    `Circuit length matches 7.004 km spec (${spline.totalLengthM.toFixed(1)}m)`
+    Math.abs(length - 7004) < 3,
+    `Physical centreline length ${length.toFixed(2)} m is within 3 m of the official lap`
   );
 
   let minY = Infinity;
@@ -341,15 +370,20 @@ async function runTests(): Promise<void> {
   const lesCombesT6GravelR = pointAtOffset(spline, 2580, spline.samples[516].trackWidth * 0.5 + 5.0); // Les Combes T6 outer gravel
   const speakersTarmacR = pointAtOffset(spline, 3320, spline.samples[664].trackWidth * 0.5 + 4.0); // Speaker's Corner paved tarmac (ZERO gravel!)
   const pouhonInnerGrassL = pointAtOffset(spline, 3900, -(spline.samples[780].trackWidth * 0.5 + 4.0)); // Pouhon inner grass (NO inner tarmac!)
-  const pouhonOuterGravelEntryR = pointAtOffset(spline, 3880, spline.samples[776].trackWidth * 0.5 + 5.5); // Pouhon T10 2022+ outer gravel
-  const pouhonOuterGravelR = pointAtOffset(spline, 4080, spline.samples[816].trackWidth * 0.5 + 5.5); // Pouhon T11 outer gravel
+  for (const [station, side] of [[3080, -1], [3880, 1], [4080, 1], [5400, -1], [6380, 1]]) {
+    const hw = spline.samples[station / 5].trackWidth / 2;
+    const pad = pointAtOffset(spline, station, side * (hw + 4));
+    assert(resolveSurface(pad.x, pad.z) === 'asphalt', 'Paved apron before gravel at ' + station);
+  }
+  const pouhonOuterGravelEntryR = pointAtOffset(spline, 3880, spline.samples[776].trackWidth * 0.5 + 18.0); // Pouhon T10 2022+ outer gravel
+  const pouhonOuterGravelR = pointAtOffset(spline, 4080, spline.samples[816].trackWidth * 0.5 + 18.0); // Pouhon T11 outer gravel
   const pouhonWideKerbR = pointAtOffset(spline, 4000, spline.samples[800].trackWidth * 0.5 + 1.55); // Pouhon 1.9m wide exit kerb
   const stavelotGravelL = pointAtOffset(spline, 5020, -(spline.samples[1004].trackWidth * 0.5 + 5.0)); // Stavelot T14 outer gravel
   const stavelotT15GravelL = pointAtOffset(spline, 5200, -(spline.samples[1040].trackWidth * 0.5 + 5.0)); // Stavelot T15 continuous outer gravel
-  const blanchimontGravelR = pointAtOffset(spline, 6380, spline.samples[1276].trackWidth * 0.5 + 5.0); // Blanchimont massive 2022+ outer gravel
+  const blanchimontGravelR = pointAtOffset(spline, 6380, spline.samples[1276].trackWidth * 0.5 + 10.0); // Blanchimont massive 2022+ outer gravel
   const busStopBelgianL = pointAtOffset(spline, 6710, -(spline.samples[1342].trackWidth * 0.5 + 4.5)); // Bus Stop T18 Belgian striped apron
   const pitLanePadR = pointAtOffset(spline, 50, 14.2); // Driver Right F1 pit lane
-  const bruxGravelL = pointAtOffset(spline, 3080, -(spline.samples[616].trackWidth * 0.5 + 5.0)); // Driver Left outer gravel
+  const bruxGravelL = pointAtOffset(spline, 3080, -(spline.samples[616].trackWidth * 0.5 + 13.0)); // Driver Left outer gravel
   const kemmelGrassL = pointAtOffset(spline, 1800, -(spline.samples[360].trackWidth * 0.5 + 3.5)); // Driver Left grass verge
 
   assert(resolveSurface(sfCenter.x, sfCenter.z) === 'asphalt', 'Surface at Start/Finish centerline resolves to asphalt');

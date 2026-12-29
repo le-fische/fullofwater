@@ -1,0 +1,54 @@
+{
+  "vehicleId": "porsche_963_lmdh",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/porsche_963_lmdh/model.glb",
+  "bytes": 8813900,
+  "mb": 8.41,
+  "parts": 141,
+  "tris": 916691,
+  "images": 71,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.695,
+      0.358,
+      1.716
+    ],
+    "FR": [
+      0.695,
+      0.358,
+      1.716
+    ],
+    "RL": [
+      -0.811,
+      0.36,
+      -1.433
+    ],
+    "RR": [
+      0.811,
+      0.36,
+      -1.433
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.014,
+      0.0,
+      -2.267
+    ],
+    "max": [
+      1.014,
+      1.363,
+      2.833
+    ],
+    "size": [
+      2.027,
+      1.363,
+      5.1
+    ]
+  }
+}

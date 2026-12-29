@@ -1,0 +1,10 @@
+{
+  "id": "aston_martin_valkyrie_lmh_wec_hypercar",
+  "vehicleId": "aston_martin_valkyrie_lmh",
+  "series": "FIA WEC (Hypercar)",
+  "massKg": 1042,
+  "restrictorPercent": 98,
+  "tireCompound": "slick_medium",
+  "dragScale": 0.98,
+  "downforceScale": 0.98
+}

@@ -22,6 +22,9 @@ export class RenderStage {
   private currentPreset: GraphicsQualityPreset;
   private currentRenderScale = 1.0;
   private currentNativeDpr = false;
+  private shadowFrameCounter = 0;
+  private readonly lastShadowTarget = new THREE.Vector3();
+  private readonly lastShadowLight = new THREE.Vector3();
   private shadowDirection = new THREE.Vector3(-0.4, -0.7, -0.5).normalize();
   private boundOnResize = this.onWindowResize.bind(this);
 
@@ -34,7 +37,7 @@ export class RenderStage {
     this.camera = new THREE.PerspectiveCamera(
       64,
       window.innerWidth / window.innerHeight,
-      0.1,
+      0.09,
       10000
     );
 
@@ -56,6 +59,7 @@ export class RenderStage {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.localClippingEnabled = true;
 
     this.container.appendChild(this.renderer.domElement);
 
@@ -66,7 +70,8 @@ export class RenderStage {
       this.renderer,
       this.scene,
       this.camera,
-      this.currentPreset
+      this.currentPreset,
+      this.sunLight
     );
 
     this.applyGraphicsSettings(initialSettings);
@@ -125,9 +130,17 @@ export class RenderStage {
     const effectiveDpr = this.computeEffectiveDpr();
 
     this.renderer.setPixelRatio(effectiveDpr);
+    this.camera.far = preset === 'performance' ? 2400 : preset === 'high' ? 5000 : 10000;
+    this.camera.updateProjectionMatrix();
     this.skyIbl.setPmremEnabled(config.pmremEnabled);
+    this.skyIbl.setSkyQuality(preset);
     this.postProcessing.setSize(window.innerWidth, window.innerHeight, effectiveDpr);
     this.postProcessing.applyPreset(preset);
+
+    this.sunLight.shadow.autoUpdate = false;
+    this.sunLight.shadow.needsUpdate = true;
+    this.sunLight.shadow.radius = config.shadowMapSize / 800;
+    this.shadowFrameCounter = 0;
 
     if (!this.sunLight.parent) {
       this.scene.add(this.sunLight);
@@ -234,7 +247,39 @@ export class RenderStage {
     this.postProcessing.setSize(width, height, effectiveDpr);
   }
 
+  /**
+   * Predicts whether the next render() call will re-render the directional shadow map,
+   * allowing secondary passes (e.g. rear-view mirror) to stagger onto alternate frames.
+   */
+  public willUpdateShadowThisFrame(): boolean {
+    const light = this.sunLight;
+    const perf = this.currentPreset === 'performance';
+    const moved = light.target.position.distanceToSquared(this.lastShadowTarget);
+    const changed = light.position.distanceToSquared(this.lastShadowLight);
+    const maxFrames = perf ? (moved < 0.01 ? 5 : 2) : this.currentPreset === 'ultra' ? 2 : 3;
+    return (
+      !light.shadow.map ||
+      this.sunLight.shadow.needsUpdate ||
+      this.shadowFrameCounter + 1 >= maxFrames ||
+      Math.max(moved, changed) > 16
+    );
+  }
+
   public render(): void {
+    // Refresh immediately after allocation, teleports or light changes. Limit
+    // reuse to a few frames even at rest so moving rivals still cast shadows.
+    const light = this.sunLight;
+    const perf = this.currentPreset === 'performance';
+    const moved = light.target.position.distanceToSquared(this.lastShadowTarget);
+    const changed = light.position.distanceToSquared(this.lastShadowLight);
+    const maxFrames = perf ? (moved < .01 ? 5 : 2) : this.currentPreset === 'ultra' ? 2 : 3;
+    if (!light.shadow.map || this.sunLight.shadow.needsUpdate ||
+        ++this.shadowFrameCounter >= maxFrames || Math.max(moved, changed) > 16) {
+      this.sunLight.shadow.needsUpdate = true;
+      this.lastShadowTarget.copy(light.target.position);
+      this.lastShadowLight.copy(light.position);
+      this.shadowFrameCounter = 0;
+    }
     this.postProcessing.render();
   }
 

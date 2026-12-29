@@ -35,6 +35,7 @@ export function sanitizeTimingUpdate(update: DriverRaceTimingUpdate): DriverRace
         : Number.isFinite(update.currentSectorIndex)
         ? Math.max(0, Math.floor(update.currentSectorIndex))
         : null,
+    runPhase: update.runPhase && ['PIT','OUT','PUSH','IN'].includes(update.runPhase) ? update.runPhase : undefined,
     isLapValid: Boolean(update.isLapValid),
     status,
     updatedAtMs: Number.isFinite(update.updatedAtMs) ? update.updatedAtMs : Date.now(),
@@ -129,8 +130,8 @@ export function buildRaceTimingSnapshot(
 ): RaceTimingSnapshot {
   const standings: DriverRaceTiming[] = Array.from(entries, (entry) => ({
     ...entry,
-    status: isFinal && entry.status === 'racing' ? 'dnf' as const : entry.status,
-    totalRaceTimeMs: isFinal && entry.status === 'racing' ? null : entry.totalRaceTimeMs,
+    status: isFinal && mode === 'race' && entry.status === 'racing' ? 'dnf' as const : entry.status,
+    totalRaceTimeMs: isFinal && mode === 'race' && entry.status === 'racing' ? null : entry.totalRaceTimeMs,
     finishPosition: null,
     gapToLeaderMs: null,
     intervalMs: null,
@@ -165,10 +166,10 @@ export function buildRaceTimingSnapshot(
       ? previous?.bestLapTimeMs ?? null
       : previous?.totalRaceTimeMs ?? null;
 
-    if (i > 0 && reference !== null && leaderReference !== null && entry.completedLaps === leader.completedLaps) {
+    if (i > 0 && reference !== null && leaderReference !== null && (mode === 'qualifying' || entry.completedLaps === leader.completedLaps)) {
       entry.gapToLeaderMs = Math.max(0, reference - leaderReference);
     }
-    if (previous && reference !== null && previousReference !== null && entry.completedLaps === previous.completedLaps) {
+    if (previous && reference !== null && previousReference !== null && (mode === 'qualifying' || entry.completedLaps === previous.completedLaps)) {
       entry.intervalMs = Math.max(0, reference - previousReference);
     }
   }
@@ -256,7 +257,7 @@ export function buildRelativeStandings(
       peerId: entry.peerId,
       driverTag: entry.driverTag,
       carNumber: entry.carNumber,
-      position: entry.finishPosition ?? i + 1,
+      position: entry.classPosition ?? entry.finishPosition ?? i + 1,
       signedGapSec: deltaRatio * referenceLapSec,
       relation,
       isConnected: entry.isConnected,
@@ -281,7 +282,7 @@ export function buildRelativeStandings(
     peerId: local.peerId,
     driverTag: local.driverTag,
     carNumber: local.carNumber,
-    position: local.finishPosition ?? snapshot.standings.indexOf(local) + 1,
+    position: local.classPosition ?? local.finishPosition ?? snapshot.standings.indexOf(local) + 1,
     signedGapSec: 0,
     relation: 'self',
     isConnected: local.isConnected,

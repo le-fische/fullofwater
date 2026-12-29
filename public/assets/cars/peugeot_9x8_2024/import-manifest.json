@@ -1,0 +1,54 @@
+{
+  "vehicleId": "peugeot_9x8_2024",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/peugeot_9x8_2024/model.glb",
+  "bytes": 4671216,
+  "mb": 4.45,
+  "parts": 121,
+  "tris": 335928,
+  "images": 16,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.813,
+      0.354,
+      1.661
+    ],
+    "FR": [
+      0.822,
+      0.354,
+      1.661
+    ],
+    "RL": [
+      -0.796,
+      0.354,
+      -1.387
+    ],
+    "RR": [
+      0.8,
+      0.354,
+      -1.387
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.999,
+      0.0,
+      -2.288
+    ],
+    "max": [
+      0.999,
+      1.282,
+      2.712
+    ],
+    "size": [
+      1.999,
+      1.282,
+      5.0
+    ]
+  }
+}

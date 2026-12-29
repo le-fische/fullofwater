@@ -1,0 +1,54 @@
+{
+  "vehicleId": "aston_martin_amr26_2026",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/aston_martin_amr26_2026/model.glb",
+  "bytes": 6670004,
+  "mb": 6.36,
+  "parts": 35,
+  "tris": 271168,
+  "images": 25,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.773,
+      0.356,
+      1.844
+    ],
+    "FR": [
+      0.773,
+      0.355,
+      1.844
+    ],
+    "RL": [
+      -0.732,
+      0.352,
+      -1.537
+    ],
+    "RR": [
+      0.732,
+      0.352,
+      -1.537
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.952,
+      0.0,
+      -2.31
+    ],
+    "max": [
+      0.952,
+      1.206,
+      3.09
+    ],
+    "size": [
+      1.904,
+      1.206,
+      5.4
+    ]
+  }
+}

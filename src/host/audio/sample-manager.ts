@@ -1,3 +1,4 @@
+import { onboardBank } from '../../common/recorded-audio';
 /**
  * Audio Sample Manager & Per-Vehicle Manifest Loader
  * Loads optional per-car audio manifests (`/assets/cars/<vehicleId>/audio.json`),
@@ -61,10 +62,14 @@ export class AudioSampleManager {
 
   constructor() {}
 
-  setContext(ctx: AudioContext): void {
+  async setContext(ctx: AudioContext): Promise<void> {
     this.ctx = ctx;
     if (this.activeEntry) {
-      void this.preloadManifestSamples(this.currentManifest);
+      const reqGen = this.generation;
+      await this.preloadManifestSamples(this.currentManifest);
+      if (reqGen === this.generation) {
+        this.onManifestUpdated?.(this.currentManifest);
+      }
     }
   }
 
@@ -147,6 +152,11 @@ export class AudioSampleManager {
 
   private async preloadManifestSamples(manifest: VehicleAudioManifest): Promise<void> {
     if (!this.ctx) return;
+    if (onboardBank(manifest)) {
+      const starter = manifest.ignition.starterSampleUrl;
+      if (starter) await this.loadSample(starter, starter);
+      return;
+    }
     const urls = new Set<string>();
     for (const band of manifest.engine.onThrottleSamples) {
       if (band.url) urls.add(band.url);

@@ -72,10 +72,12 @@ export function normalizeVisualTireCompound(compound: TireCompound | undefined):
   return 'slick_medium';
 }
 
-const sidewallMaterialCache = new Map<CarSetup['tireCompound'], THREE.MeshStandardMaterial>();
+const sidewallMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
 const treadMaterialCache = new Map<'inter' | 'wet', THREE.MeshStandardMaterial>();
 
-function buildSidewallTexture(spec: TyreCompoundVisualSpec): THREE.Texture {
+export type TyreBrandStyle = 'pirelli' | 'michelin';
+
+function buildSidewallTexture(spec: TyreCompoundVisualSpec, brandStyle: TyreBrandStyle = 'pirelli'): THREE.Texture {
   if (typeof document === 'undefined') {
     const col = new THREE.Color(spec.stripeColor);
     const data = new Uint8Array([
@@ -100,21 +102,13 @@ function buildSidewallTexture(spec: TyreCompoundVisualSpec): THREE.Texture {
   const cx = size * 0.5;
   const cy = size * 0.5;
 
-  // Transparent ring canvas: geometry innerRadius=0.72R..outerRadius=0.95R maps UVs radially.
+  // Strictly transparent ring canvas outside the compound stripe & lettering
+  // so aero wheel covers and original rim faces are never occluded.
   ctx.clearRect(0, 0, size, size);
 
-  // Opaque dark rubber shoulder backing inside the ring annulus so baked GLB tyre labels never bleed through
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.49, 0, Math.PI * 2);
-  ctx.arc(cx, cy, size * 0.34, 0, Math.PI * 2, true);
-  ctx.fillStyle = '#121316';
-  ctx.fill();
-  ctx.restore();
-
-  // Outer & inner Pirelli compound colored stripe arcs (leaving space at top & bottom for brand text)
+  // Outer Pirelli/Michelin compound colored stripe arcs (leaving space at top & bottom for brand text)
   const stripeRadius = size * 0.445;
-  const stripeWidth = 17;
+  const stripeWidth = 14;
   ctx.strokeStyle = spec.stripeColor;
   ctx.lineWidth = stripeWidth;
   ctx.lineCap = 'butt';
@@ -162,9 +156,11 @@ function buildSidewallTexture(spec: TyreCompoundVisualSpec): THREE.Texture {
     ctx.restore();
   };
 
-  drawArcLabel(spec.brand, -Math.PI / 2, size * 0.435, 22, '#f8fafc');
+  const primaryBrand = brandStyle === 'michelin' ? 'MICHELIN' : spec.brand;
+  const secondaryLabel = brandStyle === 'michelin' ? 'PILOT SPORT' : spec.shortLabel;
+  drawArcLabel(primaryBrand, -Math.PI / 2, size * 0.435, 22, '#f8fafc');
   drawArcLabel(spec.shortLabel, Math.PI / 2, size * 0.435, 22, spec.stripeColor);
-  drawArcLabel(spec.brand, 0, size * 0.398, 15, spec.stripeColor);
+  drawArcLabel(secondaryLabel, 0, size * 0.398, brandStyle === 'michelin' ? 13 : 15, spec.stripeColor);
   drawArcLabel(spec.shortLabel, Math.PI, size * 0.398, 15, '#e2e8f0');
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -283,14 +279,19 @@ function buildGroovedTreadTextures(mode: 'inter' | 'wet'): {
   return { map, bumpMap };
 }
 
-function getSidewallMaterial(compound: CarSetup['tireCompound']): THREE.MeshStandardMaterial {
-  let mat = sidewallMaterialCache.get(compound);
+function getSidewallMaterial(
+  compound: CarSetup['tireCompound'],
+  brandStyle: TyreBrandStyle = 'pirelli'
+): THREE.MeshStandardMaterial {
+  const cacheKey = `${brandStyle}:${compound}`;
+  let mat = sidewallMaterialCache.get(cacheKey);
   if (!mat) {
     const spec = TYRE_COMPOUND_VISUALS[compound];
     mat = new THREE.MeshStandardMaterial({
-      name: `Tyre_Sidewall_${compound}`,
-      map: buildSidewallTexture(spec),
+      name: `Tyre_Sidewall_${brandStyle}_${compound}`,
+      map: buildSidewallTexture(spec, brandStyle),
       transparent: true,
+      depthWrite: false,
       alphaTest: 0.08,
       roughness: Math.max(0.45, spec.roughness - 0.12),
       metalness: 0.04,
@@ -299,7 +300,7 @@ function getSidewallMaterial(compound: CarSetup['tireCompound']): THREE.MeshStan
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    sidewallMaterialCache.set(compound, mat);
+    sidewallMaterialCache.set(cacheKey, mat);
   }
   return mat;
 }
@@ -356,7 +357,7 @@ function measureWheelDimensions(
     if (radial > 0.22 && radial < 0.55) {
       maxRadius = Math.max(maxRadius, radial);
     }
-    if ((meshName.includes('tire') || meshName.includes('tyre') || radial > 0.28) && xHalf > 0.08 && xHalf < 0.30) {
+    if ((meshName.includes('tire') || meshName.includes('tyre') || meshName.includes('tread') || meshName.includes('slick')) && xHalf > 0.08 && xHalf < 0.28) {
       maxHalfWidth = Math.max(maxHalfWidth, xHalf);
     }
   });
@@ -396,9 +397,9 @@ function getOrCreateOverlayGroup(
   overlay.name = 'Tyre_Compound_Overlay';
   overlay.userData.tyreDimSig = nextSig;
 
-  const innerR = outerRadius * 0.725;
-  const outerR = outerRadius * 0.945;
-  const sideOffset = halfWidth + 0.0026;
+  const innerR = outerRadius * 0.77;
+  const outerR = outerRadius * 0.88;
+  const sideOffset = halfWidth + 0.0012;
 
   const ringGeoOuter = new THREE.RingGeometry(innerR, outerR, 48);
   const ringOuter = new THREE.Mesh(ringGeoOuter, getSidewallMaterial('slick_medium'));
@@ -441,7 +442,8 @@ export function applyCompoundToWheelRig(
   compoundInput: TireCompound | undefined,
   isLeftSide: boolean,
   fallbackRadiusM = 0.354,
-  fallbackWidthM = 0.32
+  fallbackWidthM = 0.32,
+  brandStyle: TyreBrandStyle = 'pirelli'
 ): void {
   const compound = normalizeVisualTireCompound(compoundInput);
   const spec = TYRE_COMPOUND_VISUALS[compound];
@@ -452,7 +454,7 @@ export function applyCompoundToWheelRig(
   );
   const overlay = getOrCreateOverlayGroup(wheelSpinRoot, outerRadius, halfWidth, isLeftSide);
 
-  const sidewallMat = getSidewallMaterial(compound);
+  const sidewallMat = getSidewallMaterial(compound, brandStyle);
   const outerRing = overlay.getObjectByName('Tyre_Sidewall_Ring_Outer');
   if (outerRing instanceof THREE.Mesh) outerRing.material = sidewallMat;
 

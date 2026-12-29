@@ -39,21 +39,25 @@ export interface TopologyCheckResult {
  * Generates the strict Assetto Corsa collision object naming manifest for Spa-Francorchamps.
  * Every collider name strictly starts with one of: 1ROAD_, 1KERB_, 1GRASS_, 1SAND_, 1WALL_.
  */
-export function buildSpaAcCollisionManifest(
+export function buildCircuitAcCollisionManifest(
+  tagPrefix: string,
   features: CircuitFeatures,
-  chunkCount = 4
+  chunkCount: number,
+  gravelTrapNames: readonly string[],
+  terrainCategory: string,
+  horizonCategory: string
 ): AcCollisionEntry[] {
   const entries: AcCollisionEntry[] = [];
 
   for (let i = 0; i < chunkCount; i++) {
     entries.push({
-      name: `${AC_COLLISION_PREFIXES.road}SPA_CHUNK_${i}`,
+      name: `${AC_COLLISION_PREFIXES.road}${tagPrefix}_CHUNK_${i}`,
       surface: 'road',
       category: 'physical_road_mesh',
     });
   }
   entries.push({
-    name: `${AC_COLLISION_PREFIXES.road}SPA_PITLANE`,
+    name: `${AC_COLLISION_PREFIXES.road}${tagPrefix}_PITLANE`,
     surface: 'road',
     category: 'surveyed_pit_roadway',
   });
@@ -61,43 +65,76 @@ export function buildSpaAcCollisionManifest(
   const kerbCount = features.kerbZones?.length ?? 0;
   for (let i = 0; i < kerbCount; i++) {
     entries.push({
-      name: `${AC_COLLISION_PREFIXES.kerb}SPA_${i}`,
+      name: `${AC_COLLISION_PREFIXES.kerb}${tagPrefix}_${i}`,
       surface: 'kerb',
       category: 'fia_kerb',
     });
   }
 
   entries.push(
-    { name: `${AC_COLLISION_PREFIXES.grass}SPA_TERRAIN`, surface: 'grass', category: 'ardennes_dem' },
-    { name: `${AC_COLLISION_PREFIXES.grass}SPA_HORIZON_5KM`, surface: 'grass', category: 'ardennes_horizon_ring' }
+    { name: `${AC_COLLISION_PREFIXES.grass}${tagPrefix}_TERRAIN`, surface: 'grass', category: terrainCategory },
+    { name: `${AC_COLLISION_PREFIXES.grass}${tagPrefix}_HORIZON_5KM`, surface: 'grass', category: horizonCategory }
   );
 
-  const gravelTraps = [
-    'LA_SOURCE',
-    'RAIDILLON',
-    'LES_COMBES',
-    'BRUXELLES',
-    'POUHON',
-    'STAVELOT',
-    'BLANCHIMONT',
-  ];
-  for (const trap of gravelTraps) {
+  for (const trap of gravelTrapNames) {
     entries.push({
-      name: `${AC_COLLISION_PREFIXES.sand}SPA_${trap}`,
+      name: `${AC_COLLISION_PREFIXES.sand}${tagPrefix}_${trap}`,
       surface: 'sand',
-      category: 'gravel_trap_2022',
+      category: 'gravel_trap_2022_plus',
     });
   }
 
   entries.push(
-    { name: `${AC_COLLISION_PREFIXES.wall}SPA_PITWALL`, surface: 'wall', category: 'concrete_pitwall' },
-    { name: `${AC_COLLISION_PREFIXES.wall}SPA_TECPRO`, surface: 'wall', category: 'tecpro_barrier' },
-    { name: `${AC_COLLISION_PREFIXES.wall}SPA_TYRE`, surface: 'wall', category: 'tyre_wall' },
-    { name: `${AC_COLLISION_PREFIXES.wall}SPA_ARMCO`, surface: 'wall', category: 'triple_beam_armco' },
-    { name: `${AC_COLLISION_PREFIXES.wall}SPA_CATCHFENCE`, surface: 'wall', category: 'fia_catch_fence' }
+    { name: `${AC_COLLISION_PREFIXES.wall}${tagPrefix}_PITWALL`, surface: 'wall', category: 'concrete_pitwall' },
+    { name: `${AC_COLLISION_PREFIXES.wall}${tagPrefix}_TECPRO`, surface: 'wall', category: 'tecpro_barrier' },
+    { name: `${AC_COLLISION_PREFIXES.wall}${tagPrefix}_TYRE`, surface: 'wall', category: 'tyre_wall' },
+    { name: `${AC_COLLISION_PREFIXES.wall}${tagPrefix}_ARMCO`, surface: 'wall', category: 'triple_beam_armco' },
+    { name: `${AC_COLLISION_PREFIXES.wall}${tagPrefix}_CATCHFENCE`, surface: 'wall', category: 'fia_catch_fence' }
   );
 
   return entries;
+}
+
+export function buildSpaAcCollisionManifest(
+  features: CircuitFeatures,
+  chunkCount = 4
+): AcCollisionEntry[] {
+  return buildCircuitAcCollisionManifest(
+    'SPA',
+    features,
+    chunkCount,
+    ['LA_SOURCE', 'RAIDILLON', 'LES_COMBES', 'BRUXELLES', 'POUHON', 'STAVELOT', 'BLANCHIMONT'],
+    'ardennes_dem',
+    'ardennes_horizon_ring'
+  );
+}
+
+export function buildMonzaAcCollisionManifest(
+  features: CircuitFeatures,
+  chunkCount = 3
+): AcCollisionEntry[] {
+  return buildCircuitAcCollisionManifest(
+    'MONZA',
+    features,
+    chunkCount,
+    ['RETTIFILO', 'CURVA_GRANDE', 'ROGGIA', 'LESMO_1', 'LESMO_2', 'ASCARI', 'PARABOLICA'],
+    'parco_di_monza_dem',
+    'lombard_plain_horizon_ring'
+  );
+}
+
+export function buildRbrAcCollisionManifest(
+  features: CircuitFeatures,
+  chunkCount = 3
+): AcCollisionEntry[] {
+  return buildCircuitAcCollisionManifest(
+    'RBR',
+    features,
+    chunkCount,
+    ['SCHLOSSGOLD_T4', 'T5_SWEEP', 'RAUCH_T6', 'WUERTH_T7', 'T8_EXIT', 'RINDT_T9', 'RED_BULL_MOBILE_T10'],
+    'styrian_alps_dem',
+    'styrian_alps_horizon_ring'
+  );
 }
 
 function sampleRoadSurfacePose(
@@ -168,12 +205,19 @@ function makeHelper(
  * - AC_TIME_0_L/R, AC_TIME_1_L/R, AC_TIME_2_L/R (3 sector timing gates)
  * - AC_HOTLAP_START_0 (rolling hotlap start on Blanchimont exit)
  */
-export function buildSpaAcHelpers(
+export function buildCircuitAcHelpers(
+  groupName: string,
   samples: SplinePoint[],
-  features: CircuitFeatures
+  features: CircuitFeatures,
+  options: {
+    sectorDistancesM: [number, number, number];
+    hotlapStartM: number;
+    defaultFirstStallM: number;
+    defaultStallSpacingM: number;
+  }
 ): THREE.Group {
   const group = new THREE.Group();
-  group.name = 'Spa_AC_Helpers';
+  group.name = groupName;
 
   const totalM =
     samples[samples.length - 1].distance +
@@ -187,10 +231,10 @@ export function buildSpaAcHelpers(
     group.add(makeHelper(`AC_START_${i}`, pose.position, pose.forward));
   }
 
-  // 2. AC_PIT_0 .. AC_PIT_19 (aligned to Spa F1 pit boxes along surveyed roadwayPoints)
+  // 2. AC_PIT_0 .. AC_PIT_19 (aligned to F1 pit boxes along surveyed roadwayPoints)
   const pit = features.pitLane;
-  const firstStallM = pit?.firstStallM ?? 6982;
-  const stallSpacingM = pit?.stallSpacingM ?? 12.0;
+  const firstStallM = pit?.firstStallM ?? options.defaultFirstStallM;
+  const stallSpacingM = pit?.stallSpacingM ?? options.defaultStallSpacingM;
   const pitNodes = pit?.roadwayPoints ?? [];
 
   for (let i = 0; i < 20; i++) {
@@ -212,7 +256,6 @@ export function buildSpaAcHelpers(
       const next = pitNodes[Math.min(pitNodes.length - 1, bestIdx + 1)];
       const fwd = new THREE.Vector3(next.x - prev.x, next.y - prev.y, next.z - prev.z).normalize();
       const dr = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
-      // Working pit lane sits slightly toward the outer/garage edge of the surveyed pit deck
       const pos = new THREE.Vector3(curr.x, curr.y, curr.z).addScaledVector(dr, curr.widthM * 0.18);
       group.add(makeHelper(`AC_PIT_${i}`, pos, fwd));
       placed = true;
@@ -223,11 +266,11 @@ export function buildSpaAcHelpers(
     }
   }
 
-  // 3. Sector timing gates: AC_TIME_0_L/R (S/F), AC_TIME_1_L/R (S1 2360m), AC_TIME_2_L/R (S2 4920m)
+  // 3. Sector timing gates: AC_TIME_0_L/R, AC_TIME_1_L/R, AC_TIME_2_L/R
   const gates: Array<[number, number]> = [
-    [0, 0],
-    [1, 2360],
-    [2, 4920],
+    [0, options.sectorDistancesM[0]],
+    [1, options.sectorDistancesM[1]],
+    [2, options.sectorDistancesM[2]],
   ];
   for (const [gateId, gateDistM] of gates) {
     const cPose = sampleRoadSurfacePose(samples, gateDistM, 0, totalM);
@@ -239,11 +282,47 @@ export function buildSpaAcHelpers(
     group.add(makeHelper(`AC_TIME_${gateId}_R`, rightPose.position, cPose.forward));
   }
 
-  // 4. Rolling hotlap start on Blanchimont exit approaching Bus Stop
-  const hotlapPose = sampleRoadSurfacePose(samples, 6450, 0, totalM);
+  // 4. Rolling hotlap start
+  const hotlapPose = sampleRoadSurfacePose(samples, options.hotlapStartM, 0, totalM);
   group.add(makeHelper('AC_HOTLAP_START_0', hotlapPose.position, hotlapPose.forward));
 
   return group;
+}
+
+export function buildSpaAcHelpers(
+  samples: SplinePoint[],
+  features: CircuitFeatures
+): THREE.Group {
+  return buildCircuitAcHelpers('Spa_AC_Helpers', samples, features, {
+    sectorDistancesM: [0, 2360, 4920],
+    hotlapStartM: 6450,
+    defaultFirstStallM: 6982,
+    defaultStallSpacingM: 12.0,
+  });
+}
+
+export function buildMonzaAcHelpers(
+  samples: SplinePoint[],
+  features: CircuitFeatures
+): THREE.Group {
+  return buildCircuitAcHelpers('Monza_AC_Helpers', samples, features, {
+    sectorDistancesM: [0, 2000, 3950],
+    hotlapStartM: 5250,
+    defaultFirstStallM: 5485,
+    defaultStallSpacingM: 11.8,
+  });
+}
+
+export function buildRbrAcHelpers(
+  samples: SplinePoint[],
+  features: CircuitFeatures
+): THREE.Group {
+  return buildCircuitAcHelpers('RBR_AC_Helpers', samples, features, {
+    sectorDistancesM: [0, 1450, 2950],
+    hotlapStartM: 3820,
+    defaultFirstStallM: 4015,
+    defaultStallSpacingM: 11.5,
+  });
 }
 
 export function serializeAcHelpers(group: THREE.Group): AcHelperTransform[] {

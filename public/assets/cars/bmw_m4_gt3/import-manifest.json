@@ -1,0 +1,54 @@
+{
+  "vehicleId": "bmw_m4_gt3",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/bmw_m4_gt3/model.glb",
+  "bytes": 1149540,
+  "mb": 1.1,
+  "parts": 66,
+  "tris": 159159,
+  "images": 0,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.868,
+      0.406,
+      1.503
+    ],
+    "FR": [
+      0.868,
+      0.406,
+      1.503
+    ],
+    "RL": [
+      -0.868,
+      0.406,
+      -1.387
+    ],
+    "RR": [
+      0.867,
+      0.406,
+      -1.387
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.047,
+      0.0,
+      -2.556
+    ],
+    "max": [
+      1.047,
+      1.408,
+      2.464
+    ],
+    "size": [
+      2.093,
+      1.408,
+      5.02
+    ]
+  }
+}

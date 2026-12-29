@@ -1,0 +1,54 @@
+{
+  "vehicleId": "aston_martin_valkyrie_lmh",
+  "outputPath": "public/assets/cars/aston_martin_valkyrie_lmh/model.glb",
+  "bytes": 4597612,
+  "mb": 4.38,
+  "parts": 126,
+  "tris": 335451,
+  "images": 18,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.823,
+      0.394,
+      1.726
+    ],
+    "FR": [
+      0.824,
+      0.394,
+      1.726
+    ],
+    "RL": [
+      -0.819,
+      0.361,
+      -1.456
+    ],
+    "RR": [
+      0.819,
+      0.361,
+      -1.456
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.018,
+      0.0,
+      -2.221
+    ],
+    "max": [
+      1.018,
+      1.163,
+      2.839
+    ],
+    "size": [
+      2.035,
+      1.163,
+      5.06
+    ]
+  }
+}

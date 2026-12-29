@@ -6,10 +6,6 @@
     "idleRpm": 2000,
     "redlineRpm": 9000,
     "firingOrdersPerRev": 3.0,
-    "onThrottleSamples": [],
-    "offThrottleSamples": [],
-    "revUpSamples": [],
-    "revDownSamples": [],
     "fallback": {
       "harmonicMultipliers": [1.0, 2.0, 4.0],
       "harmonicWeights": [1.0, 0.72, 0.44],
@@ -32,8 +28,6 @@
     "lowPassCutoffHz": 3200
   },
   "shifts": {
-    "upshiftSamples": [],
-    "downshiftSamples": [],
     "ignitionCutMs": 45,
     "upshiftPopGain": 0.32,
     "downshiftBlipGain": 0.40,

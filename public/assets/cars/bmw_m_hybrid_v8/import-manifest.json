@@ -1,0 +1,54 @@
+{
+  "vehicleId": "bmw_m_hybrid_v8",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/bmw_m_hybrid_v8/model.glb",
+  "bytes": 5004000,
+  "mb": 4.77,
+  "parts": 143,
+  "tris": 425310,
+  "images": 41,
+  "wheelParts": {
+    "FL": 5,
+    "FR": 5,
+    "RL": 6,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.825,
+      0.348,
+      1.736
+    ],
+    "FR": [
+      0.825,
+      0.348,
+      1.736
+    ],
+    "RL": [
+      -0.831,
+      0.372,
+      -1.453
+    ],
+    "RR": [
+      0.832,
+      0.372,
+      -1.453
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.046,
+      0.0,
+      -2.308
+    ],
+    "max": [
+      1.046,
+      1.228,
+      2.792
+    ],
+    "size": [
+      2.093,
+      1.228,
+      5.1
+    ]
+  }
+}

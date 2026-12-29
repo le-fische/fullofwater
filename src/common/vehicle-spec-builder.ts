@@ -36,6 +36,8 @@ export interface VehicleTemplateOptions {
   springFront?: number;
   springRear?: number;
   travelM?: number;
+  modelOffset?: [number, number, number];
+  ers?: VehicleCatalogEntry['ers'];
   wrapBounds?: VehicleWrapBounds;
 }
 
@@ -72,8 +74,8 @@ export function stabilizeSpringAndDampers(
   const critDamping = 2 * Math.sqrt(springNPerM * cornerMassKg);
   return {
     springNPerM,
-    bumpNsPerM: Math.round(critDamping * 1.15),
-    reboundNsPerM: Math.round(critDamping * 1.35),
+    bumpNsPerM: Math.round(critDamping * 1.05),
+    reboundNsPerM: Math.round(critDamping * 1.22),
     antiRollNmPerRad: Math.round(springNPerM * 0.72),
   };
 }
@@ -83,17 +85,26 @@ export function buildSpecVehicle(opts: VehicleTemplateOptions): VehicleCatalogEn
   const rR = opts.tireRadiusRear ?? 0.354;
   const wF = opts.tireWidthFront ?? 0.305;
   const wR = opts.tireWidthRear ?? 0.315;
-  const grip = opts.tireGrip ?? (opts.category === 'prototype' ? 1.85 : opts.class.includes('GT4') ? 1.48 : 1.76);
-  const reqSpringF = opts.springFront ?? (opts.category === 'prototype' ? 145000 : 122000);
-  const reqSpringR = opts.springRear ?? (opts.category === 'prototype' ? 165000 : 140000);
+  const isProto = opts.category === 'prototype';
+  const isGt4 = opts.class.includes('GT4');
+  const grip = opts.tireGrip ?? (isProto ? 1.72 : isGt4 ? 1.50 : 1.78);
+  const rearLatGrip = isProto ? grip * 1.08 : isGt4 ? 1.56 : grip * 1.04;
+  const frontLongGrip = isProto ? grip * 1.02 : isGt4 ? 1.45 : grip * 0.96;
+  const rearLongGrip = isProto ? grip * 1.08 : isGt4 ? 1.45 : grip * 0.98;
+  const latB = isProto ? 14.0 : 12.5;
+  const latC = isProto ? 1.88 : 1.85;
+  const longB = isProto ? 15.0 : 14.5;
+  const longC = isProto ? 1.68 : 1.65;
+  const reqSpringF = opts.springFront ?? (isProto ? 145000 : 122000);
+  const reqSpringR = opts.springRear ?? (isProto ? 165000 : 140000);
   const frontCornerMass = opts.weightKg * opts.frontWeightFraction * 0.5;
   const rearCornerMass = opts.weightKg * (1 - opts.frontWeightFraction) * 0.5;
   const frontSusp = stabilizeSpringAndDampers(reqSpringF, frontCornerMass);
   const rearSusp = stabilizeSpringAndDampers(reqSpringR, rearCornerMass);
   const travelM = Math.max(0.088, opts.travelM ?? 0.092);
-  const idleRpm = opts.idleRpm ?? (opts.category === 'prototype' ? 2400 : 1800);
+  const idleRpm = opts.idleRpm ?? (isProto ? 2400 : 1800);
   const avgR = (rF + rR) * 0.5;
-  const modelOffset: [number, number, number] = [0, Number(-(avgR + 0.04).toFixed(3)), 0];
+  const modelOffset: [number, number, number] = opts.modelOffset ?? [0, Number(-(avgR + 0.04).toFixed(3)), 0];
   const inertiaScale = opts.weightKg / 1242;
 
   return {
@@ -160,32 +171,33 @@ export function buildSpecVehicle(opts: VehicleTemplateOptions): VehicleCatalogEn
       front: {
         radiusM: rF,
         widthM: wF,
-        pacejkaLat: { B: 12.8, C: 1.85, D: grip, E: 0.95 },
-        pacejkaLong: { B: 14.5, C: 1.65, D: grip * 0.96, E: 0.95 },
+        pacejkaLat: { B: latB, C: latC, D: grip, E: 0.95 },
+        pacejkaLong: { B: longB, C: longC, D: frontLongGrip, E: 0.95 },
       },
       rear: {
         radiusM: rR,
         widthM: wR,
-        pacejkaLat: { B: 12.8, C: 1.85, D: grip * 1.04, E: 0.95 },
-        pacejkaLong: { B: 14.5, C: 1.65, D: grip * 0.98, E: 0.95 },
+        pacejkaLat: { B: latB, C: latC, D: rearLatGrip, E: 0.95 },
+        pacejkaLong: { B: longB, C: longC, D: rearLongGrip, E: 0.95 },
       },
     },
     steering: {
-      maxWheelAngleDeg: opts.category === 'prototype' ? 22.0 : 32.0,
-      maxRateDegPerS: 440.0,
-      highSpeedLockFraction: opts.category === 'prototype' ? 0.34 : 0.42,
-      speedSensitivityStartKmh: 80.0,
+      maxWheelAngleDeg: isProto ? 20.5 : isGt4 ? 34.0 : 32.0,
+      maxRateDegPerS: isGt4 ? 480.0 : 440.0,
+      highSpeedLockFraction: isProto ? 0.36 : 0.42,
+      speedSensitivityStartKmh: isProto ? 35.0 : isGt4 ? 85.0 : 80.0,
     },
     engine: {
-      type: opts.category === 'prototype' && opts.class === 'Hypercar' ? 'hybrid' : 'ice',
+      type: opts.category === 'prototype' && (opts.class === 'Hypercar' || opts.class === 'GTP' || Boolean(opts.ers)) ? 'hybrid' : 'ice',
       idleRpm,
       redlineRpm: opts.redlineRpm,
       limiterRpm: opts.redlineRpm + 250,
       inertiaKgM2: opts.category === 'prototype' ? 0.085 : 0.115,
       engineBrakeNm: 80,
-      regenBrakeNm: opts.category === 'prototype' && opts.class === 'Hypercar' ? 240 : undefined,
+      regenBrakeNm: opts.ers ? 0 : opts.category === 'prototype' && opts.class === 'Hypercar' ? 240 : undefined,
       torqueCurve: buildTorqueCurve(idleRpm, opts.redlineRpm, opts.torqueNm, opts.powerPS),
     },
+    ...(opts.ers ? { ers: opts.ers } : {}),
     transmission: {
       type: 'sequential',
       auto: true,
@@ -197,9 +209,9 @@ export function buildSpecVehicle(opts: VehicleTemplateOptions): VehicleCatalogEn
       downshiftRpm: Math.round(opts.redlineRpm * 0.68),
     },
     brakes: {
-      maxTorqueNm: opts.category === 'prototype' ? 7600 : 6800,
-      frontBias: 0.54,
-      padFrictionCoeff: 0.49,
+      maxTorqueNm: isProto ? 7400 : 6800,
+      frontBias: isProto ? 0.585 : isGt4 ? (opts.frontWeightFraction >= 0.49 ? 0.55 : 0.52) : 0.54,
+      padFrictionCoeff: isProto ? 0.54 : 0.49,
       initialTempC: 190,
     },
     aero: {
@@ -210,10 +222,10 @@ export function buildSpecVehicle(opts: VehicleTemplateOptions): VehicleCatalogEn
     assists: {
       tractionControl: opts.tractionControl,
       abs: opts.abs,
-      stability: 0.38,
-      counterSteer: 0.28,
-      throttleRampS: 0.06,
-      brakeRampS: 0.05,
+      stability: isProto ? 0.44 : isGt4 ? 0.45 : 0.38,
+      counterSteer: isProto || isGt4 ? 0.30 : 0.28,
+      throttleRampS: isProto ? 0.10 : 0.06,
+      brakeRampS: isProto ? 0.08 : 0.05,
     },
   };
 }

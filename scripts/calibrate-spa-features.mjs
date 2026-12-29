@@ -143,51 +143,52 @@ features.kerbPalette = {
 features.kerbZones = [
   // T1 La Source hairpin (Right)
   { startM: 365, endM: 430, driverSide: 'right', style: 'flat_modern', widthM: 1.30, heightM: 0.024 },
-  { startM: 405, endM: 490, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.032 },
+  { startM: 412, endM: 500, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.032 },
 
   // T2 Eau Rouge (Left) -> T3/T4 Raidillon (Right -> Left crest -> Kemmel exit)
-  { startM: 1005, endM: 1110, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.052 },
-  { startM: 1095, endM: 1255, driverSide: 'right', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
-  { startM: 1235, endM: 1385, driverSide: 'left', style: 'flat_modern', widthM: 1.30, heightM: 0.024 },
+  { startM: 1020, endM: 1100, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.052 },
+  { startM: 1105, endM: 1235, driverSide: 'right', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
+  { startM: 1240, endM: 1350, driverSide: 'left', style: 'flat_modern', widthM: 1.30, heightM: 0.024 },
   { startM: 1320, endM: 1435, driverSide: 'right', style: 'flat_modern', widthM: 1.25, heightM: 0.022 },
 
   // T5-T6 Les Combes & T7 Malmedy
-  { startM: 2405, endM: 2475, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.38, heightM: 0.048 },
-  { startM: 2465, endM: 2565, driverSide: 'left', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
-  { startM: 2555, endM: 2635, driverSide: 'right', style: 'wide_exit', widthM: 1.75, heightM: 0.032 },
-  { startM: 2640, endM: 2710, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.38, heightM: 0.048 },
-  { startM: 2690, endM: 2765, driverSide: 'left', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
+  { startM: 2395, endM: 2460, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.38, heightM: 0.048 },
+  { startM: 2480, endM: 2555, driverSide: 'left', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
+  { startM: 2545, endM: 2625, driverSide: 'right', style: 'wide_exit', widthM: 1.75, heightM: 0.032 },
+  { startM: 2630, endM: 2690, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.38, heightM: 0.048 },
+  { startM: 2675, endM: 2770, driverSide: 'left', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
 
   // T8 Bruxelles / Rivage
-  { startM: 2990, endM: 3155, driverSide: 'right', style: 'low_profile', widthM: 1.22, heightM: 0.022 },
-  { startM: 3115, endM: 3215, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.034 },
+  { startM: 3015, endM: 3150, driverSide: 'right', style: 'low_profile', widthM: 1.22, heightM: 0.022 },
+  { startM: 3110, endM: 3215, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.034 },
 
   // T9 Speaker's Corner / No-Name
-  { startM: 3270, endM: 3340, driverSide: 'left', style: 'low_profile', widthM: 1.22, heightM: 0.022 },
-  { startM: 3325, endM: 3405, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
+  { startM: 3260, endM: 3330, driverSide: 'left', style: 'low_profile', widthM: 1.22, heightM: 0.022 },
+  { startM: 3310, endM: 3420, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
 
   // T10-T11 Pouhon Double Left (sweeping double-apex inside + wide exit kerb with Astroturf)
-  { startM: 3775, endM: 4145, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.044 },
-  { startM: 3840, endM: 4185, driverSide: 'right', style: 'wide_exit', widthM: 1.90, heightM: 0.032 },
+  { startM: 3770, endM: 4130, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.044 },
+  { startM: 3835, endM: 4190, driverSide: 'right', style: 'wide_exit', widthM: 1.90, heightM: 0.032 },
 
   // T12-T13 Campus / Fagnes
-  { startM: 4455, endM: 4585, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.050 },
-  { startM: 4560, endM: 4735, driverSide: 'left', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
-  { startM: 4710, endM: 4805, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
+  { startM: 4490, endM: 4575, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.050 },
+  { startM: 4580, endM: 4690, driverSide: 'left', style: 'high_sausage', widthM: 1.45, heightM: 0.058 },
+  { startM: 4660, endM: 4790, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.032 },
 
   // T14-T15 Stavelot
-  { startM: 4915, endM: 5015, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.048 },
-  { startM: 4995, endM: 5095, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.034 },
-  { startM: 5115, endM: 5245, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.35, heightM: 0.042 },
+  { startM: 4915, endM: 5000, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.40, heightM: 0.048 },
+  { startM: 4980, endM: 5090, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.034 },
+  { startM: 5130, endM: 5235, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.35, heightM: 0.042 },
   { startM: 5205, endM: 5310, driverSide: 'left', style: 'flat_modern', widthM: 1.65, heightM: 0.022 },
 
   // Courbe Paul Frere
-  { startM: 5310, endM: 5375, driverSide: 'right', style: 'low_profile', widthM: 1.25, heightM: 0.022 },
+  { startM: 5300, endM: 5375, driverSide: 'right', style: 'low_profile', widthM: 1.25, heightM: 0.022 },
   { startM: 5355, endM: 5435, driverSide: 'left', style: 'flat_modern', widthM: 1.40, heightM: 0.024 },
 
   // T16-T17 Blanchimont
-  { startM: 6110, endM: 6255, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.35, heightM: 0.038 },
-  { startM: 6180, endM: 6320, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.030 },
+  { startM: 5830, endM: 5955, driverSide: 'left', style: 'low_profile', widthM: 1.25, heightM: 0.022 },
+  { startM: 6130, endM: 6260, driverSide: 'left', style: 'sawtooth_fia', widthM: 1.35, heightM: 0.038 },
+  { startM: 6190, endM: 6340, driverSide: 'right', style: 'wide_exit', widthM: 1.80, heightM: 0.030 },
 
   // T18-T19 Bus Stop Chicane (keep Driver Right clear 6765..6822m for pit entry, then long exit kerb onto S/F straight)
   { startM: 6720, endM: 6765, driverSide: 'right', style: 'high_sausage', widthM: 1.45, heightM: 0.064 },
@@ -361,6 +362,44 @@ const smoothEnvelope = (d, startM, endM, rampInM = 55, rampOutM = 55) => {
   return 0;
 };
 
+// Estimates from SPW ORTHO_LAST cross-sections. Widths run from the
+// outer kerb edge to the barrier. Aprons run from the white line to gravel.
+// Use separate profiles so the far wall need not follow the gravel edge.
+const profile = (d, keys, fallback) => {
+  if (d < keys[0][0] || d > keys.at(-1)[0]) return fallback;
+  for (let i = 1; i < keys.length; i++) {
+    const [x, y] = keys[i - 1], [x1, y1] = keys[i];
+    if (d <= x1) return lerp(y, y1, (d - x) / (x1 - x));
+  }
+  return fallback;
+};
+const laSource = [[290,5.4],[350,12],[390,20],[420,22],[460,18],[515,16],[555,11],[595,4.6]];
+const traps = [
+  // Les Combes escape, T6 gravel, Malmedy
+  {side:'left', start:2385, end:2455, surface:2, widths:[[2310,5.2],[2380,12],[2430,20],[2460,11],[2510,4.6]]},
+  {side:'right', start:2490, end:2670, widths:[[2435,4.6],[2490,10],[2520,14],[2560,10],[2620,9],[2685,4.6]]},
+  {side:'left', start:2670, end:2780, widths:[[2610,4.6],[2670,12],[2705,22],[2730,19],[2770,8],[2800,4.6]]},
+  // Bruxelles, Speaker's Corner
+  {side:'left', start:3020, end:3210, widths:[[2940,4.6],[3010,18],[3040,30],[3080,20],[3135,21],[3200,18],[3250,4.6]],
+   apron:[[3020,2],[3040,15],[3075,9],[3140,12],[3200,9],[3215,2]]},
+  {side:'right', start:3265, end:3395, surface:2, widths:[[3200,4.6],[3270,12],[3320,17],[3370,11],[3420,4.6]]},
+  // Pouhon has a broad paved recovery area before the gravel.
+  {side:'right', start:3810, end:4350, widths:[[3740,4.6],[3810,10],[3850,30],[3880,35],[3920,30],[3990,39],[4040,38],[4100,32],[4140,22],[4260,23],[4330,21],[4400,4.6]],
+   apron:[[3810,2],[3840,9],[3880,13],[3920,12],[3990,15],[4030,18],[4080,14],[4130,10],[4220,11],[4320,14],[4355,19]]},
+  // Fagnes, Stavelot, Paul Frère
+  {side:'left', start:4485, end:4605, widths:[[4420,4.6],[4480,7],[4520,23],[4540,30],[4580,17],[4605,14],[4650,4.6]]},
+  {side:'right', start:4600, end:4790, widths:[[4550,4.6],[4610,8],[4655,16],[4700,13],[4760,8],[4820,4.6]]},
+  {side:'left', start:4935, end:5750, widths:[[4870,4.6],[4930,6],[4960,19],[5000,14],[5120,16],[5160,21],[5200,33],[5240,25],[5290,23],[5340,21],[5650,23],[5700,18],[5750,8],[5790,4.6]],
+   apron:[[5320,2],[5350,11],[5660,10],[5700,7],[5755,2]]},
+  // Both Blanchimont left-handers and the paved escape between them
+  {side:'right', start:5880, end:6120, widths:[[5810,4.6],[5880,17],[6000,18],[6120,15],[6170,13]],
+   apron:[[5880,7],[6000,6],[6120,6]]},
+  {side:'right', start:6125, end:6195, surface:2, widths:[[6170,13],[6200,22]]},
+  {side:'right', start:6200, end:6460, widths:[[6200,22],[6260,28],[6290,35],[6330,24],[6380,18],[6450,17],[6520,4.6]],
+   apron:[[6200,6],[6290,7],[6370,6],[6460,4]]},
+];
+features.runoffAprons = traps.filter(z => z.apron).map(z => ({ driverSide: z.side, widths: z.apron }));
+
 for (let i = 0; i < N; i++) {
   const d = i * stepM;
   let ls = 0; // driver right
@@ -380,11 +419,9 @@ for (let i = 0; i < N; i++) {
     rb = 5.4;
   }
 
-  // T1 La Source Hairpin (355..560m Driver-LEFT): tarmac escape straight-on + wide 2022+ outer gravel trap.
   if (d >= 355 && d < 410) rs = 2;
-  else if (d >= 410 && d <= 560) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 15.0, smoothEnvelope(d, 355, 410, 75, 50)));
-  rb = Math.max(rb, lerp(4.6, 16.0, smoothEnvelope(d, 410, 560, 65, 85)));
+  else if (d >= 410 && d <= 570) rs = 1;
+  rb = profile(d, laSource, rb);
 
   // T2-T4 Eau Rouge -> Raidillon (965..1470m Driver-LEFT): Belgian apron (965..1235m) + wide asphalt grandstand apron (1235..1470m). ZERO gravel at Raidillon!
   if (d >= 965 && d < 1235) rs = 7;
@@ -398,49 +435,14 @@ for (let i = 0; i < N; i++) {
     rb = Math.max(rb, 5.2);
   }
 
-  // T5-T7 Les Combes & Malmedy (2385..2775m):
-  // Driver-LEFT T5 escape tarmac (2385..2455m); NO gravel on Driver-LEFT inside T6 (2455..2645m stays natural grass).
-  if (d >= 2385 && d <= 2455) rs = 2;
-  rb = Math.max(rb, lerp(4.8, 15.5, smoothEnvelope(d, 2385, 2455, 75, 65)));
-  // Driver-RIGHT T6 outer gravel (2500..2675m)
-  if (d >= 2500 && d <= 2675) ls = 1;
-  lb = Math.max(lb, lerp(4.8, 16.5, smoothEnvelope(d, 2500, 2670, 70, 70)));
-  // Driver-LEFT T7 Malmedy outer gravel (2645..2775m)
-  if (d >= 2645 && d <= 2775) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 16.0, smoothEnvelope(d, 2645, 2770, 70, 75)));
-
-  // T8 Bruxelles / Rivage (3015..3205m) -> deep outer gravel on Driver-LEFT
-  if (d >= 3015 && d <= 3205) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 18.5, smoothEnvelope(d, 3015, 3200, 85, 85)));
-
-  // T9 Speaker's Corner / No-Name (3265..3395m) -> paved tarmac runoff on Driver-RIGHT (ZERO gravel!)
-  if (d >= 3265 && d <= 3395) ls = 2;
-  lb = Math.max(lb, lerp(4.6, 14.5, smoothEnvelope(d, 3265, 3390, 75, 75)));
-
-  // T10-T11 Pouhon (3785..4185m) -> Driver-LEFT stays green grass; Driver-RIGHT is full 2022+ gravel trap!
-  if (d >= 3785 && d <= 4185) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 20.0, smoothEnvelope(d, 3785, 4180, 95, 95)));
-
-  // T12-T13 Campus / Fagnes (4470..4805m)
-  if (d >= 4470 && d <= 4615) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 17.5, smoothEnvelope(d, 4470, 4610, 80, 75)));
-  if (d >= 4650 && d <= 4805) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 15.5, smoothEnvelope(d, 4650, 4800, 75, 75)));
-
-  // T14-T15 Stavelot (4935..5325m) -> continuous massive 2022+ gravel trap wrapping BOTH T14 & T15,
-  // tapering into narrow outer gravel along Courbe Paul Frère (5325..5605m).
-  if (d >= 4935 && d <= 5325) rs = 1;
-  else if (d > 5325 && d <= 5605) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 20.0, smoothEnvelope(d, 4935, 5320, 90, 85)));
-  rb = Math.max(rb, lerp(4.6, 11.5, smoothEnvelope(d, 5325, 5460, 60, 80)));
-  rb = Math.max(rb, lerp(4.6, 7.5, smoothEnvelope(d, 5460, 5600, 60, 70)));
-
-  // T16-T17 Blanchimont (6015..6430m Driver-RIGHT): gravel (6015..6120), tarmac (6120..6200), massive 2022+ gravel (6200..6430)
-  if (d >= 6015 && d < 6120) ls = 1;
-  else if (d >= 6120 && d < 6200) ls = 2;
-  else if (d >= 6200 && d <= 6430) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 13.5, smoothEnvelope(d, 6015, 6195, 75, 65)));
-  lb = Math.max(lb, lerp(4.6, 19.5, smoothEnvelope(d, 6200, 6425, 80, 95)));
+  for (const zone of traps) {
+    const right = zone.side === 'right';
+    if (right) lb = profile(d, zone.widths, lb);
+    else rb = profile(d, zone.widths, rb);
+    if (d < zone.start || d > zone.end) continue;
+    if (right) ls = zone.surface ?? 1;
+    else rs = zone.surface ?? 1;
+  }
 
   // T18-T19 Bus Stop Chicane outer left runoff (Driver-LEFT): Belgian apron (6665..6785) + tarmac (6785..6845)
   if (d >= 6665 && d < 6785) rs = 7;
@@ -924,7 +926,7 @@ features.pitLane = {
   barrierBypassRanges: [{ startM: 6755, endM: 1585 }],
   openEdgeRanges: [
     { startM: 6762, endM: 6822 },
-    { startM: 1240, endM: 1565 },
+    { startM: 1240, endM: 1585 },
   ],
   tealRunoffZones: [
     { startM: 6785, endM: 6822 },

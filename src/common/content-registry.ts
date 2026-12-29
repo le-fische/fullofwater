@@ -17,6 +17,8 @@ export interface TrackContent {
   gradient: string;
   mapAsset?: string;
   bannerAsset?: string;
+  status?: 'available' | 'under-development';
+  statusNote?: string;
   devOnly?: boolean;
 }
 
@@ -229,6 +231,8 @@ export const TRACK_CONTENT: readonly TrackContent[] = [
     accent: '#f59e0b',
     gradient: 'linear-gradient(135deg, rgba(217, 119, 6, 0.44), rgba(16, 9, 4, 0.95) 64%)',
     mapAsset: '/assets/track/barcelona.svg',
+    status: 'under-development',
+    statusNote: 'Layout update pending (modern no-chicane final sector).',
   },
   {
     id: TrackMode.PAUL_RICARD,
@@ -421,6 +425,8 @@ export const TRACK_CONTENT: readonly TrackContent[] = [
     accent: '#06b6d4',
     gradient: 'linear-gradient(135deg, rgba(8, 145, 178, 0.44), rgba(4, 13, 16, 0.95) 64%)',
     mapAsset: '/assets/track/yas_marina.svg',
+    status: 'under-development',
+    statusNote: 'Start/finish line alignment rework in progress.',
   },
   {
     id: TrackMode.DAYTONA,
@@ -437,6 +443,8 @@ export const TRACK_CONTENT: readonly TrackContent[] = [
     accent: '#3b82f6',
     gradient: 'linear-gradient(135deg, rgba(37, 99, 235, 0.44), rgba(4, 9, 20, 0.95) 64%)',
     mapAsset: '/assets/track/daytona.svg',
+    status: 'under-development',
+    statusNote: '31° tri-oval banking geometry rework in progress.',
   },
   {
     id: TrackMode.SUZUKA,
@@ -453,6 +461,8 @@ export const TRACK_CONTENT: readonly TrackContent[] = [
     accent: '#ef4444',
     gradient: 'linear-gradient(135deg, rgba(220, 38, 38, 0.44), rgba(15, 5, 6, 0.95) 64%)',
     mapAsset: '/assets/track/suzuka.svg',
+    status: 'under-development',
+    statusNote: 'Figure-8 crossover bridge & elevation rework in progress.',
   },
   {
     id: TrackMode.MONACO,
@@ -469,6 +479,8 @@ export const TRACK_CONTENT: readonly TrackContent[] = [
     accent: '#dc2626',
     gradient: 'linear-gradient(135deg, rgba(185, 28, 28, 0.44), rgba(14, 5, 5, 0.95) 64%)',
     mapAsset: '/assets/track/monaco.svg',
+    status: 'under-development',
+    statusNote: 'Steep terrain, harbor buildings & tunnel rework in progress.',
   },
 ];
 
@@ -480,6 +492,10 @@ export function getVisibleTrackContent(includeDevOnly = false): TrackContent[] {
   return includeDevOnly
     ? [...TRACK_CONTENT]
     : TRACK_CONTENT.filter((track) => !track.devOnly);
+}
+
+export function isTrackUnderDevelopment(id: TrackMode | string): boolean {
+  return TRACK_CONTENT.find((track) => track.id === id)?.status === 'under-development';
 }
 
 export function isDevOnlyTrack(id: TrackMode | string): boolean {
@@ -510,30 +526,42 @@ interface CarPresentation {
 }
 
 export const CAR_PRESENTATION: Record<string, CarPresentation> = {
-  porsche_911_rsr_19_992: { shortName: '911 RSR-19', category: 'GT ENDURANCE', accent: '#ef4444', status: 'available' },
+  porsche_911_rsr_19_992: { shortName: '911 GT3 R', category: 'GT3', accent: '#ef4444', status: 'available' },
   redbull_rb22_2026: { shortName: 'RB22 (2026)', category: 'FORMULA', accent: '#facc15', status: 'available' },
-  formula_apex_2026: { shortName: 'Apex 2026', category: 'FORMULA', accent: '#38bdf8', status: 'in-development' },
-  porsche_963_lmdh: { shortName: '963 LMDh', category: 'HYPERCAR', accent: '#f59e0b', status: 'in-development' },
-  oreca_07_gibson: { shortName: 'Oreca 07', category: 'LMP2', accent: '#06b6d4', status: 'in-development' },
-  ferrari_296_gt3: { shortName: '296 GT3', category: 'GT3', accent: '#dc2626', status: 'in-development' },
-  bmw_m4_gt3: { shortName: 'M4 GT3', category: 'GT3', accent: '#3b82f6', status: 'in-development' },
-  corvette_z06_gt3_r: { shortName: 'Z06 GT3.R', category: 'GT3', accent: '#eab308', status: 'in-development' },
-  ferrari_499p: { shortName: '499P LMH', category: 'HYPERCAR', accent: '#ef4444', status: 'in-development' },
-  toyota_gr010: { shortName: 'GR010 Hybrid', category: 'HYPERCAR', accent: '#e11d48', status: 'in-development' },
-  cadillac_v_series_r: { shortName: 'V-Series.R', category: 'HYPERCAR', accent: '#f59e0b', status: 'in-development' },
-  bmw_m_hybrid_v8: { shortName: 'M Hybrid V8', category: 'HYPERCAR', accent: '#2563eb', status: 'in-development' },
-  acura_arx_06: { shortName: 'ARX-06 GTP', category: 'GTP', accent: '#0ea5e9', status: 'in-development' },
-  alpine_a424: { shortName: 'Alpine A424', category: 'HYPERCAR', accent: '#3b82f6', status: 'in-development' },
-  peugeot_9x8_2024: { shortName: '9X8 (2024)', category: 'HYPERCAR', accent: '#84cc16', status: 'in-development' },
-  lamborghini_sc63: { shortName: 'SC63 LMDh', category: 'HYPERCAR', accent: '#22c55e', status: 'in-development' },
-  ligier_js_p320: { shortName: 'JS P320', category: 'LMP3', accent: '#38bdf8', status: 'in-development' },
-  aston_martin_vantage_gt3_evo: { shortName: 'Vantage GT3', category: 'GT3', accent: '#10b981', status: 'in-development' },
-  ford_mustang_gt3: { shortName: 'Mustang GT3', category: 'GT3', accent: '#2563eb', status: 'in-development' },
-  mercedes_amg_gt3_evo: { shortName: 'AMG GT3 Evo', category: 'GT3', accent: '#14b8a6', status: 'in-development' },
-  audi_r8_lms_gt3_evo2: { shortName: 'R8 LMS GT3', category: 'GT3', accent: '#94a3b8', status: 'in-development' },
-  mclaren_720s_gt3_evo: { shortName: '720S GT3 Evo', category: 'GT3', accent: '#f97316', status: 'in-development' },
-  porsche_718_cayman_gt4_rs: { shortName: 'Cayman GT4 RS', category: 'GT4', accent: '#facc15', status: 'in-development' },
-  toyota_gr_supra_gt4_evo: { shortName: 'GR Supra GT4', category: 'GT4', accent: '#ef4444', status: 'in-development' },
+  ferrari_sf26_2026: { shortName: 'SF-26 (2026)', category: 'FORMULA', accent: '#dc2626', status: 'available' },
+  mclaren_mcl40_2026: { shortName: 'MCL40 (2026)', category: 'FORMULA', accent: '#f97316', status: 'available' },
+  mercedes_w17_2026: { shortName: 'W17 (2026)', category: 'FORMULA', accent: '#14b8a6', status: 'available' },
+  aston_martin_amr26_2026: { shortName: 'AMR26 (2026)', category: 'FORMULA', accent: '#10b981', status: 'available' },
+  alpine_a526_2026: { shortName: 'A526 (2026)', category: 'FORMULA', accent: '#ec4899', status: 'available' },
+  williams_fw48_2026: { shortName: 'FW48 (2026)', category: 'FORMULA', accent: '#2563eb', status: 'available' },
+  haas_vf26_2026: { shortName: 'VF-26 (2026)', category: 'FORMULA', accent: '#ef4444', status: 'available' },
+  racing_bulls_vcarb03_2026: { shortName: 'VCARB 03', category: 'FORMULA', accent: '#38bdf8', status: 'available' },
+  audi_r26_2026: { shortName: 'R26 (2026)', category: 'FORMULA', accent: '#22c55e', status: 'available' },
+  cadillac_mac26_2026: { shortName: 'MAC-26 (2026)', category: 'FORMULA', accent: '#eab308', status: 'available' },
+  porsche_963_lmdh: { shortName: '963 LMDh', category: 'HYPERCAR', accent: '#dc2626', status: 'available' },
+  oreca_07_gibson: { shortName: 'Oreca 07', category: 'LMP2', accent: '#06b6d4', status: 'available' },
+  aston_martin_valkyrie_lmh: { shortName: 'Valkyrie LMH', category: 'HYPERCAR', accent: '#006961', status: 'available' },
+  lexus_rc_f_gt3: { shortName: 'RC F GT3', category: 'GT3', accent: '#163ba5', status: 'available' },
+  lamborghini_huracan_gt3_evo2: { shortName: 'Huracán GT3 EVO2', category: 'GT3', accent: '#181818', status: 'available' },
+  ferrari_296_gt3: { shortName: '296 GT3', category: 'GT3', accent: '#dc2626', status: 'available' },
+  bmw_m4_gt3: { shortName: 'M4 GT3', category: 'GT3', accent: '#3b82f6', status: 'available' },
+  corvette_z06_gt3_r: { shortName: 'Z06 GT3.R', category: 'GT3', accent: '#eab308', status: 'available' },
+  ferrari_499p: { shortName: '499P LMH', category: 'HYPERCAR', accent: '#ef4444', status: 'available' },
+  toyota_gr010: { shortName: 'GR010 Hybrid', category: 'HYPERCAR', accent: '#e11d48', status: 'available' },
+  cadillac_v_series_r: { shortName: 'V-Series.R', category: 'HYPERCAR', accent: '#f59e0b', status: 'available' },
+  bmw_m_hybrid_v8: { shortName: 'M Hybrid V8', category: 'HYPERCAR', accent: '#2563eb', status: 'available' },
+  acura_arx_06: { shortName: 'ARX-06 GTP', category: 'GTP', accent: '#0ea5e9', status: 'available' },
+  alpine_a424: { shortName: 'Alpine A424', category: 'HYPERCAR', accent: '#3b82f6', status: 'available' },
+  peugeot_9x8_2024: { shortName: '9X8 (2024)', category: 'HYPERCAR', accent: '#84cc16', status: 'available' },
+  lamborghini_sc63: { shortName: 'SC63 LMDh', category: 'HYPERCAR', accent: '#22c55e', status: 'available' },
+  ligier_js_p320: { shortName: 'JS P320', category: 'LMP3', accent: '#38bdf8', status: 'available' },
+  aston_martin_vantage_gt3_evo: { shortName: 'Vantage GT3', category: 'GT3', accent: '#10b981', status: 'available' },
+  ford_mustang_gt3: { shortName: 'Mustang GT3', category: 'GT3', accent: '#2563eb', status: 'available' },
+  mercedes_amg_gt3_evo: { shortName: 'AMG GT3 Evo', category: 'GT3', accent: '#14b8a6', status: 'available' },
+  audi_r8_lms_gt3_evo2: { shortName: 'R8 LMS GT3', category: 'GT3', accent: '#94a3b8', status: 'available' },
+  mclaren_720s_gt3_evo: { shortName: '720S GT3 Evo', category: 'GT3', accent: '#f97316', status: 'available' },
+  porsche_718_cayman_gt4_rs: { shortName: 'Cayman GT4 RS', category: 'GT4', accent: '#facc15', status: 'available' },
+  toyota_gr_supra_gt4_evo: { shortName: 'GR Supra GT4', category: 'GT4', accent: '#ef4444', status: 'available' },
 };
 
 export const CAR_CONTENT: readonly CarContent[] = VehicleRegistry.getAllVehicles().map((vehicle) => {

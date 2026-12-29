@@ -1,0 +1,34 @@
+FULL OF WATER  /  ENGINE RECORDINGS
+Additional recordings used in the December 28, 2026 engine update
+
+V12 acceleration
+“Ferrari F456.wav” by djbono
+https://freesound.org/people/djbono/sounds/18771/
+Creative Commons Sampling Plus 1.0
+https://creativecommons.org/licenses/sampling+/1.0/
+Two short parts of separate revs were phase tracked, resampled, split into
+frequency bands and recombined into a new interactive engine performance.
+The source license restricts advertising and sharing unmodified recordings.
+The source audio is not included as a standalone recording.
+
+V12 idle
+“Lambo idle and rev.mp3” by cheesepuff
+https://freesound.org/people/cheesepuff/sounds/112075/
+CC0 1.0. A section of Murciélago fast idle was retuned and cut into grains.
+
+Cross-plane GT V8 idle
+“Car Engine: Maserati GranTurismo Switch to Sport Mode and Launch”
+by myeclecticself
+https://freesound.org/people/myeclecticself/sounds/585215/
+CC0 1.0. Parked idle was pitch tracked, filtered and cut into grains.
+
+Gear engagement
+“Shifting Lotus Elise 1-6-1 Engine Bay” by conicity
+https://freesound.org/people/conicity/sounds/697835/
+CC0 1.0. Individual mechanical clicks were isolated, filtered and mixed
+with recorded shifts for the V12, Formula, GT V10 and inline-six banks.
+
+CC0 dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+
+These recordings are donors. No affiliation or endorsement is implied.

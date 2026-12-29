@@ -47,7 +47,7 @@
     {
       "id": "spa_francorchamps", "name": "Circuit de Spa-Francorchamps", "shortName": "Spa-Francorchamps", "country": "BE", "location": "Spa, Belgium", "aliases": ["spa"], "osmQueryName": "Circuit de Spa-Francorchamps", "source": "osm", "artifactDirectory": "spa_francorchamps", "osmFileId": "spa_francorchamps",
       "origin": {"lat": 50.437, "lon": 5.971}, "startFinish": {"lat": 50.4437, "lon": 5.9660}, "bbox": [50.405, 5.92, 50.467, 6.02], "expectedLengthM": 7004, "trackWidthM": 12, "sampleStepM": 5, "elevationSmoothingSigmaM": 10, "chunkTargetLengthM": 2000, "minChunkCount": 4, "maxChunkCount": 4, "biome": "forest_europe", "racingDirection": 1, "startFinishHeadingDeg": 332, "seed": 7004, "verticalSeparationM": 4, "urbanBarrierOffsetM": 3.8,
-      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["La Source–Les Combes", "Les Combes–Stavelot", "Stavelot–La Source"], "sectorFractions": [0, 0.30, 0.72, 1.0]
+      "pitExclusionPolygons": [], "gravelIntervals": [], "concreteIntervals": [], "graffitiIntervals": [], "bankedSegments": [], "sectors": ["La Source–Les Combes", "Les Combes–Stavelot", "Stavelot–La Source"], "sectorFractions": [0, 0.32610675, 0.73386959, 1.0]
     },
     {
       "id": "monza", "name": "Autodromo Nazionale Monza", "shortName": "Monza", "country": "IT", "location": "Monza, Italy", "aliases": ["autodromo_monza"], "osmQueryName": "Autodromo Nazionale di Monza", "source": "osm", "artifactDirectory": "monza", "osmFileId": "monza",

@@ -2247,7 +2247,8 @@ export class DriverDatabase {
       if (
         type === 'peer_pose_relay' ||
         type === 'race_timing_update' ||
-        type === 'race_timing_snapshot'
+        type === 'race_timing_snapshot' ||
+        type === 'ai_field_frame'
       ) {
         const prevIdx = inbox.findIndex((entry) => entry.type === type && entry.from === from);
         if (prevIdx >= 0) {

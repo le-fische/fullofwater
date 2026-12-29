@@ -8,7 +8,13 @@ import type { GarageBaySpec } from '../render/modular-trackside-assets';
 
 const AUTO_LIMITER_STORAGE_KEY = 'fow_auto_pit_limiter';
 
+export type PitSeries = 'f1' | 'wec' | 'imsa' | 'open';
+export function pitSeries(mode: string | undefined, formula: boolean): PitSeries {
+  return formula ? 'f1' : mode === 'wec' || mode === 'imsa' ? mode : 'open';
+}
+
 export interface PitStopPlan {
+  series?: PitSeries;
   changeTires: boolean;
   compound: CarSetup['tireCompound'];
   refuelLiters: number; // 0 = no refuel; >0 = target liters to add/fill up to tank capacity
@@ -40,6 +46,8 @@ export interface PitLaneState {
   estimatedServiceSec: number;
   servicedThisVisit: boolean;
   plan: PitStopPlan;
+  litresPerLap?: number;
+  boxNumber?: number;
   statusLabel: string | undefined;
   lastPenaltyMessage: string | null;
 }
@@ -54,6 +62,9 @@ export interface PitLaneUpdateInput {
   assignedGarage?: GarageBaySpec | null;
   assignedPitBoxPos?: THREE.Vector3 | null;
   sessionMode?: string;
+  tankSpaceL?: number;
+  litresPerLap?: number;
+  boxNumber?: number;
 }
 
 export interface PitLaneManagerOptions {
@@ -63,17 +74,18 @@ export interface PitLaneManagerOptions {
 }
 
 export function computeEstimatedServiceSec(plan: PitStopPlan): number {
-  let total = 0.8; // Jack & release overhead
-  if (plan.changeTires) total += 3.2;
-  if (plan.refuelLiters > 0) total += plan.refuelLiters * 0.08;
-  if (plan.repairAndCool) total += 2.0;
-  return Number(Math.max(2.5, total).toFixed(1));
+  // Game estimates. WEC refuelling requires the car to be on its wheels.
+  const tyres = plan.changeTires ? (plan.series==='f1' ? 2.5 : plan.series==='wec' ? 14 : 10) : 0;
+  const fuel = plan.series==='f1' || plan.refuelLiters<=0 ? 0 : 1.5+plan.refuelLiters/2.5;
+  const work = plan.series==='wec' ? tyres+fuel : Math.max(tyres,fuel);
+  return Number((work+(plan.repairAndCool ? 2 : 0)).toFixed(1));
 }
 
 export class PitLaneManager {
   private autoLimiterEnabled = false;
   private manualLimiterOn = false;
   private plan: PitStopPlan;
+  private servicePlan!: PitStopPlan;
   private totalPenaltySec = 0;
   private speedingInfractionCount = 0;
   private lastPenaltyMessage: string | null = null;
@@ -161,15 +173,22 @@ export class PitLaneManager {
     return this.manualLimiterOn;
   }
 
+  public configure(series: PitSeries, compound: PitStopPlan['compound']) {
+    this.plan = { series, changeTires:true, compound, refuelLiters:0, repairAndCool:false };
+    this.updatePlan({});
+  }
+
   public getPlan(): PitStopPlan {
     return { ...this.plan };
   }
 
   public updatePlan(partial: Partial<PitStopPlan>): PitStopPlan {
+    if (this.pitStopActive) return this.getPlan();
     this.plan = {
       ...this.plan,
       ...partial,
-      refuelLiters: Math.max(0, Math.min(110, Math.round(partial.refuelLiters ?? this.plan.refuelLiters))),
+      series: this.plan.series,
+      refuelLiters: this.plan.series === 'f1' ? 0 : Math.max(0, Math.min(110, Math.round(partial.refuelLiters ?? this.plan.refuelLiters))),
     };
     this.lastState = {
       ...this.lastState,
@@ -192,6 +211,8 @@ export class PitLaneManager {
     this.pitStopTotalSec = 0;
     this.lastState = this.buildState(false, false, false, null, 60, false, 0, undefined);
   }
+
+  public get servicing() { return this.pitStopActive; }
 
   public getState(): PitLaneState {
     return {
@@ -278,32 +299,40 @@ export class PitLaneManager {
     // Stationary Pit Box Servicing
     const serviceTarget = input.assignedPitBoxPos ?? assignedGarage?.pitStopPos ?? null;
     const inPitBox =
-      serviceTarget !== null && input.carPos.distanceTo(serviceTarget) <= 4.5;
+      (input.inPitLane || inGarageBay) && serviceTarget !== null && input.carPos.distanceTo(serviceTarget) <= 2.65;
     let statusLabel: string | undefined;
 
-    if (inPitBox && Math.abs(input.speedKmh) < 2.5 && !this.servicedThisVisit) {
+    if (inPitBox && Math.abs(input.speedKmh) < 0.8 && !this.servicedThisVisit &&
+        (this.plan.changeTires || this.plan.refuelLiters>0 || this.plan.repairAndCool)) {
       if (!this.pitStopActive) {
-        this.pitStopTotalSec = computeEstimatedServiceSec(this.plan);
+        this.servicePlan = {...this.plan, refuelLiters: Math.min(this.plan.refuelLiters, Math.max(0,input.tankSpaceL ?? 110))};
+        this.pitStopTotalSec = computeEstimatedServiceSec(this.servicePlan);
         this.pitStopRemainingSec = this.pitStopTotalSec;
         this.pitStopActive = true;
       }
       this.pitStopRemainingSec = Math.max(0, this.pitStopRemainingSec - Math.max(0, dt));
       if (this.pitStopRemainingSec > 0.01) {
-        statusLabel = `PIT SERVICE: ${this.pitStopRemainingSec.toFixed(1)}s`;
+        const p=this.servicePlan;
+        const action=p.series==='wec' && p.refuelLiters>0 && this.pitStopTotalSec-this.pitStopRemainingSec<1.5+p.refuelLiters/2.5
+          ? 'FUEL' : [p.changeTires && 'TYRES', p.series!=='wec' && p.refuelLiters>0 && 'FUEL',p.repairAndCool && 'BRAKES'].filter(Boolean).join(' + ');
+        statusLabel = 'BOX '+(input.boxNumber ?? '')+' · '+action+' · '+this.pitStopRemainingSec.toFixed(1)+'s';
       } else {
         this.pitStopActive = false;
         this.servicedThisVisit = true;
         statusLabel = 'PIT SERVICE COMPLETE — GO GO GO';
-        this.onServiceComplete?.({ ...this.plan });
+        this.onServiceComplete?.({ ...this.servicePlan });
       }
     } else {
-      if (!inPitBox) {
-        this.pitStopActive = false;
-      }
+      this.pitStopActive = false;
+      this.pitStopRemainingSec = 0;
       if (inGarageBay) {
         statusLabel = `GARAGE BAY ${String(assignedGarage!.bayNumber).padStart(2, '0')} — DRIVE OUT`;
       } else if (isSpeeding) {
         statusLabel = `PIT LIMIT ${limitKmh} KM/H — SLOW DOWN`;
+      } else if (input.inPitLane && serviceTarget && !this.servicedThisVisit && input.carPos.distanceTo(serviceTarget)<150) {
+        const dist = input.carPos.distanceTo(serviceTarget);
+        statusLabel = 'BOX '+(input.boxNumber ?? '')+' · '+(inPitBox ? 'STOP' : dist.toFixed(1)+' m')+
+          ' · '+(limiterActive?'LIMITER':'LIMIT '+limitKmh);
       } else if (input.inPitLane) {
         statusLabel = limiterActive
           ? `PIT LIMITER ${limitKmh} KM/H`
@@ -323,6 +352,8 @@ export class PitLaneManager {
       overspeedKmh,
       statusLabel
     );
+    this.lastState.litresPerLap=input.litresPerLap;
+    this.lastState.boxNumber=input.boxNumber;
     return this.getState();
   }
 

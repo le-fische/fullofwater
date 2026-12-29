@@ -2,9 +2,310 @@ import * as THREE from 'three';
 import { TrackMode } from '../../common/types';
 
 export type StartFormat = 'standing_f1_5lights' | 'rolling_3lights';
+export type StartFormatPreference = 'auto' | 'rolling' | 'standing';
+
+export interface RollingStartTrackProfile {
+  /** Human-readable description of the real-world formation → Start Zone sequence. */
+  landmark: string;
+  /** Formation / Safety Car pace speed in km/h (ACC / iRacing / WEC / IMSA spec). */
+  paceSpeedKmh: number;
+  /** Distance behind S/F where P1 spawns at session start (m). */
+  leaderSpawnBackM: number;
+  /** Distance behind S/F where the painted Start / Acceleration Zone begins (m). */
+  accelZoneStartBackM: number;
+  /** Distance behind S/F where automatic Green Flag fires if leader hasn't launched (m). */
+  accelZoneEndBackM: number;
+  /** Default multi-class buffer between 2-class packs (scaled down slightly for 3+ classes). */
+  classGapM: number;
+}
+
+/**
+ * Researched rolling start profiles calibrated against each circuit's real-world
+ * final-corner exit & Start/Finish straight geometry (WEC / IMSA / SRO / IGTC / N24).
+ */
+export const TRACK_ROLLING_START_PROFILES: Record<TrackMode, RollingStartTrackProfile> = {
+  [TrackMode.SPA_FRANCORCHAMPS]: {
+    landmark: 'BLANCHIMONT → BUS STOP → S/F',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 360,
+    accelZoneStartBackM: 135,
+    accelZoneEndBackM: 25,
+    classGapM: 85,
+  },
+  [TrackMode.MONZA]: {
+    landmark: 'PARABOLICA → MAIN STRAIGHT',
+    paceSpeedKmh: 80,
+    leaderSpawnBackM: 620,
+    accelZoneStartBackM: 360,
+    accelZoneEndBackM: 45,
+    classGapM: 85,
+  },
+  [TrackMode.RED_BULL_RING]: {
+    landmark: 'RINDT → MAIN STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 500,
+    accelZoneStartBackM: 260,
+    accelZoneEndBackM: 35,
+    classGapM: 85,
+  },
+  [TrackMode.LE_MANS]: {
+    landmark: 'FORD CHICANES → S/F STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 420,
+    accelZoneStartBackM: 150,
+    accelZoneEndBackM: 25,
+    classGapM: 85,
+  },
+  [TrackMode.DAYTONA]: {
+    landmark: 'SPEEDWAY T4 → TRI-OVAL',
+    paceSpeedKmh: 80,
+    leaderSpawnBackM: 640,
+    accelZoneStartBackM: 380,
+    accelZoneEndBackM: 45,
+    classGapM: 85,
+  },
+  [TrackMode.SEBRING]: {
+    landmark: 'SUNSET BEND T17 → ULLMAN STRAIGHT',
+    paceSpeedKmh: 75,
+    leaderSpawnBackM: 580,
+    accelZoneStartBackM: 340,
+    accelZoneEndBackM: 40,
+    classGapM: 85,
+  },
+  [TrackMode.WATKINS_GLEN]: {
+    landmark: 'THE HEEL T11 → FRONTSTRAIGHT',
+    paceSpeedKmh: 75,
+    leaderSpawnBackM: 590,
+    accelZoneStartBackM: 340,
+    accelZoneEndBackM: 40,
+    classGapM: 85,
+  },
+  [TrackMode.ROAD_AMERICA]: {
+    landmark: 'TURN 14 → MAIN STRAIGHT',
+    paceSpeedKmh: 75,
+    leaderSpawnBackM: 620,
+    accelZoneStartBackM: 360,
+    accelZoneEndBackM: 45,
+    classGapM: 85,
+  },
+  [TrackMode.ROAD_ATLANTA]: {
+    landmark: 'TURN 12 → FRONTSTRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 360,
+    accelZoneStartBackM: 150,
+    accelZoneEndBackM: 20,
+    classGapM: 85,
+  },
+  [TrackMode.LAGUNA_SECA]: {
+    landmark: 'TURN 11 HAIRPIN → S/F STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 340,
+    accelZoneStartBackM: 130,
+    accelZoneEndBackM: 20,
+    classGapM: 85,
+  },
+  [TrackMode.BATHURST]: {
+    landmark: 'MURRAY\'S CORNER → PIT STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 430,
+    accelZoneStartBackM: 215,
+    accelZoneEndBackM: 30,
+    classGapM: 85,
+  },
+  [TrackMode.NURBURGRING_24H]: {
+    landmark: 'HOHENRAIN CHICANE → GP STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 420,
+    accelZoneStartBackM: 180,
+    accelZoneEndBackM: 25,
+    classGapM: 85,
+  },
+  [TrackMode.NORDSCHLEIFE]: {
+    landmark: 'DÖTTINGER HÖHE → T13',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 460,
+    accelZoneStartBackM: 190,
+    accelZoneEndBackM: 25,
+    classGapM: 85,
+  },
+  [TrackMode.GP_STRECKE]: {
+    landmark: 'VEEDOL CHICANE → GP STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 420,
+    accelZoneStartBackM: 180,
+    accelZoneEndBackM: 25,
+    classGapM: 85,
+  },
+  [TrackMode.IMOLA]: {
+    landmark: 'RIVAZZA → TRAGUARDO',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 420,
+    accelZoneStartBackM: 185,
+    accelZoneEndBackM: 25,
+    classGapM: 85,
+  },
+  [TrackMode.SILVERSTONE]: {
+    landmark: 'CLUB → HAMILTON STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 440,
+    accelZoneStartBackM: 210,
+    accelZoneEndBackM: 30,
+    classGapM: 85,
+  },
+  [TrackMode.BARCELONA]: {
+    landmark: 'TURN 14 → MAIN STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 520,
+    accelZoneStartBackM: 280,
+    accelZoneEndBackM: 35,
+    classGapM: 85,
+  },
+  [TrackMode.PAUL_RICARD]: {
+    landmark: 'LE PONT → MAIN STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 500,
+    accelZoneStartBackM: 265,
+    accelZoneEndBackM: 35,
+    classGapM: 85,
+  },
+  [TrackMode.BRANDS_HATCH]: {
+    landmark: 'CLEARWAYS → BRABHAM STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 360,
+    accelZoneStartBackM: 145,
+    accelZoneEndBackM: 20,
+    classGapM: 85,
+  },
+  [TrackMode.COTA]: {
+    landmark: 'TURN 20 → MAIN STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 540,
+    accelZoneStartBackM: 300,
+    accelZoneEndBackM: 35,
+    classGapM: 85,
+  },
+  [TrackMode.INTERLAGOS]: {
+    landmark: 'SUBIDA DOS BOXES → S/F',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 460,
+    accelZoneStartBackM: 230,
+    accelZoneEndBackM: 30,
+    classGapM: 85,
+  },
+  [TrackMode.FUJI]: {
+    landmark: 'TURN 16 → MAIN STRAIGHT',
+    paceSpeedKmh: 80,
+    leaderSpawnBackM: 760,
+    accelZoneStartBackM: 420,
+    accelZoneEndBackM: 50,
+    classGapM: 85,
+  },
+  [TrackMode.BAHRAIN]: {
+    landmark: 'TURN 15 → MAIN STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 380,
+    accelZoneStartBackM: 150,
+    accelZoneEndBackM: 25,
+    classGapM: 85,
+  },
+  [TrackMode.LUSAIL]: {
+    landmark: 'TURN 16 → MAIN STRAIGHT',
+    paceSpeedKmh: 80,
+    leaderSpawnBackM: 720,
+    accelZoneStartBackM: 400,
+    accelZoneEndBackM: 50,
+    classGapM: 85,
+  },
+  [TrackMode.YAS_MARINA]: {
+    landmark: 'TURN 16 → MAIN STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 420,
+    accelZoneStartBackM: 195,
+    accelZoneEndBackM: 25,
+    classGapM: 85,
+  },
+  [TrackMode.SUZUKA]: {
+    landmark: 'CASIO TRIANGLE → PIT STRAIGHT',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 390,
+    accelZoneStartBackM: 145,
+    accelZoneEndBackM: 20,
+    classGapM: 85,
+  },
+  [TrackMode.MONACO]: {
+    landmark: 'ANTHONY NOGHÈS → S/F',
+    paceSpeedKmh: 65,
+    leaderSpawnBackM: 360,
+    accelZoneStartBackM: 155,
+    accelZoneEndBackM: 25,
+    classGapM: 80,
+  },
+  [TrackMode.PROVING_GROUND]: {
+    landmark: 'START RUNWAY',
+    paceSpeedKmh: 70,
+    leaderSpawnBackM: 320,
+    accelZoneStartBackM: 140,
+    accelZoneEndBackM: 20,
+    classGapM: 85,
+  },
+};
+
+export function getRollingStartProfile(track: TrackMode): RollingStartTrackProfile {
+  return TRACK_ROLLING_START_PROFILES[track] ?? TRACK_ROLLING_START_PROFILES[TrackMode.SPA_FRANCORCHAMPS];
+}
+
+/**
+ * Resolves the authentic motorsport start procedure for a series, vehicle, and track.
+ * - F1 (`spa25` or `category === 'f1'`) and Proving Ground default to 5-red-light standing starts.
+ * - WEC, IMSA, GT3, GT4, Hypercar, GTP, LMP2, LMP3, Le Mans, N24, and Bathurst default to 2x2 rolling starts.
+ */
+export function resolveStartFormat(opts: {
+  track: TrackMode;
+  vehicleCategory?: string;
+  gridMode?: string;
+  preference?: StartFormatPreference;
+}): StartFormat {
+  if (opts.track === TrackMode.PROVING_GROUND) return 'standing_f1_5lights';
+  if (opts.preference === 'rolling') return 'rolling_3lights';
+  if (opts.preference === 'standing') return 'standing_f1_5lights';
+  if (opts.gridMode === 'spa25' || opts.vehicleCategory === 'f1') {
+    return 'standing_f1_5lights';
+  }
+  return 'rolling_3lights';
+}
 
 export function usesFlyingLapStart(mode?: string): boolean {
   return mode === 'qualifying' || mode === 'time_attack' || mode === 'time_trial';
+}
+
+export interface RollingStartGuidance {
+  column: 'LEFT' | 'RIGHT';
+  targetSpeedKmh: number;
+  slotDeltaM: number;
+  status:
+    | 'HOLD POSITION'
+    | 'CATCH UP'
+    | 'FALL BACK'
+    | 'STAY IN LANE'
+    | 'START ZONE — GO!'
+    | 'GREEN FLAG';
+  landmark: string;
+  earlyPassWarning: boolean;
+}
+
+export interface RollingProcedureOptions {
+  profile: RollingStartTrackProfile;
+  isOverallLeader: boolean;
+  assignedColumn: 'left' | 'right';
+  slotOffsetFromLeaderM: number;
+  greenTriggerBackM?: number;
+}
+
+export interface RollingUpdateContext {
+  leaderDistToLineM?: number;
+  playerThrottle?: number;
+  playerLateralOffsetM?: number;
+  targetLateralOffsetM?: number;
 }
 
 export interface RaceStartState {
@@ -19,6 +320,7 @@ export interface RaceStartState {
   jumpStartInfraction: boolean;
   bannerText: string;
   visible: boolean;
+  rollingGuidance?: RollingStartGuidance;
 }
 
 /**
@@ -40,13 +342,23 @@ export class RaceProcedureDirector {
   private maxAllowedCreepM = 0.25; // FIA Jump Start threshold (0.25m)
   private hasJumpStarted = false;
 
-  // Rolling Start state
+  // Rolling Start state (iRacing / ACC / WEC / IMSA)
   private rollingPhase: 'FORMATION' | 'LIGHT_1' | 'LIGHT_2' | 'LIGHT_3' | 'GREEN_FLAG' | 'RACING' = 'FORMATION';
-  private governorTargetKmh = 70.0; // 60-80 km/h pack governor
+  private governorTargetKmh = 70.0;
   private greenFlagTimer = 0;
+  private rollingProfile: RollingStartTrackProfile;
+  private isOverallLeader = false;
+  private assignedColumn: 'left' | 'right' = 'left';
+  private slotOffsetFromLeaderM = 0;
+  private greenTriggerBackM = 25;
+  private lastSlotDeltaM = 0;
+  private lastEarlyPassWarning = false;
+  private lastLaneWarning = false;
+  private leaderTriggeredGreen = false;
 
-  // 3D Gantry in Three.js Scene
+  // 3D Gantry & Start Zone markers in Three.js Scene
   public gantryGroup: THREE.Group = new THREE.Group();
+  public startZoneGroup: THREE.Group = new THREE.Group();
   private lightMaterials: THREE.MeshStandardMaterial[] = [];
   private gantryLightBeams: THREE.PointLight[] = [];
 
@@ -56,12 +368,54 @@ export class RaceProcedureDirector {
 
   constructor(scene: THREE.Scene, track: TrackMode, forcedFormat?: StartFormat) {
     this.track = track;
+    this.rollingProfile = getRollingStartProfile(track);
+    this.governorTargetKmh = this.rollingProfile.paceSpeedKmh;
+    this.greenTriggerBackM = this.rollingProfile.accelZoneEndBackM;
 
-    // All circuits strictly enforce standing F1 5-red-light starts (rolling starts removed)
-    this.format = forcedFormat === 'rolling_3lights' ? 'standing_f1_5lights' : (forcedFormat ?? 'standing_f1_5lights');
+    // Default to standing start for backward compatibility when omitted;
+    // honor 'rolling_3lights' explicitly for WEC / IMSA / GT / endurance races.
+    this.format = forcedFormat ?? 'standing_f1_5lights';
 
     this.initGantry();
+    this.initStartZoneMarkers();
     scene.add(this.gantryGroup);
+    scene.add(this.startZoneGroup);
+  }
+
+  private initStartZoneMarkers(): void {
+    this.startZoneGroup.name = 'Rolling_Start_Zone_Markers';
+    this.startZoneGroup.visible = false;
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45, metalness: 0.1 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55, metalness: 0.05 });
+    const postGeo = new THREE.BoxGeometry(0.14, 1.8, 0.14);
+    const boardGeo = new THREE.BoxGeometry(0.16, 0.9, 1.2);
+    for (const side of [-1, 1]) {
+      const marker = new THREE.Group();
+      const post = new THREE.Mesh(postGeo, whiteMat);
+      post.position.set(0, 0.9, 0);
+      const topBoard = new THREE.Mesh(boardGeo, redMat);
+      topBoard.position.set(0, 1.55, 0);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 1.22), whiteMat);
+      stripe.position.set(0, 1.55, 0);
+      marker.add(post, topBoard, stripe);
+      marker.name = side < 0 ? 'StartZone_Left' : 'StartZone_Right';
+      this.startZoneGroup.add(marker);
+    }
+  }
+
+  public setStartZoneTransform(leftPos: THREE.Vector3, rightPos: THREE.Vector3, tangent: THREE.Vector3): void {
+    const yaw = Math.atan2(tangent.x, tangent.z);
+    const leftMarker = this.startZoneGroup.getObjectByName('StartZone_Left');
+    const rightMarker = this.startZoneGroup.getObjectByName('StartZone_Right');
+    if (leftMarker) {
+      leftMarker.position.copy(leftPos);
+      leftMarker.rotation.set(0, yaw, 0);
+    }
+    if (rightMarker) {
+      rightMarker.position.copy(rightPos);
+      rightMarker.rotation.set(0, yaw, 0);
+    }
+    this.startZoneGroup.visible = this.format === 'rolling_3lights';
   }
 
   /**
@@ -180,18 +534,61 @@ export class RaceProcedureDirector {
     } else {
       this.rollingPhase = 'FORMATION';
       this.greenFlagTimer = 0;
+      this.lastSlotDeltaM = 0;
+      this.lastEarlyPassWarning = false;
+      this.lastLaneWarning = false;
+      this.leaderTriggeredGreen = false;
       this.setAllLights(0, 0x000000, 0);
     }
+  }
+
+  public startRollingProcedure(
+    carSpawnPosition: THREE.Vector3,
+    options: RollingProcedureOptions,
+    waitForGridSync = false
+  ): void {
+    this.rollingProfile = options.profile;
+    this.governorTargetKmh = options.profile.paceSpeedKmh;
+    this.isOverallLeader = options.isOverallLeader;
+    this.assignedColumn = options.assignedColumn;
+    this.slotOffsetFromLeaderM = options.slotOffsetFromLeaderM;
+    this.greenTriggerBackM =
+      options.greenTriggerBackM ??
+      THREE.MathUtils.lerp(options.profile.accelZoneEndBackM, options.profile.accelZoneStartBackM, 0.35);
+    this.lastSlotDeltaM = 0;
+    this.lastEarlyPassWarning = false;
+    this.lastLaneWarning = false;
+    this.leaderTriggeredGreen = false;
+    this.startZoneGroup.visible = true;
+    this.isStarted = true;
+    this.isFinished = false;
+    this.waitingForGridSync = waitForGridSync;
+    this.timer = 0;
+    this.hasJumpStarted = false;
+    this.initialSpawnPosition.copy(carSpawnPosition);
+    this.rollingPhase = 'FORMATION';
+    this.greenFlagTimer = 0;
+    this.setAllLights(0, 0x000000, 0);
   }
 
   public releaseSynchronizedStart(holdDurationSec?: number): void {
     if (!this.isStarted || !this.waitingForGridSync) return;
     this.waitingForGridSync = false;
     if (holdDurationSec !== undefined) {
-      this.randomHoldDuration = holdDurationSec;
+      if (this.format === 'standing_f1_5lights') {
+        this.randomHoldDuration = holdDurationSec;
+      } else {
+        const frac = THREE.MathUtils.clamp(holdDurationSec, 0.15, 0.85);
+        this.greenTriggerBackM = THREE.MathUtils.lerp(
+          this.rollingProfile.accelZoneEndBackM,
+          this.rollingProfile.accelZoneStartBackM,
+          frac
+        );
+      }
     }
     this.timer = 0;
     this.standingPhase = 'GRID_FORMED';
+    this.rollingPhase = 'FORMATION';
   }
 
   public isWaitingForGridSync(): boolean {
@@ -209,7 +606,8 @@ export class RaceProcedureDirector {
     dt: number,
     currentCarPos: THREE.Vector3,
     speedKmh: number,
-    distToStartFinish: number = 0.0
+    distToStartFinish: number = 0.0,
+    rollingContext?: RollingUpdateContext
   ): RaceStartState {
     if (!this.isStarted) {
       return this.getState();
@@ -218,7 +616,7 @@ export class RaceProcedureDirector {
     if (this.format === 'standing_f1_5lights') {
       this.updateStandingStart(dt, currentCarPos);
     } else {
-      this.updateRollingStart(dt, currentCarPos, speedKmh, distToStartFinish);
+      this.updateRollingStart(dt, currentCarPos, speedKmh, distToStartFinish, rollingContext);
     }
 
     return this.getState();
@@ -277,49 +675,83 @@ export class RaceProcedureDirector {
   }
 
   /**
-   * Nürburgring Nordschleife Rolling Start 3-Light Sequence
+   * iRacing / ACC / WEC / IMSA Rolling Start 3-Light Sequence
+   * Keys off the overall leader's approach into the circuit Start / Acceleration Zone.
    */
   private updateRollingStart(
     dt: number,
     _currentCarPos: THREE.Vector3,
     _speedKmh: number,
-    distToStartFinish: number = 0.0
+    distToStartFinish: number = 0.0,
+    rollingContext?: RollingUpdateContext
   ): void {
     if (this.isFinished) return;
 
-    // Rolling formation distance triggers approaching Start/Finish line
-    // distToStartFinish is negative as car approaches start line (e.g. -350m -> 0m)
-    const distBeforeLine = -distToStartFinish;
-
-    if (distBeforeLine > 300.0) {
+    if (this.waitingForGridSync) {
       this.rollingPhase = 'FORMATION';
       this.setAllLights(0, 0x000000, 0);
-    } else if (distBeforeLine > 200.0) {
-      this.rollingPhase = 'LIGHT_1';
-      // Light 1: Amber/Red '3'
-      this.setLightsCount(1, 0xf97316, 7.0);
-    } else if (distBeforeLine > 100.0) {
-      this.rollingPhase = 'LIGHT_2';
-      // Light 2: Amber/Red '2'
-      this.setLightsCount(2, 0xf97316, 7.0);
-    } else if (distBeforeLine > 0.0) {
-      this.rollingPhase = 'LIGHT_3';
-      // Light 3: Amber/Red '1'
-      this.setLightsCount(3, 0xf97316, 8.0);
-    } else {
-      // Crossed Start/Finish Line -> Flashing Green Flag!
+      return;
+    }
+
+    const leaderDistBeforeLine = -(rollingContext?.leaderDistToLineM ?? distToStartFinish);
+    const playerDistBeforeLine = -distToStartFinish;
+    const targetBackM = leaderDistBeforeLine + this.slotOffsetFromLeaderM;
+    // Negative delta means player has surged ahead of their assigned formation row.
+    this.lastSlotDeltaM = playerDistBeforeLine - targetBackM;
+    this.lastEarlyPassWarning =
+      this.rollingPhase !== 'GREEN_FLAG' &&
+      this.rollingPhase !== 'RACING' &&
+      !this.isOverallLeader &&
+      this.lastSlotDeltaM < -2.5;
+    this.lastLaneWarning =
+      this.rollingPhase !== 'GREEN_FLAG' &&
+      this.rollingPhase !== 'RACING' &&
+      rollingContext?.playerLateralOffsetM !== undefined &&
+      rollingContext?.targetLateralOffsetM !== undefined &&
+      Math.abs(rollingContext.playerLateralOffsetM - rollingContext.targetLateralOffsetM) > 1.8;
+
+    if (this.leaderTriggeredGreen || this.rollingPhase === 'GREEN_FLAG') {
       this.rollingPhase = 'GREEN_FLAG';
       this.greenFlagTimer += dt;
-
-      // Pulse flashing green for 4 seconds
       const isGreenBlink = Math.floor(this.greenFlagTimer * 4) % 2 === 0;
       this.setAllLights(3, 0x22c55e, isGreenBlink ? 9.0 : 3.0);
-
-      if (this.greenFlagTimer >= 4.5) {
+      if (this.greenFlagTimer >= 4.0) {
         this.rollingPhase = 'RACING';
         this.setAllLights(0, 0x000000, 0);
         this.isFinished = true;
       }
+      return;
+    }
+
+    const zoneStart = this.rollingProfile.accelZoneStartBackM;
+    if (leaderDistBeforeLine > zoneStart + 180.0) {
+      this.rollingPhase = 'FORMATION';
+      this.setAllLights(0, 0x000000, 0);
+    } else if (leaderDistBeforeLine > zoneStart + 75.0) {
+      this.rollingPhase = 'LIGHT_1';
+      this.setLightsCount(1, 0xf97316, 7.0);
+    } else if (leaderDistBeforeLine > zoneStart) {
+      this.rollingPhase = 'LIGHT_2';
+      this.setLightsCount(2, 0xf97316, 7.5);
+    } else if (leaderDistBeforeLine > this.greenTriggerBackM) {
+      this.rollingPhase = 'LIGHT_3';
+      this.setLightsCount(3, 0xf97316, 8.5);
+      // iRacing/IMSA pole-sitter control: leader can launch inside the Start Zone
+      if (this.isOverallLeader && (rollingContext?.playerThrottle ?? 0) > 0.75) {
+        this.leaderTriggeredGreen = true;
+        this.rollingPhase = 'GREEN_FLAG';
+        this.greenFlagTimer = 0;
+        this.setAllLights(3, 0x22c55e, 9.0);
+      }
+    } else {
+      // Auto Green Flag inside / at end of the Start Zone
+      if (!this.isOverallLeader && this.lastSlotDeltaM < -3.5) {
+        this.hasJumpStarted = true;
+      }
+      this.leaderTriggeredGreen = true;
+      this.rollingPhase = 'GREEN_FLAG';
+      this.greenFlagTimer = 0;
+      this.setAllLights(3, 0x22c55e, 9.0);
     }
   }
 
@@ -373,14 +805,25 @@ export class RaceProcedureDirector {
         };
       }
     } else {
-      // Formation lap speed governor on Nordschleife / 24h
+      // ACC / iRacing formation lap speed governor (respects braking; releases P1 in Start Zone)
       if (this.rollingPhase !== 'GREEN_FLAG' && this.rollingPhase !== 'RACING') {
-        if (speedKmh > this.governorTargetKmh + 2.0) {
-          return { throttle: 0.0, brake: 0.35, isGoverned: true };
-        } else if (speedKmh > this.governorTargetKmh - 1.0) {
-          return { throttle: 0.15, brake: 0.0, isGoverned: true };
+        if (this.waitingForGridSync) {
+          return { throttle: 0.0, brake: 1.0, isGoverned: true };
+        }
+        if (this.rollingPhase === 'LIGHT_3' && this.isOverallLeader) {
+          return { throttle, brake, isGoverned: false };
+        }
+        if (brake > 0.1) {
+          return { throttle: 0.0, brake, isGoverned: true };
+        }
+        if (speedKmh > this.governorTargetKmh + 3.0) {
+          return { throttle: 0.0, brake: 0.28, isGoverned: true };
+        } else if (speedKmh > this.governorTargetKmh) {
+          return { throttle: 0.0, brake: 0.0, isGoverned: true };
+        } else if (speedKmh > this.governorTargetKmh - 2.0) {
+          return { throttle: Math.min(throttle, 0.18), brake: 0.0, isGoverned: true };
         } else {
-          return { throttle: Math.max(throttle, 0.45), brake: 0.0, isGoverned: true };
+          return { throttle: Math.max(throttle, 0.42), brake: 0.0, isGoverned: true };
         }
       }
     }
@@ -454,19 +897,21 @@ export class RaceProcedureDirector {
       switch (this.rollingPhase) {
         case 'FORMATION':
           lightsCount = 0;
-          bannerText = `FORMATION LAP • SPEED GOVERNOR ${Math.round(this.governorTargetKmh)} KM/H`;
+          bannerText = this.waitingForGridSync
+            ? 'FORMATION • WAITING FOR ALL DRIVERS'
+            : `FORMATION LAP • PACE ${Math.round(this.governorTargetKmh)} KM/H`;
           break;
         case 'LIGHT_1':
           lightsCount = 1;
-          bannerText = '300M TO START • COUNTDOWN 3';
+          bannerText = `DOUBLE FILE • ${this.assignedColumn.toUpperCase()} LINE`;
           break;
         case 'LIGHT_2':
           lightsCount = 2;
-          bannerText = '200M TO START • COUNTDOWN 2';
+          bannerText = 'APPROACHING START ZONE';
           break;
         case 'LIGHT_3':
           lightsCount = 3;
-          bannerText = '100M TO START • COUNTDOWN 1';
+          bannerText = this.isOverallLeader ? 'START ZONE — FULL THROTTLE TO GO!' : 'START ZONE — STAND BY FOR GREEN';
           break;
         case 'GREEN_FLAG':
           lightsCount = 3;
@@ -481,7 +926,27 @@ export class RaceProcedureDirector {
     }
 
     if (this.hasJumpStarted) {
-      bannerText = '⚠️ JUMP START PENALTY (+10.0s)';
+      bannerText = this.format === 'rolling_3lights'
+        ? 'EARLY PASS / JUMP START PENALTY (+5.0s)'
+        : 'JUMP START PENALTY (+10.0s)';
+    }
+
+    let rollingGuidance: RollingStartGuidance | undefined;
+    if (this.format === 'rolling_3lights') {
+      let status: RollingStartGuidance['status'] = 'HOLD POSITION';
+      if (this.rollingPhase === 'GREEN_FLAG' || this.rollingPhase === 'RACING') status = 'GREEN FLAG';
+      else if (this.rollingPhase === 'LIGHT_3') status = this.isOverallLeader ? 'START ZONE — GO!' : 'HOLD POSITION';
+      else if (this.lastEarlyPassWarning || this.lastSlotDeltaM < -2.0) status = 'FALL BACK';
+      else if (this.lastSlotDeltaM > 3.5) status = 'CATCH UP';
+      else if (this.lastLaneWarning) status = 'STAY IN LANE';
+      rollingGuidance = {
+        column: this.assignedColumn === 'left' ? 'LEFT' : 'RIGHT',
+        targetSpeedKmh: Math.round(this.governorTargetKmh),
+        slotDeltaM: Number(this.lastSlotDeltaM.toFixed(1)),
+        status,
+        landmark: this.rollingProfile.landmark,
+        earlyPassWarning: this.lastEarlyPassWarning,
+      };
     }
 
     return {
@@ -496,6 +961,7 @@ export class RaceProcedureDirector {
       jumpStartInfraction: this.hasJumpStarted,
       bannerText,
       visible: this.isStarted && !this.isFinished,
+      rollingGuidance,
     };
   }
 
@@ -523,6 +989,9 @@ export class RaceProcedureDirector {
   public dispose(): void {
     if (this.gantryGroup.parent) {
       this.gantryGroup.parent.remove(this.gantryGroup);
+    }
+    if (this.startZoneGroup.parent) {
+      this.startZoneGroup.parent.remove(this.startZoneGroup);
     }
   }
 }
@@ -679,6 +1148,131 @@ export function computeStaggeredGridSpawn(
     position,
     yawRad,
     normal: interpNormal,
+  };
+}
+
+export interface RollingGridSpawnResult extends StaggeredGridSpawnResult {
+  rowIndex: number;
+  column: 'left' | 'right';
+  divisionIndex: number;
+  initialSpeedMs: number;
+  tangent: THREE.Vector3;
+  slotOffsetFromLeaderM: number;
+}
+
+/**
+ * Computes a 2x2 double-file multi-class rolling start spawn along the spline:
+ * - 9.0 m row pitch inside each class (even = left, odd = right)
+ * - Class separation buffer between divisions (85 m for 2 classes, 70 m for 3+ classes)
+ * - Wrapped cleanly behind S/F at `profile.leaderSpawnBackM + slotOffsetFromLeaderM`
+ */
+export function computeRollingGridSpawn(
+  samples: readonly GridSpawnSample[],
+  totalLengthM: number,
+  gridSlot: number,
+  profile: RollingStartTrackProfile,
+  divisions?: readonly string[],
+  verticalClearanceM = 0.55
+): RollingGridSpawnResult {
+  if (samples.length === 0) {
+    throw new Error('computeRollingGridSpawn requires non-empty centerline samples.');
+  }
+  const safeSlot = Math.max(0, Math.floor(gridSlot));
+  const safeTotal = Math.max(1, totalLengthM);
+  const distinctDivs = divisions ? new Set(divisions).size : 1;
+  const classGapM = distinctDivs >= 3 ? Math.min(70, profile.classGapM) : profile.classGapM;
+
+  let slotOffsetFromLeaderM = 0;
+  let divisionIndex = 0;
+  let slotInClass = 0;
+  let prevDiv = divisions?.[0];
+
+  for (let i = 0; i <= safeSlot; i++) {
+    const curDiv = divisions?.[i];
+    if (i > 0) {
+      if (curDiv !== undefined && prevDiv !== undefined && curDiv !== prevDiv) {
+        divisionIndex++;
+        slotInClass = 0;
+        slotOffsetFromLeaderM += classGapM;
+      } else {
+        slotInClass++;
+        if (slotInClass % 2 === 0) slotOffsetFromLeaderM += 9.0;
+      }
+    }
+    prevDiv = curDiv;
+  }
+
+  const rowIndex = Math.floor(slotInClass / 2);
+  const column: 'left' | 'right' = slotInClass % 2 === 0 ? 'left' : 'right';
+  const distanceBehindLineM = Math.min(safeTotal * 0.48, profile.leaderSpawnBackM + slotOffsetFromLeaderM);
+  const slotDistanceM = (((safeTotal - distanceBehindLineM) % safeTotal) + safeTotal) % safeTotal;
+
+  const n = samples.length;
+  let s0 = samples[0];
+  let s1 = samples[0];
+  let alpha = 0;
+  let sampleIndex = 0;
+  if (n >= 2) {
+    const lastIdx = n - 1;
+    if (slotDistanceM >= samples[lastIdx].distance) {
+      s0 = samples[lastIdx];
+      s1 = samples[0];
+      const segLen = Math.max(0.01, safeTotal - s0.distance + s1.distance);
+      alpha = THREE.MathUtils.clamp((slotDistanceM - s0.distance) / segLen, 0, 1);
+      sampleIndex = alpha >= 0.5 ? 0 : lastIdx;
+    } else if (slotDistanceM < samples[0].distance) {
+      s0 = samples[lastIdx];
+      s1 = samples[0];
+      const segLen = Math.max(0.01, safeTotal - s0.distance + s1.distance);
+      alpha = THREE.MathUtils.clamp((safeTotal - s0.distance + slotDistanceM) / segLen, 0, 1);
+      sampleIndex = alpha >= 0.5 ? 0 : lastIdx;
+    } else {
+      let lo = 0;
+      let hi = lastIdx - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (samples[mid].distance <= slotDistanceM) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      const idx = Math.max(0, Math.min(lastIdx - 1, lo - 1));
+      s0 = samples[idx];
+      s1 = samples[idx + 1];
+      const segLen = Math.max(0.01, s1.distance - s0.distance);
+      alpha = THREE.MathUtils.clamp((slotDistanceM - s0.distance) / segLen, 0, 1);
+      sampleIndex = alpha >= 0.5 ? idx + 1 : idx;
+    }
+  }
+
+  const interpPos = new THREE.Vector3().lerpVectors(s0.position, s1.position, alpha);
+  const interpTangent = new THREE.Vector3().lerpVectors(s0.tangent, s1.tangent, alpha).normalize();
+  const interpNormal = new THREE.Vector3().lerpVectors(s0.normal, s1.normal, alpha).normalize();
+  const interpBinormal = new THREE.Vector3().lerpVectors(s0.binormal, s1.binormal, alpha).normalize();
+  const interpTrackWidth = THREE.MathUtils.lerp(s0.trackWidth, s1.trackWidth, alpha);
+
+  const latSign = column === 'left' ? -1 : 1;
+  const lateralMagnitude = Math.min(2.2, Math.max(1.75, interpTrackWidth * 0.5 - 1.95));
+  const lateralOffsetM = latSign * lateralMagnitude;
+
+  const position = interpPos
+    .addScaledVector(interpBinormal, lateralOffsetM)
+    .addScaledVector(interpNormal, verticalClearanceM);
+  const yawRad = Math.atan2(interpTangent.x, interpTangent.z);
+
+  return {
+    gridSlot: safeSlot,
+    distanceBehindLineM,
+    slotDistanceM,
+    lateralOffsetM,
+    sampleIndex,
+    position,
+    yawRad,
+    normal: interpNormal,
+    rowIndex,
+    column,
+    divisionIndex,
+    initialSpeedMs: profile.paceSpeedKmh / 3.6,
+    tangent: interpTangent,
+    slotOffsetFromLeaderM,
   };
 }
 

@@ -1,0 +1,11 @@
+Model Information:
+* title:	2026 Aston Martin Valkyire LMH
+* source:	https://sketchfab.com/3d-models/2026-aston-martin-valkyire-lmh-68ae6eb5e0334c549dfd82df7a7afe16
+* author:	LMP12 (https://sketchfab.com/LMP12)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "2026 Aston Martin Valkyire LMH" (https://sketchfab.com/3d-models/2026-aston-martin-valkyire-lmh-68ae6eb5e0334c549dfd82df7a7afe16) by LMP12 (https://sketchfab.com/LMP12) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

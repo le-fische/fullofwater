@@ -50,7 +50,7 @@ export class BrakeSystem {
   }
 
   public setMaxTorqueNm(maxTorqueNm: number): void {
-    this.config.maxTorqueNm = Math.max(2500, Math.min(9000, maxTorqueNm));
+    this.config.maxTorqueNm = Math.max(2500, Math.min(12000, maxTorqueNm));
   }
 
   public getMaxTorqueNm(): number {

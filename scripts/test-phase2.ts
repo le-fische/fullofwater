@@ -52,16 +52,16 @@ async function runPhase2Tests(): Promise<void> {
     (s) => s.landmark && s.landmark.name.includes('Karussell') && !s.landmark.name.includes('Mini')
   );
   const karussellSample = karussellSamples.reduce(
-    (max, s) => (s.bankingRad > max.bankingRad ? s : max),
+    (max, s) => (Math.abs(s.bankingRad) > Math.abs(max.bankingRad) ? s : max),
     karussellSamples[0]
   );
   if (!karussellSample) throw new Error('Karussell sample missing');
 
   const karussellProj = centerline.projectPosition(karussellSample.position);
   const bankingDeg = THREE.MathUtils.radToDeg(karussellSample.bankingRad);
-  console.log(`  Caracciola-Karussell Banking: ${bankingDeg.toFixed(1)}° (Expected: ~33.0°)`);
-  if (Math.abs(bankingDeg - 33.0) > 1.0) {
-    throw new Error(`Karussell banking mismatch: expected 33 deg, got ${bankingDeg}`);
+  console.log(`  Caracciola-Karussell Banking: ${bankingDeg.toFixed(1)}° (Expected: ~±33.0°)`);
+  if (Math.abs(Math.abs(bankingDeg) - 33.0) > 1.0) {
+    throw new Error(`Karussell banking mismatch: expected ±33 deg, got ${bankingDeg}`);
   }
   console.log(`  Identified Landmark near Karussell: "${karussellProj.landmarkName}"`);
   console.log('  ✅ Karussell banking and landmark identification verified.\n');

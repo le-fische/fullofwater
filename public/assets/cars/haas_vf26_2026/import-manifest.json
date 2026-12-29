@@ -1,0 +1,54 @@
+{
+  "vehicleId": "haas_vf26_2026",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/haas_vf26_2026/model.glb",
+  "bytes": 3648792,
+  "mb": 3.48,
+  "parts": 175,
+  "tris": 275868,
+  "images": 43,
+  "wheelParts": {
+    "FL": 6,
+    "FR": 6,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.776,
+      0.369,
+      1.898
+    ],
+    "FR": [
+      0.774,
+      0.369,
+      1.898
+    ],
+    "RL": [
+      -0.712,
+      0.367,
+      -1.592
+    ],
+    "RR": [
+      0.709,
+      0.367,
+      -1.592
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.011,
+      0.0,
+      -2.281
+    ],
+    "max": [
+      1.011,
+      1.203,
+      3.119
+    ],
+    "size": [
+      2.021,
+      1.203,
+      5.4
+    ]
+  }
+}

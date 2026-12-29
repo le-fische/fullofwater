@@ -1,6 +1,7 @@
 import { CarProfile, TireCompound } from './types';
 import { VehicleRegistry } from './vehicle-registry';
 import { RB22_BOP_OVERLAYS } from '../vehicles/redbull-rb22/rb22-profile';
+import { P963_BOP_OVERLAYS } from '../vehicles/porsche-963/p963-profile';
 
 export interface VehicleBoPOverlay {
   id: string;
@@ -72,19 +73,8 @@ export const BASELINE_BOP_OVERLAYS: VehicleBoPOverlay[] = [
     downforceScale: 0.95,
     aeroBalanceFront: 0.44,
   },
-  // 10 Formula 1 Team Tuning Profiles (shared formula_apex_2026 GLB)
-  { id: 'f1_red_bull', vehicleId: 'formula_apex_2026', series: 'Red Bull Racing RBPT', massKg: 798, torqueScale: 1.015, dragScale: 0.95, downforceScale: 1.04, aeroBalanceFront: 0.445, powerPS: 1015 },
-  { id: 'f1_ferrari', vehicleId: 'formula_apex_2026', series: 'Scuderia Ferrari HP', massKg: 798, torqueScale: 1.010, dragScale: 0.94, downforceScale: 1.01, aeroBalanceFront: 0.44, powerPS: 1010 },
-  { id: 'f1_mclaren', vehicleId: 'formula_apex_2026', series: 'McLaren Mercedes', massKg: 798, torqueScale: 1.005, dragScale: 0.98, downforceScale: 1.06, aeroBalanceFront: 0.45, powerPS: 1005 },
-  { id: 'f1_mercedes', vehicleId: 'formula_apex_2026', series: 'Mercedes-AMG Petronas', massKg: 798, torqueScale: 1.002, dragScale: 0.99, downforceScale: 1.02, aeroBalanceFront: 0.44, powerPS: 1002 },
-  { id: 'f1_aston_martin', vehicleId: 'formula_apex_2026', series: 'Aston Martin Aramco', massKg: 800, torqueScale: 0.992, dragScale: 1.02, downforceScale: 1.01, aeroBalanceFront: 0.44, powerPS: 992 },
-  { id: 'f1_alpine', vehicleId: 'formula_apex_2026', series: 'BWT Alpine F1 Team', massKg: 802, torqueScale: 0.975, dragScale: 1.01, downforceScale: 0.98, aeroBalanceFront: 0.435, powerPS: 975 },
-  { id: 'f1_williams', vehicleId: 'formula_apex_2026', series: 'Williams Racing', massKg: 800, torqueScale: 0.995, dragScale: 0.93, downforceScale: 0.96, aeroBalanceFront: 0.435, powerPS: 995 },
-  { id: 'f1_haas', vehicleId: 'formula_apex_2026', series: 'MoneyGram Haas Ferrari', massKg: 801, torqueScale: 0.990, dragScale: 0.97, downforceScale: 0.97, aeroBalanceFront: 0.44, powerPS: 990 },
-  { id: 'f1_racing_bulls', vehicleId: 'formula_apex_2026', series: 'Visa Cash App RB', massKg: 800, torqueScale: 0.994, dragScale: 1.00, downforceScale: 0.99, aeroBalanceFront: 0.44, powerPS: 994 },
-  { id: 'f1_audi_sauber', vehicleId: 'formula_apex_2026', series: 'Audi / Kick Sauber F1', massKg: 802, torqueScale: 0.985, dragScale: 1.01, downforceScale: 0.98, aeroBalanceFront: 0.44, powerPS: 985 },
-  // Hypercar / GTP BoPs
-  ...['porsche_963_lmdh', 'cadillac_v_series_r', 'bmw_m_hybrid_v8', 'lamborghini_sc63'].flatMap((vehicleId): VehicleBoPOverlay[] => [
+  // Hypercar / GTP BoPs (kept empty/legacy-safe; cars now tuned natively without BoP selector)
+  ...['cadillac_v_series_r', 'bmw_m_hybrid_v8', 'lamborghini_sc63', 'aston_martin_valkyrie_lmh'].flatMap((vehicleId): VehicleBoPOverlay[] => [
     { id: `${vehicleId}_wec_hypercar`, vehicleId, series: 'FIA WEC (Hypercar)', massKg: 1042, restrictorPercent: 98, tireCompound: 'slick_medium', dragScale: 0.98, downforceScale: 0.98 },
     { id: `${vehicleId}_imsa_gtp`, vehicleId, series: 'IMSA WeatherTech (GTP)', massKg: 1030, restrictorPercent: 100, tireCompound: 'slick_soft', tireGripScale: 1.01, dragScale: 1.01, downforceScale: 1.02 },
   ]),
@@ -93,12 +83,12 @@ export const BASELINE_BOP_OVERLAYS: VehicleBoPOverlay[] = [
   })),
   { id: 'acura_arx_06_imsa_gtp', vehicleId: 'acura_arx_06', series: 'IMSA WeatherTech (GTP)', massKg: 1030, restrictorPercent: 100, tireCompound: 'slick_soft', tireGripScale: 1.01, dragScale: 1.01, downforceScale: 1.02 },
   // LMP2 & LMP3 BoPs
-  { id: 'oreca_07_gibson_elms_lmp2', vehicleId: 'oreca_07_gibson', series: 'ELMS (LMP2 600 HP)', massKg: 950, restrictorPercent: 100, powerPS: 600, tireCompound: 'slick_soft', dragScale: 1.02, downforceScale: 1.04 },
-  { id: 'oreca_07_gibson_wec_lemans_lmp2', vehicleId: 'oreca_07_gibson', series: 'WEC Le Mans (LMP2 550 HP)', massKg: 970, restrictorPercent: 92, powerPS: 550, tireCompound: 'slick_medium', dragScale: 0.91, downforceScale: 0.88 },
-  { id: 'oreca_07_gibson_imsa_lmp2', vehicleId: 'oreca_07_gibson', series: 'IMSA (LMP2)', massKg: 950, restrictorPercent: 96, powerPS: 575, tireCompound: 'slick_medium', dragScale: 0.98, downforceScale: 0.98 },
+  { id: 'oreca_07_gibson_elms_lmp2', vehicleId: 'oreca_07_gibson', series: 'ELMS (LMP2 600 HP)', massKg: 930, restrictorPercent: 100, powerPS: 600, tireCompound: 'slick_soft', dragScale: 1.00, downforceScale: 1.03 },
+  { id: 'oreca_07_gibson_wec_lemans_lmp2', vehicleId: 'oreca_07_gibson', series: 'WEC Le Mans (LMP2 538 HP)', massKg: 950, restrictorPercent: 90, powerPS: 538, tireCompound: 'slick_medium', dragScale: 0.89, downforceScale: 0.86 },
+  { id: 'oreca_07_gibson_imsa_lmp2', vehicleId: 'oreca_07_gibson', series: 'IMSA (LMP2 555 HP)', massKg: 950, restrictorPercent: 93, powerPS: 555, tireCompound: 'slick_medium', dragScale: 0.96, downforceScale: 0.94 },
   { id: 'ligier_js_p320_elms_lmp3', vehicleId: 'ligier_js_p320', series: 'ELMS / Le Mans Cup (LMP3)', massKg: 950, restrictorPercent: 100, powerPS: 460, tireCompound: 'slick_medium' },
   // GT3 / LMGT3 / GTD BoPs
-  ...['ferrari_296_gt3', 'bmw_m4_gt3', 'aston_martin_vantage_gt3_evo', 'ford_mustang_gt3', 'mclaren_720s_gt3_evo'].flatMap((vehicleId): VehicleBoPOverlay[] => [
+  ...['ferrari_296_gt3', 'bmw_m4_gt3', 'aston_martin_vantage_gt3_evo', 'ford_mustang_gt3', 'mclaren_720s_gt3_evo', 'lexus_rc_f_gt3', 'lamborghini_huracan_gt3_evo2'].flatMap((vehicleId): VehicleBoPOverlay[] => [
     { id: `${vehicleId}_sro_gt3`, vehicleId, series: 'GT World Challenge (SRO)', ballastKg: 15, restrictorPercent: 97, tireCompound: 'slick_medium', dragScale: 1.01, downforceScale: 0.97 },
     { id: `${vehicleId}_wec_lmgt3`, vehicleId, series: 'FIA WEC (LMGT3)', ballastKg: 25, restrictorPercent: 94, tireCompound: 'slick_medium', dragScale: 0.95, downforceScale: 0.93 },
     { id: `${vehicleId}_imsa_gtd`, vehicleId, series: 'IMSA (GTD / GTD PRO)', ballastKg: 20, restrictorPercent: 96, tireCompound: 'slick_medium', dragScale: 0.99, downforceScale: 0.96 },
@@ -112,6 +102,7 @@ export const BASELINE_BOP_OVERLAYS: VehicleBoPOverlay[] = [
   { id: 'porsche_718_cayman_gt4_rs_gt4_clubsport', vehicleId: 'porsche_718_cayman_gt4_rs', series: 'GT4 Clubsport Trophy', restrictorPercent: 98, tireCompound: 'slick_medium' },
   { id: 'toyota_gr_supra_gt4_evo_gt4_clubsport', vehicleId: 'toyota_gr_supra_gt4_evo', series: 'GT4 Clubsport Trophy', restrictorPercent: 100, tireCompound: 'slick_medium' },
   ...RB22_BOP_OVERLAYS,
+  ...P963_BOP_OVERLAYS,
 ];
 
 for (const overlay of BASELINE_BOP_OVERLAYS) {

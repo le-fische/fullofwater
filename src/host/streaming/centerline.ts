@@ -214,13 +214,71 @@ export class CircuitCenterline {
         binormal.crossVectors(normal, tangent).normalize();
       }
 
-      // Track width: smoothly varying with curvature & real 18 m Daytona oval width
+      // Track width: smoothly varying with authentic satellite-verified Nürburgring widths & real 18 m Daytona oval width
       let trackWidth = this.config.trackWidthM;
-      if (this.circuitId === 'nordschleife' || this.circuitId === '24h') {
-        if (landmark.name.includes('Döttinger') || landmark.name.includes('Kesselchen')) {
-          trackWidth = 9.5;
+      if (this.circuitId === 'gp_strecke') {
+        const cosBlend = (a: number, b: number, t: number): number => {
+          const c = Math.max(0, Math.min(1, t));
+          return THREE.MathUtils.lerp(a, b, 0.5 * (1 - Math.cos(Math.PI * c)));
+        };
+        if (dist <= 620 || dist >= 4960) {
+          trackWidth = 15.0; // GP Start-Ziel straight
+        } else if (dist <= 680) {
+          trackWidth = cosBlend(15.0, 14.5, (dist - 620) / 60);
+        } else if (dist <= 1050) {
+          trackWidth = 14.5; // Castrol-S
+        } else if (dist <= 1120) {
+          trackWidth = cosBlend(14.5, 13.5, (dist - 1050) / 70);
+        } else if (dist <= 1720) {
+          trackWidth = 13.5; // Mercedes-Arena
+        } else if (dist <= 1800) {
+          trackWidth = cosBlend(13.5, 12.5, (dist - 1720) / 80);
+        } else if (dist <= 4760) {
+          trackWidth = 12.5; // Ford -> Dunlop -> Schumacher-S -> Bit -> NGK
         } else {
-          trackWidth += Math.min(1.5, Math.abs(turnRate) * 20.0);
+          trackWidth = cosBlend(12.5, 14.0, (dist - 4760) / 200); // Coca-Cola Kurve
+        }
+      } else if (this.circuitId === 'nordschleife' || this.circuitId === '24h') {
+        const ln = landmark.name;
+        const isGpPortion =
+          this.circuitId === '24h' && (dist <= 4250 || dist >= this.totalLengthM - 420);
+        if (isGpPortion) {
+          if (dist <= 620 || dist >= this.totalLengthM - 420) trackWidth = 15.0;
+          else if (dist <= 950) trackWidth = 14.2; // Castrol-S -> 24h Variante entry
+          else if (dist <= 1180) trackWidth = 11.5; // Variante 24h-Rennen cut
+          else trackWidth = 12.5; // Ford -> Dunlop -> Schumacher-S -> NGK
+        } else if (ln.includes('T13') || ln.includes('Sabine')) {
+          trackWidth = 11.5;
+        } else if (ln.includes('Karussell')) {
+          trackWidth = 10.5;
+        } else if (
+          ln.includes('Flugplatz') ||
+          ln.includes('Schwedenkreuz') ||
+          ln.includes('Fuchsröhre') ||
+          ln.includes('Kesselchen') ||
+          ln.includes('Döttinger')
+        ) {
+          trackWidth = 9.4;
+        } else if (
+          ln.includes('Hatzenbach') ||
+          ln.includes('Hocheichen') ||
+          ln.includes('Adenauer') ||
+          ln.includes('Metzgesfeld') ||
+          ln.includes('Kallenhard') ||
+          ln.includes('Wehrseifen') ||
+          ln.includes('Breidscheid') ||
+          ln.includes('Ex-Mühle') ||
+          ln.includes('Bergwerk') ||
+          ln.includes('Hohe Acht') ||
+          ln.includes('Wippermann') ||
+          ln.includes('Eschbach') ||
+          ln.includes('Brünnchen') ||
+          ln.includes('Pflanzgarten') ||
+          ln.includes('Schwalbenschwanz')
+        ) {
+          trackWidth = 8.4; // Unforgiving narrow Eifel green-hell sections
+        } else {
+          trackWidth = 8.8;
         }
       } else if (this.circuitId === 'daytona') {
         const ovalBlend = (d: number): number => {
@@ -470,8 +528,17 @@ export class CircuitCenterline {
           bestIndex = i;
         }
       }
-    }
 
+      // The coarse fallback is only a hint. Resolve the nearest actual sample
+      // before reporting lateral position for newly joined remote cars.
+
+      const coarse = bestIndex;
+      for (let j=-9; j<=9; j++) {
+        const idx = (coarse+j+total)%total;
+        const d = this.samples[idx].position.distanceToSquared(point);
+        if (d < minDistSq) { minDistSq=d; bestIndex=idx; }
+      }
+    }
     const matched = this.samples[bestIndex];
     const offset = new THREE.Vector3().subVectors(point, matched.position);
     const lateralDist = offset.dot(matched.binormal);

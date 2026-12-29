@@ -177,11 +177,11 @@ async function testAutomaticGearboxAntiHunt(): Promise<void> {
     dtInstance.setUpshiftRpm(profile.transmission.upshiftRpm);
 
     // Confirm profile-relative setup overrides did not clamp valid values out of range
-    if (profile.id === 'formula_apex_2026') {
+    if (profile.id === 'redbull_rb22_2026') {
       dtInstance.setGearAndRpm(1, profile.transmission.upshiftRpm - 200);
       const wheelOmega = (120 / 3.6) / profile.tires.rear.radiusM;
       const checkHighRev = dtInstance.update(dt, 1, 0, wheelOmega, 120, 1, 0);
-      assert(checkHighRev.gear === 1, 'formula_apex_2026 preserves high-RPM upshift threshold instead of premature clamp');
+      assert(checkHighRev.gear === 1, 'redbull_rb22_2026 preserves high-RPM upshift threshold instead of premature clamp');
     } else if (profile.id === 'bmw_m4_gt3') {
       dtInstance.setGearAndRpm(1, profile.transmission.upshiftRpm - 50);
       const wheelOmega = (75 / 3.6) / profile.tires.rear.radiusM;
@@ -260,7 +260,7 @@ async function testAutomaticGearboxAntiHunt(): Promise<void> {
     'porsche_911_rsr_19_992',
     'porsche_963_lmdh',
     'toyota_gr_supra_gt4_evo',
-    'formula_apex_2026',
+    'redbull_rb22_2026',
   ];
 
   for (const carId of rapierCars) {

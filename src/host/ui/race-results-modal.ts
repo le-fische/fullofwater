@@ -4,6 +4,7 @@ import { formatRaceTimeMs } from '../gameplay/race-timing';
 export interface RaceResultsModalOptions {
   onRestart?: () => void;
   onContinue: () => void;
+  onStartRaceFromQuali?: () => void;
   isMultiplayer?: () => boolean;
 }
 
@@ -48,34 +49,50 @@ export class RaceResultsModal {
   }
 
   private render(snapshot: RaceTimingSnapshot, localPeerId: string, trackName: string): void {
+    const isQuali = snapshot.mode === 'qualifying';
+    const hasField = snapshot.standings.some(e=>/^ai_\d+$/.test(e.peerId));
     const isMultiplayer = this.options.isMultiplayer?.() ?? false;
-    const podiumOrder = [snapshot.standings[1], snapshot.standings[0], snapshot.standings[2]];
+    const local = snapshot.standings.find(e => e.peerId === localPeerId);
+    const division = local?.division;
+    const group = snapshot.standings.filter(e => !division || e.division === division);
+    const resultTime = (entry: typeof group[number]) =>
+      snapshot.isFinal && entry.status==='racing'
+        ? entry.completedLaps+' LAP'+(entry.completedLaps===1 ? '' : 'S')
+        : formatRaceTimeMs(entry.totalRaceTimeMs);
+    const podiumOrder = [group[1], group[0], group[2]];
     const podium = podiumOrder.map((entry) => {
-      if (!entry) {
+      if (!entry || entry.status === 'dnf') {
         return `<div class="race-podium-card podium-empty"><span>--</span></div>`;
       }
-      const place = entry.finishPosition ?? 0;
+      const place = entry.classPosition ?? entry.finishPosition ?? 0;
       const podiumClass = place === 1 ? 'podium-first' : place === 2 ? 'podium-second' : 'podium-third';
-      const total = entry.status === 'dnf' ? 'DNF' : formatRaceTimeMs(entry.totalRaceTimeMs);
+      const total = isQuali
+        ? formatRaceTimeMs(entry.bestLapTimeMs)
+        : resultTime(entry);
       return `
         <div class="race-podium-card ${podiumClass}">
           <span class="race-podium-place">P${place}</span>
           <span class="race-podium-number">#${escapeHtml(entry.carNumber)}</span>
           <strong>${escapeHtml(entry.driverTag)}</strong>
           <span class="race-podium-time">${total}</span>
-          <span class="race-podium-best">BEST ${formatRaceTimeMs(entry.bestLapTimeMs)}</span>
+          <span class="race-podium-best">${isQuali ? (entry.simulatedTime ? 'SIMULATED' : escapeHtml(entry.division ?? 'QUALIFYING')) : 'BEST ' + formatRaceTimeMs(entry.bestLapTimeMs)}</span>
         </div>
       `;
     }).join('');
 
     const fastest = snapshot.standings.find((entry) => entry.peerId === snapshot.overallFastestLapPeerId);
-    const rows = snapshot.standings.map((entry) => {
+    const ordered = division ? [...group, ...snapshot.standings.filter(e => e.division !== division)] : group;
+    const rows = ordered.map((entry) => {
       const isLocal = entry.peerId === localPeerId;
-      const total = entry.status === 'dnf' ? 'DNF' : formatRaceTimeMs(entry.totalRaceTimeMs);
-      const status = entry.status === 'finished' ? 'FINISHED' : entry.status === 'dnf' ? 'DNF' : 'RUNNING';
+      const total = isQuali
+        ? (entry.gapToLeaderMs !== null && entry.gapToLeaderMs > 0 ? `+${(entry.gapToLeaderMs / 1000).toFixed(3)}s` : entry.bestLapTimeMs !== null ? 'POLE' : '—')
+        : entry.status === 'dnf' ? 'DNF' : resultTime(entry);
+      const status = isQuali
+        ? (entry.simulatedTime ? 'SIMULATED' : entry.bestLapTimeMs !== null ? 'TIMED' : 'NO TIME')
+        : entry.status === 'finished' ? 'FINISHED' : entry.status === 'dnf' ? 'DNF' : snapshot.isFinal ? 'CLASSIFIED' : 'RUNNING';
       return `
         <tr class="${isLocal ? 'race-result-local' : ''}">
-          <td>P${entry.finishPosition ?? '--'}</td>
+          <td>${entry.division ? escapeHtml(entry.division)+' P'+entry.classPosition+' · Overall ' : ''}P${entry.finishPosition ?? '--'}</td>
           <td><span class="race-result-car">#${escapeHtml(entry.carNumber)}</span> ${escapeHtml(entry.driverTag)}${isLocal ? ' <span class="race-result-you">YOU</span>' : ''}</td>
           <td class="race-result-time">${total}</td>
           <td>${formatRaceTimeMs(entry.bestLapTimeMs)}</td>
@@ -85,13 +102,13 @@ export class RaceResultsModal {
     }).join('');
 
     this.modalEl.innerHTML = `
-      <div class="race-results-window" role="dialog" aria-modal="true" aria-label="Race results">
+      <div class="race-results-window" role="dialog" aria-modal="true" aria-label="${isQuali ? 'Qualifying classification' : 'Race results'}">
         <header class="race-results-header">
           <div>
-            <span class="race-results-eyebrow">OFFICIAL CLASSIFICATION</span>
-            <h2>${escapeHtml(trackName)}</h2>
+            <span class="race-results-eyebrow">${isQuali ? 'QUALIFYING CLASSIFICATION' : hasField ? 'CLASSIFICATION AT PLAYER FINISH' : 'OFFICIAL CLASSIFICATION'}</span>
+            <h2>${division && local ? escapeHtml(division)+' '+(local.status === 'dnf' ? 'DNF' : 'P'+local.classPosition+' / '+group.length)+' · ' : ''}${escapeHtml(trackName)}</h2>
           </div>
-          <span class="race-results-laps">${snapshot.totalLaps} LAP${snapshot.totalLaps === 1 ? '' : 'S'}</span>
+          <span class="race-results-laps">${isQuali ? 'SEEDED GRID' : `${snapshot.totalLaps} LAP${snapshot.totalLaps === 1 ? '' : 'S'}`}</span>
         </header>
 
         <section class="race-results-summary">
@@ -101,8 +118,8 @@ export class RaceResultsModal {
             <small>${fastest ? `#${escapeHtml(fastest.carNumber)} ${escapeHtml(fastest.driverTag)}` : 'No valid lap recorded'}</small>
           </div>
           <div class="race-results-summary-item">
-            <span>CLASSIFIED DRIVERS</span>
-            <strong>${snapshot.standings.filter((entry) => entry.status !== 'dnf').length} / ${snapshot.standings.length}</strong>
+            <span>${isQuali ? 'GRID ENTRIES' : 'CLASSIFIED DRIVERS'}</span>
+            <strong>${isQuali ? snapshot.standings.length : `${snapshot.standings.filter((entry) => entry.status !== 'dnf').length} / ${snapshot.standings.length}`}</strong>
             <small>${isMultiplayer ? 'Multiplayer session' : 'Single-player session'}</small>
           </div>
         </section>
@@ -114,23 +131,29 @@ export class RaceResultsModal {
         <section class="race-results-table-wrap">
           <table class="race-results-table">
             <thead>
-              <tr><th>POS</th><th>DRIVER</th><th>TOTAL TIME</th><th>BEST LAP</th><th>STATUS</th></tr>
+              <tr><th>POS</th><th>DRIVER</th><th>${isQuali ? 'GAP' : 'TOTAL TIME'}</th><th>BEST LAP</th><th>STATUS</th></tr>
             </thead>
             <tbody>${rows}</tbody>
           </table>
         </section>
 
         <footer class="race-results-actions">
-          ${this.options.onRestart && !isMultiplayer
-            ? '<button type="button" class="race-results-btn secondary" id="race-results-restart">RACE AGAIN</button>'
-            : ''}
-          <button type="button" class="race-results-btn primary" id="race-results-continue">
-            ${isMultiplayer ? 'RETURN TO PADDOCK' : 'CONTINUE'}
-          </button>
+          ${isQuali && this.options.onStartRaceFromQuali
+            ? `<button type="button" class="race-results-btn secondary" id="race-results-continue">RETURN TO MENU</button>
+               <button type="button" class="race-results-btn primary" id="race-results-start-race">START RACE ON GRID</button>`
+            : `${this.options.onRestart && !isMultiplayer
+                ? '<button type="button" class="race-results-btn secondary" id="race-results-restart">RACE AGAIN</button>'
+                : ''}
+               <button type="button" class="race-results-btn primary" id="race-results-continue">
+                 ${isMultiplayer ? 'RETURN TO PADDOCK' : 'CONTINUE'}
+               </button>`}
         </footer>
       </div>
     `;
 
+    this.modalEl.querySelector('#race-results-start-race')?.addEventListener('click', () => {
+      this.options.onStartRaceFromQuali?.();
+    });
     this.modalEl.querySelector('#race-results-restart')?.addEventListener('click', () => {
       this.options.onRestart?.();
     });

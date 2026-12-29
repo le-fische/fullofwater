@@ -1,0 +1,54 @@
+{
+  "vehicleId": "mclaren_720s_gt3_evo",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/mclaren_720s_gt3_evo/model.glb",
+  "bytes": 9422920,
+  "mb": 8.99,
+  "parts": 165,
+  "tris": 472245,
+  "images": 54,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.828,
+      0.379,
+      1.474
+    ],
+    "FR": [
+      0.839,
+      0.379,
+      1.474
+    ],
+    "RL": [
+      -0.825,
+      0.345,
+      -1.154
+    ],
+    "RR": [
+      0.825,
+      0.345,
+      -1.154
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.036,
+      0.0,
+      -2.044
+    ],
+    "max": [
+      1.036,
+      1.171,
+      2.616
+    ],
+    "size": [
+      2.072,
+      1.171,
+      4.66
+    ]
+  }
+}

@@ -609,62 +609,74 @@ export class ShowroomStage {
 
   private applyConditionsTargets(): void {
     const h = this.conditionsTimeHours;
-    const isRain = this.conditionsWeather !== 'clear';
-    const isHeavyRain = this.conditionsWeather === 'heavy_rain';
+    const w = this.conditionsWeather;
+    const isRain = w === 'drizzle' || w === 'light_rain' || w === 'heavy_rain' || w === 'storm';
+    const isHeavyRain = w === 'heavy_rain' || w === 'storm';
+    const isStorm = w === 'storm';
+    const isFog = w === 'fog';
+    const isSnow = w === 'snow';
+    const isOvercast = w === 'overcast' || w === 'partly_cloudy';
 
-    if (h <= 8.0) {
-      // Dawn
-      this.skyTargetTop.setHex(0x162238);
-      this.skyTargetMid.setHex(0x473854);
-      this.skyTargetHorizon.setHex(0xfb923c);
-      this.skyTargetGlow.setHex(0xfde68a);
-      this.skyMat.uniforms.uSunDir.value.set(0.32, 0.09, -0.94).normalize();
-      this.conditionsKeyLight.color.setHex(0xfdba74);
-      this.conditionsKeyLight.intensity = isRain ? 1.1 : 1.9;
-    } else if (h <= 16.5) {
-      // Noon Day
-      this.skyTargetTop.setHex(0x0c3460);
-      this.skyTargetMid.setHex(0x28649e);
-      this.skyTargetHorizon.setHex(0x88b4d8);
-      this.skyTargetGlow.setHex(0xfff7ed);
-      this.skyMat.uniforms.uSunDir.value.set(-0.12, 0.55, -0.82).normalize();
-      this.conditionsKeyLight.color.setHex(0xfff7ed);
-      this.conditionsKeyLight.intensity = isRain ? 1.3 : 2.5;
-    } else if (h <= 21.0) {
-      // Golden Sunset
-      this.skyTargetTop.setHex(0x0c1324);
-      this.skyTargetMid.setHex(0x43233c);
-      this.skyTargetHorizon.setHex(0xea580c);
-      this.skyTargetGlow.setHex(0xfde047);
-      this.skyMat.uniforms.uSunDir.value.set(-0.22, 0.11, -0.96).normalize();
-      this.conditionsKeyLight.color.setHex(0xfb923c);
-      this.conditionsKeyLight.intensity = isRain ? 1.0 : 2.1;
-    } else {
+    // Continuous solar elevation arc from timeOfDayHours [0, 24)
+    const sunSin = Math.sin(((h - 6.5) / 12.0) * Math.PI);
+    const sunAz = ((h - 6.5) / 24.0) * Math.PI * 2;
+    this.skyMat.uniforms.uSunDir.value
+      .set(Math.sin(sunAz) * 0.45, Math.max(-0.25, sunSin * 0.72), -0.82)
+      .normalize();
+
+    if (sunSin <= -0.15) {
       // Night
       this.skyTargetTop.setHex(0x02040a);
       this.skyTargetMid.setHex(0x070d1b);
       this.skyTargetHorizon.setHex(0x152238);
       this.skyTargetGlow.setHex(0x93c5fd);
-      this.skyMat.uniforms.uSunDir.value.set(0.25, 0.36, -0.90).normalize();
       this.conditionsKeyLight.color.setHex(0x93c5fd);
       this.conditionsKeyLight.intensity = 0.85;
+    } else if (sunSin <= 0.24) {
+      // Dawn / Sunset Golden Hour
+      this.skyTargetTop.setHex(h < 12 ? 0x162238 : 0x0c1324);
+      this.skyTargetMid.setHex(h < 12 ? 0x473854 : 0x43233c);
+      this.skyTargetHorizon.setHex(h < 12 ? 0xfb923c : 0xea580c);
+      this.skyTargetGlow.setHex(h < 12 ? 0xfde68a : 0xfde047);
+      this.conditionsKeyLight.color.setHex(0xfb923c);
+      this.conditionsKeyLight.intensity = isRain || isSnow ? 1.0 : 2.1;
+    } else {
+      // Day
+      this.skyTargetTop.setHex(0x0c3460);
+      this.skyTargetMid.setHex(0x28649e);
+      this.skyTargetHorizon.setHex(0x88b4d8);
+      this.skyTargetGlow.setHex(0xfff7ed);
+      this.conditionsKeyLight.color.setHex(0xfff7ed);
+      this.conditionsKeyLight.intensity = isRain ? 1.3 : isOvercast || isFog ? 1.7 : 2.5;
     }
 
-    if (isRain) {
-      const overcast = new THREE.Color(isHeavyRain ? 0x161c26 : 0x263140);
-      const factor = isHeavyRain ? 0.68 : 0.42;
+    if (isRain || isOvercast) {
+      const overcast = new THREE.Color(isStorm ? 0x111722 : isHeavyRain ? 0x161c26 : 0x2c3746);
+      const factor = isStorm ? 0.78 : isHeavyRain ? 0.68 : isRain ? 0.42 : 0.36;
       this.skyTargetTop.lerp(overcast, factor);
       this.skyTargetMid.lerp(overcast, factor);
       this.skyTargetHorizon.lerp(overcast, factor * 0.72);
+    } else if (isFog) {
+      const fogCol = new THREE.Color(0x7d92a2);
+      this.skyTargetTop.lerp(fogCol, 0.55);
+      this.skyTargetMid.lerp(fogCol, 0.70);
+      this.skyTargetHorizon.lerp(fogCol, 0.85);
+    } else if (isSnow) {
+      const snowCol = new THREE.Color(0xb8c7d8);
+      this.skyTargetTop.lerp(snowCol, 0.48);
+      this.skyTargetMid.lerp(snowCol, 0.62);
+      this.skyTargetHorizon.lerp(snowCol, 0.78);
+      this.conditionsKeyLight.color.setHex(0xe2eefc);
     }
 
     if (this.conditionsGroundMat) {
-      this.conditionsGroundMat.roughness = isHeavyRain ? 0.14 : isRain ? 0.28 : 0.72;
-      this.conditionsGroundMat.metalness = isHeavyRain ? 0.82 : isRain ? 0.62 : 0.22;
+      this.conditionsGroundMat.roughness = isHeavyRain ? 0.14 : isRain ? 0.28 : isSnow ? 0.86 : 0.72;
+      this.conditionsGroundMat.metalness = isHeavyRain ? 0.82 : isRain ? 0.62 : isSnow ? 0.08 : 0.22;
     }
     if (this.rainLines && this.rainMat) {
-      this.rainLines.visible = isRain;
-      this.rainMat.opacity = isHeavyRain ? 0.55 : isRain ? 0.28 : 0.0;
+      this.rainLines.visible = isRain || isSnow;
+      this.rainMat.color.setHex(isSnow ? 0xffffff : 0xdbeafe);
+      this.rainMat.opacity = isStorm ? 0.68 : isHeavyRain ? 0.55 : isSnow ? 0.42 : isRain ? 0.28 : 0.0;
     }
   }
 
@@ -726,8 +738,7 @@ export class ShowroomStage {
         this.extractAndAttachWheels(carModel, entry);
         this.applyCompoundToWheels();
 
-        const isShared992 = entry.modelPath === '/assets/cars/porsche_992_rsr/model.glb';
-        carModel.position.set(0, isShared992 ? 0.2144 : 0.166, 0);
+        carModel.position.set(0, 0.166, 0);
         carModel.scale.set(1.0, 1.0, 1.0);
 
         carModel.traverse((child) => {
@@ -755,22 +766,13 @@ export class ShowroomStage {
       return;
     }
 
-    const isShared992 = entry.modelPath === '/assets/cars/porsche_992_rsr/model.glb';
     const frontZ = (1.0 - entry.chassis.frontWeightFraction) * entry.chassis.wheelbaseM;
     const rearZ = -entry.chassis.frontWeightFraction * entry.chassis.wheelbaseM;
     const podiumTopY = 0.166;
     const hasGlbHubPositions =
-      !isShared992 &&
       wheelNodeFL.position.lengthSq() > 0.01 &&
       wheelNodeRL.position.lengthSq() > 0.01;
-    const wheelConfigs = isShared992
-      ? [
-        { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190, 1.1688) },
-        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(0.7701, 0.5190, 1.1688) },
-        { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(-0.7693, 0.5190, -1.2867) },
-        { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(0.7701, 0.5190, -1.2867) },
-      ]
-      : hasGlbHubPositions
+    const wheelConfigs = hasGlbHubPositions
       ? [
         { node: wheelNodeFL, spinName: 'Spin_Node_FL', pos: new THREE.Vector3(wheelNodeFL.position.x, podiumTopY + wheelNodeFL.position.y, wheelNodeFL.position.z) },
         { node: wheelNodeFR, spinName: 'Spin_Node_FR', pos: new THREE.Vector3(wheelNodeFR.position.x, podiumTopY + wheelNodeFR.position.y, wheelNodeFR.position.z) },
@@ -784,6 +786,7 @@ export class ShowroomStage {
         { node: wheelNodeRR, spinName: 'Spin_Node_RR', pos: new THREE.Vector3(entry.chassis.trackRearM / 2, podiumTopY + entry.tires.rear.radiusM, rearZ) },
       ];
 
+    const preserveOriginal = Boolean(this.currentLivery.preserveOriginalTextures);
     this.wheelSpinGroups = [];
     for (let wi = 0; wi < wheelConfigs.length; wi++) {
       const config = wheelConfigs[wi];
@@ -793,7 +796,9 @@ export class ShowroomStage {
       config.node.traverse((child) => {
         if (child instanceof THREE.Mesh && child.name.toLowerCase().includes('caliper')) {
           const cal = child.clone(true);
-          cal.material = this.caliperMaterial;
+          if (!preserveOriginal) {
+            cal.material = this.caliperMaterial;
+          }
           wheelAssembly.add(cal);
         }
       });
@@ -806,7 +811,7 @@ export class ShowroomStage {
         const clonedSpin = spinNode.clone(true);
         clonedSpin.position.set(0, 0, 0);
         clonedSpin.traverse((child) => {
-          if (child instanceof THREE.Mesh && child.name.toLowerCase().includes('rim')) {
+          if (!preserveOriginal && child instanceof THREE.Mesh && child.name.toLowerCase().includes('rim')) {
             child.material = this.rimMaterial;
           }
         });
@@ -836,13 +841,15 @@ export class ShowroomStage {
   }
 
   private applyCompoundToWheels(): void {
+    const brandStyle = this.catalogEntry.category === 'prototype' ? 'michelin' : 'pirelli';
     for (const ref of this.wheelSpinGroups) {
       applyCompoundToWheelRig(
         ref.spinGroup,
         this.currentTireCompound,
         ref.isLeft,
         ref.radius,
-        ref.width
+        ref.width,
+        brandStyle
       );
     }
   }

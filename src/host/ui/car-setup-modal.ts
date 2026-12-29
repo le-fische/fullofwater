@@ -239,7 +239,7 @@ export class CarSetupModal {
         return [
           { key: 'fuelLoadL', label: 'FUEL LOAD', unit: 'L', min: 5, max: 110, step: 1, decimals: 0 },
           { key: 'frontBrakeBias', label: 'BRAKE BIAS FRONT', unit: '%', min: 0.48, max: 0.68, step: 0.005, decimals: 1, displayScale: 100 },
-          { key: 'maxBrakeTorqueNm', label: 'BRAKE POWER', unit: 'Nm', min: 3000, max: 8500, step: 100, decimals: 0 },
+          { key: 'maxBrakeTorqueNm', label: 'BRAKE POWER', unit: 'Nm', min: 3000, max: 11500, step: 100, decimals: 0 },
           { key: 'brakeDuctFront', label: 'FRONT BRAKE DUCT', unit: 'click', min: 0, max: 6, step: 1, decimals: 0 },
           { key: 'brakeDuctRear', label: 'REAR BRAKE DUCT', unit: 'click', min: 0, max: 6, step: 1, decimals: 0 },
         ];

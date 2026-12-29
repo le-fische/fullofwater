@@ -24,9 +24,9 @@
   },
   "cockpitType": "prototype",
   "cockpitEyeOffset": [
-    0,
-    0.7,
-    -0.26
+    -0.23,
+    0.46,
+    0.38
   ],
   "audioProfile": {
     "architecture": "v8na",
@@ -58,15 +58,15 @@
   "suspension": {
     "front": {
       "springNPerM": 98753,
-      "bumpNsPerM": 10567,
-      "reboundNsPerM": 12405,
+      "bumpNsPerM": 9648,
+      "reboundNsPerM": 11210,
       "travelM": 0.092,
       "antiRollNmPerRad": 71102
     },
     "rear": {
       "springNPerM": 120698,
-      "bumpNsPerM": 12915,
-      "reboundNsPerM": 15161,
+      "bumpNsPerM": 11792,
+      "reboundNsPerM": 13701,
       "travelM": 0.092,
       "antiRollNmPerRad": 86903
     }
@@ -77,15 +77,15 @@
       "radiusM": 0.34,
       "widthM": 0.305,
       "pacejkaLat": {
-        "B": 12.8,
-        "C": 1.85,
-        "D": 1.85,
+        "B": 14,
+        "C": 1.88,
+        "D": 1.56,
         "E": 0.95
       },
       "pacejkaLong": {
-        "B": 14.5,
-        "C": 1.65,
-        "D": 1.776,
+        "B": 15,
+        "C": 1.68,
+        "D": 1.5912000000000002,
         "E": 0.95
       }
     },
@@ -93,24 +93,24 @@
       "radiusM": 0.348,
       "widthM": 0.315,
       "pacejkaLat": {
-        "B": 12.8,
-        "C": 1.85,
-        "D": 1.9240000000000002,
+        "B": 14,
+        "C": 1.88,
+        "D": 1.6848,
         "E": 0.95
       },
       "pacejkaLong": {
-        "B": 14.5,
-        "C": 1.65,
-        "D": 1.813,
+        "B": 15,
+        "C": 1.68,
+        "D": 1.6848,
         "E": 0.95
       }
     }
   },
   "steering": {
-    "maxWheelAngleDeg": 22,
+    "maxWheelAngleDeg": 20.5,
     "maxRateDegPerS": 440,
-    "highSpeedLockFraction": 0.34,
-    "speedSensitivityStartKmh": 80
+    "highSpeedLockFraction": 0.36,
+    "speedSensitivityStartKmh": 35
   },
   "engine": {
     "type": "ice",
@@ -164,22 +164,22 @@
     "downshiftRpm": 4896
   },
   "brakes": {
-    "maxTorqueNm": 7600,
-    "frontBias": 0.54,
-    "padFrictionCoeff": 0.49,
+    "maxTorqueNm": 7400,
+    "frontBias": 0.585,
+    "padFrictionCoeff": 0.54,
     "initialTempC": 190
   },
   "aero": {
-    "dragCdA": 0.86,
-    "downforceClA": 3.1,
+    "dragCdA": 0.88,
+    "downforceClA": 2.45,
     "aeroBalanceFront": 0.45
   },
   "assists": {
     "tractionControl": 0.4,
     "abs": false,
-    "stability": 0.38,
-    "counterSteer": 0.28,
-    "throttleRampS": 0.06,
-    "brakeRampS": 0.05
+    "stability": 0.44,
+    "counterSteer": 0.3,
+    "throttleRampS": 0.1,
+    "brakeRampS": 0.08
   }
 }

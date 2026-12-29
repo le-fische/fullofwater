@@ -1,0 +1,54 @@
+{
+  "vehicleId": "cadillac_mac26_2026",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/cadillac_mac26_2026/model.glb",
+  "bytes": 3767160,
+  "mb": 3.59,
+  "parts": 38,
+  "tris": 259715,
+  "images": 30,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.766,
+      0.361,
+      1.839
+    ],
+    "FR": [
+      0.766,
+      0.361,
+      1.839
+    ],
+    "RL": [
+      -0.728,
+      0.351,
+      -1.533
+    ],
+    "RR": [
+      0.728,
+      0.351,
+      -1.533
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.944,
+      0.0,
+      -2.276
+    ],
+    "max": [
+      0.944,
+      1.194,
+      3.124
+    ],
+    "size": [
+      1.888,
+      1.194,
+      5.4
+    ]
+  }
+}

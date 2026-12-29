@@ -8,6 +8,11 @@ const TWO_PI = Math.PI * 2;
 const DELAY_BUF_SIZE = 2048;
 const DELAY_BUF_MASK = DELAY_BUF_SIZE - 1;
 const MAX_CYLINDERS = 12;
+// Listening adjustment for the Porsche gearbox recording only.
+const PORSCHE_WHINE_PITCH = 2 ** (3 / 12);
+// Sound-design curve. Keep the previous pitch at 315 km/h, with no plateau.
+const WHINE_KNEE_KMH = 150;
+const WHINE_SCALE = PORSCHE_WHINE_PITCH * (315 / 295) / Math.log1p(315 / WHINE_KNEE_KMH);
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
@@ -68,7 +73,7 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     return [
       { name: 'rpm', defaultValue: 1800, minValue: 300, maxValue: 20000, automationRate: 'k-rate' },
       { name: 'throttle', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'speedKmh', defaultValue: 0, minValue: 0, maxValue: 450, automationRate: 'k-rate' },
+      { name: 'speedKmh', defaultValue: 0, minValue: 0, automationRate: 'k-rate' },
       { name: 'gear', defaultValue: 0, minValue: -1, maxValue: 10, automationRate: 'k-rate' },
       { name: 'gearMeshMultiplier', defaultValue: 1, minValue: 0.5, maxValue: 2.5, automationRate: 'k-rate' },
       { name: 'slipAmount', defaultValue: 0, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
@@ -78,7 +83,6 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
       { name: 'fxGain', defaultValue: 0.7, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
       { name: 'isShifting', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'isDownshiftBlip', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-      { name: 'useExternalEngineSamples', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
     ];
   }
 
@@ -86,6 +90,10 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     super();
 
     this.rngState = 0x5f3759df;
+    this.grains = null;
+    this.recordedRecent = new Int32Array(8);
+    this.grainRecent = new Int32Array(3);
+    this.resetGrains();
     this.crankDeg = 0.0;
     this.prevCrankDeg = 0.0;
     this.smoothRpm = 1800.0;
@@ -132,7 +140,10 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     this.cylIntakeEnv = new Float32Array(MAX_CYLINDERS);
     this.cylEnergy = new Float32Array(MAX_CYLINDERS);
     this.cylJitterDeg = new Float32Array(MAX_CYLINDERS);
-    this.cylScavengeWeight = new Float32Array([1.22, 0.80, 1.10, 0.86, 1.16, 0.84, 1.18, 0.82, 1.14, 0.88, 1.12, 0.86]);
+    this.cylScavengeWeight = new Float32Array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]);
+    this.orderGain = new Float32Array(4);
+    this.orderOn = new Float32Array(4);
+    this.orderOff = new Float32Array(4);
     this.cylEnergy.fill(1.0);
     this.prevThrottle = 0.0;
 
@@ -188,8 +199,6 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     this.chatterPhase = 0.0;
     this.turboPhase = 0.0;
     this.camOverlapPhase = 0.0;
-    this.limiterPhase = 0.0;
-    this.limiterHoldCut = false;
 
     // Resonant exhaust lift-off gargle / burble & overrun pop state
     this.burbleHoldSamples = 0;
@@ -231,7 +240,14 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
       if (!data || typeof data !== 'object') return;
       if (data.type === 'configure' && data.config) {
         const fs = typeof sampleRate === 'number' ? sampleRate : 48000;
+        if (this.cfg.vehicleId !== data.config.vehicleId) {
+          this.grains = null;
+          this.resetGrains();
+        }
         this.updateStaticConfig(data.config, fs);
+      } else if (data.type === 'grains' && data.vehicleId === this.cfg.vehicleId) {
+        this.grains = data.bank;
+        this.resetGrains();
       } else if (data.type === 'shift') {
         this.handleShiftMessage(data);
       } else if (data.type === 'reset') {
@@ -281,9 +297,9 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     this.headerDelaySamplesR = clamp(this.cfg.headerRightMs * msToSamples, 16, 1800);
     this.collectorDelaySamples = clamp(this.cfg.collectorMs * msToSamples, 16, 1800);
 
-    // Subtle deterministic physical variance per cylinder
+    // Uniform cylinder firing spacing (zero artificial sub-order lope at steady idle)
     for (let i = 0; i < MAX_CYLINDERS; i++) {
-      this.cylJitterDeg[i] = ((i % 3) - 1) * 1.4;
+      this.cylJitterDeg[i] = 0.0;
     }
 
     updateSvfCoeffs(this.crankGrowlSvf, 400, 0.85, fs);
@@ -304,8 +320,8 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     updateSvfCoeffs(this.shiftHissSvf, 3200, 1.85, fs);
     updateSvfCoeffs(this.shiftBangSvf, 320, 1.15, fs);
     updateSvfCoeffs(this.gargleSvf, 240, 1.8, fs);
-    updateSvfCoeffs(this.micTiltLpSvfL, 4100, 0.68, fs);
-    updateSvfCoeffs(this.micTiltLpSvfR, 4100, 0.68, fs);
+    updateSvfCoeffs(this.micTiltLpSvfL, 6800, 0.68, fs);
+    updateSvfCoeffs(this.micTiltLpSvfR, 6800, 0.68, fs);
     this.coeffSampleRate = fs;
   }
 
@@ -315,6 +331,14 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     const cutMs = clamp(data.cutMs ?? 42, 8, 95);
     const fxScale = clamp(data.fxScale ?? 0.7, 0, 2);
     const playedSample = Boolean(data.playedSample);
+    if (this.grains?.recorded) {
+      this.cutSamplesLeft = isDownshift ? 0 : Math.round(cutMs * fs / 1000);
+      this.recordedShift = isDownshift ? this.grains.down : this.grains.up;
+      this.shiftPos = 0;
+      this.shiftDelay = isDownshift ? 0 : Math.max(0, this.cutSamplesLeft - Math.round(.009*fs));
+      this.blipRemaining = isDownshift ? Math.round(.115*fs) : 0;
+      return;
+    }
 
     if (!isDownshift) {
       this.cutSamplesLeft = Math.round((cutMs * fs) / 1000.0);
@@ -339,7 +363,246 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     this.shiftHissAmp = clamp(data.pneumaticHissGain ?? 0.22, 0, 0.6) * fxScale * 0.85;
   }
 
+  // Each recorded bank retains the complete source waveform. Choose among
+  // nearby, disjoint takes, then match the new head to the outgoing tail.
+  startRecordedGrain(rpm, throttle) {
+    const { rpm: rates, load, pcm, size } = this.grains;
+    const history = this.recordedRecent;
+    const target = clamp(rpm, rates[0], rates[rates.length-1]);
+    let total = 0, chosen = -1;
+    // Widen only in sparse regions. Recent takes cannot be replayed.
+    for (let width = .045; chosen < 0 && width < 1; width *= 2) {
+      for (let j = 0; j < rates.length; j++) {
+        const distance = Math.abs(rates[j]/target - 1) / width;
+        if (distance >= 1 || history.includes(j)) continue;
+        const weight = (1-distance)**2 / (.08 + (load[j]-throttle)**2);
+        total += weight;
+        if (this.nextRand01()*total < weight) chosen = j;
+      }
+    }
+    if (chosen < 0) return;
+    history.copyWithin(1, 0);
+    history[0] = chosen;
+    this.grainOld = this.grainNew;
+    this.grainOldPos = this.grainNewPos;
+    this.grainNew = chosen;
+    this.grainNewPos = 0;
+    this.grainHop = .039 + .01*this.nextRand01();
+    // Keep two heads and the phase search inside 144 ms even on a fast
+    // launch. Uniform idle banks can track through the complete handoff.
+    if (!this.cfg.recording.reference) this.grainHop *= .6;
+    this.recordedCorrelation = 0;
+    if (this.grainOld < 0) return;
+
+    // Cross-correlate a short overlap at matched crank speed. Search up to
+    // two firing periods, staying inside the 144 ms source handles.
+    const old = this.grainOld;
+    const ratio = this.cfg.recording.reference
+      ? clamp(rpm/rates[old],.72,1.24) / clamp(rpm/rates[chosen],.72,1.24)
+      : rates[chosen]/rates[old];
+    const start = old*size + Math.floor(this.grainOldPos);
+    const end = Math.min(400, Math.ceil(960000/rates[chosen]));
+    let best = -Infinity;
+    for (let offset = 0; offset <= end; offset += 2) {
+      let ab = 0, aa = 0, bb = 0;
+      for (let k = 0; k < 432; k += 6) {
+        const a = pcm[start + Math.floor(k*ratio)];
+        const b = pcm[chosen*size + offset + k];
+        ab += a*b;
+        aa += a*a;
+        bb += b*b;
+      }
+      const match = ab / Math.sqrt(aa*bb + 1e-12);
+      if (match > best) {
+        best = match;
+        this.grainNewPos = offset;
+      }
+    }
+    this.recordedCorrelation = clamp(best, 0, 1);
+  }
+
+  // Read a continuous section of the actual pull. Rejoin only after seconds
+  // of source audio, at an integer cycle offset in the phase-flattened take.
+  readPull(track, state, step, cycle, coherence) {
+    if (!state.join) {
+      state.join = track.length*(.72+.17*this.nextRand01());
+      state.skip = Math.floor((state.join-track.length*(.04+.25*this.nextRand01()))/cycle)*cycle;
+    }
+    const p = state.pos;
+    const i = Math.floor(p), frac = p-i;
+    let sample = track[i] + frac*(track[i+1]-track[i]);
+    if (p >= state.join) {
+      const j = i-state.skip;
+      const other = track[j] + frac*(track[j+1]-track[j]);
+      const w = .5-.5*Math.cos(Math.PI*Math.min(1,(p-state.join)/4200));
+      sample = (sample*(1-w) + other*w)/Math.sqrt(1-2*w*(1-w)*(1-coherence));
+      if (p >= state.join+4200) {
+        state.pos -= state.skip;
+        state.join = 0;
+      }
+    }
+    state.pos += step;
+    return sample;
+  }
+
+  renderRecorded(left, right, fs, rpm, throttle, gain, shift, speedKmh, transGain, fxGain) {
+    const bank = this.grains;
+    if (!bank?.recorded) {
+      left.fill(0);
+      right.fill(0);
+      return true;
+    }
+    const alpha = 1 - Math.exp(-1/(fs*.009));
+    const step = bank.rate/fs;
+    // Evaluate once per audio block, then smooth the playback rate per sample.
+    const tuning = this.cfg.recording;
+    const maxIdleRate = tuning.reference ? 1.24 : 2.1;
+    const liftAlpha = 1 - Math.exp(-2*Math.PI*tuning.liftHz/fs);
+    const whineRate = tuning.whinePitch * WHINE_SCALE * Math.log1p(speedKmh / WHINE_KNEE_KMH);
+    for (let i = 0; i < left.length; i++) {
+      this.smoothWhineRate += (whineRate-this.smoothWhineRate)*alpha;
+      this.smoothRpm += (rpm-this.smoothRpm)*alpha;
+      this.smoothThrottle += (throttle-this.smoothThrottle)*alpha;
+      this.smoothSpeedKmh += (speedKmh-this.smoothSpeedKmh)*alpha;
+      const speed = this.smoothRpm;
+      const blend = clamp((speed-1.1*this.cfg.idleRpm)/(.525*this.cfg.idleRpm),0,1);
+      let sample = 0;
+      if (blend < 1) {
+        if (this.grainPhase >= 1) {
+          this.grainPhase -= 1;
+          this.startRecordedGrain(speed,this.smoothThrottle);
+        }
+        const a = Math.sin(this.grainPhase*Math.PI*.5);
+        const b = Math.cos(this.grainPhase*Math.PI*.5);
+        this.grainPhase += 1/(fs*this.grainHop);
+        sample = a*this.grainSample(this.grainNew,this.grainNewPos);
+        this.grainNewPos += step*clamp(speed/bank.rpm[this.grainNew],.72,maxIdleRate);
+        if (this.grainOld >= 0) {
+          sample += b*this.grainSample(this.grainOld,this.grainOldPos);
+          this.grainOldPos += step*clamp(speed/bank.rpm[this.grainOld],.72,maxIdleRate);
+          sample /= Math.sqrt(1 + 2*a*b*this.recordedCorrelation);
+        }
+        sample *= Math.cos(blend*Math.PI*.5);
+      }
+      if (blend > 0) {
+        sample += Math.sin(blend*Math.PI*.5)*this.readPull(bank.pull,this.pullHead,step*speed/tuning.referenceRpm,tuning.cycle,.52);
+      }
+      const cut = shift || this.cutSamplesLeft > 0;
+      if (this.cutSamplesLeft > 0) this.cutSamplesLeft--;
+      const limiter = clamp((speed-this.cfg.redlineRpm)/Math.max(1,this.cfg.limiterRpm-this.cfg.redlineRpm),0,1);
+      // Open the recorded exhaust on the blip even when the driver's pedal is up.
+      const blip = this.blipRemaining > 0 ? Math.sin(Math.PI*this.blipRemaining--/(.115*fs)) : 0;
+      // On lift the intake closes. Keep the recorded low orders and let
+      // the brighter attack return with the throttle or a rev-match blip.
+      if (!tuning.reference) {
+        this.liftBody += liftAlpha*(sample-this.liftBody);
+        const lift = 1-Math.max(blip,this.smoothThrottle);
+        sample += (this.liftBody-sample)*(.74-.16*this.cfg.turboFactor)*lift*blend;
+      }
+      const volume = gain*(1.15 + 1.6*Math.max(this.smoothThrottle,blip))*(cut ? .12 : 1-.75*limiter);
+      this.recordedVolume += (volume-this.recordedVolume)*(cut ? alpha*3 : alpha);
+      // Speed-driven gearbox recording stays phase-continuous across shifts.
+      const road = this.smoothSpeedKmh;
+      const whine = road > 30 ? this.readPull(bank.whine,this.whineHead,step*this.smoothWhineRate,20,.92)
+        * clamp((road-30)/210,0,1)*transGain*(1.05+.68*this.smoothThrottle) : 0;
+      let hit = 0;
+      if (this.shiftDelay > 0) this.shiftDelay--;
+      else if (this.recordedShift) {
+        const j = Math.floor(this.shiftPos);
+        const pcm = this.recordedShift;
+        hit = (pcm[j]+(pcm[j+1]-pcm[j])*(this.shiftPos-j))*fxGain;
+        this.shiftPos += step*tuning.shiftPitch;
+        if (this.shiftPos >= pcm.length-1) this.recordedShift = null;
+      }
+      left[i] = right[i] = fastTanh(sample*this.recordedVolume + whine + hit);
+    }
+    return true;
+  }
+
+  resetGrains() {
+    this.shiftDelay = this.blipRemaining = 0;
+    this.liftBody = 0;
+    this.pullHead = {pos:0,join:0,skip:0};
+    this.smoothWhineRate = 0;
+    this.whineHead = {pos:0,join:0,skip:0};
+    this.recordedShift = null;
+    this.recordedRecent.fill(-1);
+    this.recordedVolume = 0;
+    this.grainRecent.fill(-1);
+    this.grainPhase = 1;
+    this.grainOld = -1;
+    this.grainNew = -1;
+    this.grainOldGain = this.grainNewGain = 0;
+    this.grainOldPos = this.grainNewPos = 0;
+  }
+
+  // Select only locally supported RPMs. A single near-redline take must
+  // never become an endlessly repeated last grain. No allocation in process().
+  startGrain(rpm) {
+    const rates = this.grains.rpm;
+    this.grainOld = this.grainNew;
+    this.grainOldGain = this.grainNewGain;
+    this.grainOldPos = this.grainNewPos;
+    this.grainNew = -1;
+    this.grainNewGain = 0;
+    this.grainHop = .047 + .009 * this.nextRand01();
+    let first = 0;
+    while (first < rates.length && rates[first] < rpm / 1.08) first++;
+    let end = first;
+    let support = 0;
+    while (end < rates.length && rates[end] <= rpm / .92) {
+      support += clamp((.08 - Math.abs(rpm/rates[end]-1)) / .04, 0, 1);
+      end++;
+    }
+    if (end-first < 5 || support <= 3) return;
+    const history = this.grainRecent;
+    let total = 0;
+    for (let i = first; i < end; i++) {
+      if (history.includes(i)) continue;
+      const w = Math.max(0, 1 - Math.abs(rpm / rates[i] - 1) / .08);
+      total += w;
+      if (this.nextRand01() * total < w) this.grainNew = i;
+    }
+    if (this.grainNew < 0) return;
+    history[2] = history[1];
+    history[1] = history[0];
+    history[0] = this.grainNew;
+    this.grainNewGain = clamp((support-3) / 4, 0, 1);
+    this.grainNewPos = this.nextRand01() * .012 * this.grains.rate;
+  }
+
+  grainSample(index, pos) {
+    if (index < 0) return 0;
+    const i = pos | 0;
+    if (i + 1 >= this.grains.size) return 0;
+    const offset = index * this.grains.size + i;
+    const pcm = this.grains.pcm;
+    return pcm[offset] + (pcm[offset+1] - pcm[offset]) * (pos-i);
+  }
+
+  onboardTexture(rpm, invFs) {
+    if (this.grainPhase >= 1) {
+      this.grainPhase -= 1;
+      this.startGrain(rpm);
+    }
+    const angle = this.grainPhase * Math.PI * .5;
+    this.grainPhase += invFs / this.grainHop;
+    const bank = this.grains;
+    const step = bank.rate * invFs;
+    let out = 0;
+    if (this.grainOld >= 0) {
+      out = Math.cos(angle) * this.grainOldGain * this.grainSample(this.grainOld, this.grainOldPos);
+      this.grainOldPos += step * clamp(rpm / bank.rpm[this.grainOld], .92, 1.08);
+    }
+    if (this.grainNew >= 0) {
+      out += Math.sin(angle) * this.grainNewGain * this.grainSample(this.grainNew, this.grainNewPos);
+      this.grainNewPos += step * clamp(rpm / bank.rpm[this.grainNew], .92, 1.08);
+    }
+    return out;
+  }
+
   resetStates() {
+    this.resetGrains();
     this.cylExhaustEnv.fill(0.0);
     this.cylExhaustFast.fill(0.0);
     this.cylBodyEnv.fill(0.0);
@@ -402,6 +665,16 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     }
   }
 
+  // Interpolate measured spectral magnitudes only. Every partial shares
+  // the continuous crank angle, including during throttle changes and shifts.
+  sampleOrders(table, rpm, out) {
+    let i = 1;
+    while (i < table.length - 1 && rpm > table[i][0]) i++;
+    const a = table[i-1], b = table[i];
+    const t = clamp((rpm - a[0]) / Math.max(1, b[0]-a[0]), 0, 1);
+    for (let k=0; k<4; k++) out[k] = a[k+1] + t*(b[k+1]-a[k+1]);
+  }
+
   process(_inputs, outputs, parameters) {
     const out = outputs[0];
     if (!out || out.length === 0) return true;
@@ -427,13 +700,19 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     const fxGain = clamp(parameters.fxGain[0], 0.0, 2.0);
     const isShifting = parameters.isShifting[0] > 0.5;
     const isDownshiftBlip = parameters.isDownshiftBlip[0] > 0.5;
-    const sampleOverrideMix = clamp(1.0 - parameters.useExternalEngineSamples[0], 0.0, 1.0);
+
 
     // Silence optimization when all outputs are muted
     if (engineGain <= 0.0005 && transGain <= 0.0005 && fxGain <= 0.0005) {
       outL.fill(0.0);
       if (outR !== outL) outR.fill(0.0);
       return true;
+    }
+
+    // Bypass oscillators, waveguides, generated shift FX and gearbox whine.
+    if (this.cfg.recording) {
+      return this.renderRecorded(outL, outR, fs, targetRpm, targetThrottle,
+        engineGain, isShifting && !isDownshiftBlip, Math.max(0,parameters.speedKmh[0]), transGain, fxGain);
     }
 
     // Block-rate telemetry derivative + throttle-lift gargle latch + filter sweeps
@@ -459,18 +738,19 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     const intakeCutoff = 540.0 + Math.pow(targetThrottle, 0.72) * 2900.0 + rpmNorm * 720.0;
     const intakeCenter = this.cfg.intakeHelmholtzHz * (0.85 + 0.34 * rpmNorm);
     const exhaustCenter = clamp(
-      this.cfg.exhaustFormantHz * (0.82 + 0.56 * rpmNorm + 0.08 * targetThrottle),
+      this.cfg.exhaustFormantHz * (0.82 + 0.62 * rpmNorm + 0.08 * targetThrottle),
       320.0,
-      2600.0
+      3600.0
     );
 
-    const crankGrowlLp = clamp(380.0 + rpmNorm * 340.0, 360.0, 720.0);
+    const exhaustEdge = this.cfg.vehicleId === "cadillac_v_series_r" ? 0.12 : 0;
+    const crankGrowlLp = clamp(420.0 + rpmNorm * 560.0, 400.0, 980.0);
     updateSvfCoeffs(this.crankGrowlSvf, crankGrowlLp, 0.85, fs);
     updateSvfCoeffs(this.intakeThrottleLpSvf, intakeCutoff, 0.78, fs);
     updateSvfCoeffs(this.intakeHelmholtzSvf, intakeCenter, 1.95, fs);
-    updateSvfCoeffs(this.exhaustWarmMidSvf, 380.0 + rpmNorm * 300.0, 1.15, fs);
+    updateSvfCoeffs(this.exhaustWarmMidSvf, 380.0 + rpmNorm * 340.0, 1.15, fs);
     updateSvfCoeffs(this.exhaustFormantSvf, exhaustCenter, this.cfg.exhaustFormantQ, fs);
-    updateSvfCoeffs(this.exhaustPeak2Svf, Math.min(3100.0, exhaustCenter * 1.65), 1.4, fs);
+    updateSvfCoeffs(this.exhaustPeak2Svf, Math.min(4200.0, exhaustCenter * 2.15), 1.3, fs);
     updateSvfCoeffs(this.valvetrainSvf, 3450.0 + rpmNorm * 1450.0, 1.55, fs);
 
     if (this.cfg.turboFactor > 0.02) {
@@ -496,6 +776,17 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
     const headerFb = this.cfg.headerFeedback;
     const collectorFb = this.cfg.collectorFeedback;
     const cylCount = this.cfg.cylinders;
+    const orders = this.cfg.orders;
+    const gains = this.orderGain;
+    if (orders) {
+      this.sampleOrders(orders.on, this.smoothRpm, this.orderOn);
+      this.sampleOrders(orders.off, this.smoothRpm, this.orderOff);
+      const follow = 1 - Math.exp(-128 / (fs * 0.035));
+      for (let k=0; k<4; k++) {
+        const target = this.orderOff[k] + targetThrottle * (this.orderOn[k] - this.orderOff[k]);
+        gains[k] += follow * (target - gains[k]);
+      }
+    }
     const angles = this.cfg.firingAnglesDeg;
     const banks = this.cfg.cylinderBanks;
     const sharpness = this.cfg.combustionSharpness;
@@ -543,17 +834,15 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
         sparkActive = 0.05;
       } else if (isShifting && !isDownshiftBlip) {
         sparkActive = 0.14;
-      } else if (curRpm >= this.cfg.redlineRpm * 0.985 && curThrot > 0.22) {
-        this.limiterPhase += (33.5 + this.nextRand01() * 5.0) * invFs;
-        if (this.limiterPhase >= 1.0) {
-          this.limiterPhase -= 1.0;
-          this.limiterHoldCut = this.nextRand01() < 0.62;
-        }
-        if (this.limiterHoldCut) sparkActive = 0.08;
+      } else if (curRpm > this.cfg.redlineRpm && curThrot > 0.22) {
+        // Match the drivetrain's progressive torque cut. Sustained top gear
+        // below redline must not generate an independent synthetic stutter.
+        const span = Math.max(1, this.cfg.limiterRpm - this.cfg.redlineRpm);
+        sparkActive = clamp(1 - (curRpm - this.cfg.redlineRpm) / span, 0, 1);
       }
 
-      // Advance 4-stroke 720-deg crankshaft phase with tiny organic mechanical flutter
-      const rpmFlutter = 1.0 + this.lpGasNoise * (0.015 * (1.0 - curRpmNorm * 0.45));
+      // Advance 4-stroke 720-deg crankshaft phase with microscopic mechanical variance (no wobble)
+      const rpmFlutter = 1.0 + this.lpGasNoise * (0.0015 * (1.0 - curRpmNorm * 0.45));
       const degPerSample = (curRpm * rpmFlutter * 360.0 * invFs) / 60.0;
       const prevDeg = this.crankDeg;
       let nextDeg = prevDeg + degPerSample;
@@ -569,8 +858,8 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
           : fireAngle >= prevDeg && fireAngle < nextDeg;
 
         if (fired) {
-          // Cycle-to-cycle combustion intensity variation + scavenging asymmetry (organic gargle)
-          const cycleVar = (0.82 + this.nextRand01() * 0.36) * this.cylScavengeWeight[c];
+          // Tight cycle-to-cycle combustion intensity variation (smooth idle, zero cycloidal pulsing)
+          const cycleVar = (0.98 + this.nextRand01() * 0.04) * this.cylScavengeWeight[c];
           const loadDrive = isDownshiftBlip
             ? 0.96
             : idleLobe + (1.0 - idleLobe) * Math.pow(curThrot, 0.66);
@@ -606,7 +895,7 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
         const body = this.cylBodyEnv[c];
         if (env > 0.0004 || raref > 0.0004 || body > 0.0004) {
           // Bipolar blowdown shock + negative scavenging rarefaction maintains strong AC punch across all RPMs
-          const bark = (env - 0.45 * raref) * sharpness * (1.0 + 0.55 * this.lpGasNoise);
+          const bark = (env - 0.45 * raref) * sharpness * (1.0 + 0.14 * this.lpGasNoise);
           const amp = (bark * 1.35 + body * 0.28) * this.cylEnergy[c];
           if (banks[c] === 0) bankSumL += amp;
           else bankSumR += amp;
@@ -622,18 +911,24 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
         }
       }
 
-      // Warm direct crank-order low-end growl & cam-overlap scavenging gargle
+      // Direct crank-order combustion harmonic body strictly locked to crank rotation
+      // (NO artificial 14-24 Hz sine AM LFO — eliminates cycloidal idle & rev-up wobble)
       const crankRad = (this.crankDeg * Math.PI) / 180.0;
-      this.camOverlapPhase += (14.0 + (1.0 - curRpmNorm) * 10.0) * invFs;
-      if (this.camOverlapPhase >= 1.0) this.camOverlapPhase -= 1.0;
-      const overlapLump = 0.78 + 0.22 * Math.sin(this.camOverlapPhase * TWO_PI);
+      const fireOrder = cylCount * 0.5;
+      const orderAngle = crankRad * fireOrder;
+      const h1 = Math.sin(orderAngle), h2 = Math.sin(2 * orderAngle + 0.25);
+      const h3 = Math.sin(3 * orderAngle), h4 = Math.sin(4 * orderAngle + 0.4);
+      const pressure = gains[0]*h1 + gains[1]*h2 + gains[2]*h3 + gains[3]*h4;
       const crankHarm =
-        0.48 * Math.sin(crankRad * 0.5) +
-        0.44 * Math.sin(crankRad) +
-        0.38 * Math.sin(crankRad * (cylCount * 0.5));
-      const growlRaw = processSvf(this.crankGrowlSvf, crankHarm * overlapLump).lp;
+        0.24 * Math.sin(crankRad * 0.5) +
+        0.42 * Math.sin(crankRad) +
+        0.58 * h1 +
+        (0.22 + 0.28 * curThrot) * h2 +
+        (0.14 + 0.24 * curThrot) * h3 +
+        (0.06 + 0.16 * curThrot * curRpmNorm) * h4;
+      const growlRaw = processSvf(this.crankGrowlSvf, crankHarm).lp;
       const crankGrowl =
-        growlRaw * (0.11 + curThrot * 0.58 + curRpmNorm * 0.22);
+        growlRaw * (0.20 + curThrot * 0.72 + curRpmNorm * 0.26);
 
       // Delayed ignition-cut exhaust bang / downshift overrun backfire inside collector waveguide
       let pipeExtraInjection = 0.0;
@@ -652,9 +947,11 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
         this.shiftBangEnv *= bangDecay;
       }
 
-      // Multi-sample bubbly exhaust gargle / burble state machine (post-lift & rolling coast)
+      // Multi-sample bubbly exhaust gargle / burble strictly on overrun decel or post-lift
+      // (NEVER triggers at steady idle or while revving up)
       const gargleActive =
-        (this.burbleHoldSamples > 0 || (curThrot < 0.22 && curRpm > this.cfg.idleRpm * 1.03)) &&
+        (this.burbleHoldSamples > 0 ||
+          (curThrot < 0.12 && dRpmPerSec < -140 && curRpmNorm > 0.16 && curSpeed > 8.0)) &&
         this.cfg.overrunCrackleGain > 0.05;
       if (gargleActive) {
         if (this.gargleTimerSamples <= 0) {
@@ -755,16 +1052,16 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
       const mainBark = processSvf(this.exhaustFormantSvf, rawExhaust).bp;
       const highRip = processSvf(this.exhaustPeak2Svf, rawExhaust).bp;
 
-      // Deep weighty boxer/engine growl low + thick chest mid + high-RPM metallic howl
-      const loadEffortBoost = 0.72 + curThrot * 0.48 + curRpmNorm * 0.30;
+      // Deep weighty engine growl low + thick chest mid + crisp upper-mid/high exhaust rip
+      const loadEffortBoost = 0.42 + Math.pow(curThrot, 0.55) * 0.95 + curRpmNorm * 0.34;
       const exhaustShaped =
-        (rawExhaust * (0.78 - turboFactor * 0.20) +
-          lowPunch * (0.62 + (1.0 - curRpmNorm) * 0.22) +
-          warmMid * (0.64 + curRpmNorm * 0.14) +
-          mainBark * (0.48 + curRpmNorm * 0.46) +
-          highRip * (Math.pow(curRpmNorm, 2.0) * 0.30)) *
+        (rawExhaust * (0.94 - turboFactor * 0.14) +
+          lowPunch * (0.62 + (1.0 - curRpmNorm) * 0.18) +
+          warmMid * (0.68 + curRpmNorm * 0.20) +
+          mainBark * (0.86 + curRpmNorm * 0.92) +
+          highRip * (1.02 + Math.pow(curRpmNorm, 1.15) * 2.40)) *
           loadEffortBoost +
-        crankGrowl * 0.88;
+        crankGrowl * 0.95 + (pressure * (0.055 + 0.26 * curThrot) + exhaustEdge * curThrot * (h3 + h4)) * sparkActive;
 
       // 6-ITB Airbox Induction Resonance behind driver's bulkhead
       const intakeFiltered = processSvf(this.intakeThrottleLpSvf, intakePulseSum * normCylScale).lp;
@@ -791,11 +1088,11 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
         turboSignal = spoolTone * turboFactor * (0.025 + curThrot * curRpmNorm * 0.09);
       }
 
+      // Keep combustion phase continuous through source gaps, throttle cuts and holds.
+      const texture = this.grains ? this.onboardTexture(curRpm, invFs) * sparkActive *
+        (0.13 + 0.55 * curThrot) : 0;
       const combinedEngine =
-        (exhaustShaped + intakeSignal + valveSignal + turboSignal) *
-        engineGain *
-        sampleOverrideMix *
-        1.05;
+        (exhaustShaped + intakeSignal + valveSignal + turboSignal + texture) * engineGain * 0.98;
 
       // --- 2. Driver's Eye Straight-Cut Sequential Transaxle & Final Drive ---
       let transSignal = 0.0;
@@ -810,10 +1107,10 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
         this.gearPhase += fMesh * invFs;
         if (this.gearPhase >= 1.0) this.gearPhase -= 1.0;
 
-        // 1x input shaft speed runout wobble gives authentic physical gear meshing imperfection
+        // Subtle 1x input shaft runout (3% max, zero cycloidal AM wobble)
         this.shaftPhase += Math.max(12.0, curRpm / 60.0) * invFs;
         if (this.shaftPhase >= 1.0) this.shaftPhase -= 1.0;
-        const runoutAm = 0.84 + 0.16 * Math.sin(this.shaftPhase * TWO_PI);
+        const runoutAm = 0.97 + 0.03 * Math.sin(this.shaftPhase * TWO_PI);
 
         const gAngle = this.gearPhase * TWO_PI;
         const spurWave =
@@ -861,8 +1158,10 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
         const bodyRes2 = processSvf(this.transBodySvf2, housingLow).bp;
         const transShaped = housingLow * 0.60 + bodyRes1 * 0.28 + bodyRes2 * 0.22;
 
-        const transMix = isCoast ? 0.31 : 0.24;
-        transSignal = transShaped * transGain * clutchFactor * shiftDuck * transMix;
+        const baseTransMix = isCoast ? 0.145 : 0.105;
+        // Real onboard WAV stems already contain authentic straight-cut whine;
+        // duck synthetic worklet whine tightly so we never double-whine!
+        transSignal = transShaped * transGain * clutchFactor * shiftDuck * baseTransMix;
       }
 
       // --- 3. Carbon Monocoque Road Rumble & Shift Dog-Ring/Pneumatic Transients ---
@@ -893,7 +1192,7 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
       }
 
       // --- 4. Driver's Eye Cockpit Bus + Mic Preamp Saturation + Helmet-Mic Tilt & Stereo Width ---
-      const bankDiffStereo = (hDelL - hDelR) * 0.036 * engineGain * sampleOverrideMix;
+      const bankDiffStereo = (hDelL - hDelR) * 0.036 * engineGain;
       const monoPre = combinedEngine + transSignal + roadSignal + shiftSignal;
 
       // Asymmetric onboard helmet-mic saturation + gentle post-tanh gain control
@@ -910,7 +1209,7 @@ class EnginePhysicsWorkletProcessor extends AudioWorkletProcessor {
       satL = satL * 0.90 + reflR * 0.11;
       satR = satR * 0.90 + reflL * 0.11;
 
-      // Helmet-mic acoustic roll-off (~4.1 kHz) smooths shrill upper digital fizz cleanly
+      // Gentle onboard mic air roll-off (~6.8 kHz) keeps combustion bite crisp without digital fizz
       const tiltedL = processSvf(this.micTiltLpSvfL, satL).lp;
       const tiltedR = processSvf(this.micTiltLpSvfR, satR).lp;
 

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "mercedes_w17_2026",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/mercedes_w17_2026/model.glb",
+  "bytes": 3910088,
+  "mb": 3.73,
+  "parts": 38,
+  "tris": 267690,
+  "images": 32,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.78,
+      0.364,
+      1.856
+    ],
+    "FR": [
+      0.78,
+      0.364,
+      1.856
+    ],
+    "RL": [
+      -0.738,
+      0.355,
+      -1.55
+    ],
+    "RR": [
+      0.738,
+      0.355,
+      -1.55
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.961,
+      0.0,
+      -2.293
+    ],
+    "max": [
+      0.961,
+      1.204,
+      3.107
+    ],
+    "size": [
+      1.921,
+      1.204,
+      5.4
+    ]
+  }
+}

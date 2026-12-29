@@ -1,0 +1,54 @@
+{
+  "vehicleId": "mercedes_amg_gt3_evo",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/mercedes_amg_gt3_evo/model.glb",
+  "bytes": 9514096,
+  "mb": 9.07,
+  "parts": 68,
+  "tris": 496613,
+  "images": 41,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.879,
+      0.348,
+      1.397
+    ],
+    "FR": [
+      0.879,
+      0.348,
+      1.397
+    ],
+    "RL": [
+      -0.882,
+      0.364,
+      -1.292
+    ],
+    "RR": [
+      0.882,
+      0.364,
+      -1.292
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.049,
+      0.0,
+      -2.359
+    ],
+    "max": [
+      1.049,
+      1.268,
+      2.391
+    ],
+    "size": [
+      2.098,
+      1.268,
+      4.75
+    ]
+  }
+}

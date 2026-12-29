@@ -1,0 +1,54 @@
+{
+  "vehicleId": "ferrari_499p",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/ferrari_499p/model.glb",
+  "bytes": 5361704,
+  "mb": 5.11,
+  "parts": 152,
+  "tris": 456278,
+  "images": 46,
+  "wheelParts": {
+    "FL": 5,
+    "FR": 5,
+    "RL": 6,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.819,
+      0.359,
+      1.724
+    ],
+    "FR": [
+      0.819,
+      0.359,
+      1.724
+    ],
+    "RL": [
+      -0.825,
+      0.364,
+      -1.441
+    ],
+    "RR": [
+      0.826,
+      0.364,
+      -1.441
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.034,
+      0.0,
+      -2.399
+    ],
+    "max": [
+      1.034,
+      1.25,
+      2.701
+    ],
+    "size": [
+      2.068,
+      1.25,
+      5.1
+    ]
+  }
+}

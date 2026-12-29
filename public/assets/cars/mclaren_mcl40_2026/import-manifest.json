@@ -1,0 +1,54 @@
+{
+  "vehicleId": "mclaren_mcl40_2026",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/mclaren_mcl40_2026/model.glb",
+  "bytes": 5507572,
+  "mb": 5.25,
+  "parts": 36,
+  "tris": 276844,
+  "images": 28,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.789,
+      0.362,
+      1.81
+    ],
+    "FR": [
+      0.789,
+      0.361,
+      1.81
+    ],
+    "RL": [
+      -0.749,
+      0.365,
+      -1.504
+    ],
+    "RR": [
+      0.749,
+      0.361,
+      -1.504
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.977,
+      0.0,
+      -2.269
+    ],
+    "max": [
+      0.977,
+      1.217,
+      3.131
+    ],
+    "size": [
+      1.955,
+      1.217,
+      5.4
+    ]
+  }
+}

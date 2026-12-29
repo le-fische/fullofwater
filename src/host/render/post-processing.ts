@@ -1,9 +1,9 @@
+import { ScreenLightingPass } from './screen-lighting';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { BloomPass } from './bloom';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GraphicsQualityPreset, getGraphicsPresetConfig } from './graphics-settings';
 
 export function computeSpeedBlurNorm(speedKmh: number): number {
@@ -14,10 +14,15 @@ export const CINEMATIC_GRADE_SHADER = {
   name: 'CinematicGradeShader',
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
-    uContrast: { value: 1.18 },
-    uShadowLift: { value: -0.028 },
+    tBloom: { value: null as THREE.Texture | null },
+    uBloomStrength: { value: 0.12 },
+    tLighting: { value: null as THREE.Texture | null },
+    tDepth: { value: null as THREE.Texture | null },
+    uClip: { value: new THREE.Vector2() },
+    uContrast: { value: 1.085 },
+    uShadowLift: { value: 0.002 },
     uTintColor: { value: new THREE.Color(1, 1, 1) },
-    uVignette: { value: 0.28 },
+    uVignette: { value: 0.17 },
     uSpeedNorm: { value: 0.0 },
     uMotionBlurScale: { value: 1.0 },
     uCenterMaskRadius: { value: 0.38 },
@@ -31,7 +36,9 @@ export const CINEMATIC_GRADE_SHADER = {
   `,
   fragmentShader: /* glsl */ `
     precision highp float;
-    uniform sampler2D tDiffuse;
+    uniform sampler2D tDiffuse, tLighting, tDepth, tBloom;
+    uniform float uBloomStrength;
+    uniform vec2 uClip;
     uniform float uContrast;
     uniform float uShadowLift;
     uniform vec3 uTintColor;
@@ -64,13 +71,19 @@ export const CINEMATIC_GRADE_SHADER = {
         hdr = accum / float(SAMPLES + 1);
       }
 
+      vec4 light = texture2D(tLighting,vUv);
+      float depth = texture2D(tDepth,vUv).r;
+      float eyeZ = uClip.x / (1. - depth * uClip.y);
+      float confidence = 1. - smoothstep(.035,.16,abs(light.a-eyeZ)/max(.1,eyeZ));
+      hdr = max(hdr + light.rgb * confidence, vec3(0.));
+      hdr += texture2D(tBloom,vUv).rgb * uBloomStrength;
       // Apply subtle time-of-day color balance tint in linear HDR
       hdr *= uTintColor;
 
-      // CSP / Pure-inspired crushed shadow floor & filmic S-curve contrast around 0.18 middle grey
+      // Keep dark cockpit materials legible while preserving contrast around middle grey.
       float lum = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
       float shadowMask = 1.0 - smoothstep(0.0, 0.35, lum);
-      hdr = max(vec3(0.0), hdr + uShadowLift * shadowMask);
+      hdr = max(vec3(0.0), hdr + uShadowLift * shadowMask + min(hdr,vec3(.018)) * shadowMask * .44);
 
       const float pivot = 0.18;
       vec3 safeColor = max(hdr, vec3(1e-5));
@@ -83,7 +96,9 @@ export const CINEMATIC_GRADE_SHADER = {
       float vig = clamp(1.0 - dot(vigDelta, vigDelta) * uVignette * 2.1, 0.45, 1.0);
       hdr *= vig;
 
-      gl_FragColor = vec4(hdr, baseSample.a);
+      gl_FragColor = vec4(hdr, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }
   `,
 };
@@ -94,9 +109,9 @@ export class PostProcessingPipeline {
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer;
   private renderPass: RenderPass;
-  private bloomPass: UnrealBloomPass;
+  private lighting: ScreenLightingPass;
+  private bloomPass: BloomPass;
   private gradePass: ShaderPass;
-  private outputPass: OutputPass;
 
   private currentPreset: GraphicsQualityPreset;
   private enabled = true;
@@ -104,14 +119,13 @@ export class PostProcessingPipeline {
   private width: number;
   private height: number;
   private pixelRatio: number;
-  private bloomWidth = 1;
-  private bloomHeight = 1;
 
   constructor(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
-    initialPreset: GraphicsQualityPreset = 'high'
+    initialPreset: GraphicsQualityPreset = 'high',
+    sun?: THREE.DirectionalLight
   ) {
     this.renderer = renderer;
     this.scene = scene;
@@ -121,7 +135,7 @@ export class PostProcessingPipeline {
     const size = renderer.getSize(new THREE.Vector2());
     this.width = Math.max(1, size.x || 1280);
     this.height = Math.max(1, size.y || 720);
-    this.pixelRatio = Math.max(1, renderer.getPixelRatio() || 1);
+    this.pixelRatio = Math.max(0.7, renderer.getPixelRatio() || 1);
 
     const config = getGraphicsPresetConfig(initialPreset);
     const isWebGL2 = Boolean(renderer.capabilities?.isWebGL2);
@@ -138,41 +152,52 @@ export class PostProcessingPipeline {
     );
     renderTarget.texture.name = 'HDR_MSAA_RenderTarget';
 
-    this.bloomWidth = Math.max(1, Math.floor(this.width * this.pixelRatio * 0.5));
-    this.bloomHeight = Math.max(1, Math.floor(this.height * this.pixelRatio * 0.5));
-
     this.composer = new EffectComposer(renderer, renderTarget);
+    this.composer.setPixelRatio(1);
     this.renderPass = new RenderPass(scene, camera);
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(this.bloomWidth, this.bloomHeight),
-      0.12,
-      0.40,
-      1.45
-    );
+    this.lighting = new ScreenLightingPass(scene, camera, sun);
+    this.bloomPass = new BloomPass();
     this.gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
-    this.outputPass = new OutputPass();
+    this.gradePass.needsSwap = false;
+    this.gradePass.uniforms.tBloom.value = this.bloomPass.texture;
 
     this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.lighting);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.gradePass);
-    this.composer.addPass(this.outputPass);
 
-    // Sync logical size + pixelRatio cleanly, then re-apply half-res dimensions to UnrealBloomPass
-    this.composer.setPixelRatio(this.pixelRatio);
-    this.composer.setSize(this.width, this.height);
-    this.applyHalfResBloomSize();
+    this.configureTargets();
+    // Each pass receives physical pixels and applies its own resolution scale.
+    this.resizeTargets();
 
     this.applyPreset(initialPreset);
   }
 
-  private applyHalfResBloomSize(): void {
-    this.bloomWidth = Math.max(1, Math.floor(this.width * this.pixelRatio * 0.5));
-    this.bloomHeight = Math.max(1, Math.floor(this.height * this.pixelRatio * 0.5));
-    this.bloomPass.setSize(this.bloomWidth, this.bloomHeight);
+  private resizeTargets(): void {
+    // Match WebGLRenderer's integer drawing buffer, including fractional DPR.
+    this.composer.setSize(
+      Math.max(1, Math.floor(this.width * this.pixelRatio)),
+      Math.max(1, Math.floor(this.height * this.pixelRatio))
+    );
+  }
+
+  private configureTargets(): void {
+    // No swaps. The last pass grades and tone-maps straight to the display.
+    const { readBuffer, writeBuffer } = this.composer;
+    readBuffer.depthTexture = new THREE.DepthTexture(readBuffer.width, readBuffer.height);
+    writeBuffer.depthBuffer = false;
+    writeBuffer.samples = 0;
+    this.gradePass.uniforms.tDepth.value = readBuffer.depthTexture;
+    this.gradePass.uniforms.tLighting.value = this.lighting.target.texture;
+  }
+
+  public getLightingResolution(): { width: number; height: number } {
+    const { width, height } = this.lighting.target;
+    return { width, height };
   }
 
   public getBloomResolution(): { width: number; height: number } {
-    return { width: this.bloomWidth, height: this.bloomHeight };
+    return this.bloomPass.resolution;
   }
 
   public getPreset(): GraphicsQualityPreset {
@@ -213,8 +238,15 @@ export class PostProcessingPipeline {
     const isWebGL2 = Boolean(this.renderer.capabilities?.isWebGL2);
     const nextSamples = isWebGL2 ? config.msaaSamples : 0;
 
+    if (this.enabled && !config.postProcessingEnabled) {
+      // Release dormant HDR/MSAA allocations while driving in Performance.
+      this.composer.readBuffer.dispose();
+      this.lighting.target.dispose();
+      this.bloomPass.releaseTargets();
+    }
     this.enabled = config.postProcessingEnabled;
     this.bloomPass.enabled = config.bloomEnabled;
+    this.lighting.setUltra(preset === 'ultra');
     this.gradePass.uniforms.uMotionBlurScale.value = config.motionBlurScale;
 
     if (config.postProcessingEnabled && nextSamples !== this.activeSamples) {
@@ -229,9 +261,8 @@ export class PostProcessingPipeline {
       );
       nextTarget.texture.name = 'HDR_MSAA_RenderTarget';
       this.composer.reset(nextTarget);
-      this.composer.setPixelRatio(this.pixelRatio);
-      this.composer.setSize(this.width, this.height);
-      this.applyHalfResBloomSize();
+      this.configureTargets();
+      this.resizeTargets();
     } else {
       this.activeSamples = nextSamples;
     }
@@ -262,14 +293,15 @@ export class PostProcessingPipeline {
   public setSize(width: number, height: number, pixelRatio: number): void {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
-    this.pixelRatio = Math.max(1, pixelRatio);
-    this.composer.setPixelRatio(this.pixelRatio);
-    this.composer.setSize(this.width, this.height);
-    this.applyHalfResBloomSize();
+    this.pixelRatio = Math.max(0.7, pixelRatio);
+    this.resizeTargets();
   }
 
   public render(): void {
     if (this.enabled) {
+      const { near, far } = this.camera;
+      this.gradePass.uniforms.uClip.value.set(near, 1 - near / far);
+      this.gradePass.uniforms.uBloomStrength.value = this.bloomPass.enabled ? this.bloomPass.strength : 0;
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -277,9 +309,9 @@ export class PostProcessingPipeline {
   }
 
   public dispose(): void {
+    this.lighting.dispose();
     this.bloomPass.dispose();
     this.gradePass.dispose();
-    this.outputPass.dispose();
     this.composer.dispose();
   }
 }

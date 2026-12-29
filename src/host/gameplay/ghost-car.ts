@@ -20,6 +20,9 @@ export interface GhostKeyframe {
 const TRACK_TERRAIN_VERSION: Record<string, number> = {
   spa_francorchamps: 2,
   monza: 2,
+  nordschleife: 2,
+  gp_strecke: 2,
+  '24h': 2,
 };
 
 function getExpectedTerrainVersion(trackId: string): number {

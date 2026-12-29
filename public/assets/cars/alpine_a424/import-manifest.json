@@ -1,0 +1,54 @@
+{
+  "vehicleId": "alpine_a424",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/alpine_a424/model.glb",
+  "bytes": 5822788,
+  "mb": 5.55,
+  "parts": 81,
+  "tris": 471685,
+  "images": 31,
+  "wheelParts": {
+    "FL": 6,
+    "FR": 6,
+    "RL": 6,
+    "RR": 6
+  },
+  "hubs": {
+    "FL": [
+      -0.794,
+      0.351,
+      1.715
+    ],
+    "FR": [
+      0.774,
+      0.352,
+      1.725
+    ],
+    "RL": [
+      -0.793,
+      0.363,
+      -1.442
+    ],
+    "RR": [
+      0.814,
+      0.363,
+      -1.432
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.013,
+      0.0,
+      -2.277
+    ],
+    "max": [
+      1.013,
+      1.202,
+      2.823
+    ],
+    "size": [
+      2.025,
+      1.202,
+      5.1
+    ]
+  }
+}

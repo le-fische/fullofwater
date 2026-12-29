@@ -38,6 +38,11 @@ export class Aerodynamics {
     return cls.includes('F1') || cls.includes('FORMULA') || Boolean(this.profile.activeAero);
   }
 
+  private isHypercarClass(): boolean {
+    const cls = (this.profile.class || '').toUpperCase();
+    return cls.includes('HYPERCAR') || cls.includes('GTP') || cls.includes('LMDH');
+  }
+
   /**
    * Adjusts rear wing angle of attack (0.0° Monza low-drag to 20.0° high-downforce).
    * Baseline homologation is 10.0°.
@@ -98,21 +103,29 @@ export class Aerodynamics {
     }
 
     const isF1 = this.isFormulaClass();
+    const isHypercar = !isF1 && this.isHypercarClass();
     const speedKmh = Math.abs(forwardSpeedMs) * 3.6;
     const activeFlapFrac = clamp(activeAero?.downforceReduction ?? 0, 0, 1);
     const cornerModeFactor = drsActive ? 0 : clamp(1.0 - activeFlapFrac / 0.25, 0, 1);
     let lowSpeedGainN = 0;
     if (isF1 && cornerModeFactor > 0.001) {
-      // Strong non-linear + low/medium-speed F1 Corner Mode aero gain tapering cleanly to 0 in X-Mode/DRS:
-      // +35% low/mid-speed ClA boost (60 -> 240 km/h) plus a progressive suction gain ramping 18 -> 70 km/h
-      // and tapering out 200 -> 350 km/h so high-speed v^2 takes over monotonically.
-      const lowMidClBoost = 1.0 + 0.28 * cornerModeFactor * clamp(1.0 - (speedKmh - 60) / 180, 0, 1);
+      // Calibrated F1 Corner Mode aero gain tapering cleanly to 0 in X-Mode/DRS:
+      // +15% low/mid-speed ClA boost (60 -> 240 km/h) plus a mild progressive suction gain
+      // ramping 18 -> 70 km/h and tapering out 200 -> 350 km/h so high-speed v^2 dominates.
+      const lowMidClBoost = 1.0 + 0.15 * cornerModeFactor * clamp(1.0 - (speedKmh - 60) / 180, 0, 1);
       clA *= lowMidClBoost;
 
       const rampIn = clamp((speedKmh - 18) / 52, 0, 1);
       const rampOut = clamp(1.0 - (speedKmh - 200) / 150, 0, 1);
       lowSpeedGainN =
-        this.profile.chassis.massKg * 9.81 * 0.64 * rampIn * rampOut * clamp(wingClFactor, 0.7, 1.4) * cornerModeFactor;
+        this.profile.chassis.massKg * 9.81 * 0.30 * rampIn * rampOut * clamp(wingClFactor, 0.7, 1.4) * cornerModeFactor;
+    } else if (isHypercar) {
+      // Mild low-speed ground-effect floor bite in hairpins & slow chicanes only;
+      // tapers completely to 0 by 145 km/h so medium and high-speed aero remain pure v^2.
+      const rampIn = clamp((speedKmh - 18) / 37, 0, 1);
+      const rampOut = clamp(1.0 - (speedKmh - 95) / 50, 0, 1);
+      lowSpeedGainN =
+        this.profile.chassis.massKg * 9.81 * 0.07 * rampIn * rampOut * clamp(wingClFactor, 0.7, 1.4);
     }
 
     if (slipstream && slipstream.strength > 0.001) {
@@ -129,9 +142,9 @@ export class Aerodynamics {
       0.54
     );
 
-    // Front diffuser stall guard: ground-effect F1 floors run cleanly down to 26 mm before stalling
-    const stallStartMm = isF1 ? 26 : 40;
-    const stallFloorMm = isF1 ? 18 : 28;
+    // Front diffuser stall guard: ground-effect F1 floors run cleanly down to 26 mm; Hypercars down to 30 mm
+    const stallStartMm = isF1 ? 26 : isHypercar ? 30 : 40;
+    const stallFloorMm = isF1 ? 18 : isHypercar ? 20 : 28;
     const frontStallFactor =
       frontHeightMm < stallStartMm
         ? clamp(0.78 + ((frontHeightMm - stallFloorMm) / Math.max(1, stallStartMm - stallFloorMm)) * 0.22, 0.78, 1.0)

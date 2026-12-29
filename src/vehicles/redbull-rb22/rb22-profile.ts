@@ -16,10 +16,10 @@ export const RB22_WRAP_BOUNDS: VehicleWrapBounds = {
 };
 
 export const RB22_CAMERA_OFFSETS = {
-  cockpitEye: [0, 0.37, 0.40] as [number, number, number],
+  cockpitEye: [0, 0.39, 0.36] as [number, number, number],
   tcamEye: [0, 0.78, -0.03] as [number, number, number],
   tcamLookPitchOffset: -2.2,
-  steeringWheelPos: [0, 0.200, 0.876] as [number, number, number],
+  steeringWheelPos: [0, 0.24, 0.84] as [number, number, number],
 };
 
 export const REDBULL_RB22_2026: VehicleCatalogEntry = {
@@ -81,14 +81,14 @@ export const REDBULL_RB22_2026: VehicleCatalogEntry = {
     front: {
       radiusM: 0.354,
       widthM: 0.28,
-      pacejkaLat: { B: 15.8, C: 1.9, D: 2.52, E: 0.95 },
-      pacejkaLong: { B: 16.5, C: 1.72, D: 2.46, E: 0.95 },
+      pacejkaLat: { B: 15.8, C: 1.9, D: 2.18, E: 0.95 },
+      pacejkaLong: { B: 16.5, C: 1.72, D: 2.20, E: 0.95 },
     },
     rear: {
       radiusM: 0.354,
       widthM: 0.375,
-      pacejkaLat: { B: 15.8, C: 1.9, D: 2.66, E: 0.95 },
-      pacejkaLong: { B: 16.5, C: 1.72, D: 2.60, E: 0.95 },
+      pacejkaLat: { B: 15.8, C: 1.9, D: 2.34, E: 0.95 },
+      pacejkaLong: { B: 16.5, C: 1.72, D: 2.34, E: 0.95 },
     },
   },
   steering: {
@@ -133,8 +133,8 @@ export const REDBULL_RB22_2026: VehicleCatalogEntry = {
   },
   aero: {
     dragCdA: 0.91,
-    downforceClA: 6.55,
-    aeroBalanceFront: 0.476,
+    downforceClA: 5.15,
+    aeroBalanceFront: 0.445,
     drs: {
       dragReduction: 0.44,
       downforceReduction: 0.44,
@@ -164,8 +164,8 @@ export const REDBULL_RB22_2026: VehicleCatalogEntry = {
   assists: {
     tractionControl: 0.0,
     abs: false,
-    stability: 0.3,
-    counterSteer: 0.28,
+    stability: 0.42,
+    counterSteer: 0.30,
     throttleRampS: 0.07,
     brakeRampS: 0.06,
   },

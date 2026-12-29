@@ -1,0 +1,54 @@
+{
+  "vehicleId": "racing_bulls_vcarb03_2026",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/racing_bulls_vcarb03_2026/model.glb",
+  "bytes": 2929232,
+  "mb": 2.79,
+  "parts": 171,
+  "tris": 275540,
+  "images": 12,
+  "wheelParts": {
+    "FL": 5,
+    "FR": 5,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.725,
+      0.405,
+      1.851
+    ],
+    "FR": [
+      0.725,
+      0.404,
+      1.851
+    ],
+    "RL": [
+      -0.7,
+      0.354,
+      -1.545
+    ],
+    "RR": [
+      0.7,
+      0.354,
+      -1.544
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.943,
+      0.0,
+      -2.293
+    ],
+    "max": [
+      0.943,
+      1.192,
+      3.107
+    ],
+    "size": [
+      1.886,
+      1.192,
+      5.4
+    ]
+  }
+}

@@ -483,10 +483,16 @@ async function testPhysicsActiveAeroAndErs(): Promise<void> {
 
     const c90 = runCornerCheck(90);
     const c120 = runCornerCheck(120);
-    assert(c90.maxLatG >= 3.3 && c90.minAxleFz > 1000, `90 km/h F1 cornering ${c90.maxLatG.toFixed(2)} G >= 3.3 G, planted (${Math.round(c90.minAxleFz)} N)`);
-    assert(c120.maxLatG >= 4.0 && c120.minAxleFz > 1000, `120 km/h F1 cornering ${c120.maxLatG.toFixed(2)} G >= 4.0 G, planted (${Math.round(c120.minAxleFz)} N)`);
+    assert(
+      c90.maxLatG >= 2.4 && c90.maxLatG <= 3.8 && c90.minAxleFz > 1000,
+      `90 km/h F1 cornering ${c90.maxLatG.toFixed(2)} G in [2.4, 3.8] G, planted (${Math.round(c90.minAxleFz)} N)`
+    );
+    assert(
+      c120.maxLatG >= 2.8 && c120.maxLatG <= 4.3 && c120.minAxleFz > 1000,
+      `120 km/h F1 cornering ${c120.maxLatG.toFixed(2)} G in [2.8, 4.3] G, planted (${Math.round(c120.minAxleFz)} N)`
+    );
 
-    // 5a-2. Monotonic High-Gain F1 Downforce Curve + Straight Mode Cut + Keyboard 260 km/h Flat-Out Authority
+    // 5a-2. Monotonic Calibrated 2026 F1 Downforce Curve (with upper caps) + Straight Mode Cut + Keyboard 260 km/h Sweeper
     const df60Z = v.aero.computeForces(60 / 3.6, false, undefined, { frontHeightMm: 46, rearHeightMm: 56 }, { dragReduction: 0, downforceReduction: 0, aeroBalanceDelta: 0 });
     const df100Z = v.aero.computeForces(100 / 3.6, false, undefined, { frontHeightMm: 46, rearHeightMm: 56 }, { dragReduction: 0, downforceReduction: 0, aeroBalanceDelta: 0 });
     const df140Z = v.aero.computeForces(140 / 3.6, false, undefined, { frontHeightMm: 46, rearHeightMm: 56 }, { dragReduction: 0, downforceReduction: 0, aeroBalanceDelta: 0 });
@@ -500,10 +506,10 @@ async function testPhysicsActiveAeroAndErs(): Promise<void> {
     const df200Kg = df200Z.totalDownforceN / 9.81;
     const df300Kg = df300Z.totalDownforceN / 9.81;
     const xCutRatio = df300X.totalDownforceN / df300Z.totalDownforceN;
-    assert(df60Kg >= 500, `60 km/h F1 downforce ${df60Kg.toFixed(0)} kg >= 500 kg`);
-    assert(df100Kg >= 820, `100 km/h F1 downforce ${df100Kg.toFixed(0)} kg >= 820 kg`);
-    assert(df200Kg >= 1750, `200 km/h F1 downforce ${df200Kg.toFixed(0)} kg >= 1750 kg`);
-    assert(df300Kg >= 2900, `300 km/h F1 downforce ${df300Kg.toFixed(0)} kg >= 2900 kg`);
+    assert(df60Kg >= 240 && df60Kg <= 420, `60 km/h F1 downforce ${df60Kg.toFixed(0)} kg in [240, 420] kg`);
+    assert(df100Kg >= 420 && df100Kg <= 650, `100 km/h F1 downforce ${df100Kg.toFixed(0)} kg in [420, 650] kg`);
+    assert(df200Kg >= 1050 && df200Kg <= 1550, `200 km/h F1 downforce ${df200Kg.toFixed(0)} kg in [1050, 1550] kg`);
+    assert(df300Kg >= 2000 && df300Kg <= 2650, `300 km/h F1 downforce ${df300Kg.toFixed(0)} kg in [2000, 2650] kg`);
     assert(
       df60Kg < df100Kg && df100Kg < df140Kg && df140Kg < df200Kg && df200Kg < df300Kg,
       `Monotonic F1 downforce growth (${df60Kg.toFixed(0)} < ${df100Kg.toFixed(0)} < ${df140Kg.toFixed(0)} < ${df200Kg.toFixed(0)} < ${df300Kg.toFixed(0)} kg)`
@@ -533,7 +539,41 @@ async function testPhysicsActiveAeroAndErs(): Promise<void> {
         minKbFz = Math.min(minKbFz, v.wheels[0].normalForce + v.wheels[1].normalForce, v.wheels[2].normalForce + v.wheels[3].normalForce);
       }
     }
-    assert(maxKbLatG >= 5.5 && minKbFz > 1000, `260 km/h keyboard flat-out sweeper ${maxKbLatG.toFixed(2)} G >= 5.5 G (${Math.round(minKbFz)} N)`);
+    assert(
+      maxKbLatG >= 4.3 && maxKbLatG <= 6.4 && minKbFz > 1000,
+      `260 km/h keyboard flat-out sweeper ${maxKbLatG.toFixed(2)} G in [4.3, 6.4] G (${Math.round(minKbFz)} N)`
+    );
+
+    // 5a-2b. F1 class parity check (Ferrari SF-26 & Cadillac MAC-26 match RB22 aero/power/handling)
+    for (const peerId of ['ferrari_sf26_2026', 'cadillac_mac26_2026'] as const) {
+      const peer = VehicleRegistry.getVehicle(peerId);
+      assert(peer.aero.downforceClA === entry.aero.downforceClA, `${peerId} downforceClA matches RB22`);
+      assert(peer.aero.dragCdA === entry.aero.dragCdA, `${peerId} dragCdA matches RB22`);
+      assert(peer.aero.aeroBalanceFront === entry.aero.aeroBalanceFront, `${peerId} aeroBalanceFront matches RB22`);
+      assert(peer.specs.powerPS === entry.specs.powerPS, `${peerId} powerPS matches RB22`);
+      const pv = new RaycastVehicle(pw.world, pw.rapier, peer, { x: 0, y: 0.55, z: 0 }, 0);
+      pv.setReverseLock(true);
+      for (let i = 0; i < 60; i++) { pv.step(dt, 0, 0, 0, false, 'keyboard', 0); pw.step(); }
+      pv.setRollingVelocity({ x: 0, y: 0, z: 120 / 3.6 }, 3, 10000);
+      let pLat = 0;
+      for (let i = 0; i < 360; i++) {
+        const thr = pv.getTelemetry().speedKmh < 120 ? 0.85 : 0.25;
+        pv.step(dt, 1.0, thr, 0, false, 'keyboard', 0);
+        pw.step();
+        if (i > 90) {
+          const lv = pv.chassisBody.linvel();
+          const av = pv.chassisBody.angvel();
+          const rot = pv.chassisBody.rotation();
+          const vf = lv.x * (2 * (rot.x * rot.z + rot.w * rot.y)) + lv.z * (1 - 2 * (rot.x * rot.x + rot.y * rot.y));
+          pLat = Math.max(pLat, Math.abs(vf * av.y) / 9.81);
+        }
+      }
+      assert(
+        Math.abs(pLat - c120.maxLatG) < 0.05,
+        `${peerId} 120 km/h cornering (${pLat.toFixed(2)} G) matches RB22 (${c120.maxLatG.toFixed(2)} G)`
+      );
+      pv.dispose();
+    }
 
     // 5a-3. Keyboard 100% Brake + Turn Trail-Braking Front-Lock Relief
     v.respawn(0, 0.55, 0, 0);
@@ -679,8 +719,13 @@ function testLiveryCockpitAndVisuals(): void {
   assert(bodyMesh.material === origBodyMat, 'Factory livery preserves original Sketchfab material');
   assert(decalMain.visible && decalNum3.visible, 'Factory decals remain visible on #3');
 
-  // Custom wrap hides factory decals & applies RB22_WRAP_BOUNDS
-  VehicleModelAdapter.applyLivery(root, RB22_LIVERIES[2], paintMat, calMat, rimMat, endMat, '3', RB22_WRAP_BOUNDS);
+  // Factory-only rule: RB22 ships exclusively authentic Oracle Red Bull Racing liveries (#3 and #6)
+  assert(RB22_LIVERIES.length === 2, 'RB22 ships exactly 2 authentic factory liveries (#3 and #6)');
+  assert(RB22_LIVERIES.every((l) => l.preserveOriginalTextures), 'All RB22 liveries preserve original factory textures');
+
+  // Custom wrap test (synthesized theme) hides factory decals & applies RB22_WRAP_BOUNDS
+  const testWrap = { ...RB22_LIVERIES[0], id: 'rb22_test_wrap', preserveOriginalTextures: false };
+  VehicleModelAdapter.applyLivery(root, testWrap, paintMat, calMat, rimMat, endMat, '3', RB22_WRAP_BOUNDS);
   assert(bodyMesh.material === paintMat, 'Custom wrap binds StandardWrapMapper paintMaterial');
   assert(!decalMain.visible && !decalNum3.visible, 'Custom wrap hides factory decals');
 
@@ -699,7 +744,7 @@ function testLiveryCockpitAndVisuals(): void {
   const clonedInstance = cloneVehicleModel(RB22_VEHICLE_ID, root as THREE.Group)!;
   assert(Boolean(clonedInstance), 'cloneVehicleModel returns cloned RB22 instance');
   VehicleModelAdapter.applyLivery(clonedInstance, RB22_LIVERIES[0], paintMat, calMat, rimMat, endMat, '3', RB22_WRAP_BOUNDS);
-  VehicleModelAdapter.applyLivery(clonedInstance, RB22_LIVERIES[2], paintMat, calMat, rimMat, endMat, '3', RB22_WRAP_BOUNDS);
+  VehicleModelAdapter.applyLivery(clonedInstance, testWrap, paintMat, calMat, rimMat, endMat, '3', RB22_WRAP_BOUNDS);
   VehicleModelAdapter.applyLivery(clonedInstance, RB22_LIVERIES[0], paintMat, calMat, rimMat, endMat, '3', RB22_WRAP_BOUNDS);
   const clonedBody = clonedInstance.getObjectByName('rb22_chassis_paint') as THREE.Mesh;
   assert(
@@ -756,8 +801,8 @@ function testLiveryCockpitAndVisuals(): void {
   const pulseB = tailMat.emissiveIntensity;
   assert(pulseA > 3.0 && pulseB < 1.0, `4 Hz FIA rear harvest LED flashes (${pulseA} -> ${pulseB})`);
 
-  // 4. Expanded RB22 Presets & Custom 4-Color Studio Livery Wrap + Factory Restore Cycle
-  assert(RB22_LIVERIES.length >= 10, `Expanded RB22 livery presets (${RB22_LIVERIES.length} >= 10)`);
+  // 4. Factory-only RB22 Presets & Custom Wrapper Restoration Safety Check
+  assert(RB22_LIVERIES.length === 2, `Factory-only RB22 livery presets (${RB22_LIVERIES.length} === 2)`);
   const customWrap = buildCustomLiveryTheme(
     {
       primaryColor: '#0f172a',

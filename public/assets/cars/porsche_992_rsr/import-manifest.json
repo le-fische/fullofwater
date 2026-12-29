@@ -1,0 +1,54 @@
+{
+  "vehicleId": "porsche_911_rsr_19_992",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/porsche_992_rsr/model.glb",
+  "bytes": 3993332,
+  "mb": 3.81,
+  "parts": 147,
+  "tris": 488184,
+  "images": 35,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.82,
+      0.33,
+      1.391
+    ],
+    "FR": [
+      0.81,
+      0.33,
+      1.391
+    ],
+    "RL": [
+      -0.8,
+      0.344,
+      -1.047
+    ],
+    "RR": [
+      0.803,
+      0.344,
+      -1.047
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.993,
+      0.0,
+      -2.18
+    ],
+    "max": [
+      0.993,
+      1.215,
+      2.44
+    ],
+    "size": [
+      1.986,
+      1.215,
+      4.62
+    ]
+  }
+}

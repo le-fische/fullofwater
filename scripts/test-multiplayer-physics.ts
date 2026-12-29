@@ -93,6 +93,34 @@ async function runMultiplayerPhysicsTests(): Promise<void> {
       await (lobby as any).initiatePeerConnection('PEER_CONTACT_1');
       lobby.updateLobbyConfig({ collisionEnabled: true });
       const bodiesAfter = world.bodies.len();
+      const receiver=new WebRTCMultiplayerLobby(new THREE.Scene());
+      const a=lobby as any, b=receiver as any;
+      a.localPeerId='A';
+      b.localPeerId='PEER_CONTACT_1';
+      b.lobbyConfig.collisionEnabled=true;
+      await b.initiatePeerConnection('A');
+      const outgoing=a.peers.get('PEER_CONTACT_1'), incoming=b.peers.get('A');
+      const sent:string[]=[];
+      outgoing.dc.send=(data:string)=>sent.push(data);
+      const first=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setLinvel(30,0,0));
+      const second=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,0,4.3));
+      first.setLinvel({x:0,y:0,z:18},true);
+      const remote=makePeer('PEER_CONTACT_1',0,0,4.3,0,0,0);
+      lobby.prepareContacts(first,[remote]);
+      resolvePeerVehicleContacts(first,[remote],dt);
+      assert(sent.length>0,'Owner emits reciprocal contact');
+      for(const data of sent) incoming.dc.onmessage({data});
+      const other=makePeer('A',0,0,0,0,18,64.8);
+      receiver.prepareContacts(second,[other]);
+      resolvePeerVehicleContacts(second,[other],dt);
+      assert(second.linvel().z>0 && Math.abs(first.linvel().z+second.linvel().z-18)<.001,
+        'Two clients conserve horizontal momentum without applying a duplicate impulse');
+      const speed=second.linvel().z;
+      incoming.dc.onmessage({data:sent[0]});
+      receiver.prepareContacts(second,[other]);
+      assert(second.linvel().z===speed && receiver.lastIncident?.fault==='peer','Reject replay and identify rear-end striker');
+      world.removeRigidBody(first);
+      world.removeRigidBody(second);
 
       assert(lobby.lobbyConfig.collisionEnabled === true, 'Contact mode can be enabled on WebRTCMultiplayerLobby');
       assert(

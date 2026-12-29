@@ -1,3 +1,4 @@
+import { addWaterDetail } from './water';
 import * as THREE from 'three';
 import { SplinePoint } from '../streaming/centerline';
 import { DemGrid, isInsidePolygon, sampleDem } from '../../common/circuit-registry';
@@ -69,11 +70,19 @@ export class CircuitArchitecture {
     this.buildStartLightGantry(samples, features, trackside);
     this.buildEndurancePitComplex(samples, sampleGround, features);
     this.buildMarshalLightPanels(samples, sampleGround, features);
+    this.buildKmMarkers(samples, sampleGround, features);
     this.buildStreamCulvert(samples, sampleGround, features);
     this.buildLandmarks(samples, sampleGround, features);
     this.buildStadiumFloodlightTowers(samples, sampleGround, features, trackside);
 
-    if (features.circuitId === 'spa_francorchamps') {
+    if (
+      features.circuitId === 'spa_francorchamps' ||
+      features.circuitId === 'monza' ||
+      features.circuitId === 'red_bull_ring' ||
+      features.circuitId === 'gp_strecke' ||
+      features.circuitId === 'nordschleife' ||
+      features.circuitId === '24h'
+    ) {
       this.phase5LodStats = {
         grandstandLodTiers: 3,
         treeLodTiers: 3,
@@ -98,12 +107,25 @@ export class CircuitArchitecture {
       ...mergeStaticGroupByMaterial(this.group, {
         skip,
         namePrefix: `${options.features.circuitId}_Arch_Merged`,
+        batchCells: options.features.circuitId==='spa_francorchamps',
       })
     );
-    if (features.circuitId === 'spa_francorchamps') {
+    const acArchTag =
+      features.circuitId === 'spa_francorchamps'
+        ? '1WALL_SPA_ARCH_'
+        : features.circuitId === 'monza'
+          ? '1WALL_MONZA_ARCH_'
+          : features.circuitId === 'red_bull_ring'
+            ? '1WALL_RBR_ARCH_'
+            : features.circuitId === 'gp_strecke' ||
+                features.circuitId === 'nordschleife' ||
+                features.circuitId === '24h'
+              ? '1WALL_NURB_ARCH_'
+              : null;
+    if (acArchTag) {
       this.group.traverse((obj) => {
         if (obj instanceof THREE.Mesh && !obj.userData.acCollisionName) {
-          obj.userData.acCollisionName = `1WALL_SPA_ARCH_${obj.name || 'PART'}`;
+          obj.userData.acCollisionName = `${acArchTag}${obj.name || 'PART'}`;
         }
       });
     }
@@ -1222,16 +1244,16 @@ export class CircuitArchitecture {
 
       const hTan = new THREE.Vector3(sp.tangent.x, 0, sp.tangent.z).normalize();
       const outDir = new THREE.Vector3(-hTan.z * sideSign, 0, hTan.x * sideSign).normalize();
-      const lat = new THREE.Vector3().crossVectors(up, hTan).normalize();
+      // Complete a right-handed frame. A reflection cannot be encoded by a quaternion.
       const bayQuat = new THREE.Quaternion().setFromRotationMatrix(
-        new THREE.Matrix4().makeBasis(outDir, up, hTan)
+        new THREE.Matrix4().makeBasis(outDir, up, outDir.clone().cross(up))
       );
-      void lat;
 
       // Guarantee front face clears every pit-exit roadway node by >= 2.2m
       let frontOff = cfg.frontOffsetFromTrackM;
       for (const wp of pitNodes) {
-        if (Math.abs(wp.trackDistM - distM) <= 18.0) {
+        const along = (wp.x - sp.position.x) * hTan.x + (wp.z - sp.position.z) * hTan.z;
+        if (Math.abs(along) <= bayLen * 0.51 + 6 && Math.abs(wp.trackDistM - distM) < 80) {
           const dLat = (wp.x - sp.position.x) * outDir.x + (wp.z - sp.position.z) * outDir.z;
           const req = dLat + wp.widthM * 0.5 + 2.2;
           if (req > frontOff) frontOff = req;
@@ -1440,6 +1462,7 @@ export class CircuitArchitecture {
       metalness: 0.35,
       envMapIntensity: 0.20,
     });
+    addWaterDetail(waterMat);
     this.materials.push(concreteMat, boreMat, rockMat, waterMat);
 
     const w = cfg.widthM ?? 8.5;
@@ -1671,9 +1694,257 @@ export class CircuitArchitecture {
         bank.rotation.y = yaw;
         bank.rotation.z = 0.58;
         this.group.add(bank);
+      } else if (lm.type === 'rbr_bull_monument') {
+        // Stylized architectural "Bull of Spielberg" monument on infield stone plinth
+        const stoneMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.90, metalness: 0.05 });
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.42, metalness: 0.72 });
+        const bullMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.36, metalness: 0.82 });
+        const hornMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.38, metalness: 0.45 });
+        this.materials.push(stoneMat, steelMat, bullMat, hornMat);
+
+        const monument = new THREE.Group();
+        monument.name = 'rbr_bull_monument';
+        monument.position.set(px, py, pz);
+        monument.rotation.y = yaw;
+
+        const plinthGeo = new THREE.BoxGeometry(16.0, 2.2, 7.5);
+        const archGeo = new THREE.TorusGeometry(6.8, 0.48, 8, 20, Math.PI);
+        const torsoGeo = new THREE.BoxGeometry(8.2, 3.2, 3.0);
+        const chestGeo = new THREE.BoxGeometry(4.0, 3.9, 3.5);
+        const headGeo = new THREE.BoxGeometry(2.8, 2.2, 2.4);
+        const legGeo = new THREE.BoxGeometry(1.15, 2.6, 1.05);
+        const hornGeo = new THREE.ConeGeometry(0.42, 2.8, 6);
+        this.geometries.push(plinthGeo, archGeo, torsoGeo, chestGeo, headGeo, legGeo, hornGeo);
+
+        const plinth = new THREE.Mesh(plinthGeo, stoneMat);
+        plinth.position.y = 1.1;
+        monument.add(plinth);
+
+        const arch = new THREE.Mesh(archGeo, steelMat);
+        arch.position.set(0, 2.1, -0.4);
+        monument.add(arch);
+
+        const torso = new THREE.Mesh(torsoGeo, bullMat);
+        torso.position.set(-0.4, 5.8, 0);
+        torso.rotation.z = 0.06;
+        monument.add(torso);
+
+        const chest = new THREE.Mesh(chestGeo, bullMat);
+        chest.position.set(2.4, 6.2, 0);
+        chest.rotation.z = -0.10;
+        monument.add(chest);
+
+        const head = new THREE.Mesh(headGeo, bullMat);
+        head.position.set(5.1, 6.1, 0);
+        head.rotation.z = -0.28;
+        monument.add(head);
+
+        for (const [lx, lz] of [[-3.3, -1.0], [-3.3, 1.0], [2.8, -1.1], [2.8, 1.1]] as Array<[number, number]>) {
+          const leg = new THREE.Mesh(legGeo, bullMat);
+          leg.position.set(lx, 3.5, lz);
+          monument.add(leg);
+        }
+
+        for (const hz of [-1.15, 1.15]) {
+          const horn = new THREE.Mesh(hornGeo, hornMat);
+          horn.position.set(5.7, 7.6, hz);
+          horn.rotation.set(hz < 0 ? -0.35 : 0.35, 0, -0.95);
+          monument.add(horn);
+        }
+
+        this.group.add(monument);
+      } else if (lm.type === 'nurburg_castle') {
+        // Authentic hilltop medieval Nürburg Castle perched on the ~678m basalt peak
+        const basaltMat = new THREE.MeshStandardMaterial({ color: 0x4b4a46, roughness: 0.94, metalness: 0.04 });
+        const stoneMat = new THREE.MeshStandardMaterial({ color: 0x736f68, roughness: 0.92, metalness: 0.03 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: 0x8f8a80, roughness: 0.90, metalness: 0.04 });
+        const roofSlateMat = new THREE.MeshStandardMaterial({ color: 0x333942, roughness: 0.85, metalness: 0.10 });
+        this.materials.push(basaltMat, stoneMat, trimMat, roofSlateMat);
+
+        const castle = new THREE.Group();
+        castle.name = 'nurburg_castle';
+        const groundY = sampleGround(px, pz, 675.0);
+        castle.position.set(px, groundY, pz);
+        castle.rotation.y = yaw;
+
+        // Deep basalt foundation plinth (-18m skirt so zero air gaps on the steep peak)
+        const plinthGeo = new THREE.CylinderGeometry(28.0, 36.0, 22.0, 12);
+        const keepGeo = new THREE.CylinderGeometry(5.8, 6.4, 23.0, 16);
+        const parapetGeo = new THREE.CylinderGeometry(6.4, 6.1, 2.2, 16);
+        const wallSegGeo = new THREE.BoxGeometry(19.0, 9.5, 2.4);
+        const towerGeo = new THREE.CylinderGeometry(3.2, 3.6, 13.5, 10);
+        const turretCapGeo = new THREE.ConeGeometry(3.7, 5.2, 10);
+        const gableGeo = new THREE.BoxGeometry(14.0, 8.0, 6.5);
+        this.geometries.push(plinthGeo, keepGeo, parapetGeo, wallSegGeo, towerGeo, turretCapGeo, gableGeo);
+
+        const plinth = new THREE.Mesh(plinthGeo, basaltMat);
+        plinth.position.y = -7.0;
+        castle.add(plinth);
+
+        const keep = new THREE.Mesh(keepGeo, stoneMat);
+        keep.position.set(0, 14.5, 0);
+        castle.add(keep);
+
+        const parapet = new THREE.Mesh(parapetGeo, trimMat);
+        parapet.position.set(0, 26.8, 0);
+        castle.add(parapet);
+
+        // Octagonal outer curtain wall + 4 corner watchtowers
+        for (let k = 0; k < 8; k++) {
+          const ang = (k / 8) * Math.PI * 2;
+          const r = 21.5;
+          const wall = new THREE.Mesh(wallSegGeo, stoneMat);
+          wall.position.set(Math.sin(ang) * r, 7.0, Math.cos(ang) * r);
+          wall.rotation.y = ang;
+          castle.add(wall);
+          if (k % 2 === 0) {
+            const tw = new THREE.Mesh(towerGeo, trimMat);
+            tw.position.set(Math.sin(ang + 0.39) * (r + 1.5), 8.8, Math.cos(ang + 0.39) * (r + 1.5));
+            castle.add(tw);
+            if (k === 0 || k === 4) {
+              const cap = new THREE.Mesh(turretCapGeo, roofSlateMat);
+              cap.position.set(tw.position.x, 18.0, tw.position.z);
+              castle.add(cap);
+            }
+          }
+        }
+
+        // Ruined inner palas hall gable
+        const hall = new THREE.Mesh(gableGeo, trimMat);
+        hall.position.set(-9.0, 6.5, 6.0);
+        hall.rotation.y = 0.45;
+        castle.add(hall);
+
+        this.group.add(castle);
+      } else if (lm.type === 'nurburgring_tuv_tower') {
+        // Iconic octagonal TÜV Rheinland observation tower at GP Start-Ziel / Castrol-S
+        const concMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.78, metalness: 0.12 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.18, metalness: 0.78 });
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.65 });
+        this.materials.push(concMat, glassMat, steelMat);
+
+        const tower = new THREE.Group();
+        tower.name = 'nurburgring_tuv_tower';
+        const groundY = sampleGround(px, pz, samples[0].position.y);
+        tower.position.set(px, groundY, pz);
+        tower.rotation.y = yaw;
+
+        const baseGeo = new THREE.CylinderGeometry(8.2, 9.2, 16.0, 8);
+        const coreGeo = new THREE.CylinderGeometry(5.6, 6.2, 26.0, 8);
+        const glassDeckGeo = new THREE.CylinderGeometry(8.8, 7.6, 7.5, 8);
+        const crownGeo = new THREE.CylinderGeometry(9.4, 9.0, 2.2, 8);
+        const mastGeo = new THREE.CylinderGeometry(0.28, 0.42, 10.0, 8);
+        this.geometries.push(baseGeo, coreGeo, glassDeckGeo, crownGeo, mastGeo);
+
+        const base = new THREE.Mesh(baseGeo, concMat);
+        base.position.y = -2.0; // -10m skirt into terrain
+        const core = new THREE.Mesh(coreGeo, concMat);
+        core.position.y = 14.0;
+        const deck = new THREE.Mesh(glassDeckGeo, glassMat);
+        deck.position.y = 26.5;
+        const crown = new THREE.Mesh(crownGeo, steelMat);
+        crown.position.y = 31.3;
+        const mast = new THREE.Mesh(mastGeo, steelMat);
+        mast.position.y = 37.0;
+        tower.add(base, core, deck, crown, mast);
+
+        this.group.add(tower);
       }
       void isInsidePolygon;
     }
+  }
+
+  private buildKmMarkers(
+    samples: SplinePoint[],
+    sampleGround: (x: number, z: number, fb: number) => number,
+    features: CircuitFeatures
+  ): void {
+    const markers = features.kmMarkers;
+    if (!markers || markers.length === 0) return;
+
+    const postGeo = new THREE.BoxGeometry(0.08, 1.45, 0.08);
+    const boardGeo = new THREE.PlaneGeometry(0.62, 0.48);
+    const backGeo = new THREE.BoxGeometry(0.64, 0.50, 0.04);
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.65, metalness: 0.55 });
+    const backMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.25 });
+    this.geometries.push(postGeo, boardGeo, backGeo);
+    this.materials.push(postMat, backMat);
+
+    const postsMesh = new THREE.InstancedMesh(postGeo, postMat, markers.length);
+    const backsMesh = new THREE.InstancedMesh(backGeo, backMat, markers.length);
+    postsMesh.name = `${features.circuitId}_KmMarker_Posts`;
+    backsMesh.name = `${features.circuitId}_KmMarker_Backs`;
+
+    const dummy = new THREE.Object3D();
+    const fallbackSignMat =
+      typeof document === 'undefined'
+        ? new THREE.MeshBasicMaterial({ color: 0xf1f5f9, side: THREE.DoubleSide })
+        : null;
+    if (fallbackSignMat) this.materials.push(fallbackSignMat);
+
+    const n = samples.length;
+    for (let i = 0; i < markers.length; i++) {
+      const m = markers[i];
+      const sp = this.sampleAtDist(samples, m.distanceM);
+      if (!sp) continue;
+      const idx = Math.max(0, Math.min(n - 1, samples.indexOf(sp)));
+      const fwd = sp.tangent.clone().normalize();
+      const driverLeft = new THREE.Vector3(fwd.z, 0, -fwd.x).normalize();
+      // driver-LEFT (+b) uses features.rightBarrierM; driver-RIGHT (-b) uses features.leftBarrierM
+      const barOff = m.driverSide === 'right' ? (features.leftBarrierM[idx] ?? 6.5) : (features.rightBarrierM[idx] ?? 6.5);
+      const sideSign = m.driverSide === 'left' ? 1 : -1;
+      const lat = barOff + 0.85;
+      const px = sp.position.x + driverLeft.x * sideSign * lat;
+      const pz = sp.position.z + driverLeft.z * sideSign * lat;
+      const py = sampleGround(px, pz, sp.position.y);
+      const faceYaw = Math.atan2(-fwd.x, -fwd.z);
+
+      dummy.position.set(px, py + 0.55, pz);
+      dummy.rotation.set(0, faceYaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      postsMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(px, py + 1.15, pz);
+      dummy.rotation.set(0, faceYaw, 0);
+      dummy.updateMatrix();
+      backsMesh.setMatrixAt(i, dummy.matrix);
+
+      let mat: THREE.MeshBasicMaterial;
+      if (fallbackSignMat) {
+        mat = fallbackSignMat;
+      } else {
+        const cv = document.createElement('canvas');
+        cv.width = 128;
+        cv.height = 96;
+        const ctx = cv.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#f2f4f7';
+          ctx.fillRect(0, 0, 128, 96);
+          ctx.strokeStyle = '#181a1f';
+          ctx.lineWidth = 6;
+          ctx.strokeRect(4, 4, 120, 88);
+          ctx.fillStyle = '#111827';
+          ctx.font = 'bold 54px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(m.kmLabel, 64, 52);
+        }
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        this.textures.push(tex);
+        mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+        this.materials.push(mat);
+      }
+      const board = new THREE.Mesh(boardGeo, mat);
+      board.position.set(px, py + 1.15, pz);
+      board.position.addScaledVector(fwd, -0.032);
+      board.rotation.y = faceYaw;
+      this.group.add(board);
+    }
+    postsMesh.instanceMatrix.needsUpdate = true;
+    backsMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(postsMesh, backsMesh);
   }
 
   private buildStadiumFloodlightTowers(
@@ -1781,7 +2052,8 @@ export class CircuitArchitecture {
       }
     }
     this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.geometry && !disposedGeos.has(obj.geometry)) {
+      if (obj instanceof THREE.BatchedMesh) obj.dispose();
+      else if (obj instanceof THREE.Mesh && obj.geometry && !disposedGeos.has(obj.geometry)) {
         obj.geometry.dispose();
         disposedGeos.add(obj.geometry);
       }

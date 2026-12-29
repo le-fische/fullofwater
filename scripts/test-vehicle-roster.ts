@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { CAR_CONTENT } from '../src/common/content-registry';
+import { vehiclePreservesOriginalTextures } from '../src/host/render/livery-system';
 import { VehicleRegistry } from '../src/common/vehicle-registry';
 import { getVehicleBoPOverlays, resolveVehicleProfile } from '../src/common/vehicle-bop';
 import { PhysicsWorld } from '../src/host/physics/world';
@@ -195,17 +196,23 @@ async function main(): Promise<void> {
       const gltf = parseGlbJson(glbPath);
       const { nodeNames, matNames } = collectSurvivingNames(gltf);
       const allNames = [...nodeNames, ...matNames];
-      assert(
-        allNames.some((n) => n.includes('paint') || n.includes('aero_parts')),
-        `${entry.modelPath}: contains surviving paintable body surface`
-      );
+      const preservesFactory = vehiclePreservesOriginalTextures(car.id, car.class);
       assert(nodeNames.includes('wheel_node_fl') && nodeNames.includes('wheel_node_fr'), `${entry.modelPath}: contains Wheel_Node_FL/FR`);
       assert(nodeNames.includes('spin_node_fl') && nodeNames.includes('spin_node_fr'), `${entry.modelPath}: contains Spin_Node_FL/FR`);
-      assert(allNames.some((n) => n.includes('caliper')), `${entry.modelPath}: contains caliper`);
-      assert(allNames.some((n) => n.includes('rim')), `${entry.modelPath}: contains rim`);
-      assert(allNames.some((n) => n.includes('headlight_emissive')), `${entry.modelPath}: contains headlight_emissive`);
-      assert(allNames.some((n) => n.includes('taillight_strip_emissive')), `${entry.modelPath}: contains taillight_strip_emissive`);
-      assert(allNames.some((n) => n.includes('taillight_brake_emissive')), `${entry.modelPath}: contains taillight_brake_emissive`);
+      if (preservesFactory) {
+        assert(nodeNames.includes('chassis_body'), `${entry.modelPath}: contains Chassis_Body`);
+        assert(nodeNames.includes('group_dynamics'), `${entry.modelPath}: contains Group_Dynamics`);
+      } else {
+        assert(
+          allNames.some((n) => n.includes('paint') || n.includes('aero_parts')),
+          `${entry.modelPath}: contains surviving paintable body surface`
+        );
+        assert(allNames.some((n) => n.includes('caliper')), `${entry.modelPath}: contains caliper`);
+        assert(allNames.some((n) => n.includes('rim')), `${entry.modelPath}: contains rim`);
+        assert(allNames.some((n) => n.includes('headlight_emissive')), `${entry.modelPath}: contains headlight_emissive`);
+        assert(allNames.some((n) => n.includes('taillight_strip_emissive')), `${entry.modelPath}: contains taillight_strip_emissive`);
+        assert(allNames.some((n) => n.includes('taillight_brake_emissive')), `${entry.modelPath}: contains taillight_brake_emissive`);
+      }
       console.log(`  ✅ GLB hierarchy verified: ${entry.modelPath}`);
     }
 

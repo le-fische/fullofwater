@@ -46,13 +46,15 @@ export class PorscheRsrSteeringWheel {
   private lastRenderedRpm = -99;
   private lastRenderedLapTime = -99;
   private lastShiftFlash = false;
+  private lcdAccum = 999;
 
-  constructor() {
+  constructor(private readonly isPorsche = true, private readonly badgeText = 'GT3') {
     this.group = new THREE.Group();
     this.group.name = 'Porsche_911_RSR_Steering_Wheel_Assembly';
 
     this.rotatingMesh = new THREE.Group();
     this.rotatingMesh.name = 'Porsche_911_RSR_Rotating_Wheel';
+    this.rotatingMesh.userData.isSteeringWheelFace = true;
     this.group.add(this.rotatingMesh);
 
     // 1. Steering column & quick-release hub
@@ -479,32 +481,55 @@ export class PorscheRsrSteeringWheel {
     crestCanvas.height = 160;
     const ctx = crestCanvas.getContext('2d')!;
 
-    // Golden shield outline
-    ctx.fillStyle = '#f59e0b';
-    ctx.beginPath();
-    ctx.moveTo(64, 10);
-    ctx.lineTo(118, 20);
-    ctx.lineTo(110, 105);
-    ctx.lineTo(64, 150);
-    ctx.lineTo(18, 105);
-    ctx.lineTo(10, 20);
-    ctx.closePath();
-    ctx.fill();
+    if (this.isPorsche) {
+      // Golden shield outline
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(64, 10);
+      ctx.lineTo(118, 20);
+      ctx.lineTo(110, 105);
+      ctx.lineTo(64, 150);
+      ctx.lineTo(18, 105);
+      ctx.lineTo(10, 20);
+      ctx.closePath();
+      ctx.fill();
 
-    // Red and black quarters
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(30, 45, 34, 45);
-    ctx.fillRect(64, 90, 34, 40);
+      // Red and black quarters
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(30, 45, 34, 45);
+      ctx.fillRect(64, 90, 34, 40);
 
-    ctx.fillStyle = '#09090b';
-    ctx.fillRect(64, 45, 34, 45);
-    ctx.fillRect(30, 90, 34, 40);
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(64, 45, 34, 45);
+      ctx.fillRect(30, 90, 34, 40);
 
-    // PORSCHE header arch
-    ctx.fillStyle = '#fef08a';
-    ctx.font = 'bold 15px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('PORSCHE', 64, 34);
+      // PORSCHE header arch
+      ctx.fillStyle = '#fef08a';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('PORSCHE', 64, 34);
+    } else {
+      // Sleek machined billet/carbon GT class crest for non-Porsche manufacturers
+      ctx.fillStyle = '#27272a';
+      ctx.beginPath();
+      ctx.moveTo(64, 12);
+      ctx.lineTo(116, 28);
+      ctx.lineTo(106, 106);
+      ctx.lineTo(64, 148);
+      ctx.lineTo(22, 106);
+      ctx.lineTo(12, 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#d4d4d8';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 28px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(this.badgeText, 64, 82);
+    }
 
     const crestTex = new THREE.CanvasTexture(crestCanvas);
     const crestMat = new THREE.MeshBasicMaterial({ map: crestTex, transparent: true, depthWrite: false });
@@ -914,7 +939,7 @@ export class PorscheRsrSteeringWheel {
    * Main real-time update loop: rotates the wheel along local Z and updates
    * the 15 shift rev LEDs and 1:1 LCD screen.
    */
-  public update(telemetry: VehicleTelemetry, steerAngleDeg: number, _dt = 0.016): void {
+  public update(telemetry: VehicleTelemetry, steerAngleDeg: number, dt = 0.016): void {
     // 1. Rotate Steering Wheel around local Z axis
     const steerRad = steerAngleDeg * (Math.PI / 180);
     this.rotatingMesh.rotation.z = -steerRad * 3.4;
@@ -960,19 +985,26 @@ export class PorscheRsrSteeringWheel {
       }
     }
 
-    // 3. Update LCD Screen if values changed
+    // 3. Update LCD Screen at ~20 Hz (or immediately on gear change) to throttle Canvas2D uploads
+    this.lcdAccum += dt;
+    const gearChanged = telemetry.gear !== this.lastRenderedGear;
+    if (!gearChanged && this.lcdAccum < 0.05) {
+      return;
+    }
+
     const speedInt = Math.round(Math.abs(telemetry.speedKmh));
     const rpmInt = Math.round(telemetry.rpm / 40) * 40;
     const lapTimeInt = Math.round((telemetry.lapTimeSeconds || 0) * 10);
     const shiftFlash = telemetry.isShiftLightActive ?? false;
 
     if (
-      telemetry.gear !== this.lastRenderedGear ||
+      gearChanged ||
       speedInt !== this.lastRenderedSpeed ||
       rpmInt !== this.lastRenderedRpm ||
       lapTimeInt !== this.lastRenderedLapTime ||
       shiftFlash !== this.lastShiftFlash
     ) {
+      this.lcdAccum = 0;
       this.lastRenderedGear = telemetry.gear;
       this.lastRenderedSpeed = speedInt;
       this.lastRenderedRpm = rpmInt;

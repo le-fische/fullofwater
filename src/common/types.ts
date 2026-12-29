@@ -82,6 +82,7 @@ export interface VehicleTelemetry {
   aeroBalanceFrontPct?: number;
   isHydroplaning?: boolean;
   surfaceWetness?: number; // 0.0 (dry) to 1.0 (soaked) at vehicle position
+  wheelSurfaces?: string[]; // Per-wheel surface type ('asphalt', 'rumble_kerb', 'gravel', 'grass')
   isDownshiftBlip?: boolean; // Electronic throttle rev-matching blip during downshifts
   isShifting?: boolean; // Pneumatic sequential shift actuator active
   isManual?: boolean; // Keyboard/desktop manual transmission mode
@@ -306,17 +307,40 @@ export interface CarSetup {
   fuelLoadL: number;              // Starting / pit refuel load in liters (5 to 110 L, 0.75 kg/L)
 }
 
-export type WeatherCondition = 'clear' | 'drizzle' | 'heavy_rain' | 'dry' | 'light_rain';
+export type WeatherCondition =
+  | 'clear'
+  | 'partly_cloudy'
+  | 'overcast'
+  | 'drizzle'
+  | 'light_rain'
+  | 'heavy_rain'
+  | 'storm'
+  | 'fog'
+  | 'snow'
+  | 'dynamic'
+  | 'dry';
 
 export interface EnvironmentState {
   timeOfDayHours: number;        // 0.0 to 24.0 (e.g. 14.0 = midday, 19.5 = sunset, 23.0 = night)
   timeScale: number;             // Progression multiplier (0 = paused, 1 = real-time, 60 = 1 min/sec)
   weather: WeatherCondition;
+  activeCondition?: WeatherCondition;
+  nextCondition?: WeatherCondition | null;
+  forecastEtaSec?: number;
   ambientTrackWetness?: number;  // 0.0 (dry) to 1.0 (drenched)
   globalWetness?: number;
+  grooveWetness?: number;
+  offlineWetness?: number;
   rainIntensity: number;         // 0.0 to 1.0
+  snowIntensity?: number;        // 0.0 to 1.0
+  snowCover?: number;            // 0.0 to 1.0
+  cloudCoverage?: number;        // 0.0 to 1.0
+  fogDensity?: number;
+  windSpeedMs?: number;
+  windHeadingRad?: number;
+  lightningFlash?: number;       // 0.0 to 1.0
   headlightsOn: boolean;
-  wipersOn?: boolean;
+  elevationM?: number;
   ambientTempC?: number;
   trackTempC?: number;
 }

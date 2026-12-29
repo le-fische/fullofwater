@@ -1,0 +1,54 @@
+{
+  "vehicleId": "toyota_gr010",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/toyota_gr010/model.glb",
+  "bytes": 4263936,
+  "mb": 4.07,
+  "parts": 99,
+  "tris": 358532,
+  "images": 27,
+  "wheelParts": {
+    "FL": 5,
+    "FR": 5,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.744,
+      0.355,
+      1.709
+    ],
+    "FR": [
+      0.751,
+      0.355,
+      1.709
+    ],
+    "RL": [
+      -0.802,
+      0.353,
+      -1.427
+    ],
+    "RR": [
+      0.809,
+      0.353,
+      -1.427
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.003,
+      0.0,
+      -2.175
+    ],
+    "max": [
+      1.003,
+      1.234,
+      2.725
+    ],
+    "size": [
+      2.005,
+      1.234,
+      4.9
+    ]
+  }
+}

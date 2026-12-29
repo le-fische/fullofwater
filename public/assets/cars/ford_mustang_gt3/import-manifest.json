@@ -1,0 +1,54 @@
+{
+  "vehicleId": "ford_mustang_gt3",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/ford_mustang_gt3/model.glb",
+  "bytes": 6042372,
+  "mb": 5.76,
+  "parts": 133,
+  "tris": 326514,
+  "images": 57,
+  "wheelParts": {
+    "FL": 6,
+    "FR": 6,
+    "RL": 6,
+    "RR": 6
+  },
+  "hubs": {
+    "FL": [
+      -0.765,
+      0.342,
+      1.367
+    ],
+    "FR": [
+      0.765,
+      0.342,
+      1.367
+    ],
+    "RL": [
+      -0.755,
+      0.342,
+      -1.258
+    ],
+    "RR": [
+      0.755,
+      0.342,
+      -1.258
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.981,
+      0.0,
+      -2.398
+    ],
+    "max": [
+      0.981,
+      1.308,
+      2.412
+    ],
+    "size": [
+      1.963,
+      1.308,
+      4.81
+    ]
+  }
+}

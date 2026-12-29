@@ -69,6 +69,7 @@ const COALESCED_SIGNAL_TYPES = new Set([
   'peer_pose_relay',
   'race_timing_update',
   'race_timing_snapshot',
+  'ai_field_frame',
 ]);
 
 export interface SharedSignalRoomConfigPatch {

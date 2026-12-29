@@ -1,0 +1,70 @@
+import type { LiveryTheme } from '../../host/render/livery-system';
+import { P963_VEHICLE_ID } from './p963-profile';
+
+/**
+ * Authentic WEC & IMSA Porsche 963 LMDh team liveries.
+ * Default #7 preserves the upscaled Sketchfab Porsche Penske Motorsport factory PBR textures.
+ */
+export const P963_LIVERIES: LiveryTheme[] = [
+  {
+    id: 'porsche_penske_6',
+    name: 'Porsche Penske Motorsport #7 (Factory)',
+    team: 'Porsche Penske Motorsport',
+    carNumber: '7',
+    primaryColor: '#f8fafc',
+    secondaryColor: '#dc2626',
+    accentColor: '#141418',
+    caliperColor: '#eab308',
+    rimColor: '#18181b',
+    carbonFinish: 'gloss',
+    paintFinish: 'gloss',
+    decalType: 'penske',
+    preserveOriginalTextures: true,
+    compatibleVehicles: [P963_VEHICLE_ID],
+  },
+  {
+    id: 'porsche_jota_12',
+    name: 'Hertz Team JOTA #12 Gold',
+    team: 'Hertz Team JOTA',
+    carNumber: '12',
+    primaryColor: '#d4af37',
+    secondaryColor: '#0f172a',
+    accentColor: '#dc2626',
+    caliperColor: '#dc2626',
+    rimColor: '#18181b',
+    carbonFinish: 'gloss',
+    paintFinish: 'metallic',
+    decalType: 'jota_gold',
+    compatibleVehicles: [P963_VEHICLE_ID],
+  },
+  {
+    id: 'porsche_proton_99',
+    name: 'Proton Competition WeatherTech #99',
+    team: 'Proton Competition',
+    carNumber: '99',
+    primaryColor: '#f8fafc',
+    secondaryColor: '#1d4ed8',
+    accentColor: '#dc2626',
+    caliperColor: '#dc2626',
+    rimColor: '#18181b',
+    carbonFinish: 'gloss',
+    paintFinish: 'gloss',
+    decalType: 'stripes',
+    compatibleVehicles: [P963_VEHICLE_ID],
+  },
+  {
+    id: 'porsche_jdcmiller_85',
+    name: 'JDC-Miller MotorSports #85 Yellow',
+    team: 'JDC-Miller MotorSports',
+    carNumber: '85',
+    primaryColor: '#facc15',
+    secondaryColor: '#09090b',
+    accentColor: '#dc2626',
+    caliperColor: '#09090b',
+    rimColor: '#18181b',
+    carbonFinish: 'gloss',
+    paintFinish: 'gloss',
+    decalType: 'stripes',
+    compatibleVehicles: [P963_VEHICLE_ID],
+  },
+];

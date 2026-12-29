@@ -1,3 +1,4 @@
+import { decodeGrains, recordedPorsche } from '../src/host/audio/onboard-grains';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -38,7 +39,7 @@ async function runVehicleAudioSuite(): Promise<void> {
   }
 
   const allVehicles = VehicleRegistry.getAllVehicles();
-  assert(allVehicles.length === 24, `Race-only roster contains exactly 24 cars (got ${allVehicles.length})`);
+  assert(allVehicles.length === 36, `Race-only roster contains exactly 36 cars (got ${allVehicles.length})`);
   assert(
     allVehicles.every((v) => v.trim === 'race' && (v.category === 'gt' || v.category === 'f1' || v.category === 'prototype')),
     'Every remaining vehicle is a dedicated GT / F1 / Prototype racecar'
@@ -56,7 +57,11 @@ async function runVehicleAudioSuite(): Promise<void> {
       sh: manifest.shifts,
       hy: manifest.hybrid,
     });
-    assert(!seenSignatures.has(sig), `${vehicle.id}: unique bespoke acoustic signature`);
+    // The shared 2026 F1 preset intentionally uses the same power unit bank.
+    if (vehicle.category==='f1') {
+      assert(manifest.engine.firingOrdersPerRev===3 && manifest.hybrid.enabled,
+        vehicle.id+' uses the hybrid V6 preset');
+    } else assert(!seenSignatures.has(sig), `${vehicle.id}: unique bespoke acoustic signature`);
     seenSignatures.add(sig);
   }
 
@@ -294,6 +299,27 @@ async function runVehicleAudioSuite(): Promise<void> {
     };
   };
 
+  const valkyrie=VehicleRegistry.getVehicle('aston_martin_valkyrie_lmh');
+  proc.port.onmessage({data:{type:'configure',config:buildWorkletVehicleConfig(resolveVehicleAudioManifest(valkyrie),valkyrie.audioProfile)}});
+  const donor = 'prototype_v12';
+  const donorBytes = fs.readFileSync('public/assets/audio/grains/' + donor + '.bin');
+  proc.port.onmessage({data:{type:'grains',vehicleId:valkyrie.id,bank:decodeGrains(Uint8Array.from(donorBytes).buffer,donor)}});
+  const levels=Array.from({length:15},()=>renderCondition(30,{
+    rpm:6800,throttle:.85,speedKmh:200,gear:5,gearMeshMultiplier:1.2,
+    slipAmount:0,clutchInput:0,engineGain:.8,transGain:0,fxGain:0,isShifting:0,
+    isDownshiftBlip:0,useExternalEngineSamples:0,
+  }).rms).slice(3);
+  assert(Math.min(...levels)>.02 && Math.max(...levels)/Math.min(...levels)<1.45,'Steady V12 worklet level over 80 ms windows');
+  for (const id of ['lexus_rc_f_gt3','lamborghini_huracan_gt3_evo2','ford_mustang_gt3','mercedes_amg_gt3_evo','porsche_911_rsr_19_992']) {
+    const engine=resolveVehicleAudioManifest(VehicleRegistry.getVehicle(id)).engine;
+    assert(!engine.onThrottleSamples.length && !engine.offThrottleSamples.length,
+      id+' runs without onboard loops');
+  }
+  proc.port.onmessage({data:{type:'reset'}});
+  proc.port.onmessage({data:{type:'configure',config:rsrWorkletCfg}});
+  const wavBank = fs.readFileSync('public/assets/audio/grains/' + recordedPorsche + '.bin');
+  const bank = decodeGrains(Uint8Array.from(wavBank).buffer, recordedPorsche);
+  proc.port.onmessage({data:{type:'grains',vehicleId:recordedPorsche,bank}});
   const idleStats = renderCondition(30, {
     rpm: 1800, throttle: 0.05, speedKmh: 0, gear: 0, gearMeshMultiplier: 1.0,
     slipAmount: 0, clutchInput: 0, engineGain: 0.8, transGain: 0.5, fxGain: 0.7,

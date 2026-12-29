@@ -179,6 +179,7 @@ export class HostHud {
   private pitEstEl!: HTMLElement;
   private garageBannerEl!: HTMLElement;
   private garageBannerTitleEl!: HTMLElement;
+  private garageBannerSuppressed = false;
   private currentPitPlan: PitStopPlan = {
     changeTires: true,
     compound: 'slick_medium',
@@ -204,8 +205,7 @@ export class HostHud {
   // Minimap
   private minimapCanvas!: HTMLCanvasElement;
   private minimapCtx!: CanvasRenderingContext2D;
-  private minimapTag!: HTMLElement;
-  private minimapTitleText!: HTMLElement;
+  private minimapPanelEl: HTMLElement | null = null;
   private minimapMode: 'gps_heading' | 'full_track' = 'gps_heading';
   private cachedCenterlinePoints: { x: number; z: number }[] = [];
   private cachedCenterlineDistances: number[] = [];
@@ -265,6 +265,13 @@ export class HostHud {
     this.skipQualiBtnEl.textContent = label;
   }
 
+  public setGarageBannerSuppressed(suppressed: boolean): void {
+    this.garageBannerSuppressed = suppressed;
+    if (suppressed && this.garageBannerEl) {
+      this.garageBannerEl.style.display = 'none';
+    }
+  }
+
   private buildDOM(): void {
     this.container.innerHTML = `
       <div class="hud-overlay">
@@ -274,7 +281,7 @@ export class HostHud {
             <span class="hud-tag hud-chip-icon" id="hud-cam-mode" title="Camera [C]">COCKPIT</span>
             <span class="hud-tag hud-chip-icon" id="hud-drive-mode" title="Transmission [F2]">AUTO</span>
             <button class="hud-tag hud-tag-action hud-icon-btn" id="hud-settings-btn" type="button" title="Settings [ESC]" aria-label="Settings"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
-            <button class="hud-tag hud-tag-action hud-icon-btn" id="hud-chat-btn" type="button" title="Chat [Enter]" aria-label="Chat" hidden><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+            <button class="hud-tag hud-tag-action hud-icon-btn" id="hud-chat-btn" type="button" title="Session Chat [Enter]" hidden aria-label="Session Chat"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
             <button class="hud-tag hud-tag-action hud-skip-chip" id="hud-skip-quali-btn" type="button" title="End Qualifying and Seed Grid [F8]" hidden>SKIP [F8]</button>
           </div>
           <div class="hud-meta-row hud-hidden-diag" aria-hidden="true">
@@ -387,11 +394,7 @@ export class HostHud {
         </div>
 
         <!-- Bottom Left: Frameless Floating Track Map -->
-        <div class="hud-minimap-panel" id="hud-minimap-panel" title="Toggle North-Locked / Full Track [N]" style="cursor: pointer;">
-          <div class="minimap-header minimap-minimal-bar">
-            <span id="minimap-title-text" class="hud-sr-only">GPS</span>
-            <button class="minimap-tag" id="minimap-track-tag" type="button" title="Toggle map mode [N]">N</button>
-          </div>
+        <div class="hud-minimap-panel" id="hud-minimap-panel" title="Toggle Track Map [N]" aria-label="Track map (press N to switch view)" style="cursor: pointer;">
           <canvas id="hud-minimap-canvas" width="210" height="132"></canvas>
         </div>
 
@@ -562,10 +565,9 @@ export class HostHud {
     this.envSummaryEl = this.container.querySelector('#hud-env-summary')!;
 
     // Minimap Canvas initialization
+    this.minimapPanelEl = this.container.querySelector('#hud-minimap-panel');
     this.minimapCanvas = this.container.querySelector('#hud-minimap-canvas') as HTMLCanvasElement;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
-    this.minimapTag = this.container.querySelector('#minimap-track-tag')!;
-    this.minimapTitleText = this.container.querySelector('#minimap-title-text')!;
 
     // Phase 4 Elements
     this.startOverlayEl = this.container.querySelector('#hud-race-start-overlay')!;
@@ -1063,18 +1065,12 @@ export class HostHud {
   }
 
   private updateMinimapHeader(): void {
-    if (this.minimapTag) {
-      if (this.minimapMode === 'gps_heading') {
-        this.minimapTag.textContent = 'GPS: NORTH LOCKED';
-        this.minimapTag.classList.remove('is-static');
-      } else {
-        const trackTitle = this.currentTrackId.toUpperCase().replace('_', ' ');
-        this.minimapTag.textContent = `${trackTitle} [STATIC]`;
-        this.minimapTag.classList.add('is-static');
-      }
-    }
-    if (this.minimapTitleText) {
-      this.minimapTitleText.textContent = this.minimapMode === 'gps_heading' ? 'GPS RADAR' : 'CIRCUIT OVERVIEW';
+    if (this.minimapPanelEl) {
+      const label = this.minimapMode === 'gps_heading'
+        ? 'Track radar (press N for full circuit)'
+        : 'Full circuit map (press N for radar)';
+      this.minimapPanelEl.title = label;
+      this.minimapPanelEl.setAttribute('aria-label', label);
     }
   }
 
@@ -2067,7 +2063,7 @@ export class HostHud {
       this.penaltyPillEl.style.display = 'none';
     }
 
-    if (pitState?.inGarageBay && pitState.garageBayNumber !== null) {
+    if (pitState?.inGarageBay && pitState.garageBayNumber !== null && !this.garageBannerSuppressed) {
       this.garageBannerEl.style.display = 'flex';
       this.garageBannerTitleEl.textContent = `GARAGE BAY ${String(pitState.garageBayNumber).padStart(2, '0')} • DRIVE OUT TO BEGIN LAP`;
     } else {
@@ -2275,14 +2271,16 @@ export class HostHud {
           }).join('')}</span>`
         : '';
 
+      const inPit = gap === 'PIT';
+      const noTimedLapYet = entry.completedLaps === 0 && !entry.lastLapTimeMs;
       const status = entry.status === 'dnf'
         ? 'DNF'
         : entry.status === 'finished'
-        ? 'FINISHED'
+        ? 'FIN'
         : !entry.isConnected
-        ? 'OFFLINE'
-        : !entry.isLapValid
-        ? 'INVALID LAP'
+        ? 'OFF'
+        : !inPit && !entry.isLapValid && !(snapshot.mode === 'qualifying' && noTimedLapYet)
+        ? 'INV'
         : '';
       const statusClass = entry.status === 'dnf'
         ? 'is-dnf'

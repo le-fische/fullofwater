@@ -597,7 +597,11 @@ class HostApplication {
       },
       getLobbyConfig: () => this.webrtcLobby.lobbyConfig,
       onOpenLeaderboard: () => {
-        this.leaderboardModal.open(this.currentTrack);
+        const targetTrack =
+          this.appState === AppState.SHOWROOM
+            ? this.mainMenu.getSelectedTrack()
+            : this.currentTrack;
+        this.leaderboardModal.open(targetTrack);
       },
       onOpenDriverProfile: () => {
         this.driverProfileModal.open();
@@ -1140,6 +1144,8 @@ class HostApplication {
     this.setLoading(true, 'BUILDING CIRCUIT & PHYSICS', 0.48);
     await this.yieldToBrowser();
     if (generation !== this.raceStartGeneration) return;
+    let spawnedInGarageBay = false;
+    let spawnedGarageBayNumber: number | null = null;
     const isMpRaceCfg = this.isMultiplayerSession() && activeSessionMode === 'race';
     this.activeStartFormat = usesFlyingLapStart(mode)
       ? 'standing_f1_5lights'
@@ -1399,6 +1405,8 @@ class HostApplication {
       const assignedGarage =
         mode === 'qualifying' ? this.tracksideAssets.getAssignedGarage() : null;
       if (assignedGarage && assignedGarage.isOpen) {
+        spawnedInGarageBay = true;
+        spawnedGarageBayNumber = assignedGarage.bayNumber;
         this.vehicle = new RaycastVehicle(
           this.physicsWorld.world,
           this.physicsWorld.rapier,
@@ -1422,14 +1430,12 @@ class HostApplication {
           )
         );
         this.vehicle.setReverseLock(true);
-        this.streamer.update(0);
-        this.lastSampleIndex = 0;
+        const garageProj = this.centerline.projectPosition(assignedGarage.spawnPos);
+        this.streamer.update(garageProj.distanceMeters);
+        this.lastSampleIndex = Math.floor(garageProj.distanceMeters / this.centerline.sampleSpacingM);
         this.raceDirector.setImmediateRacing();
         this.pitManager.setManualLimiter(true);
         this.vehicle.setPitLimiter(true, circuitAssets.features?.pitLane?.speedLimitKmh ?? 60);
-        this.hud.showNotification(
-          `GARAGE BAY ${String(assignedGarage.bayNumber).padStart(2, '0')} — PRESS [Y] FOR SETUP OR DRIVE OUT FOR OUT-LAP`
-        );
       } else if (usesFlyingLapStart(mode)) {
         const fallbackPeers = this.isMultiplayerSession()
           ? this.webrtcLobby.getRemotePeers().map((p) => p.peerId)
@@ -1756,6 +1762,9 @@ class HostApplication {
     const body=this.vehicle.chassisBody;
     this.renderChassisPos.copy(body.translation());
     this.renderChassisQuat.copy(body.rotation());
+    this.cameraCtrl.setGarageCameraClamp(spawnedInGarageBay);
+    this.cameraCtrl.reset();
+    this.carMesh.update(1/60, this.renderChassisPos, this.renderChassisQuat, 1.0);
     this.cameraCtrl.update(1/60,this.renderChassisPos,this.renderChassisQuat);
     const savedCull: Array<{ obj: THREE.Object3D; fc: boolean }> = [];
     const savedAiVis = this.aiRigs.map((r) => r.root.visible);
@@ -1807,7 +1816,7 @@ class HostApplication {
     this.spawnGraceTimer = 3.0;
     this.wrongWayMonitor.reset();
     this.isWrongWayActive = false;
-    this.isCurrentlyInPitLane = false;
+    this.isCurrentlyInPitLane = spawnedInGarageBay;
     this.hud.setWrongWay(false);
     this.rolloverTimer = 0;
     this.offTrackStuckTimer = 0;
@@ -1824,10 +1833,22 @@ class HostApplication {
     );
     this.setLoading(false);
     // F8 can arrive while a slower guest is still building the circuit.
+    let openedGridStaging = false;
     if (activeSessionMode === 'qualifying' && this.isMultiplayerSession() &&
         this.webrtcLobby.getRaceTimingSnapshot()?.isFinal) {
+      openedGridStaging = true;
       this.hud.setSkipQualifyingVisible(false);
       this.webrtcLobby.openGridStagingModal();
+    }
+    if (spawnedInGarageBay && spawnedGarageBayNumber !== null && !openedGridStaging) {
+      this.audio.setMenuPaused(true);
+      this.hud.setGarageBannerSuppressed(true);
+      void this.carSetupModal.open(undefined, {
+        garageContext: {
+          bayNumber: spawnedGarageBayNumber,
+          sessionLabel: activeSessionMode === 'qualifying' ? 'QUALIFYING' : 'GARAGE',
+        },
+      });
     }
     if (waitForGridSync) {
       this.webrtcLobby.notifyLocalGridLoaded();
@@ -2593,9 +2614,29 @@ class HostApplication {
   private openInGarageSetup(): void {
     const pitState = this.pitManager.getState();
     const speedKmh = Math.abs(this.vehicle?.getTelemetry().speedKmh ?? 0);
-    if (pitState.inGarageBay && speedKmh < 3.0) {
+    const carPos = this.vehicle
+      ? new THREE.Vector3(
+          this.vehicle.chassisBody.translation().x,
+          this.vehicle.chassisBody.translation().y,
+          this.vehicle.chassisBody.translation().z
+        )
+      : null;
+    const inBay = pitState.inGarageBay || Boolean(carPos && this.tracksideAssets?.isInGarageBay(carPos));
+    if (inBay && speedKmh < 3.0) {
+      const bayNumber =
+        pitState.garageBayNumber ??
+        (carPos ? this.tracksideAssets?.findGarageBayAt(carPos)?.bayNumber : null) ??
+        this.tracksideAssets?.getAssignedGarage()?.bayNumber ??
+        1;
       this.clearDrivingInput();
-      this.carSetupModal.open();
+      this.audio.setMenuPaused(true);
+      this.hud.setGarageBannerSuppressed(true);
+      void this.carSetupModal.open(undefined, {
+        garageContext: {
+          bayNumber,
+          sessionLabel: this.sessionMode === 'qualifying' ? 'QUALIFYING' : 'GARAGE',
+        },
+      });
     } else {
       this.hud.showNotification('STOP INSIDE YOUR GARAGE BAY TO EDIT CAR SETUP');
     }
@@ -2757,6 +2798,7 @@ class HostApplication {
     if (!this.vehicle || !this.carMesh || !this.cameraCtrl) return;
 
     const isSettingsOpen = this.settingsModal.isOpen() || this.carSetupModal.isOpen();
+    this.hud.setGarageBannerSuppressed(isSettingsOpen);
     const isModalHoldActive =
       this.localRaceFinished ||
       this.raceResultsModal.isModalOpen() ||
@@ -3034,6 +3076,7 @@ class HostApplication {
     this.driverManager.accumulateSessionStep(stepDistanceM, speed, isAirborne, frameDelta);
 
     let fieldMs=0;
+    let inGarageBay = false;
     let playerTrackProj: ReturnType<NordschleifeCenterline['projectPosition']> | null = null;
     if (this.currentTrack !== TrackMode.PROVING_GROUND && this.centerline && this.streamer && this.lapTimer) {
       this.carPosScratch.set(chassisPos.x, chassisPos.y, chassisPos.z);
@@ -3043,8 +3086,10 @@ class HostApplication {
       const latSign = Math.sign(proj.distanceFromCenterlineMeters);
       this.vehicle.currentTrackDistanceM = proj.distanceMeters;
       this.vehicle.currentLateralOffsetM = proj.distanceFromCenterlineMeters;
+      inGarageBay = Boolean(this.tracksideAssets?.isInGarageBay(this.carPosScratch));
       this.isCurrentlyInPitLane =
-        this.tracksideAssets?.isInPitLane(this.carPosScratch, proj.distanceMeters) ?? false;
+        (this.tracksideAssets?.isInPitLane(this.carPosScratch, proj.distanceMeters) ?? false) ||
+        inGarageBay;
 
       // Instant Safety Catch: If vehicle breached barrier/terrain or fell below road/terrain level
       const terrainY = this.activeDem
@@ -3064,8 +3109,8 @@ class HostApplication {
         roadCut = Math.max(roadCut, this.centerline.samples[i].trackWidth / 2 + (widths[i] ?? 0) + 2);
       }
       const isFarOutsideRoadCut = Math.abs(this.vehicle.currentLateralOffsetM) > roadCut;
-      const isBreached = this.isCurrentlyInPitLane
-        ? this.carPosScratch.y < proj.projectedPosition.y - 6.0 ||
+      const isBreached = this.isCurrentlyInPitLane || inGarageBay
+        ? this.carPosScratch.y < proj.projectedPosition.y - 8.0 ||
           this.carPosScratch.y < this.activeMinTrackY - 30.0
         : (isFarOutsideRoadCut && this.carPosScratch.y < terrainY - 1.5) ||
           this.carPosScratch.y < proj.projectedPosition.y - 3.2 ||
@@ -3424,6 +3469,7 @@ class HostApplication {
     this.cameraCtrl.setRearView(this.keyState.rearView);
 
     // Update dynamic camera rig with accumulator-interpolated render pose
+    this.cameraCtrl.setGarageCameraClamp(inGarageBay);
     this.cameraCtrl.update(frameDelta, this.renderChassisPos, this.renderChassisQuat);
 
     // Step Phase 3.3 & Phase 5B Dynamic Environment (Day/Night sun cycle, exterior rain, dry windshield glare)
@@ -3601,6 +3647,9 @@ class HostApplication {
       this.spawnGraceTimer = Math.max(0, this.spawnGraceTimer - frameDelta);
       this.rolloverTimer = 0;
       this.offTrackStuckTimer = 0;
+    } else if (isModalHoldActive || this.isCurrentlyInPitLane || inGarageBay) {
+      this.rolloverTimer = 0;
+      this.offTrackStuckTimer = 0;
     } else {
       // Step Phase 4.5 Rollover Detection (>78° tilt for >2.5s)
       this.carUpScratch.set(0, 1, 0).applyQuaternion(this.currChassisQuat);
@@ -3614,10 +3663,11 @@ class HostApplication {
         this.rolloverTimer = 0;
       }
 
-      // Step Phase 4.5 Barrier stuck detection (off-track stationary for >4.0s, never inside pit lane)
+      // Step Phase 4.5 Barrier stuck detection (off-track stationary for >4.0s, never inside pit lane or garage bay)
       if (
         this.currentTrack !== TrackMode.PROVING_GROUND &&
         !this.isCurrentlyInPitLane &&
+        !inGarageBay &&
         this.latestLapTelemetry &&
         !this.latestLapTelemetry.isLapValid &&
         speed < 2.0 &&
@@ -3726,6 +3776,7 @@ class HostApplication {
       trackDistM: playerTrackProj?.distanceMeters ?? telemetry.distanceM ?? 0,
       totalTrackLengthM: this.centerline?.totalLengthM ?? 5000,
       inPitLane: this.isCurrentlyInPitLane,
+      inGarageBay,
       litresPerLap:this.vehicle.litresPerLap,
       tankSpaceL: this.vehicle.fuelCapacityLiters-this.vehicle.fuelLiters,
       boxNumber: (this.tracksideAssets?.activePitBoxIndex ?? 0)+1,

@@ -62,6 +62,19 @@ dialog.car-setup-dialog::backdrop {
   white-space: nowrap;
 }
 
+.setup-garage-pill {
+  padding: 4px 9px;
+  border-radius: 3px;
+  border: 1px solid rgba(34, 197, 94, 0.52);
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  font-family: 'SF Mono', Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  white-space: nowrap;
+}
+
 .setup-header-id h1 {
   font-size: 17px;
   font-weight: 800;

@@ -37,7 +37,10 @@ export class DynamicCameraController {
 
   // Chase camera parameters
   private chaseOffset = new THREE.Vector3(0, 1.8, -5.5);
+  private chaseGarageOffset = new THREE.Vector3(0, 1.5, -2.85);
   private chaseLookAhead = new THREE.Vector3(0, 0.8, 4.0);
+  private inGarageClamp = false;
+  private garageClampBlend = 0;
 
   // Biomechanical driver-head dynamics (damped inertia + apex look-in + tactile suspension heave)
   public readonly vorHorizonLockFactor = 0.88; // 88% horizon lock
@@ -185,6 +188,10 @@ export class DynamicCameraController {
     this.freeLookPitch = 0;
   }
 
+  public setGarageCameraClamp(inGarage: boolean): void {
+    this.inGarageClamp = inGarage;
+  }
+
   reset(): void {
     this.headOffsetX = 0;
     this.headOffsetY = 0;
@@ -193,6 +200,7 @@ export class DynamicCameraController {
     this.headRollRad = 0;
     this.headYawRad = 0;
     this.shiftJoltTimer = 0;
+    this.garageClampBlend = this.inGarageClamp ? 1 : 0;
     this.currentCameraPos.set(0, 0, 0);
     this.currentCameraLookAt.set(0, 0, 0);
     this.recenterFreeLook();
@@ -451,7 +459,7 @@ export class DynamicCameraController {
   }
 
   private updateChaseView(
-    _dt: number,
+    dt: number,
     carPos: THREE.Vector3,
     carQuat: THREE.Quaternion,
     speedKmh: number
@@ -464,11 +472,19 @@ export class DynamicCameraController {
       this.camera.updateProjectionMatrix();
     }
 
+    const clampTarget = this.inGarageClamp ? 1 : 0;
+    if (this.currentCameraPos.lengthSq() === 0) {
+      this.garageClampBlend = clampTarget;
+    } else {
+      const alpha = Math.min(1, Math.max(0, dt) * 6);
+      this.garageClampBlend += (clampTarget - this.garageClampBlend) * alpha;
+    }
+
     if (isRear) {
       this.scratchChaseOffset.set(0, 1.8, 5.5);
       this.scratchChaseLook.set(0, 0.8, -4.0);
     } else {
-      this.scratchChaseOffset.copy(this.chaseOffset);
+      this.scratchChaseOffset.copy(this.chaseOffset).lerp(this.chaseGarageOffset, this.garageClampBlend);
       this.scratchChaseLook.copy(this.chaseLookAhead);
     }
 

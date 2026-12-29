@@ -310,6 +310,13 @@ async function runSetupTests(): Promise<void> {
   const ownDelete = db.deleteUserCarSetup(regA.account.id, saveRes.preset!.id);
   assert(ownDelete.success === true && db.getUserCarSetups(regA.account.id).length === 0, 'Owner can delete their own saved preset');
 
+  // 7. Garage setup prompt & HUD minimap label hygiene checks (static contract)
+  const fs = await import('node:fs');
+  const modalSrc = fs.readFileSync('src/host/ui/car-setup-modal.ts', 'utf8');
+  const hudSrc = fs.readFileSync('src/host/render/hud.ts', 'utf8');
+  assert(modalSrc.includes('garageContext') && modalSrc.includes('DRIVE OUT') && modalSrc.includes('GARAGE BAY'), 'CarSetupModal supports garage context badge and DRIVE OUT CTA');
+  assert(!/NORTH LOCKED/i.test(hudSrc) && !hudSrc.includes('minimap-track-tag'), 'HostHud completely omits NORTH LOCKED minimap label and tag');
+
   console.log('\n==========================================================');
   console.log('✅ ALL CAR SETUP PHYSICS, UI/PRESET & SECURITY TESTS PASSED');
   console.log('==========================================================\n');

@@ -23,6 +23,14 @@ import { DriverManager } from '../auth/driver-manager';
 import { isDeveloperTag } from '../../common/auth/driver-types';
 import { getCosmetic } from '../../common/auth/social-types';
 import { LobbyConfig, PaddockRosterEntry, PublicRoomSummary } from '../net/webrtc-lobby';
+import {
+  renderCountryFlagSvg,
+  renderDockIconSvg,
+  renderNeonTrackSvg,
+  renderTimeIconSvg,
+  renderTyreRingSvg,
+  renderWeatherIconSvg,
+} from './menu-icons';
 
 export type SingleplayerStage = 'track' | 'car' | 'session';
 
@@ -145,7 +153,7 @@ export class MainMenu {
   private paddockIsLocalReady = false;
   private paddockRoster: PaddockRosterEntry[] = [];
 
-  private selectedTrack: TrackMode = TrackMode.NORDSCHLEIFE;
+  private selectedTrack: TrackMode = TrackMode.SPA_FRANCORCHAMPS;
   private trackViewMode: 'gallery' | 'inspect' = 'gallery';
   private trackDisciplineFilter: string = 'ALL';
   private trackGalleryScrollLeft = 0;
@@ -458,6 +466,12 @@ export class MainMenu {
   }
 
   public handleEscapeBack(): boolean {
+    if (this.viewMode === 'landing' && this.showMultiplayerDrawer) {
+      this.showMultiplayerDrawer = false;
+      this.render();
+      this.bindEvents();
+      return true;
+    }
     if (this.viewMode !== 'singleplayer') return false;
     if (this.spStage === 'track' && this.trackViewMode === 'inspect') {
       this.closeTrackInspect();
@@ -569,7 +583,7 @@ export class MainMenu {
         ${MENU_COMPOUND_OPTIONS.map(
           (c) => `
             <button type="button" class="menu-tyre-pill ${active === c.id ? 'is-active' : ''}" data-menu-compound="${c.id}">
-              <span class="menu-tyre-dot" style="background:${c.color}" aria-hidden="true"></span>
+              ${renderTyreRingSvg(c.color, c.id === 'intermediate' || c.id === 'wet', 15)}
               <span>${c.label}</span>
             </button>
           `
@@ -914,118 +928,210 @@ export class MainMenu {
   }
 
   private renderLanding(): void {
-    const activeLivery = PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
-    const account = this.options.driverManager?.getAccount();
-    const isDev = Boolean(account?.isDeveloper || isDeveloperTag(this.options.driverManager?.getDriverTag() || ''));
+    const activeTrack = getTrackContent(this.selectedTrack);
+    const activeCar = getCarContent(this.selectedCarId);
+    const dm = this.options.driverManager;
+    const acc = dm?.getAccount();
+    const tag = dm?.getDriverTag() || 'GUEST';
+    const isGuest = dm?.isGuest() ?? true;
+    const isDev = Boolean(acc?.isDeveloper || isDeveloperTag(tag));
+    const countryCode = acc?.countryCode || 'GLOBAL';
+    const social = dm?.getSocialState();
+    const wallet = social?.wallet;
+    const icon = getCosmetic(social?.loadout.iconId);
+    const color = acc?.avatarColor || (isDev ? '#f59e0b' : '#dc2626');
+    const totalCars = CAR_CONTENT.filter((c) => c.status === 'available').length;
 
     this.rootElement.innerHTML = `
-      <header class="menu-header">
-        <div class="menu-brand">
-          <span class="menu-logo-mark">FULL OF WATER</span>
-          <span class="menu-brand-sep"></span>
-          <span class="menu-model-tag">${escapeHtml(getCarContent(this.selectedCarId).shortName.toUpperCase())}</span>
-        </div>
+      <div class="acc-hub-shell">
+        <header class="acc-hub-topbar">
+          <div class="acc-brand-lockup">
+            <span class="acc-brand-slash" aria-hidden="true"></span>
+            <div class="acc-brand-words">
+              <span class="acc-brand-main">FULL OF WATER</span>
+              <span class="acc-brand-sub">MOTORSPORT</span>
+            </div>
+          </div>
 
-        <div class="menu-header-actions">
-          ${this.renderHeaderActionsMarkup()}
-        </div>
-      </header>
+          <div class="acc-topbar-meta">
+            <div class="acc-active-combo">
+              ${renderCountryFlagSvg(activeTrack.country, 'acc-combo-flag')}
+              <span>${escapeHtml(activeTrack.name.toUpperCase())}</span>
+              <i aria-hidden="true">/</i>
+              <strong>${escapeHtml(activeCar.shortName.toUpperCase())}</strong>
+            </div>
 
-      <div class="game-stage-row">
-        <aside class="game-rail">
-          <nav class="game-nav-list">
-            <button id="landing-btn-sp" class="game-nav-btn game-nav-primary" type="button">
-              <span class="game-nav-label">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
-                <span>SINGLEPLAYER</span>
-              </span>
-              <span class="game-nav-meta">SOLO</span>
-            </button>
-
-            <button id="landing-btn-mp" class="game-nav-btn ${this.showMultiplayerDrawer ? 'is-open' : ''}" type="button">
-              <span class="game-nav-label">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                <span>MULTIPLAYER</span>
-              </span>
-              <span class="game-nav-meta">P2P</span>
-            </button>
-
-            ${
-              this.showMultiplayerDrawer
-                ? `
-              <div class="mp-inline-drawer">
-                <button id="mp-quick-create-btn" class="mp-create-btn" type="button">
-                  CREATE PRIVATE ROOM
-                </button>
-                <div class="mp-join-row">
-                  <input id="mp-quick-join-input" class="mp-join-input" type="text" maxlength="8" placeholder="ROOM CODE" value="${escapeHtml(this.joinRoomDraft)}" autocomplete="off" />
-                  <button id="mp-quick-join-btn" class="mp-join-btn" type="button">JOIN</button>
-                </div>
-                <div class="mp-public-head">
-                  <span>PUBLIC PADDOCKS</span>
-                  <button id="mp-public-refresh-btn" class="mp-public-refresh" type="button">REFRESH</button>
-                </div>
-                <div id="mp-public-room-list" class="mp-public-room-list">
-                  ${this.renderPublicRoomsMarkup()}
-                </div>
-                <button id="mp-advanced-lobby-btn" class="mp-advanced-link" type="button">ADVANCED P2P SETTINGS</button>
-              </div>
-            `
-                : ''
-            }
-
-            <button id="landing-btn-lb" class="game-nav-btn" type="button">
-              <span class="game-nav-label">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
-                <span>LEADERBOARDS</span>
-              </span>
-              <span class="game-nav-meta">TOP</span>
-            </button>
-
-            <button id="landing-btn-profile" class="game-nav-btn" type="button">
-              <span class="game-nav-label">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-                <span>PROFILE &amp; ACCOUNT</span>
-              </span>
-              <span class="game-nav-meta">${this.options.driverManager?.isGuest() ? 'GUEST' : 'PRO'}</span>
-            </button>
-
-            <button id="landing-btn-customize" class="game-nav-btn" type="button">
-              <span class="game-nav-label">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.1 4.3L19 8l-3.5 3.4.8 4.8L12 14l-4.3 2.2.8-4.8L5 8l4.9-.7L12 3Z"></path></svg>
-                <span>CUSTOMIZATION</span>
-              </span>
-              <span class="game-nav-meta">LOADOUT</span>
-            </button>
-
-            <button id="landing-btn-shop" class="game-nav-btn" type="button">
-              <span class="game-nav-label">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-2-5H5L3 9Z"></path><path d="M5 9v11h14V9"></path><path d="M9 20v-6h6v6"></path></svg>
-                <span>GARAGE SHOP</span>
-              </span>
-              <span class="game-nav-meta">LOCAL</span>
-            </button>
+            <div class="menu-wallet-pill acc-wallet-pill" title="Credits and tokens">
+              <span class="wallet-credits">C ${Number(wallet?.credits || 0).toLocaleString()}</span>
+              <span class="wallet-tokens">T ${Number(wallet?.tokens || 0).toLocaleString()}</span>
+            </div>
 
             ${isDev ? `
-            <button id="landing-btn-admin" class="game-nav-btn game-nav-admin" type="button">
-              <span class="game-nav-label">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>
-                <span>ADMIN DASHBOARD</span>
-              </span>
-              <span class="game-nav-meta">DEV</span>
+            <button id="landing-btn-admin" class="menu-icon-btn menu-admin-btn" type="button" title="Admin Dashboard" aria-label="Admin Dashboard">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path><path d="m9 12 2 2 4-4"></path></svg>
             </button>` : ''}
-          </nav>
-
-          <div class="game-car-spec-chip">
-            <span class="spec-livery-pip" style="background: linear-gradient(135deg, ${activeLivery.primaryColor} 50%, ${activeLivery.secondaryColor} 50%);"></span>
-            <span class="spec-name">${activeLivery.name}</span>
-            <span class="spec-num">#${this.selectedCarNumber}</span>
           </div>
-        </aside>
-      </div>
+        </header>
 
-      <div class="showroom-viewport-hint">
-        <span>DRAG TO ROTATE &bull; SCROLL TO ZOOM</span>
+        <main class="acc-bento-grid" aria-label="Main game modes">
+          <!-- Hero Left: SINGLE PLAYER -->
+          <button id="landing-btn-sp" class="acc-tile acc-tile-hero" type="button">
+            <img class="acc-tile-img" src="/assets/ui/tile-singleplayer.jpg" alt="" draggable="false" />
+            <div class="acc-tile-scrim is-hero"></div>
+            <div class="acc-tile-top">
+              <h1 class="acc-tile-title is-hero">SINGLE PLAYER</h1>
+              <span class="acc-tile-pill is-lime">SOLO</span>
+            </div>
+            <div class="acc-tile-bottom">
+              <div class="acc-hero-track-preview">
+                ${renderNeonTrackSvg(activeTrack.id, { className: 'acc-hero-track-svg' })}
+                <div class="acc-hero-track-meta">
+                  <span class="acc-hero-flag-line">${renderCountryFlagSvg(activeTrack.country, 'acc-hero-flag')} ${escapeHtml(activeTrack.name.toUpperCase())}</span>
+                  <small>${escapeHtml(activeTrack.length)} · ${escapeHtml(activeCar.shortName)}</small>
+                </div>
+              </div>
+              <span class="acc-hero-enter">
+                <span>RACE</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+              </span>
+            </div>
+          </button>
+
+          <!-- Top-Mid: MULTIPLAYER -->
+          <button id="landing-btn-mp" class="acc-tile acc-tile-mp ${this.showMultiplayerDrawer ? 'is-open' : ''}" type="button">
+            <img class="acc-tile-img" src="/assets/ui/tile-multiplayer.jpg" alt="" draggable="false" />
+            <div class="acc-tile-scrim"></div>
+            <div class="acc-tile-top">
+              <span class="acc-tile-title">MULTIPLAYER</span>
+              <span class="acc-tile-pill is-live"><i aria-hidden="true"></i>SPA P2P</span>
+            </div>
+            <div class="acc-tile-bottom">
+              <span class="acc-tile-kicker">HOST · JOIN · PADDOCK</span>
+            </div>
+          </button>
+
+          <!-- Top-Right: GARAGE -->
+          <button id="landing-btn-garage" class="acc-tile acc-tile-garage" type="button">
+            <img class="acc-tile-img" src="/assets/ui/tile-garage.jpg" alt="" draggable="false" />
+            <div class="acc-tile-scrim"></div>
+            <div class="acc-tile-top">
+              <span class="acc-tile-title">GARAGE</span>
+              <span class="acc-tile-pill">${totalCars} CARS</span>
+            </div>
+            <div class="acc-tile-bottom">
+              <span class="acc-tile-kicker">${escapeHtml(activeCar.shortName.toUpperCase())} · #${escapeHtml(this.selectedCarNumber)}</span>
+            </div>
+          </button>
+
+          <!-- Bottom-Mid: CHAMPIONSHIP (Locked / Under Dev) -->
+          <button class="acc-tile acc-tile-locked" type="button" disabled aria-disabled="true">
+            <img class="acc-tile-img is-gray" src="/assets/ui/tile-championship.jpg" alt="" draggable="false" />
+            <div class="acc-tile-scrim is-locked"></div>
+            <div class="acc-tile-top">
+              <span class="acc-tile-title">CHAMPIONSHIP</span>
+            </div>
+            <div class="acc-lock-stamp">
+              ${renderDockIconSvg('lock', 14)}
+              <span>UNDER DEVELOPMENT</span>
+            </div>
+          </button>
+
+          <!-- Bottom-Right: CAREER (Locked / Under Dev) -->
+          <button class="acc-tile acc-tile-locked" type="button" disabled aria-disabled="true">
+            <img class="acc-tile-img is-gray" src="/assets/ui/tile-career.jpg" alt="" draggable="false" />
+            <div class="acc-tile-scrim is-locked"></div>
+            <div class="acc-tile-top">
+              <span class="acc-tile-title">CAREER</span>
+            </div>
+            <div class="acc-lock-stamp">
+              ${renderDockIconSvg('lock', 14)}
+              <span>UNDER DEVELOPMENT</span>
+            </div>
+          </button>
+        </main>
+
+        <!-- Bottom ACC-Style 5-Button Icon Dock -->
+        <nav class="acc-bottom-dock" aria-label="Account, standings and options">
+          <button id="landing-btn-profile" class="acc-dock-btn acc-dock-driver" type="button">
+            <div class="acc-dock-text">
+              <span class="acc-dock-title">DRIVER</span>
+              <span class="acc-dock-sub-row">
+                <span class="menu-driver-avatar acc-dock-avatar" style="background: ${escapeHtml(icon?.background || color)}; color: ${escapeHtml(icon?.accent || '#ffffff')};">${escapeHtml(icon?.glyph || tag.slice(0, 2).toUpperCase())}</span>
+                <span class="menu-driver-tag acc-dock-tag">${escapeHtml(tag)}</span>
+                ${renderCountryFlagSvg(countryCode, 'acc-dock-flag')}
+                ${isDev ? '<span class="dev-badge-xs">DEV</span>' : isGuest ? '<span class="acc-dock-chip">SIGN IN</span>' : ''}
+              </span>
+            </div>
+            <span class="acc-dock-icon">${renderDockIconSvg('driver', 30)}</span>
+          </button>
+
+          <button id="landing-btn-lb" class="acc-dock-btn" type="button">
+            <div class="acc-dock-text">
+              <span class="acc-dock-title">LEADERBOARD</span>
+              <span class="acc-dock-sub">BY CIRCUIT</span>
+            </div>
+            <span class="acc-dock-icon">${renderDockIconSvg('leaderboard', 30)}</span>
+          </button>
+
+          <button id="landing-btn-customize" class="acc-dock-btn" type="button">
+            <div class="acc-dock-text">
+              <span class="acc-dock-title">CUSTOMIZE</span>
+              <span class="acc-dock-sub">LOADOUT</span>
+            </div>
+            <span class="acc-dock-icon">${renderDockIconSvg('customize', 30)}</span>
+          </button>
+
+          <button id="landing-btn-shop" class="acc-dock-btn" type="button">
+            <div class="acc-dock-text">
+              <span class="acc-dock-title">SHOP</span>
+              <span class="acc-dock-sub">CREDITS</span>
+            </div>
+            <span class="acc-dock-icon">${renderDockIconSvg('shop', 30)}</span>
+          </button>
+
+          <button id="menu-settings-btn" class="acc-dock-btn acc-dock-options" type="button">
+            <div class="acc-dock-text">
+              <span class="acc-dock-title">OPTIONS</span>
+              <span class="acc-dock-sub">AUDIO · GFX</span>
+            </div>
+            <span class="acc-dock-icon">${renderDockIconSvg('settings', 30)}</span>
+          </button>
+        </nav>
+
+        ${
+          this.showMultiplayerDrawer
+            ? `
+          <div class="mp-modal-scrim" id="mp-drawer-scrim">
+            <div class="mp-inline-drawer mp-floating-drawer" role="dialog" aria-modal="true" aria-label="Multiplayer paddock">
+              <div class="mp-drawer-head">
+                <div>
+                  <span class="mp-drawer-eyebrow">SPA-FRANCORCHAMPS · P2P</span>
+                  <h2>MULTIPLAYER PADDOCK</h2>
+                </div>
+                <button id="mp-drawer-close-btn" class="menu-icon-btn" type="button" aria-label="Close multiplayer menu">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+              <button id="mp-quick-create-btn" class="mp-create-btn" type="button">
+                CREATE PRIVATE ROOM
+              </button>
+              <div class="mp-join-row">
+                <input id="mp-quick-join-input" class="mp-join-input" type="text" maxlength="8" placeholder="ROOM CODE" value="${escapeHtml(this.joinRoomDraft)}" autocomplete="off" />
+                <button id="mp-quick-join-btn" class="mp-join-btn" type="button">JOIN</button>
+              </div>
+              <div class="mp-public-head">
+                <span>PUBLIC PADDOCKS</span>
+                <button id="mp-public-refresh-btn" class="mp-public-refresh" type="button">REFRESH</button>
+              </div>
+              <div id="mp-public-room-list" class="mp-public-room-list">
+                ${this.renderPublicRoomsMarkup()}
+              </div>
+              <button id="mp-advanced-lobby-btn" class="mp-advanced-link" type="button">ADVANCED P2P SETTINGS</button>
+            </div>
+          </div>
+        `
+            : ''
+        }
       </div>
     `;
   }
@@ -1067,17 +1173,10 @@ export class MainMenu {
   }
 
   private renderTrackCardVisual(track: TrackContent): string {
-    if (track.mapAsset) {
-      return `<img class="track-card-map-img" src="${escapeHtml(track.mapAsset)}" alt="${escapeHtml(track.name)} circuit layout" draggable="false" />`;
-    }
-    return `
-      <svg class="track-card-map-fallback" viewBox="0 0 200 124" aria-hidden="true">
-        <rect x="2" y="2" width="196" height="120" rx="10" fill="none" stroke="rgba(255,255,255,0.08)" />
-        <line x1="26" y1="62" x2="174" y2="62" stroke="#e2e8f0" stroke-width="4" stroke-linecap="round" />
-        <circle cx="100" cy="62" r="24" fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="5 4" />
-        <circle cx="42" cy="62" r="5" fill="#22c55e" stroke="#ffffff" stroke-width="2" />
-      </svg>
-    `;
+    return renderNeonTrackSvg(track.id, {
+      muted: track.status === 'under-development',
+      className: 'track-card-neon-svg',
+    });
   }
 
   private renderTrackFlashcard(item: TrackContent): string {
@@ -1086,27 +1185,30 @@ export class MainMenu {
     const disciplineLabel = item.devOnly ? `[DEV] ${item.discipline}` : item.discipline;
     return `
       <button
-        class="track-flashcard ${isSelected ? 'is-selected' : ''} ${isUnderDev ? 'is-under-dev' : ''}"
+        class="track-flashcard track-flashcard-v2 ${isSelected ? 'is-selected' : ''} ${isUnderDev ? 'is-under-dev' : ''}"
         type="button"
         ${isUnderDev ? 'disabled aria-disabled="true"' : `data-track-inspect="${item.id}"`}
-        style="--track-accent: ${isUnderDev ? '#64748b' : item.accent};"
+        style="--track-accent: ${isUnderDev ? '#64748b' : '#d2ff00'};"
       >
-        <div class="track-card-hero" style="background: ${item.gradient};">
+        <div class="track-card-hero track-card-hero-v2">
           <div class="track-card-badges">
-            <span class="track-card-discipline">${escapeHtml(disciplineLabel)}</span>
+            <span class="track-card-flag-pill">
+              ${renderCountryFlagSvg(item.country, 'track-card-flag-svg')}
+              <span>${escapeHtml(item.country)}</span>
+            </span>
             ${
               isUnderDev
-                ? `<span class="track-card-dev-badge">UNDER DEVELOPMENT</span>`
+                ? `<span class="track-card-dev-badge">${renderDockIconSvg('lock', 10)} <span>DEV</span></span>`
                 : isSelected
                 ? `
-                  <span class="track-card-selected-badge">
+                  <span class="track-card-selected-badge is-lime">
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <polyline points="20 6 9 17 4 12"></polyline>
                     </svg>
-                    <span>SELECTED</span>
+                    <span>ACTIVE</span>
                   </span>
                 `
-                : ''
+                : `<span class="track-card-discipline">${escapeHtml(disciplineLabel)}</span>`
             }
           </div>
           <div class="track-card-map-frame">
@@ -1114,21 +1216,12 @@ export class MainMenu {
           </div>
         </div>
 
-        <div class="track-card-body">
-          <div class="track-card-title-block">
-            <h2 class="track-card-name">${escapeHtml(item.name)}</h2>
-            <p class="track-card-location">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"></path>
-                <circle cx="12" cy="10" r="3"></circle>
-              </svg>
-              <span>${escapeHtml(item.location)} &bull; ${escapeHtml(item.country)}</span>
-            </p>
-          </div>
+        <div class="track-card-body track-card-body-v2">
+          <h2 class="track-card-name">${escapeHtml(item.name.toUpperCase())}</h2>
 
-          <div class="track-card-specs">
+          <div class="track-card-specs is-compact">
             <div class="track-card-spec">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="6" cy="19" r="3"></circle>
                 <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path>
                 <circle cx="18" cy="5" r="3"></circle>
@@ -1136,28 +1229,18 @@ export class MainMenu {
               <span>${escapeHtml(item.length)}</span>
             </div>
             <div class="track-card-spec">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="9 14 4 9 9 4"></polyline>
                 <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
               </svg>
-              <span>${escapeHtml(item.corners)}</span>
+              <span>${escapeHtml(item.corners.replace(/\s*turns?/i, ''))}</span>
             </div>
             <div class="track-card-spec">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m8 3 4 8 5-5 5 15H2L8 3z"></path>
               </svg>
-              <span>${escapeHtml(item.elevation)}</span>
+              <span>${escapeHtml(item.elevation.match(/[\d.]+\s*m/i)?.[0] || item.elevation.replace(/\s*drop/i, ''))}</span>
             </div>
-          </div>
-
-          <p class="track-card-desc">${escapeHtml(isUnderDev && item.statusNote ? item.statusNote : item.description)}</p>
-
-          <div class="track-card-cta">
-            <span>${isUnderDev ? 'NOT RACEABLE YET' : isSelected ? 'REVEAL 3D MAP' : 'INSPECT 3D MAP'}</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-              <polyline points="12 5 19 12 12 19"></polyline>
-            </svg>
           </div>
         </div>
       </button>
@@ -1176,8 +1259,9 @@ export class MainMenu {
             <span class="stage-eyebrow">01 / SELECT CIRCUIT</span>
             <h1>CHOOSE CIRCUIT</h1>
             <div class="track-gallery-selected-chip">
-              <span class="selected-dot" style="background: ${selectedContent.accent};"></span>
-              <span>ACTIVE: <strong>${escapeHtml(selectedContent.name.toUpperCase())}</strong> &bull; ${escapeHtml(selectedContent.length)}</span>
+              ${renderCountryFlagSvg(selectedContent.country, 'track-card-flag-svg')}
+              <strong>${escapeHtml(selectedContent.name.toUpperCase())}</strong>
+              <span>${escapeHtml(selectedContent.length)}</span>
             </div>
           </div>
 
@@ -1250,7 +1334,7 @@ export class MainMenu {
 
         <div class="track-editorial-top">
           <div class="track-editorial-identity">
-            <span id="track-editorial-location" class="track-editorial-location">${escapeHtml(track.location.toUpperCase())} &bull; ${escapeHtml(track.country)}</span>
+            <span id="track-editorial-location" class="track-editorial-location">${renderCountryFlagSvg(track.country, 'track-inspect-flag')} ${escapeHtml(track.location.toUpperCase())} &bull; ${escapeHtml(track.country)}</span>
             <h1 id="track-editorial-title" class="track-editorial-title">${escapeHtml(track.name.toUpperCase())}</h1>
           </div>
 
@@ -1375,7 +1459,7 @@ export class MainMenu {
     const titleEl = this.rootElement.querySelector('#track-editorial-title');
     if (titleEl) titleEl.textContent = track.name.toUpperCase();
     const locEl = this.rootElement.querySelector('#track-editorial-location');
-    if (locEl) locEl.textContent = `${track.location.toUpperCase()} · ${track.country}`;
+    if (locEl) locEl.innerHTML = `${renderCountryFlagSvg(track.country, 'track-inspect-flag')} ${escapeHtml(track.location.toUpperCase())} &bull; ${escapeHtml(track.country)}`;
     const lenEl = this.rootElement.querySelector('#track-metric-length');
     if (lenEl) lenEl.textContent = `${track.lengthKm.toFixed(3)} KM`;
     const turnsEl = this.rootElement.querySelector('#track-metric-turns');
@@ -1724,6 +1808,7 @@ export class MainMenu {
             ${filteredIndices.map((idx) => {
               const item = CAR_CONTENT[idx];
               const isAct = item.id === displayCar.id;
+              const pwrRatioPct = Math.min(100, Math.round((item.powerPs / Math.max(600, item.weightKg)) * 90));
               return `
                 <button
                   class="ac-car-tile ${isAct ? 'is-active' : ''}"
@@ -1739,6 +1824,7 @@ export class MainMenu {
                     <span class="ac-tile-ps">${item.powerPs} PS</span>
                   </div>
                   <strong class="ac-tile-name">${escapeHtml(item.shortName)}</strong>
+                  <div class="ac-tile-meter"><i style="width:${pwrRatioPct}%"></i></div>
                   <span class="ac-tile-meta">${item.weightKg} KG &bull; ${item.year}</span>
                 </button>
               `;
@@ -1785,7 +1871,10 @@ export class MainMenu {
           </div>
 
           <div class="ac-strip-actions">
-            <button id="menu-car-setup-btn" class="ac-ghost-btn" type="button">SETUP</button>
+            <button id="menu-car-setup-btn" class="ac-ghost-btn" type="button">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              <span>SETUP</span>
+            </button>
             <button id="stage-prev-btn" class="ac-ghost-btn" type="button">&larr; TRACK</button>
             <button id="stage-next-btn" class="stage-primary-btn ac-cta-btn" type="button">
               <span>SESSION</span>
@@ -1835,7 +1924,7 @@ export class MainMenu {
         <div class="centered-stage-header">
           <span class="stage-eyebrow">03 / SESSION</span>
           <h1>RACE SETUP</h1>
-          <div class="race-venue">${track.name} <span> / </span> ${car.shortName}</div>
+          <div class="race-venue">${renderCountryFlagSvg(track.country, 'track-inspect-flag')} ${escapeHtml(track.name)} <span> / </span> ${escapeHtml(car.shortName)}</div>
         </div>
 
         <div class="session-control-stack">
@@ -1845,15 +1934,15 @@ export class MainMenu {
               ${
                 this.selectedMode === 'quick_race'
                   ? `
-                ${[TrackMode.RED_BULL_RING, TrackMode.MONZA, TrackMode.SPA_FRANCORCHAMPS].includes(this.selectedTrack) ?
+                ${this.selectedTrack === TrackMode.SPA_FRANCORCHAMPS ?
                   `<div class="ai-field"><select aria-label="AI field" id="ai-preview">
                     ${gridModes(this.selectedCarId,this.selectedTrack).map(m=>`<option value="${m}" ${m===this.aiMode?'selected':''}>${gridLabels[m]}</option>`).join('')}
-                  </select><button type="button" id="ai-roster" ${this.selectedGrid()?'':'disabled'}>GRID ↗</button></div>` : ''}
+                  </select><button type="button" id="ai-roster" ${this.selectedGrid()?'':'disabled'}>GRID</button></div>` : ''}
                 ${this.selectedTrack === TrackMode.SPA_FRANCORCHAMPS ?
                   `<div class="ai-field"><label for="spa-quali-mode" style="font-size:10px;color:#94a3b8;font-weight:700;letter-spacing:0.06em;">QUALI</label>
                   <select aria-label="Qualifying format" id="spa-quali-mode">
-                    <option value="skip" ${this.qualiMode === 'skip' ? 'selected' : ''}>Simulated (Skip Quali)</option>
-                    <option value="live" ${this.qualiMode === 'live' ? 'selected' : ''}>Live · 10 min · Out / Push / In</option>
+                    <option value="skip" ${this.qualiMode === 'skip' ? 'selected' : ''}>Simulated</option>
+                    <option value="live" ${this.qualiMode === 'live' ? 'selected' : ''}>Live · 10 min</option>
                   </select></div>` : ''}
                 <div class="ai-field">
                   <label for="race-start-format" style="font-size:10px;color:#94a3b8;font-weight:700;letter-spacing:0.06em;">START</label>
@@ -1908,6 +1997,7 @@ export class MainMenu {
             </div>
             <input
               id="conditions-time-slider"
+              class="solar-time-slider"
               type="range"
               min="0"
               max="23.92"
@@ -1915,22 +2005,25 @@ export class MainMenu {
               value="${timeOfDay.toFixed(2)}"
               aria-label="Time of day"
               ${isTimeTrial ? 'disabled' : ''}
-              style="width:100%;margin:4px 0 8px;accent-color:#f97316;cursor:pointer;"
             />
-            <div class="conditions-tile-row">
-              <button class="condition-tile studio-pill ${Math.abs(timeOfDay - 6.5) < 0.2 ? 'is-active' : ''}" data-time="6.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+            <div class="conditions-tile-row is-time-row">
+              <button class="condition-tile studio-pill icon-cond-tile ${Math.abs(timeOfDay - 6.5) < 0.2 ? 'is-active' : ''}" data-time="6.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                ${renderTimeIconSvg('dawn', 16)}
                 <strong>DAWN</strong>
                 <small>06:30</small>
               </button>
-              <button class="condition-tile studio-pill ${Math.abs(timeOfDay - 12.0) < 0.2 ? 'is-active' : ''}" data-time="12.0" type="button" ${isTimeTrial ? 'disabled' : ''}>
+              <button class="condition-tile studio-pill icon-cond-tile ${Math.abs(timeOfDay - 12.0) < 0.2 ? 'is-active' : ''}" data-time="12.0" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                ${renderTimeIconSvg('day', 16)}
                 <strong>DAY</strong>
                 <small>12:00</small>
               </button>
-              <button class="condition-tile studio-pill ${Math.abs(timeOfDay - 19.5) < 0.2 ? 'is-active' : ''}" data-time="19.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+              <button class="condition-tile studio-pill icon-cond-tile ${Math.abs(timeOfDay - 19.5) < 0.2 ? 'is-active' : ''}" data-time="19.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                ${renderTimeIconSvg('sunset', 16)}
                 <strong>SUNSET</strong>
                 <small>19:30</small>
               </button>
-              <button class="condition-tile studio-pill ${Math.abs(timeOfDay - 23.5) < 0.2 ? 'is-active' : ''}" data-time="23.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+              <button class="condition-tile studio-pill icon-cond-tile ${Math.abs(timeOfDay - 23.5) < 0.2 ? 'is-active' : ''}" data-time="23.5" type="button" ${isTimeTrial ? 'disabled' : ''}>
+                ${renderTimeIconSvg('night', 16)}
                 <strong>NIGHT</strong>
                 <small>23:30</small>
               </button>
@@ -1952,19 +2045,19 @@ export class MainMenu {
 
           <div class="conditions-block ${isTimeTrial ? 'is-locked' : ''}">
             <span class="tel-label">WEATHER</span>
-            <div class="conditions-tile-row" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;">
+            <div class="conditions-tile-row is-weather-grid">
               ${[
-                { id: 'clear', label: 'DRY', sub: 'OPTIMAL' },
-                { id: 'overcast', label: 'OVERCAST', sub: 'COOL' },
-                { id: 'light_rain', label: 'LIGHT RAIN', sub: 'DAMP' },
-                { id: 'heavy_rain', label: 'HEAVY RAIN', sub: 'WET' },
-                { id: 'storm', label: 'STORM', sub: 'MONSOON' },
-                { id: 'fog', label: 'FOG', sub: 'LOW VIS' },
-                { id: 'snow', label: 'SNOW', sub: 'WINTER' },
-                { id: 'dynamic', label: 'DYNAMIC', sub: 'FORECAST' },
+                { id: 'clear', label: 'DRY' },
+                { id: 'overcast', label: 'CLOUD' },
+                { id: 'light_rain', label: 'DAMP' },
+                { id: 'heavy_rain', label: 'WET' },
+                { id: 'storm', label: 'STORM' },
+                { id: 'fog', label: 'FOG' },
+                { id: 'snow', label: 'SNOW' },
+                { id: 'dynamic', label: 'AUTO' },
               ]
                 .map(
-                  (w) => `<button class="condition-tile studio-pill ${weather === w.id ? 'is-active' : ''}" data-weather="${w.id}" type="button" ${isTimeTrial ? 'disabled' : ''}><strong>${w.label}</strong><small>${w.sub}</small></button>`
+                  (w) => `<button class="condition-tile studio-pill weather-icon-tile ${weather === w.id ? 'is-active' : ''}" data-weather="${w.id}" type="button" ${isTimeTrial ? 'disabled' : ''}>${renderWeatherIconSvg(w.id, 18)}<strong>${w.label}</strong></button>`
                 )
                 .join('')}
             </div>
@@ -1975,7 +2068,7 @@ export class MainMenu {
           <div class="launch-summary-chips">
             <button class="launch-summary-chip" type="button" data-sp-stage="track">
               <span>TRACK</span>
-              <strong>${escapeHtml(track.name.toUpperCase())}</strong>
+              <strong class="chip-flag-line">${renderCountryFlagSvg(track.country, 'track-card-flag-svg')} ${escapeHtml(track.name.toUpperCase())}</strong>
             </button>
             <button class="launch-summary-chip" type="button" data-sp-stage="car">
               <span>CAR</span>
@@ -2170,11 +2263,13 @@ export class MainMenu {
                   </div>
                 </div>
                 <select id="paddock-circuit-select" class="paddock-select">
-                  ${this.getVisibleTracks().map(
-                    (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.devOnly ? '[DEV] ' : ''}${t.name} (${t.length})</option>`
-                  ).join('')}
+                  ${this.getVisibleTracks()
+                    .filter((t) => t.id === TrackMode.SPA_FRANCORCHAMPS)
+                    .map(
+                      (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.name} (${t.length})</option>`
+                    ).join('')}
                 </select>
-                ${[TrackMode.SPA_FRANCORCHAMPS, TrackMode.MONZA, TrackMode.RED_BULL_RING].includes(lobbyCfg.circuit) ? `
+                ${lobbyCfg.circuit === TrackMode.SPA_FRANCORCHAMPS ? `
                   <label for="paddock-field-mode" style="display:block;margin-top:8px;margin-bottom:4px;font-size:10px;font-weight:700;letter-spacing:0.08em;color:#94a3b8;">AI FIELD</label>
                   <select id="paddock-field-mode" class="paddock-select">
                     ${(Object.keys(fieldLabels) as FieldMode[]).map(
@@ -2487,6 +2582,24 @@ export class MainMenu {
         this.render();
         this.bindEvents();
         if (this.showMultiplayerDrawer) void this.loadPublicRooms();
+      });
+
+      this.rootElement.querySelector('#landing-btn-garage')?.addEventListener('click', () => {
+        this.goToSingleplayerStage('car');
+      });
+
+      this.rootElement.querySelector('#mp-drawer-close-btn')?.addEventListener('click', () => {
+        this.showMultiplayerDrawer = false;
+        this.render();
+        this.bindEvents();
+      });
+
+      this.rootElement.querySelector('#mp-drawer-scrim')?.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) {
+          this.showMultiplayerDrawer = false;
+          this.render();
+          this.bindEvents();
+        }
       });
 
       this.rootElement.querySelector('#mp-quick-create-btn')?.addEventListener('click', () => {

@@ -769,10 +769,10 @@ export class WebRTCMultiplayerLobby {
   private physicsWorld: any = null;
   private isLocalGhostInvulnerable = false;
 
-  // Host configuration
+  // Host configuration (Spa-only multiplayer release scope)
   public lobbyConfig: LobbyConfig = {
     roomCode: '4821',
-    circuit: TrackMode.NORDSCHLEIFE,
+    circuit: TrackMode.SPA_FRANCORCHAMPS,
     lapCount: 3,
     maxDrivers: 10,
     sessionStage: 'lobby',

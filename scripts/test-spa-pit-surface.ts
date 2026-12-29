@@ -106,6 +106,42 @@ const length3D = samples.reduce((sum, p, i) =>
 console.log(`Spa distance table ${spline.totalLengthM.toFixed(2)} m, closed 3D polyline ${length3D.toFixed(2)} m`);
 if (failures.length) throw Error(`${failures.length} Spa failures: ${failures.slice(0, 10).join(', ')}`);
 console.log(`Passed ${checks} pit surface probes and sampled building clearance checks`);
+
+// Verify every open Spa garage bay is contained in pit/garage status, has floor support,
+// clear drive-out path, and resets back inside the bay on manual/pit respawn.
+let garageChecks = 0;
+for (const bay of trackside.garageBays) {
+  if (!bay.isOpen) continue;
+  garageChecks++;
+  const proj = spline.projectPosition(bay.spawnPos);
+  if (!trackside.isInGarageBay(bay.spawnPos)) {
+    throw Error(`Spa garage bay ${bay.bayNumber} spawnPos not detected by isInGarageBay()`);
+  }
+  if (!trackside.isInPitLane(bay.spawnPos, proj.distanceMeters)) {
+    throw Error(`Spa garage bay ${bay.bayNumber} spawnPos not detected by isInPitLane()`);
+  }
+  const respawn = trackside.getPitRespawnPose(bay.spawnPos);
+  if (!respawn || respawn.position.distanceTo(bay.spawnPos) > 0.25) {
+    throw Error(`Spa garage bay ${bay.bayNumber} getPitRespawnPose() moved car out of bay`);
+  }
+  const floorHit = world.castRay(
+    new RAPIER.Ray({ x: bay.spawnPos.x, y: bay.spawnPos.y + 0.5, z: bay.spawnPos.z }, { x: 0, y: -1, z: 0 }),
+    2.5,
+    true
+  );
+  if (!floorHit || floorHit.timeOfImpact > 1.2) {
+    throw Error(`Spa garage bay ${bay.bayNumber} missing solid floor collider (${floorHit?.timeOfImpact})`);
+  }
+  const fwdHit = world.castRay(
+    new RAPIER.Ray({ x: bay.spawnPos.x, y: bay.spawnPos.y + 0.3, z: bay.spawnPos.z }, { x: bay.forwardDir.x, y: 0, z: bay.forwardDir.z }),
+    20.0,
+    true
+  );
+  if (fwdHit && fwdHit.timeOfImpact < 12.0) {
+    throw Error(`Spa garage bay ${bay.bayNumber} drive-out obstructed at ${fwdHit.timeOfImpact.toFixed(2)} m`);
+  }
+}
+console.log(`Passed ${garageChecks} open Spa garage bay containment, floor, respawn & drive-out checks`);
 streamer.dispose();
 arch.dispose();
 trackside.dispose();

@@ -3138,10 +3138,50 @@ export class TracksideAssetsManager {
   }
 
   /**
+   * Finds the open modular garage bay containing `carPos` (including the concrete apron
+   * right outside the doorway so cars never drop out of pit/garage status while inside).
+   */
+  public findGarageBayAt(carPos: THREE.Vector3): GarageBaySpec | null {
+    for (const bay of this.garageBays) {
+      if (!bay.isOpen) continue;
+      if (!bay.frontFacePos || !bay.inwardDir || bay.bayDepthM === undefined || bay.bayWidthM === undefined) {
+        if (carPos.distanceTo(bay.bayCenterPos) <= 6.2) return bay;
+        continue;
+      }
+      const dx = carPos.x - bay.frontFacePos.x;
+      const dz = carPos.z - bay.frontFacePos.z;
+      const inLen = Math.hypot(bay.inwardDir.x, bay.inwardDir.z);
+      const exLen = Math.hypot(bay.pitExitDir.x, bay.pitExitDir.z);
+      if (inLen < 1e-6 || exLen < 1e-6) continue;
+      const inX = bay.inwardDir.x / inLen;
+      const inZ = bay.inwardDir.z / inLen;
+      const exX = bay.pitExitDir.x / exLen;
+      const exZ = bay.pitExitDir.z / exLen;
+      const depth = dx * inX + dz * inZ;
+      const along = dx * exX + dz * exZ;
+      if (
+        depth >= -3.0 &&
+        depth <= bay.bayDepthM + 0.75 &&
+        Math.abs(along) <= bay.bayWidthM * 0.5 + 0.75 &&
+        Math.abs(carPos.y - bay.frontFacePos.y) <= 4.0
+      ) {
+        return bay;
+      }
+    }
+    return null;
+  }
+
+  public isInGarageBay(carPos: THREE.Vector3): boolean {
+    return this.findGarageBayAt(carPos) !== null;
+  }
+
+  /**
    * Checks whether a 3D vehicle position falls strictly inside the dedicated pit lane roadway
    * (isolated from adjacent main-track racing lines even on tight circuits like Monaco or Spa).
    */
   public isInPitLane(carPos: THREE.Vector3, currentTrackDistM: number): boolean {
+    if (this.isInGarageBay(carPos)) return true;
+
     if (this.features?.pitLane) {
       const pit = this.features.pitLane;
       const d = currentTrackDistM;
@@ -3204,6 +3244,14 @@ export class TracksideAssetsManager {
   public getPitRespawnPose(
     carPos: THREE.Vector3
   ): { position: THREE.Vector3; yaw: number; normal: THREE.Vector3 } | null {
+    const garageBay = this.findGarageBayAt(carPos);
+    if (garageBay) {
+      return {
+        position: garageBay.spawnPos.clone(),
+        yaw: garageBay.spawnYaw,
+        normal: new THREE.Vector3(0, 1, 0),
+      };
+    }
     if (this.pitCorridorPoints.length < 2) return null;
     let bestIdx = 0;
     let bestDistSq = Infinity;

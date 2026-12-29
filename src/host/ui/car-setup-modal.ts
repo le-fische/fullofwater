@@ -24,6 +24,13 @@ export type AdvancedSetupTab =
   | 'dampers'
   | 'aero_gears';
 
+export interface CarSetupOpenOptions {
+  garageContext?: {
+    bayNumber: number;
+    sessionLabel?: string;
+  };
+}
+
 export interface CarSetupModalOptions {
   driverManager: DriverManager;
   getActiveProfile: () => CarProfile;
@@ -113,6 +120,7 @@ export class CarSetupModal {
   private hasUnappliedChanges = false;
   private saveStatusMessage: { text: string; isError: boolean } | null = null;
   private isSaving = false;
+  private garageContext: CarSetupOpenOptions['garageContext'] | null = null;
 
   constructor(container: HTMLElement, options: CarSetupModalOptions) {
     this.container = container;
@@ -133,8 +141,9 @@ export class CarSetupModal {
     return this.isModalOpen;
   }
 
-  public async open(initialMode?: SetupModeView): Promise<void> {
+  public async open(initialMode?: SetupModeView, openOptions?: CarSetupOpenOptions): Promise<void> {
     if (initialMode) this.mode = initialMode;
+    this.garageContext = openOptions?.garageContext ?? null;
     const profile = this.options.getActiveProfile();
     this.draftSetup = sanitizeCarSetup(this.options.getCurrentSetup(), profile);
     this.hasUnappliedChanges = false;
@@ -162,6 +171,7 @@ export class CarSetupModal {
   public close(): void {
     if (!this.isModalOpen) return;
     this.isModalOpen = false;
+    this.garageContext = null;
     if (this.modalEl.open) {
       if (typeof this.modalEl.close === 'function') {
         this.modalEl.close();
@@ -177,6 +187,7 @@ export class CarSetupModal {
       this.modalEl.returnValue = '';
       if (this.isModalOpen) {
         this.isModalOpen = false;
+        this.garageContext = null;
         this.options.onClose?.();
       }
     });
@@ -666,16 +677,27 @@ export class CarSetupModal {
     `;
   }
 
+  private getPrimaryActionLabel(): string {
+    if (this.garageContext) {
+      return this.hasUnappliedChanges ? 'APPLY & DRIVE OUT' : 'DRIVE OUT';
+    }
+    return this.hasUnappliedChanges ? 'APPLY SETUP' : 'DONE';
+  }
+
   private render(): void {
     const profile = this.options.getActiveProfile();
     const builtIn = getBuiltInSetupPresets(profile);
     const metrics = computeSetupPerformanceMetrics(this.draftSetup, profile);
+    const garageBadge = this.garageContext
+      ? `<span class="setup-garage-pill">GARAGE BAY ${String(this.garageContext.bayNumber).padStart(2, '0')} · ${escapeHtml(this.garageContext.sessionLabel || 'GARAGE')}</span>`
+      : '';
 
     this.modalEl.innerHTML = `
       <div class="setup-dialog-shell">
         <header class="setup-header">
           <div class="setup-header-id">
             <span class="setup-class-pill">${escapeHtml(profile.class)}</span>
+            ${garageBadge}
             <div>
               <h1 id="car-setup-title">${escapeHtml(profile.name)}</h1>
               <span class="setup-active-label">ACTIVE: <b>${escapeHtml(this.activePresetLabel)}</b>${this.hasUnappliedChanges ? ' <span class="setup-unsaved-tag">UNAPPLIED</span>' : ' <span class="setup-applied-tag">APPLIED</span>'}</span>
@@ -734,7 +756,7 @@ export class CarSetupModal {
           <div class="setup-footer-actions">
             <button id="setup-compare-btn" class="setup-btn-ghost ${this.compareEnabled ? 'is-active' : ''}" type="button" aria-pressed="${this.compareEnabled ? 'true' : 'false'}">COMPARE</button>
             <button id="setup-reset-btn" class="setup-btn-ghost" type="button">RESET</button>
-            <button id="setup-apply-btn" class="setup-btn-primary" type="button">${this.hasUnappliedChanges ? 'APPLY SETUP' : 'DONE'}</button>
+            <button id="setup-apply-btn" class="setup-btn-primary" type="button">${this.getPrimaryActionLabel()}</button>
           </div>
         </footer>
       </div>
@@ -818,7 +840,7 @@ export class CarSetupModal {
       if (this.mode !== 'simple') {
         this.hasUnappliedChanges = true;
         const applyBtn = this.modalEl.querySelector('#setup-apply-btn');
-        if (applyBtn) applyBtn.textContent = 'APPLY SETUP';
+        if (applyBtn) applyBtn.textContent = this.getPrimaryActionLabel();
         const statusEl = this.modalEl.querySelector('.setup-active-label');
         if (statusEl) {
           statusEl.innerHTML = `ACTIVE: <b>${escapeHtml(this.activePresetLabel)}</b> <span class="setup-unsaved-tag">UNAPPLIED</span>`;

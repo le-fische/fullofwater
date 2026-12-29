@@ -58,6 +58,7 @@ export interface PitLaneUpdateInput {
   trackDistM: number;
   totalTrackLengthM: number;
   inPitLane: boolean;
+  inGarageBay?: boolean;
   pitConfig?: CircuitPitLaneConfig;
   assignedGarage?: GarageBaySpec | null;
   assignedPitBoxPos?: THREE.Vector3 | null;
@@ -239,7 +240,8 @@ export class PitLaneManager {
 
     const assignedGarage = input.assignedGarage ?? null;
     const inGarageBay =
-      assignedGarage !== null && input.carPos.distanceTo(assignedGarage.bayCenterPos) <= 6.2;
+      Boolean(input.inGarageBay) ||
+      (assignedGarage !== null && input.carPos.distanceTo(assignedGarage.bayCenterPos) <= 6.2);
 
     if (!input.inPitLane && !inGarageBay) {
       this.overspeedDurationSec = 0;

@@ -1,7 +1,8 @@
 import { LeaderboardEntry, LeaderboardFilter, InputCategory, isDeveloperTag, computeLapAverageSpeedKmh } from '../../common/auth/driver-types';
-import { getVisibleTrackContent, isDevOnlyTrack } from '../../common/content-registry';
+import { getTrackContent, getVisibleTrackContent, isDevOnlyTrack } from '../../common/content-registry';
 import { DriverManager } from '../auth/driver-manager';
-import { formatCountryBadge } from '../../common/auth/countries';
+import { getCountryOption } from '../../common/auth/countries';
+import { renderCountryFlagSvg, renderInputIconSvg, renderNeonTrackSvg } from './menu-icons';
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -22,7 +23,7 @@ export class LeaderboardModal {
   private modalEl: HTMLElement;
   private driverManager: DriverManager;
 
-  private currentCircuit = 'nordschleife';
+  private currentCircuit = 'spa_francorchamps';
   private currentClass = 'all';
   private currentWeather = 'all';
   private currentInput = 'all';
@@ -35,6 +36,9 @@ export class LeaderboardModal {
 
     this.modalEl = document.createElement('div');
     this.modalEl.className = 'leaderboard-modal-backdrop';
+    this.modalEl.setAttribute('role', 'dialog');
+    this.modalEl.setAttribute('aria-modal', 'true');
+    this.modalEl.setAttribute('aria-labelledby', 'lb-modal-title');
     this.modalEl.style.display = 'none';
     this.container.appendChild(this.modalEl);
 
@@ -50,22 +54,89 @@ export class LeaderboardModal {
     const container = this.modalEl.querySelector('#lb-circuit-pills');
     if (!container) return;
     if (!this.isDeveloperUser() && isDevOnlyTrack(this.currentCircuit)) {
-      this.currentCircuit = 'nordschleife';
+      this.currentCircuit = 'spa_francorchamps';
     }
-    const tracks = getVisibleTrackContent(this.isDeveloperUser());
+    const tracks = getVisibleTrackContent(this.isDeveloperUser()).filter(
+      (t) => t.status !== 'under-development'
+    );
     container.innerHTML = tracks
-      .map(
-        (t) =>
-          `<button class="filter-pill ${t.id === this.currentCircuit ? 'active' : ''}" data-circuit="${escapeHtml(t.id)}">${t.devOnly ? '[DEV] ' : ''}${escapeHtml(t.name.toUpperCase())} (${escapeHtml(t.length.toUpperCase())})</button>`
-      )
+      .map((t) => {
+        const active = t.id === this.currentCircuit;
+        return `
+          <button
+            class="lb-track-tab ${active ? 'active' : ''}"
+            data-circuit="${escapeHtml(t.id)}"
+            type="button"
+            aria-pressed="${active}"
+          >
+            <div class="lb-track-tab-map">
+              ${renderNeonTrackSvg(t.id, { compact: true, muted: !active, className: 'lb-track-tab-svg' })}
+            </div>
+            <div class="lb-track-tab-meta">
+              ${renderCountryFlagSvg(t.country, 'lb-tab-flag')}
+              <span>${escapeHtml(t.name.toUpperCase())}</span>
+            </div>
+          </button>
+        `;
+      })
       .join('');
+    this.renderTrackHero();
   }
 
-  public open(circuitId = 'nordschleife'): void {
-    this.currentCircuit = !this.isDeveloperUser() && isDevOnlyTrack(circuitId) ? 'nordschleife' : circuitId;
+  private renderTrackHero(record?: { time: string; driver: string; car: string } | null): void {
+    const hero = this.modalEl.querySelector('#lb-track-hero');
+    if (!hero) return;
+    const track = getTrackContent(this.currentCircuit);
+    const recBlock = record
+      ? `<div class="lb-hero-record">
+          <span class="lb-hero-rec-lbl">P1 RECORD</span>
+          <strong class="lb-hero-rec-time">${escapeHtml(record.time)}</strong>
+          <small>${escapeHtml(record.driver)} · ${escapeHtml(record.car)}</small>
+        </div>`
+      : `<div class="lb-hero-record is-empty">
+          <span class="lb-hero-rec-lbl">P1 RECORD</span>
+          <strong class="lb-hero-rec-time">--:--.---</strong>
+          <small>OPEN SLOT</small>
+        </div>`;
+
+    hero.innerHTML = `
+      <div class="lb-hero-outline">
+        ${renderNeonTrackSvg(track.id, { className: 'lb-hero-track-svg' })}
+      </div>
+      <div class="lb-hero-info">
+        <div class="lb-hero-flag-row">
+          ${renderCountryFlagSvg(track.country, 'lb-hero-flag')}
+          <span>${escapeHtml(track.location.toUpperCase())}</span>
+        </div>
+        <h3>${escapeHtml(track.fullName.toUpperCase())}</h3>
+        <div class="lb-hero-specs">
+          <span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+            ${escapeHtml(track.length.toUpperCase())}
+          </span>
+          <span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+            ${escapeHtml(track.corners.toUpperCase())}
+          </span>
+          <span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg>
+            ${escapeHtml(track.elevation.toUpperCase())}
+          </span>
+        </div>
+      </div>
+      ${recBlock}
+    `;
+  }
+
+  public open(circuitId = 'spa_francorchamps'): void {
+    this.currentCircuit = !this.isDeveloperUser() && isDevOnlyTrack(circuitId) ? 'spa_francorchamps' : circuitId;
     this.renderCircuitPills();
     this.isOpen = true;
     this.modalEl.style.display = 'flex';
+    this.modalEl.querySelector<HTMLElement>('.lb-track-tab.active')?.scrollIntoView({
+      inline: 'nearest',
+      block: 'nearest',
+    });
     this.refresh();
   }
 
@@ -88,22 +159,23 @@ export class LeaderboardModal {
 
   private render(): void {
     this.modalEl.innerHTML = `
-      <div class="leaderboard-modal-window">
-        <header class="leaderboard-modal-header">
-          <div class="leaderboard-header-title-wrap">
-            <span class="leaderboard-title-badge">GLOBAL VERIFIED MATRIX &bull; TOP 25</span>
-            <h2 class="leaderboard-title">HOTLAP LEADERBOARDS</h2>
+      <div class="leaderboard-modal-window lb-v2-window">
+        <header class="leaderboard-modal-header lb-v2-header">
+          <div class="lb-v2-title-wrap">
+            <span class="lb-v2-accent-bar" aria-hidden="true"></span>
+            <h2 id="lb-modal-title" class="leaderboard-title">LEADERBOARDS</h2>
+            <span class="lb-v2-sub">TOP 25</span>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <button class="leaderboard-modal-close" id="lb-refresh-btn" type="button" aria-label="Refresh leaderboard" title="Refresh leaderboard">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <div class="lb-v2-header-actions">
+            <button class="leaderboard-modal-close" id="lb-refresh-btn" type="button" aria-label="Refresh leaderboard" title="Refresh">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="23 4 23 10 17 10"></polyline>
                 <polyline points="1 20 1 14 7 14"></polyline>
                 <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
               </svg>
             </button>
-            <button class="leaderboard-modal-close" id="lb-close-btn" type="button" aria-label="Close">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <button class="leaderboard-modal-close" id="lb-close-btn" type="button" aria-label="Close leaderboards">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
                 <line x1="6" y1="6" x2="18" y2="18"></line>
               </svg>
@@ -111,58 +183,49 @@ export class LeaderboardModal {
           </div>
         </header>
 
-        <!-- Filter Navigation -->
-        <div class="leaderboard-filters">
-          <!-- Circuit Filters -->
-          <div class="filter-group">
-            <span class="filter-label">CIRCUIT:</span>
-            <div class="filter-pills" id="lb-circuit-pills"></div>
+        <!-- Track-by-Track Visual Selector Strip -->
+        <div class="lb-track-strip" id="lb-circuit-pills" role="tablist" aria-label="Select circuit leaderboard"></div>
+
+        <!-- Active Circuit Hero Banner -->
+        <section class="lb-track-hero" id="lb-track-hero" aria-label="Selected circuit overview"></section>
+
+        <!-- Compact Icon Sub-Filters -->
+        <div class="lb-subfilters">
+          <div class="lb-filter-row" id="lb-class-pills" role="group" aria-label="Filter by car class">
+            <button class="lb-chip active" data-class="all" type="button">ALL</button>
+            <button class="lb-chip" data-class="GTE" type="button">GT3</button>
+            <button class="lb-chip" data-class="LMDh" type="button">HYPER</button>
+            <button class="lb-chip" data-class="Formula 1" type="button">F1</button>
+            <button class="lb-chip" data-class="LMP2" type="button">LMP2</button>
+            <button class="lb-chip" data-class="Cup" type="button">CUP</button>
+            <button class="lb-chip" data-class="GT4" type="button">GT4</button>
           </div>
 
-          <!-- Class & Input Sub-filters -->
-          <div class="filter-subgroup-row">
-            <div class="filter-group">
-              <span class="filter-label">CLASS:</span>
-              <div class="filter-pills" id="lb-class-pills">
-                <button class="filter-pill active" data-class="all">ALL CLASSES</button>
-                <button class="filter-pill" data-class="GTE">GT3 / GTE</button>
-                <button class="filter-pill" data-class="LMDh">HYPERCAR</button>
-                <button class="filter-pill" data-class="Formula 1">FORMULA 1</button>
-                <button class="filter-pill" data-class="LMP2">LMP2</button>
-                <button class="filter-pill" data-class="Cup">CUP</button>
-                <button class="filter-pill" data-class="GT4">GT4</button>
-              </div>
-            </div>
-
-            <div class="filter-group">
-              <span class="filter-label">INPUT DEVICE:</span>
-              <div class="filter-pills" id="lb-input-pills">
-                <button class="filter-pill active" data-input="all">ALL INPUTS</button>
-                <button class="filter-pill" data-input="keyboard">⌨️ KEYBOARD</button>
-                <button class="filter-pill" data-input="wheel">🏎️ WHEEL</button>
-              </div>
-            </div>
+          <div class="lb-filter-row" id="lb-input-pills" role="group" aria-label="Filter by input device">
+            <button class="lb-chip active" data-input="all" type="button">${renderInputIconSvg('all', 13)}<span>ALL</span></button>
+            <button class="lb-chip" data-input="keyboard" type="button">${renderInputIconSvg('keyboard', 13)}<span>KEYS</span></button>
+            <button class="lb-chip" data-input="wheel" type="button">${renderInputIconSvg('wheel', 13)}<span>WHEEL</span></button>
           </div>
         </div>
 
-        <!-- Table Container -->
-        <div class="leaderboard-table-container">
-          <table class="leaderboard-table">
+        <!-- Standings Table -->
+        <div class="leaderboard-table-container lb-v2-table-wrap">
+          <table class="leaderboard-table lb-v2-table">
             <thead>
               <tr>
-                <th style="width: 60px;">RANK</th>
+                <th style="width: 56px;">POS</th>
                 <th>DRIVER</th>
-                <th>VEHICLE</th>
-                <th style="width: 90px;">INPUT</th>
-                <th style="width: 120px;">LAP TIME</th>
-                <th style="width: 90px;">DELTA</th>
-                <th style="width: 112px; text-align: right;">TOP SPEED</th>
-                <th style="width: 112px; text-align: right;">AVG SPEED</th>
+                <th>CAR</th>
+                <th style="width: 78px;">INPUT</th>
+                <th style="width: 118px;">TIME</th>
+                <th style="width: 92px;">GAP</th>
+                <th style="width: 102px; text-align: right;">TOP</th>
+                <th style="width: 102px; text-align: right;">AVG</th>
               </tr>
             </thead>
             <tbody id="lb-table-body">
               <tr>
-                <td colspan="8" class="lb-loading">Loading telemetry rankings...</td>
+                <td colspan="8" class="lb-loading">Loading rankings...</td>
               </tr>
             </tbody>
           </table>
@@ -175,13 +238,11 @@ export class LeaderboardModal {
   }
 
   private bindEvents(): void {
-    const refreshBtn = this.modalEl.querySelector('#lb-refresh-btn');
-    refreshBtn?.addEventListener('click', () => {
+    this.modalEl.querySelector('#lb-refresh-btn')?.addEventListener('click', () => {
       void this.refresh();
     });
 
-    const closeBtn = this.modalEl.querySelector('#lb-close-btn');
-    closeBtn?.addEventListener('click', () => this.close());
+    this.modalEl.querySelector('#lb-close-btn')?.addEventListener('click', () => this.close());
 
     this.modalEl.addEventListener('click', (e) => {
       if (e.target === this.modalEl) {
@@ -189,7 +250,6 @@ export class LeaderboardModal {
       }
     });
 
-    // Contain keyboard events while leaderboard is open
     this.modalEl.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.code === 'Escape') {
@@ -200,19 +260,18 @@ export class LeaderboardModal {
       e.stopPropagation();
     });
 
-    // Circuit pills (delegated so auth state changes can refresh pills cleanly)
     const circuitPillsContainer = this.modalEl.querySelector('#lb-circuit-pills');
     circuitPillsContainer?.addEventListener('click', (event) => {
-      const target = (event.target as HTMLElement | null)?.closest('.filter-pill') as HTMLElement | null;
+      const target = (event.target as HTMLElement | null)?.closest('.lb-track-tab') as HTMLElement | null;
       if (!target) return;
-      circuitPillsContainer.querySelectorAll('.filter-pill').forEach((p) => p.classList.remove('active'));
-      target.classList.add('active');
-      this.currentCircuit = target.getAttribute('data-circuit') || 'nordschleife';
+      const next = target.getAttribute('data-circuit') || 'spa_francorchamps';
+      if (next === this.currentCircuit) return;
+      this.currentCircuit = next;
+      this.renderCircuitPills();
       this.refresh();
     });
 
-    // Class pills
-    const classPills = this.modalEl.querySelectorAll('#lb-class-pills .filter-pill');
+    const classPills = this.modalEl.querySelectorAll('#lb-class-pills .lb-chip');
     classPills.forEach((btn) => {
       btn.addEventListener('click', () => {
         classPills.forEach((p) => p.classList.remove('active'));
@@ -222,8 +281,7 @@ export class LeaderboardModal {
       });
     });
 
-    // Input pills
-    const inputPills = this.modalEl.querySelectorAll('#lb-input-pills .filter-pill');
+    const inputPills = this.modalEl.querySelectorAll('#lb-input-pills .lb-chip');
     inputPills.forEach((btn) => {
       btn.addEventListener('click', () => {
         inputPills.forEach((p) => p.classList.remove('active'));
@@ -238,7 +296,7 @@ export class LeaderboardModal {
     const tbody = this.modalEl.querySelector('#lb-table-body');
     if (!tbody) return;
 
-    tbody.innerHTML = `<tr><td colspan="8" class="lb-loading">Retrieving verified sector telemetry...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="lb-loading">Loading sector rankings...</td></tr>`;
 
     const filter: LeaderboardFilter = {
       circuitId: this.currentCircuit,
@@ -252,9 +310,17 @@ export class LeaderboardModal {
     if (!this.isOpen) return;
 
     if (!res || res.entries.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" class="lb-empty">No verified hotlaps recorded yet. Complete a clean lap to claim P1!</td></tr>`;
+      this.renderTrackHero(null);
+      tbody.innerHTML = `<tr><td colspan="8" class="lb-empty">No times recorded on this circuit yet.</td></tr>`;
       return;
     }
+
+    const p1 = res.entries[0];
+    this.renderTrackHero({
+      time: p1.lapTimeFormatted,
+      driver: p1.driverTag,
+      car: p1.vehicleName,
+    });
 
     tbody.innerHTML = '';
     res.entries.forEach((entry: LeaderboardEntry) => {
@@ -275,35 +341,30 @@ export class LeaderboardModal {
           ? '<span class="delta-leader">LEADER</span>'
           : `<span class="delta-plus">+${(entry.deltaToLeaderMs / 1000).toFixed(3)}s</span>`;
 
-      const inputIcon =
-        entry.inputCategory === 'gyro'
-          ? '<span class="input-badge" title="Phone Safari Gyro">📱 GYRO</span>'
-          : entry.inputCategory === 'wheel'
-          ? '<span class="input-badge input-wheel" title="Force Feedback Wheel">🏎️ WHEEL</span>'
-          : '<span class="input-badge input-kb" title="Keyboard">⌨️ KEYS</span>';
+      const inputType = entry.inputCategory === 'gyro' ? 'gyro' : entry.inputCategory === 'wheel' ? 'wheel' : 'keyboard';
+      const inputLabel = inputType === 'gyro' ? 'GYRO' : inputType === 'wheel' ? 'WHEEL' : 'KEYS';
+      const inputIcon = `<span class="lb-input-chip is-${inputType}">${renderInputIconSvg(inputType, 12)}<span>${inputLabel}</span></span>`;
 
       const isDev = (entry as any).isDeveloper || isDeveloperTag(entry.driverTag);
       const iconGlyph = entry.iconGlyph || entry.driverTag.slice(0, 2).toUpperCase();
       const badgeGlyphs = (entry.badgeGlyphs || []).slice(0, 3);
       const avgSpeedKmh = entry.averageSpeedKmh ?? computeLapAverageSpeedKmh(entry.circuitId, entry.lapTimeMs);
+      const country = getCountryOption(entry.countryCode);
 
       tr.innerHTML = `
         <td class="lb-rank-col">${rankBadge}</td>
         <td class="lb-driver-col">
           <div class="lb-driver-wrap">
-            <span class="lb-avatar-dot" style="background-color: ${escapeHtml(entry.avatarColor || (isDev ? '#f59e0b' : '#38bdf8'))};"></span>
-            <span class="lb-driver-cosmetics">
-              <span class="lb-profile-icon" style="background: ${escapeHtml(entry.bannerBackground || 'linear-gradient(145deg, #0c4a6e, #082f49)')}; color: ${escapeHtml(entry.iconAccent || '#f8fafc')};">${escapeHtml(iconGlyph)}</span>
-              <span class="lb-driver-tag">${escapeHtml(entry.driverTag)}</span>
-              <span class="lb-inline-badges">
-                ${badgeGlyphs.map((glyph) => `<span class="lb-inline-badge">${escapeHtml(glyph)}</span>`).join('')}
-              </span>
+            <span class="lb-profile-icon" style="background: ${escapeHtml(entry.bannerBackground || 'linear-gradient(145deg, #1e293b, #0f172a)')}; color: ${escapeHtml(entry.iconAccent || '#f8fafc')};">${escapeHtml(iconGlyph)}</span>
+            <span class="lb-driver-tag">${escapeHtml(entry.driverTag)}</span>
+            <span class="lb-inline-badges">
+              ${badgeGlyphs.map((glyph) => `<span class="lb-inline-badge">${escapeHtml(glyph)}</span>`).join('')}
             </span>
             ${isDev ? '<span class="dev-badge-sm">DEV</span>' : ''}
-            <span class="lb-country-badge">${formatCountryBadge(entry.countryCode)}</span>
+            <span class="lb-country-flag-chip" title="${escapeHtml(country.name)}">${renderCountryFlagSvg(country.code, 'lb-row-flag')}</span>
           </div>
         </td>
-        <td class="lb-car-col">${escapeHtml(entry.vehicleName)} <span style="opacity:0.65;font-size:10px;font-weight:700;margin-left:4px;">${escapeHtml(entry.vehicleClass || '')}</span></td>
+        <td class="lb-car-col">${escapeHtml(entry.vehicleName)} <span class="lb-car-class-tag">${escapeHtml(entry.vehicleClass || '')}</span></td>
         <td class="lb-input-col">${inputIcon}</td>
         <td class="lb-time-col"><strong>${escapeHtml(entry.lapTimeFormatted)}</strong></td>
         <td class="lb-delta-col">${deltaFormatted}</td>

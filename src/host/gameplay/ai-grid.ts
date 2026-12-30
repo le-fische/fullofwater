@@ -121,6 +121,9 @@ export function gridModes(model: string, track: string): GridMode[] {
     if (v.category === 'f1') modes.push('spa25');
     if (['GT3','Hypercar','GTP'].includes(v.class)) modes.push('wec');
     if (['GT3','Hypercar','GTP','LMP2'].includes(v.class)) modes.push('imsa');
+  } else if (track === 'gp_strecke' || track === 'nordschleife' || track === '24h') {
+    if (['GT3','Hypercar','GTP'].includes(v.class)) modes.push('wec');
+    if (['GT3','Hypercar','GTP','LMP2'].includes(v.class)) modes.push('imsa');
   }
   return modes;
 }

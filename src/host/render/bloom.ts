@@ -18,10 +18,17 @@ export class BloomPass extends Pass {
       uniform vec2 offset;
       uniform float threshold;
       varying vec2 vUv;
+      vec3 safeHdr(vec3 c) {
+        return vec3(
+          (c.r >= 0.0 && c.r < 65000.0) ? min(c.r, 64.0) : 0.0,
+          (c.g >= 0.0 && c.g < 65000.0) ? min(c.g, 64.0) : 0.0,
+          (c.b >= 0.0 && c.b < 65000.0) ? min(c.b, 64.0) : 0.0
+        );
+      }
       void main(){
         vec2 diagonal = vec2(offset.x,-offset.y);
-        vec3 col = .25*(texture2D(source,vUv+offset).rgb + texture2D(source,vUv-offset).rgb
-                     + texture2D(source,vUv+diagonal).rgb + texture2D(source,vUv-diagonal).rgb);
+        vec3 col = .25*(safeHdr(texture2D(source,vUv+offset).rgb) + safeHdr(texture2D(source,vUv-offset).rgb)
+                     + safeHdr(texture2D(source,vUv+diagonal).rgb) + safeHdr(texture2D(source,vUv-diagonal).rgb));
         if(threshold > 0.){
           float lum = dot(col,vec3(.2126,.7152,.0722));
           col *= smoothstep(threshold,threshold+.36,lum);

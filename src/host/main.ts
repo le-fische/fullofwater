@@ -1,4 +1,5 @@
 import { FieldBatch } from './render/field-batches';
+import { isSpaSpecCircuit } from './gameplay/nurburgring-ai';
 import { SPA_QUALIFYING_SECONDS } from './gameplay/qualifying-clock';
 import * as THREE from 'three';
 import { PhysicsWorld } from './physics/world';
@@ -521,7 +522,7 @@ class HostApplication {
 
     this.mainMenu = new MainMenu(menuContainer, {
       onStartRace: (trackId, liveryIdx, carNumber, weather, timeOfDay, lapCount, mode, vehicleId, timeScale, aiPreview, runQualifying, startPreference) => {
-        if (runQualifying && trackId === TrackMode.SPA_FRANCORCHAMPS && mode === 'quick_race') {
+        if (runQualifying && isSpaSpecCircuit(trackId) && mode === 'quick_race') {
           this.pendingRaceAfterQuali = {
             track: trackId,
             liveryIndex: liveryIdx,
@@ -1361,12 +1362,12 @@ class HostApplication {
         reservedHumanBoxes = [this.tracksideAssets.activePitBoxIndex];
       }
 
-      const supportsAiField = this.currentTrack === TrackMode.SPA_FRANCORCHAMPS;
+      const supportsAiField = isSpaSpecCircuit(this.currentTrack);
       const runAiRace = effectiveGrid && (activeSessionMode === 'quick_race' || activeSessionMode === 'race') && supportsAiField;
       const runAiSpaQuali =
         effectiveGrid &&
         activeSessionMode === 'qualifying' &&
-        this.currentTrack === TrackMode.SPA_FRANCORCHAMPS &&
+        isSpaSpecCircuit(this.currentTrack) &&
         Boolean(circuitAssets.features?.pitLane?.roadwayPoints?.length);
 
       if (runAiRace || runAiSpaQuali) {
@@ -1690,7 +1691,7 @@ class HostApplication {
 
     // Phase 5: Enable dynamic consumables (tyre wear & fuel mass depletion) and apply car setup
     this.vehicle.applySetup(this.getActiveSetupForCar(this.selectedVehicleId));
-    if (this.currentTrack === TrackMode.SPA_FRANCORCHAMPS) this.vehicle.enableCircuitSweeps();
+    if (isSpaSpecCircuit(this.currentTrack)) this.vehicle.enableCircuitSweeps();
     this.pitManager.configure(pitSeries(this.competitionField.grid?.mode, VehicleRegistry.getVehicle(this.selectedVehicleId).category==='f1'),
       this.vehicle.getSetup().tireCompound);
     this.hud.setPitPlan(this.pitManager.getPlan());
@@ -1841,7 +1842,7 @@ class HostApplication {
     this.stage.updateLight(this.renderChassisPos);
     const savedCull: Array<{ obj: THREE.Object3D; fc: boolean }> = [];
     const savedBatchedCull: Array<{ obj: THREE.BatchedMesh; pfc: boolean }> = [];
-    if (this.currentTrack === TrackMode.SPA_FRANCORCHAMPS && this.aiRigs.length >= 40 &&
+    if (isSpaSpecCircuit(this.currentTrack) && this.aiRigs.length >= 40 &&
         !spawnedInGarageBay) this.stage.postProcessing.prepareFullGrid();
     const savedAiVis = this.aiRigs.map((r) => r.root.visible);
     const seen=new Set<string>();
@@ -3341,7 +3342,7 @@ class HostApplication {
       // Wide gravel beds are supported by the road mesh, even when the
       // raw hillside DEM rises above them. Keep the fall-through checks.
       let roadCut = 16;
-      if (this.currentTrack === TrackMode.SPA_FRANCORCHAMPS && this.activeCircuitFeatures) {
+      if (isSpaSpecCircuit(this.currentTrack) && this.activeCircuitFeatures) {
         const i = Math.min(this.lastSampleIndex, this.centerline.samples.length - 1);
         const widths = latSign < 0 ? this.activeCircuitFeatures.leftBarrierM : this.activeCircuitFeatures.rightBarrierM;
         roadCut = Math.max(roadCut, this.centerline.samples[i].trackWidth / 2 + (widths[i] ?? 0) + 2);
@@ -3526,7 +3527,7 @@ class HostApplication {
           }
         });
 
-        if (this.sessionMode === 'qualifying' && this.currentTrack !== TrackMode.SPA_FRANCORCHAMPS && completedLap.isValid && this.latestLapTelemetry.bestLapTimeMs !== null) {
+        if (this.sessionMode === 'qualifying' && !isSpaSpecCircuit(this.currentTrack) && completedLap.isValid && this.latestLapTelemetry.bestLapTimeMs !== null) {
           this.webrtcLobby.broadcastQualiResult(
             this.latestLapTelemetry.bestLapTimeMs,
             this.selectedCarNumber
@@ -3713,7 +3714,7 @@ class HostApplication {
         fieldMs=performance.now()-fieldStart;
       }
 
-      if (runField && this.sessionMode === 'qualifying' && this.currentTrack === TrackMode.SPA_FRANCORCHAMPS) {
+      if (runField && this.sessionMode === 'qualifying' && isSpaSpecCircuit(this.currentTrack)) {
         this.webrtcLobby.advanceSpaQualifying(clampedDelta, this.competitionField.cars.some(c => c.qualiPhase === 'push'));
       }
       telemetry.distanceM = this.latestLapTelemetry.trackDistanceM;
@@ -4283,7 +4284,7 @@ class HostApplication {
 
     const foliageUnderLoad = this.denseTraffic || this.stage.postProcessing.budget.scale < 1;
     this.stage.postProcessing.updateBudget(rawFrameMs,
-      this.currentTrack===TrackMode.SPA_FRANCORCHAMPS && this.aiRigs.length>=20,this.denseTraffic);
+      isSpaSpecCircuit(this.currentTrack) && this.aiRigs.length>=20,this.denseTraffic);
     this.streamer?.updateFoliageLod(this.stage.camera.position, foliageUnderLoad);
 
     // Update shadow frustum & speed-coupled HDR post-processing uniforms

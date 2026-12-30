@@ -1,0 +1,51 @@
+{
+  "id": "nordschleife",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [
+    {
+      "start": 12015.5,
+      "end": 12160.5
+    },
+    {
+      "start": 16908.6,
+      "end": 17008.6
+    }
+  ],
+  "graffitiIntervals": [
+    {
+      "start": 8927.4,
+      "end": 9087.4
+    },
+    {
+      "start": 12179.8,
+      "end": 12339.8
+    },
+    {
+      "start": 14186.2,
+      "end": 14346.2
+    },
+    {
+      "start": 14861,
+      "end": 15021
+    }
+  ],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.33,
+    0.66,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 2.8,
+  "trackWidthM": 9,
+  "seed": 20832,
+  "sectors": [
+    "T13–Kallenhard",
+    "Breidscheid–Hohe Acht",
+    "Wippermann–T13"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

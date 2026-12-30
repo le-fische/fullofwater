@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 // All facades share a small set of mipmapped textures. Light and sky
 // reflections on glass still come from the scene's environment.
-export function spaPanel(kind:'glazing'|'shutter'|'banner', textures:THREE.Texture[]) {
+export function spaPanel(kind:'glazing'|'shutter'|'banner', textures:THREE.Texture[], circuitId='spa_francorchamps') {
   if(typeof document==='undefined') return null;
   const canvas=document.createElement('canvas');
   canvas.width=kind==='banner'?1024:512;
@@ -13,19 +13,38 @@ export function spaPanel(kind:'glazing'|'shutter'|'banner', textures:THREE.Textu
     ctx.fillRect(x,y,w,h);
   }
   if(kind==='banner') {
-    rect('#19232d',0,0,1024,64);
-    rect('#e5b532',0,57,1024,7);
-    rect('#d03434',0,52,1024,5);
-    ctx.font='italic 900 38px Helvetica, Arial, sans-serif';
-    ctx.textAlign='center';
-    ctx.fillStyle='#f6f3e8';
-    ctx.fillText('CIRCUIT DE SPA-FRANCORCHAMPS',512,40);
-    for(const edge of [36,904]) for(let i=0;i<3;i++) {
-      ctx.save();
-      ctx.translate(edge+28*i,10);
-      ctx.transform(1,0,-.38,1,0,0);
-      rect(['#78848b','#efbf31','#d62d37'][i],0,0,20,32);
-      ctx.restore();
+    const isNurb = circuitId==='gp_strecke' || circuitId==='nordschleife' || circuitId==='24h';
+    if(isNurb) {
+      rect('#161b22',0,0,1024,64);
+      rect('#c82424',0,54,1024,6);
+      rect('#f0ece1',0,60,1024,4);
+      ctx.font='italic 900 38px Helvetica, Arial, sans-serif';
+      ctx.textAlign='center';
+      ctx.fillStyle='#f6f3e8';
+      const label = circuitId==='gp_strecke' ? 'NÜRBURGRING GP-STRECKE' : circuitId==='24h' ? 'NÜRBURGRING 24H' : 'NÜRBURGRING NORDSCHLEIFE';
+      ctx.fillText(label,512,40);
+      for(const edge of [36,904]) for(let i=0;i<3;i++) {
+        ctx.save();
+        ctx.translate(edge+28*i,10);
+        ctx.transform(1,0,-.38,1,0,0);
+        rect(['#1f2937','#c82424','#f0ece1'][i],0,0,20,32);
+        ctx.restore();
+      }
+    } else {
+      rect('#19232d',0,0,1024,64);
+      rect('#e5b532',0,57,1024,7);
+      rect('#d03434',0,52,1024,5);
+      ctx.font='italic 900 38px Helvetica, Arial, sans-serif';
+      ctx.textAlign='center';
+      ctx.fillStyle='#f6f3e8';
+      ctx.fillText('CIRCUIT DE SPA-FRANCORCHAMPS',512,40);
+      for(const edge of [36,904]) for(let i=0;i<3;i++) {
+        ctx.save();
+        ctx.translate(edge+28*i,10);
+        ctx.transform(1,0,-.38,1,0,0);
+        rect(['#78848b','#efbf31','#d62d37'][i],0,0,20,32);
+        ctx.restore();
+      }
     }
   } else if(kind==='glazing') {
     const sky=ctx.createLinearGradient(0,0,0,128);

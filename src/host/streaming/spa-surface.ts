@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { spaLineFraction } from '../gameplay/spa-ai';
+import { isNurburgringCircuit, nurburgringLineFraction } from '../gameplay/nurburgring-ai';
 
 // Bake once into the 32-column road ribbon. World-space coordinates keep the
 // canopy shading stable when LOD changes or the mirror skips nearby foliage.
-export function bakeSpaSurface(geo:THREE.BufferGeometry,length:number,trees?:THREE.InstancedMesh,bridges:readonly {distanceM:number}[]=[]) {
+export function bakeSpaSurface(
+  geo:THREE.BufferGeometry,
+  length:number,
+  trees?:THREE.InstancedMesh,
+  bridges:readonly {distanceM:number}[]=[],
+  circuitId = 'spa_francorchamps'
+) {
   const {position,uv,color}=geo.attributes;
   const canopy=new Map<number,number>();
   const key=(x:number,z:number)=>x*65536+z;
@@ -20,6 +27,7 @@ export function bakeSpaSurface(geo:THREE.BufferGeometry,length:number,trees?:THR
     }
   }
   const shade=(x:number,z:number)=>canopy.get(key(x,z))??0;
+  const isNurb = isNurburgringCircuit(circuitId);
   const wear=new Int16Array(position.count);
   const left=new THREE.Vector3(),right=new THREE.Vector3();
   for(let row=0;row+31<position.count;row+=32) {
@@ -32,7 +40,9 @@ export function bakeSpaSurface(geo:THREE.BufferGeometry,length:number,trees?:THR
       deckLight=Math.min(deckLight,1-.23*Math.exp(-delta*delta));
     }
     const half=left.fromBufferAttribute(position,row+11).distanceTo(right.fromBufferAttribute(position,row+20))*.5;
-    const line=spaLineFraction(Math.max(0,d)%length,length)*Math.max(0,half-1.2);
+    const dist = Math.max(0, d) % length;
+    const lineFrac = isNurb ? nurburgringLineFraction(circuitId, dist, length) : spaLineFraction(dist, length);
+    const line=lineFrac*Math.max(0,half-1.2);
     for(let j=0;j<32;j++) {
       const i=row+j;
       // Signed wheel-path distance, interpolated in metres across the lane.

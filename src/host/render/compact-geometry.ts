@@ -59,6 +59,9 @@ export function splitRoadStrips(geometry: THREE.BufferGeometry, rowSize = 32): T
       if (v > maxV) maxV = v;
     }
 
+    // Keep strip boundaries row-aligned so prepareRoadLod() works even when pit-lane cutouts trim row 0's leading columns.
+    minV = Math.floor(minV / rowSize) * rowSize;
+    maxV = Math.min(count - 1, Math.ceil((maxV + 1) / rowSize) * rowSize - 1);
     const vertCount = maxV - minV + 1;
     const strip = new THREE.BufferGeometry();
     for (const [name, attribute] of Object.entries(geometry.attributes)) {

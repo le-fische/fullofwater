@@ -148,7 +148,7 @@ for (const part of pieces) {
   assert.ok(part.index?.array instanceof Uint16Array);
   assert.ok(part.boundingSphere && part.boundingSphere.radius > 0);
   packedBytes += bytes(part);
-  const offset = original.index!.getX(cursor);
+  const offset = original.index!.getX(cursor) - part.index.getX(0);
   for (let i = 0; i < part.index.count; i++) {
     assert.equal(part.index.getX(i) + offset, original.index!.getX(cursor++));
   }

@@ -77,7 +77,7 @@ var circuits_default = {
       origin: { lat: 50.36399, lon: 6.96253 },
       startFinish: { lat: 50.3341, lon: 6.9426 },
       bbox: [50.3, 6.9, 50.39, 7.06],
-      expectedLengthM: 20710,
+      expectedLengthM: 20832,
       trackWidthM: 10,
       sampleStepM: 5,
       elevationSmoothingSigmaM: 40,
@@ -110,7 +110,7 @@ var circuits_default = {
       origin: { lat: 50.36399, lon: 6.96253 },
       startFinish: { lat: 50.3341, lon: 6.9426 },
       bbox: [50.3, 6.9, 50.39, 7.06],
-      expectedLengthM: 25200,
+      expectedLengthM: 25378,
       trackWidthM: 10,
       sampleStepM: 5,
       elevationSmoothingSigmaM: 40,
@@ -143,7 +143,7 @@ var circuits_default = {
       origin: { lat: 50.36399, lon: 6.96253 },
       startFinish: { lat: 50.335, lon: 6.946 },
       bbox: [50.327, 6.93, 50.345, 6.97],
-      expectedLengthM: 5105,
+      expectedLengthM: 5148,
       trackWidthM: 13,
       sampleStepM: 5,
       elevationSmoothingSigmaM: 40,
@@ -1056,39 +1056,39 @@ function getCircuitDefinition(circuitId) {
 // src/common/track-sectors.ts
 var SECTOR_LAYOUT_VERSION = 2;
 var NORDSCHLEIFE_LAYOUT = {
-  totalLengthM: 20710,
+  totalLengthM: 20832,
   sectors: [
-    { name: "Hatzenbach\u2013Hocheichen", startDistanceM: 0, endDistanceM: 2359.9 },
-    { name: "Flugplatz\u2013Aremberg", startDistanceM: 2359.9, endDistanceM: 5105.7 },
-    { name: "Fuchsr\xF6hre\u2013Adenauer Forst", startDistanceM: 5105.7, endDistanceM: 7693.3 },
-    { name: "Breidscheid\u2013Exm\xFChle", startDistanceM: 7693.3, endDistanceM: 10088.1 },
-    { name: "Kesselchen\u2013Klostertal", startDistanceM: 10088.1, endDistanceM: 12025.5 },
-    { name: "Karussell\u2013Hohe Acht", startDistanceM: 12025.5, endDistanceM: 13352.2 },
-    { name: "Eschbach\u2013Br\xFCnnchen", startDistanceM: 13352.2, endDistanceM: 14861 },
-    { name: "Pflanzgarten\u2013Schwalbenschwanz", startDistanceM: 14861, endDistanceM: 18422.5 },
-    { name: "D\xF6ttinger H\xF6he\u2013Tiergarten", startDistanceM: 18422.5, endDistanceM: 20710 }
+    { name: "Hatzenbach\u2013Hocheichen", startDistanceM: 0, endDistanceM: 2373.8 },
+    { name: "Flugplatz\u2013Aremberg", startDistanceM: 2373.8, endDistanceM: 5135.8 },
+    { name: "Fuchsr\xF6hre\u2013Adenauer Forst", startDistanceM: 5135.8, endDistanceM: 7738.6 },
+    { name: "Breidscheid\u2013Exm\xFChle", startDistanceM: 7738.6, endDistanceM: 10147.5 },
+    { name: "Kesselchen\u2013Klostertal", startDistanceM: 10147.5, endDistanceM: 12096.3 },
+    { name: "Karussell\u2013Hohe Acht", startDistanceM: 12096.3, endDistanceM: 13430.8 },
+    { name: "Eschbach\u2013Br\xFCnnchen", startDistanceM: 13430.8, endDistanceM: 14948.5 },
+    { name: "Pflanzgarten\u2013Schwalbenschwanz", startDistanceM: 14948.5, endDistanceM: 18531 },
+    { name: "D\xF6ttinger H\xF6he\u2013Tiergarten", startDistanceM: 18531, endDistanceM: 20832 }
   ]
 };
 var GESAMTKURS_24H_LAYOUT = {
-  totalLengthM: 25200,
+  totalLengthM: 25378,
   sectors: [
-    { name: "GP Sprint\u2013Nordanschluss", startDistanceM: 0, endDistanceM: 4213.2 },
-    { name: "Hatzenbach\u2013Aremberg", startDistanceM: 4213.2, endDistanceM: 8021.7 },
-    { name: "Fuchsr\xF6hre\u2013Breidscheid", startDistanceM: 8021.7, endDistanceM: 11846.9 },
-    { name: "Exm\xFChle\u2013Kesselchen", startDistanceM: 11846.9, endDistanceM: 14241.5 },
-    { name: "Klostertal\u2013Karussell", startDistanceM: 14241.5, endDistanceM: 16178.6 },
-    { name: "Hohe Acht\u2013Eschbach", startDistanceM: 16178.6, endDistanceM: 17935.3 },
-    { name: "Br\xFCnnchen\u2013Pflanzgarten", startDistanceM: 17935.3, endDistanceM: 19813.4 },
-    { name: "Sprungh\xFCgel\u2013Galgenkopf", startDistanceM: 19813.4, endDistanceM: 22575 },
-    { name: "D\xF6ttinger H\xF6he\u2013GP Rejoin", startDistanceM: 22575, endDistanceM: 25200 }
+    { name: "GP Sprint\u2013Nordanschluss", startDistanceM: 0, endDistanceM: 4243 },
+    { name: "Hatzenbach\u2013Aremberg", startDistanceM: 4243, endDistanceM: 8078.4 },
+    { name: "Fuchsr\xF6hre\u2013Breidscheid", startDistanceM: 8078.4, endDistanceM: 11930.6 },
+    { name: "Exm\xFChle\u2013Kesselchen", startDistanceM: 11930.6, endDistanceM: 14342.1 },
+    { name: "Klostertal\u2013Karussell", startDistanceM: 14342.1, endDistanceM: 16292.9 },
+    { name: "Hohe Acht\u2013Eschbach", startDistanceM: 16292.9, endDistanceM: 18062 },
+    { name: "Br\xFCnnchen\u2013Pflanzgarten", startDistanceM: 18062, endDistanceM: 19953.4 },
+    { name: "Sprungh\xFCgel\u2013Galgenkopf", startDistanceM: 19953.4, endDistanceM: 22734.5 },
+    { name: "D\xF6ttinger H\xF6he\u2013GP Rejoin", startDistanceM: 22734.5, endDistanceM: 25378 }
   ]
 };
 var GP_STRECKE_LAYOUT = {
-  totalLengthM: 5105,
+  totalLengthM: 5148,
   sectors: [
-    { name: "Mercedes-Arena\u2013Ford", startDistanceM: 0, endDistanceM: 2362.6 },
-    { name: "Dunlop\u2013Michelin", startDistanceM: 2362.6, endDistanceM: 4527.6 },
-    { name: "NGK-Schikane", startDistanceM: 4527.6, endDistanceM: 5105 }
+    { name: "Mercedes-Arena\u2013Ford", startDistanceM: 0, endDistanceM: 2382.5 },
+    { name: "Dunlop\u2013Michelin", startDistanceM: 2382.5, endDistanceM: 4565.7 },
+    { name: "NGK-Schikane", startDistanceM: 4565.7, endDistanceM: 5148 }
   ]
 };
 var PROVING_GROUND_LAYOUT = {

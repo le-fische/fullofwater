@@ -2,6 +2,13 @@ import { Vector3, MathUtils } from 'three';
 import type { CircuitCenterline } from '../streaming/centerline';
 import type { VehicleCatalogEntry } from '../../common/vehicle-registry';
 import { spaCornerLimit, spaLineFraction } from './spa-ai';
+import {
+  aiRoadMargin,
+  isNurburgringCircuit,
+  isSpaSpecCircuit,
+  nurburgringCornerLimit,
+  nurburgringLineFraction,
+} from './nurburgring-ai';
 
 // Uniform distance grid for lookahead. Source spline samples are not equally spaced.
 export class AiTrack {
@@ -19,7 +26,8 @@ export class AiTrack {
   private readonly traction: number;
 
   constructor(readonly circuit: CircuitCenterline, vehicle?: Pick<VehicleCatalogEntry, 'category' | 'specs'> & {class?:string}) {
-    const spa = circuit.circuitId === 'spa_francorchamps';
+    const spaSpec = isSpaSpecCircuit(circuit.circuitId);
+    const isNurb = isNurburgringCircuit(circuit.circuitId);
     const cls = vehicle?.class ?? (vehicle?.category === 'f1' ? 'Formula 1' : vehicle?.category === 'prototype' ? 'Hypercar' : 'GT3');
     this.dryMass = vehicle?.specs.weightKg ?? 1242;
     this.category = vehicle?.category ?? 'gt';
@@ -62,10 +70,14 @@ export class AiTrack {
     });
     // Relax a closed polyline towards shorter chords within a conservative driving corridor.
     const tmp = new Vector3();
-    const boundMargin = spa ? 1.40 : 1.65;
-    if (spa) {
+    const boundMargin = aiRoadMargin(circuit.circuitId, 12.0);
+    if (spaSpec) {
       nodes.forEach((p,i) => {
-        p.offset = spaLineFraction(i*this.step,totalLengthM) * (p.width/2 - boundMargin);
+        const margin = aiRoadMargin(circuit.circuitId, p.width);
+        const frac = isNurb
+          ? nurburgringLineFraction(circuit.circuitId, i*this.step, totalLengthM)
+          : spaLineFraction(i*this.step, totalLengthM);
+        p.offset = frac * Math.max(0.5, p.width/2 - margin);
         p.position.addScaledVector(p.side,p.offset);
       });
       // Reduce changes of direction over progressively shorter distances.
@@ -80,7 +92,7 @@ export class AiTrack {
               .add(nodes[(i+stride)%n].position).addScaledVector(p.position,-2).dot(p.side);
           }
           for (let i = 0; i < n; i++) {
-            const p = nodes[i], bound = p.width/2 - boundMargin;
+            const p = nodes[i], bound = Math.max(0.5, p.width/2 - aiRoadMargin(circuit.circuitId, p.width));
             const delta = 2*bend[i] - bend[(i+n-stride)%n] - bend[(i+stride)%n];
             p.offset = MathUtils.clamp(p.offset + .06*delta,
               Math.max(-bound,anchors[i]-1.5), Math.min(bound,anchors[i]+1.5));
@@ -88,6 +100,7 @@ export class AiTrack {
           }
         }
       }
+      void boundMargin;
     } else {
       const offsets = new Float64Array(n);
       for (let pass = 0; pass < 60; pass++) {
@@ -125,7 +138,9 @@ export class AiTrack {
       // v²/r <= mechanical grip (adjusted for vertical compression normal load) + speed-dependent downforce.
       const compGrip = (this.mechanicalGrip * Math.max(-0.0004, p.compression)) / 9.81;
       const lateralLimit = Math.sqrt(this.mechanicalGrip / Math.max(.0001,k - this.aeroGrip - compGrip));
-      const limit = spa ? spaCornerLimit(i*this.step) * cornerFactor : Infinity;
+      const limit = isNurb
+        ? nurburgringCornerLimit(circuit.circuitId, i*this.step) * cornerFactor
+        : spaSpec ? spaCornerLimit(i*this.step) * cornerFactor : Infinity;
       p.speed = Math.min(this.topSpeed, limit, lateralLimit);
     });
     // Propagate braking limits backwards through start/finish. Acceleration is
@@ -153,7 +168,7 @@ export class AiTrack {
   sample(distance: number, position: Vector3, up: Vector3, gridOffset = 0, gridWeight = 0, shift = 0) {
     const n = this.nodes.length, x = distance / this.step, i = Math.floor(x), t = x-i;
     const a = this.nodes[(i%n+n)%n], b = this.nodes[((i+1)%n+n)%n];
-    const bound = MathUtils.lerp(a.width,b.width,t)/2 - (this.circuit.circuitId === 'spa_francorchamps' ? 1.40 : 1.65);
+    const bound = MathUtils.lerp(a.width,b.width,t)/2 - aiRoadMargin(this.circuit.circuitId, MathUtils.lerp(a.width,b.width,t));
     const offset = MathUtils.clamp(MathUtils.lerp(MathUtils.lerp(a.offset,b.offset,t),gridOffset,gridWeight)+shift,-bound,bound);
     position.copy(a.center).lerp(b.center,t).addScaledVector(a.side,(1-t)*offset).addScaledVector(b.side,t*offset);
     up.copy(a.up).lerp(b.up,t).normalize();

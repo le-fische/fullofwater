@@ -1,0 +1,25 @@
+{
+  "id": "gp_strecke",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [],
+  "graffitiIntervals": [],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 4.5,
+  "trackWidthM": 13.5,
+  "seed": 5148,
+  "sectors": [
+    "Start-Ziel–Ford",
+    "Dunlop–Bit-Kurve",
+    "NGK–Start-Ziel"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

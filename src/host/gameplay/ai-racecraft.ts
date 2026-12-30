@@ -1,3 +1,4 @@
+import { aiRoadMargin } from './nurburgring-ai';
 import type { GridCar } from './competition-field';
 import { noise, type Rating } from './ai-grid';
 import { MathUtils } from 'three';
@@ -109,7 +110,7 @@ export function racecraft(
   const nextNode = line.nodes[(nodeIdx + 1) % line.nodes.length];
   const frac = (car.distanceM / line.step) - Math.floor(car.distanceM / line.step);
   const baseOffset = MathUtils.lerp(node.offset, nextNode.offset, frac);
-  const bound = node.width / 2 - (line.circuit.circuitId === 'spa_francorchamps' ? 1.40 : 1.65);
+  const bound = node.width / 2 - aiRoadMargin(line.circuit.circuitId, node.width);
 
   const clearSide = (lane: number) => {
     const blocks = (o: Traffic) => {

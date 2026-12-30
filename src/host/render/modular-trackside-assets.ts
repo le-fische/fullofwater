@@ -1,5 +1,6 @@
 import { buildBarrierStrips } from '../physics/barrier-strips';
 import * as THREE from 'three';
+import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import { spaPanel } from './spa-architecture';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
@@ -1167,9 +1168,9 @@ export function buildModularPitComplex(
     envMapIntensity: 0.06,
     name: 'Modular_PitBuilding_Roof',
   });
-  const spa=ctx.circuitId==='spa_francorchamps';
+  const spa=isSpaSpecCircuit(ctx.circuitId ?? '');
   const pitShutterMat = new THREE.MeshStandardMaterial({
-    map: spa ? spaPanel('shutter',ctx.textures) : null,
+    map: spa ? spaPanel('shutter',ctx.textures,ctx.circuitId) : null,
     color: spa ? 0xffffff : 0x334155,
     roughness: 0.80,
     metalness: 0.15,
@@ -1177,7 +1178,7 @@ export function buildModularPitComplex(
     name: 'Modular_PitBuilding_Shutters',
   });
   const pitGlassMat = new THREE.MeshStandardMaterial({
-    map: spa ? spaPanel('glazing',ctx.textures) : null,
+    map: spa ? spaPanel('glazing',ctx.textures,ctx.circuitId) : null,
     color: spa ? 0xffffff : 0x0f172a,
     roughness: spa ? .2 : .38,
     metalness: .35,
@@ -1681,14 +1682,18 @@ export function buildModularPitComplex(
   if (
     ctx.circuitId === 'spa_francorchamps' ||
     ctx.circuitId === 'monza' ||
-    ctx.circuitId === 'red_bull_ring'
+    ctx.circuitId === 'red_bull_ring' ||
+    ctx.circuitId === 'gp_strecke' ||
+    ctx.circuitId === '24h'
   ) {
     const podiumName =
       ctx.circuitId === 'spa_francorchamps'
         ? 'Spa_F1_Podium'
         : ctx.circuitId === 'monza'
           ? 'Monza_F1_Podium'
-          : 'RBR_F1_Podium';
+          : ctx.circuitId === 'red_bull_ring'
+            ? 'RBR_F1_Podium'
+            : 'Nurb_F1_Podium';
     const podiumFrontOff = towerPitPose ? towerPitPose.widthM * 0.5 + 2.0 : frontLatM;
     const isMonza = ctx.circuitId === 'monza';
     const podiumCenter = towerBasePose.position

@@ -1,3 +1,4 @@
+import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import { bakeSpaSurface } from './spa-surface';
 import { FoliageCells } from './foliage-lod';
 import { compactStaticGeometry, splitRoadStrips, prepareRoadLod, updateRoadLod } from '../render/compact-geometry';
@@ -353,7 +354,7 @@ export class NordschleifeChunkStreamer {
     const detailMap = createTrackDetailTexture(this.features?.kerbPalette);
     const normalMap = createTrackNormalTexture(this.centerline.circuitId);
     const roughnessMap = createTrackRoughnessTexture(this.centerline.circuitId);
-    if(this.centerline.circuitId==='spa_francorchamps') {
+    if(isSpaSpecCircuit(this.centerline.circuitId)) {
       // Keep painted edges crisp. Micrograin and roughness need fewer taps.
       normalMap.anisotropy=4;
       roughnessMap.anisotropy=2;
@@ -371,7 +372,7 @@ export class NordschleifeChunkStreamer {
       envMapIntensity: 0.38,
       side: THREE.DoubleSide,
     });
-    const spa=this.centerline.circuitId==='spa_francorchamps';
+    const spa=isSpaSpecCircuit(this.centerline.circuitId);
     if (spa) this.trackMaterial.defines={...this.trackMaterial.defines, SPA_SURFACE:1};
     applyEifelAtmosphericFog(
       this.trackMaterial,
@@ -790,8 +791,8 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
           sampleGroundY: this.sampleGroundY,
         }
       );
-      if(this.centerline.circuitId==='spa_francorchamps') {
-        bakeSpaSurface(data.visualGeometry,this.centerline.totalLengthM,source,this.features?.bridges);
+      if(isSpaSpecCircuit(this.centerline.circuitId)) {
+        bakeSpaSurface(data.visualGeometry,this.centerline.totalLengthM,source,this.features?.bridges,this.centerline.circuitId);
         surfaceBaked=true;
       }
       foliageMesh = new FoliageCells(source);
@@ -800,12 +801,12 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
       console.warn(`[ChunkStreamer] Foliage creation skipped for chunk ${index}:`, err);
     }
 
-    if (!surfaceBaked && this.centerline.circuitId==='spa_francorchamps')
-      bakeSpaSurface(data.visualGeometry,this.centerline.totalLengthM,undefined,this.features?.bridges);
+    if (!surfaceBaked && isSpaSpecCircuit(this.centerline.circuitId))
+      bakeSpaSurface(data.visualGeometry,this.centerline.totalLengthM,undefined,this.features?.bridges,this.centerline.circuitId);
     // Visual mesh
     compactStaticGeometry(data.visualGeometry);
     const strips = splitRoadStrips(data.visualGeometry);
-    if (this.centerline.circuitId === 'spa_francorchamps') strips.forEach(prepareRoadLod);
+    if (isSpaSpecCircuit(this.centerline.circuitId)) strips.forEach(prepareRoadLod);
     const visualMesh = new THREE.Mesh(strips[0], this.trackMaterial);
     for (let i = 1; i < strips.length; ++i) {
       const strip = new THREE.Mesh(strips[i], this.trackMaterial);
@@ -816,6 +817,12 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
     visualMesh.renderOrder = 0;
     if (this.centerline.circuitId === 'spa_francorchamps') {
       visualMesh.userData.acCollisionName = `1ROAD_SPA_CHUNK_${index}`;
+    } else if (
+      this.centerline.circuitId === 'gp_strecke' ||
+      this.centerline.circuitId === 'nordschleife' ||
+      this.centerline.circuitId === '24h'
+    ) {
+      visualMesh.userData.acCollisionName = `1ROAD_NURB_CHUNK_${index}`;
     } else if (this.centerline.circuitId === 'monza') {
       visualMesh.userData.acCollisionName = `1ROAD_MONZA_CHUNK_${index}`;
     } else if (this.centerline.circuitId === 'red_bull_ring') {
@@ -847,7 +854,7 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
   public updateFoliageLod(cameraPosition: THREE.Vector3, underLoad = false): void {
     for (const chunk of this.activeChunks.values()) {
       chunk.foliageMesh?.updateLod(cameraPosition, underLoad);
-      if (this.centerline.circuitId !== 'spa_francorchamps') continue;
+      if (!isSpaSpecCircuit(this.centerline.circuitId)) continue;
       updateRoadLod(chunk.visualMesh.geometry, cameraPosition);
       for (const strip of chunk.visualMesh.children) {
         if (strip instanceof THREE.Mesh) updateRoadLod(strip.geometry, cameraPosition);
@@ -866,9 +873,9 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
 
   public setMirrorPass(active: boolean): void {
     for (const chunk of this.activeChunks.values()) {
-      if(this.centerline.circuitId==='spa_francorchamps') chunk.foliageMesh?.setMirrorDensity(active);
+      if(isSpaSpecCircuit(this.centerline.circuitId)) chunk.foliageMesh?.setMirrorDensity(active);
       else chunk.foliageMesh?.setHiddenForMirror(active);
-      if (!active || this.centerline.circuitId !== 'spa_francorchamps') continue;
+      if (!active || !isSpaSpecCircuit(this.centerline.circuitId)) continue;
       // Reuse the prebuilt far indices for the small mirror only.
       this.reduceMirrorRoad(chunk.visualMesh.geometry);
       for (const strip of chunk.visualMesh.children) {

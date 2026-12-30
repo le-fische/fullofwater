@@ -1,3 +1,4 @@
+import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import { buildGrid, fieldLabels, gridModes, driverIndex, type FieldMode, type Grid, type GridMode } from '../gameplay/ai-grid';
 import { getRollingStartProfile, resolveStartFormat, type StartFormatPreference } from '../gameplay/race-start';
 import { VehicleRegistry } from '../../common/vehicle-registry';
@@ -578,7 +579,7 @@ export class MainMenu {
 
     const isSpaLiveQuali =
       this.selectedMode === 'quick_race' &&
-      this.selectedTrack === TrackMode.SPA_FRANCORCHAMPS &&
+      isSpaSpecCircuit(this.selectedTrack) &&
       this.qualiMode === 'live';
 
     this.options.onStartRace(
@@ -2084,11 +2085,11 @@ export class MainMenu {
               ${
                 this.selectedMode === 'quick_race'
                   ? `
-                ${this.selectedTrack === TrackMode.SPA_FRANCORCHAMPS ?
+                ${isSpaSpecCircuit(this.selectedTrack) ?
                   `<div class="ai-field"><select aria-label="AI field" id="ai-preview">
                     ${gridModes(this.selectedCarId,this.selectedTrack).map(m=>`<option value="${m}" ${m===this.aiMode?'selected':''}>${gridLabels[m]}</option>`).join('')}
                   </select><button type="button" id="ai-roster" ${this.selectedGrid()?'':'disabled'}>GRID</button></div>` : ''}
-                ${this.selectedTrack === TrackMode.SPA_FRANCORCHAMPS ?
+                ${isSpaSpecCircuit(this.selectedTrack) ?
                   `<div class="ai-field"><label for="spa-quali-mode" style="font-size:10px;color:#94a3b8;font-weight:700;letter-spacing:0.06em;">QUALI</label>
                   <select aria-label="Qualifying format" id="spa-quali-mode">
                     <option value="skip" ${this.qualiMode === 'skip' ? 'selected' : ''}>Simulated</option>

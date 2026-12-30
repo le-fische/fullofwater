@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SplinePoint } from './centerline';
+import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import {
   CircuitRuntimeConfig,
   DemGrid,
@@ -394,7 +395,7 @@ export class TrackMeshGenerator {
     const totalSamples = samples.length;
     const totalCircuitLen = samples[totalSamples - 1]?.distance || 0;
     // The last sample precedes the timing line by one closing segment.
-    const timingLength = config.id === 'spa_francorchamps'
+    const timingLength = isSpaSpecCircuit(config.id ?? '')
       ? totalCircuitLen + samples[totalSamples - 1].position.distanceTo(samples[0].position)
       : totalCircuitLen;
     const hasExplicitKerbs = Boolean(features?.kerbZones && features.kerbZones.length > 0);
@@ -1420,7 +1421,7 @@ export class TrackMeshGenerator {
 
         // The Spa pit ribbons own the right shoulder inside the bypass.
         // Keep explicit kerbs and the transition row adjoining the Armco.
-        if (config.id === 'spa_francorchamps' && inPitBarrierBypass)
+        if (isSpaSpecCircuit(config.id ?? '') && inPitBarrierBypass)
           visualPitTrim[visualSliceCount] = sliceKerbL ? 9 : 11;
         visualSliceCount++;
       }
@@ -1444,7 +1445,7 @@ export class TrackMeshGenerator {
 
     // Limit steep folds where the far bank crosses a DEM cell diagonally.
     // Keep both chunk endpoints untouched so independently built seams match.
-    if (config.id === 'spa_francorchamps') {
+    if (isSpaSpecCircuit(config.id ?? '')) {
       const stride = vertsPerSection * 3;
       for (const side of [0, vertsPerSection - 1]) {
         const start = side * 3 + 1;
@@ -1764,7 +1765,7 @@ export class TrackMeshGenerator {
         }
         // The Spa pit ribbons own the right shoulder inside the bypass.
         // Keep explicit kerbs and the transition row adjoining the Armco.
-        if (config.id === 'spa_francorchamps' && inPitBarrierBypassCol)
+        if (isSpaSpecCircuit(config.id ?? '') && inPitBarrierBypassCol)
           colPitTrim[colSliceCount] = colKerbSpecL.active ? 5 : 6;
         colSliceCount++;
       }

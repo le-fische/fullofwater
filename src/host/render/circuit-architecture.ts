@@ -1,5 +1,6 @@
 import { addWaterDetail } from './water';
 import * as THREE from 'three';
+import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import { spaPanel } from './spa-architecture';
 import { SplinePoint } from '../streaming/centerline';
 import { DemGrid, isInsidePolygon, sampleDem } from '../../common/circuit-registry';
@@ -108,7 +109,7 @@ export class CircuitArchitecture {
       ...mergeStaticGroupByMaterial(this.group, {
         skip,
         namePrefix: `${options.features.circuitId}_Arch_Merged`,
-        batchCells: options.features.circuitId==='spa_francorchamps',
+        batchCells: isSpaSpecCircuit(options.features.circuitId),
       })
     );
     const acArchTag =
@@ -364,7 +365,7 @@ export class CircuitArchitecture {
     // One cutout atlas shared by every Spa terrace. Separate heads above
     // each riser give the crowd a silhouette against the sky.
     let spectators: THREE.MeshBasicMaterial | undefined;
-    if (features.circuitId==='spa_francorchamps' && typeof document!=='undefined') {
+    if (isSpaSpecCircuit(features.circuitId) && typeof document!=='undefined') {
       const canvas=document.createElement('canvas');
       canvas.width=1024;
       canvas.height=32;
@@ -398,8 +399,8 @@ export class CircuitArchitecture {
       emissive: 0x94a3b8,
       emissiveIntensity: 0.25,
     });
-    const spa=features.circuitId==='spa_francorchamps';
-    const banner=spa ? spaPanel('banner',this.textures) : null;
+    const spa=isSpaSpecCircuit(features.circuitId);
+    const banner=spa ? spaPanel('banner',this.textures,features.circuitId) : null;
     const signage=banner ? new THREE.MeshBasicMaterial({map:banner}) : null;
     if(signage) this.materials.push(signage);
     const fasciaMat = new THREE.MeshStandardMaterial({
@@ -520,9 +521,10 @@ export class CircuitArchitecture {
       for (let t = 0; t < tiers; t++) {
         const h = (t + 1) * tierH;
         const xOff = (t - (tiers - 1) * 0.5) * tierW;
+        const riserH = Math.max(0.2, h - tierH * 0.24);
         const riser = new THREE.Mesh(boxGeo, concreteMat);
-        riser.scale.set(tierW * 0.99, tierH * 0.68, lengthM * 0.99);
-        riser.position.set(xOff, h - tierH * 0.66, 0);
+        riser.scale.set(tierW * 1.01, riserH, lengthM * 0.99);
+        riser.position.set(xOff, riserH * 0.5, 0);
         g.add(riser);
 
         const step = new THREE.Mesh(boxGeo, crowdMat);
@@ -606,7 +608,7 @@ export class CircuitArchitecture {
         // Flush canopy roof + structural cantilever trusses (no front overhang into pit lanes or track runoffs)
         const roofTilt = style === 'historic_covered' ? -0.10 : -0.05;
         const roof = new THREE.Mesh(boxGeo, roofMat);
-        roof.castShadow=features.circuitId==='spa_francorchamps';
+        roof.castShadow=isSpaSpecCircuit(features.circuitId);
         roof.scale.set(widthM * 1.04, 0.38, lengthM * 1.02);
         roof.position.set(-widthM * 0.01, gs.heightM + 2.65, 0);
         roof.rotation.z = roofTilt;
@@ -1065,7 +1067,7 @@ export class CircuitArchitecture {
         }
 
         const soffit = new THREE.Mesh(soffitGeo, abutmentMat);
-        soffit.castShadow=features.circuitId==='spa_francorchamps';
+        soffit.castShadow=isSpaSpecCircuit(features.circuitId);
         soffit.position.set(bridgeCenterX, deckY, 0);
         g.add(soffit);
 

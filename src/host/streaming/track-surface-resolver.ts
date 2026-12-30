@@ -1,3 +1,4 @@
+import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import {
   CircuitFeatures,
   getExplicitKerbZoneAt,
@@ -197,7 +198,7 @@ export function createTrackSurfaceResolver(
       const pitMeshSide: 'left' | 'right' = pit.side === 'right' ? 'left' : 'right';
       if (pitRoadway && pitRoadway.length >= 2) {
         // Paved tapers continue from the surveyed endpoints to the Armco.
-        if (circuitId === 'spa_francorchamps' && meshSide === pitMeshSide && absLat <= halfW + 4 &&
+        if (isSpaSpecCircuit(circuitId) && meshSide === pitMeshSide && absLat <= halfW + 4 &&
             pit.barrierBypassRanges?.some(r =>
               isDistanceInWrappedRange(sp.distance, r.startM, pitRoadway[0].trackDistM, totalLengthM) ||
               isDistanceInWrappedRange(sp.distance, pitRoadway[pitRoadway.length - 1].trackDistM, r.endM, totalLengthM)

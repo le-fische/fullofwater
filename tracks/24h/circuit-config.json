@@ -1,0 +1,51 @@
+{
+  "id": "24h",
+  "biome": "forest_europe",
+  "pitExclusionPolygons": [],
+  "gravelIntervals": [],
+  "concreteIntervals": [
+    {
+      "start": 16233.5,
+      "end": 16378.5
+    },
+    {
+      "start": 21127.2,
+      "end": 21227.2
+    }
+  ],
+  "graffitiIntervals": [
+    {
+      "start": 13144.1,
+      "end": 13304.1
+    },
+    {
+      "start": 16398.3,
+      "end": 16558.3
+    },
+    {
+      "start": 18402.8,
+      "end": 18562.8
+    },
+    {
+      "start": 19077.5,
+      "end": 19237.5
+    }
+  ],
+  "bankedSegments": [],
+  "sectorFractions": [
+    0,
+    0.34,
+    0.68,
+    1
+  ],
+  "verticalSeparationM": 4,
+  "urbanBarrierOffsetM": 3,
+  "trackWidthM": 10,
+  "seed": 25378,
+  "sectors": [
+    "GP–Hatzenbach–Adenauer",
+    "Breidscheid–Karussell",
+    "Pflanzgarten–GP"
+  ],
+  "elevationSmoothingSigmaM": 10
+}

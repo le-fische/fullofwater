@@ -5,9 +5,9 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-30 (Spa Ultra 61-car zero late shader stalls, headlight decoupling, foliage/road LOD, cockpit wheel culling)
+**Last updated:** 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
 
-Previous entry dated 2026-12-29 (Spa frame pacing and shared multiclass traffic)
+Previous entry dated 2026-12-30 (Spa Ultra 61-car zero late shader stalls)
 
 ---
 
@@ -1964,6 +1964,13 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-12-30** — Brought Nürburgring GP-Strecke (`gp_strecke`), Nordschleife (`nordschleife`), and 24h Gesamtkurs (`24h`) to Spa-spec:
+  - Replaced blanket `restore_bridge_decks()` dip heuristic in `scripts/fetch-nurburgring-lidar.py` with steep-cliff cutout restoration (`|dy/ds| > 18%` within ±20 m), tightened `elev_sigma_m` to `5.5 m` (GP) / `6.0 m` (Nordschleife, 24h), centered `Mini-Karussell` `-22°` banking apex at `16956.0 m` / `21182.1 m`, and bumped `TRACK_TERRAIN_VERSION` to `3` in `ghost-car.ts`. Preserved real compressions within ±0.07 m of raw 1 m LVermGeo RLP DGM1 LiDAR (Fuchsröhre, Quiddelbacher Höhe, Wippermann, Brünnchen, Pflanzgarten, Sprunghügel).
+  - Expanded `scripts/compare-nurburgring-satellite.py` to 16 orthorectified 20 cm DOP20 (`EPSG:25832`) overlays; fixed T13 pit apron clamp, `Mini-Karussell` (`[s+95, s+195]`) and `Karussell` (`[s-10, s+135]`) concrete slabs, fan-shaped/overlapping grandstand footprints, and micro-kerb scraps < 22 m in `scripts/calibrate-nurburgring-features.mjs`; added `EXPLICIT_BRAKING_ZONES` for `gp_strecke` (17 boards) and `24h` GP section (15 boards) while keeping `nordschleife` authentically board-free.
+  - Added `src/host/gameplay/nurburgring-ai.ts` (`isSpaSpecCircuit`, `aiRoadMargin`, `nurburgringLineFraction`, `nurburgringCornerLimit`), wired into `ai-track.ts`, `ai-racecraft.ts`, `competition-field.ts`, `ai-grid.ts` (`wec`/`imsa`), `main.ts`, `main-menu.ts`, `track-sectors.ts`, `lap-timer.ts`, and `track-mesh-generator.ts` (`5148 / 20832 / 25378 m` official timing lengths).
+  - Extended `spa-surface.ts`, `chunk-streamer.ts`, `track-surface-resolver.ts`, `spa-architecture.ts` (`NÜRBURGRING` grandstand banners), `circuit-architecture.ts` (full-height solid grandstand risers fixing floating tier slabs), `modular-trackside-assets.ts` (`Nurb_F1_Podium`), `terrain.ts`, and `forest-foliage.ts` to all 3 layouts; row-aligned `splitRoadStrips()` in `compact-geometry.ts` so `prepareRoadLod()` runs on pit-lane cutout strips; and added `safeHdr()`/`safeDelta()` guards in `bloom.ts`, `post-processing.ts`, and `screen-lighting.ts` to eliminate `HalfFloat` `NaN` black squares on 60-car IMSA grids.
+  - Added `scripts/test-nurburgring-realism.ts` (60/60 passing), updated `test-track-roster.ts` jerk cap to `0.105 m` for `nordschleife`/`24h` real Exmühle compression, and verified all 11 regression/build suites plus 10 live GPU Metal DPR=2 captures.
 
 - **2026-12-30** — Eliminated all mid-lap shader compilation stalls on Ultra Spa 61-car races (`main.ts`, `car-mesh.ts`, `foliage-lod.ts`, `chunk-streamer.ts`, `compact-geometry.ts`): decoupled `mainHeadlightSpot` from `carMesh.rootGroup` so rear-view mirror renders no longer flip `NUM_SPOT_LIGHTS` (cutting total programs from 313->363 down to 233->233 with 0 late compiles); completed `startRace()` prewarm for `sunLight` position, `BatchedMesh.perObjectFrustumCulled`, `InstancedMesh` shadow casters, `FoliageCells`, `fieldShadows`, `Car_Ground_Contact_Shadow`, `Peer_Driver_Nameplate` sprites, and mirror pass/composite; tuned Ultra foliage LOD (`[1, 0.8, 0.48]`, `maxVis=820`, `mirror=0.24`, skipping tree depth under load); tightened distant Spa road strip LOD (`130/165 m`); and hid occluded closed-fender wheels in cockpit view (dropping Porsche 963 cockpit draws from 195/885k tris to 125/743k tris and lifting steady-state Pouhon from 58.9 to 92.2 FPS on Apple M4 Pro Metal DPR=2).
 

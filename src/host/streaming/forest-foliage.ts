@@ -636,7 +636,9 @@ export class ForestFoliage {
 
     // Scale buffer capacity proportionally to chunk length so dense Ardennes corridors never truncate early
     const spaForest=options.circuitId==='spa_francorchamps' && !!forestPolyBounds;
-    const maxTrees = Math.max(920, Math.ceil(sampleCount * (spaForest ? 10 : isSpaArdennes ? 3.8 : 2.6)));
+    const nurbForest=isEifelCircuit && !!forestPolyBounds;
+    const treeDensity = spaForest ? 10 : nurbForest ? (options.circuitId==='gp_strecke' ? 7.5 : 5.2) : isSpaArdennes ? 3.8 : 2.6;
+    const maxTrees = Math.max(920, Math.ceil(sampleCount * treeDensity));
     const chunkGeometry = geometry.clone();
     const variantArray = new Float32Array(maxTrees);
     const variantAttr = new THREE.InstancedBufferAttribute(variantArray, 1);

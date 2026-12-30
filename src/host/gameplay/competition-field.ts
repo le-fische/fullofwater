@@ -1,3 +1,4 @@
+import { aiRoadMargin, isNurburgringCircuit, isSpaSpecCircuit } from './nurburgring-ai';
 import { SPA_QUALIFYING_SECONDS } from './qualifying-clock';
 import { decodeQualiPhase, validFrame, type FieldFrame } from './shared-field';
 import { PitRoute, strategy, type Visit } from './ai-pit';
@@ -501,7 +502,8 @@ export class CompetitionField {
     this.rollingProfile = isRolling
       ? (rollingProfile ?? getRollingStartProfile(line.circuit.circuitId as TrackMode))
       : undefined;
-    if(line.circuit.circuitId==='spa_francorchamps' && pit?.roadwayPoints?.length && pit.stallCount>=20)
+    const minStalls = isNurburgringCircuit(line.circuit.circuitId) && line.circuit.circuitId === 'nordschleife' ? 12 : 20;
+    if(isSpaSpecCircuit(line.circuit.circuitId) && pit?.roadwayPoints?.length && pit.stallCount>=minStalls)
       this.route=new PitRoute(pit,line);
     const { samples, totalLengthM } = line.circuit;
     this.sectors=getTrackSectorDefinitions(line.circuit.circuitId,totalLengthM);
@@ -1108,7 +1110,7 @@ export class CompetitionField {
       let progress = Math.sqrt(Math.max(0, meanSpeed ** 2 - car.latVel ** 2)) * dt / profile.pathScale;
       // Reserve footprints through a merge without single-frame lateral teleports or deadlocks.
       if (this.grid) {
-        const roadMargin = line.circuit.circuitId === 'spa_francorchamps' ? 1.40 : 1.65;
+        const roadMargin = aiRoadMargin(line.circuit.circuitId, profile.width);
         const bound = profile.width / 2 - roadMargin;
         const playerOnTrack = Math.abs(playerOffset) <= 7;
         let left = -Infinity, right = Infinity;

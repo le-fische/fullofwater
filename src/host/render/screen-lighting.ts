@@ -12,6 +12,13 @@ const fragmentShader = /* glsl */ `
   uniform vec2 uPixel;
   uniform vec3 uSunDir, uSunScatterColor, uMist;
   uniform float uSunScatterStrength, uDensity, uUltra;
+  vec3 safeHdr(vec3 c) {
+    return vec3(
+      (c.r >= 0.0 && c.r < 65000.0) ? min(c.r, 64.0) : 0.0,
+      (c.g >= 0.0 && c.g < 65000.0) ? min(c.g, 64.0) : 0.0,
+      (c.b >= 0.0 && c.b < 65000.0) ? min(c.b, 64.0) : 0.0
+    );
+  }
   vec3 positionAt(vec2 uv) {
     vec4 p = uUnproject * vec4(uv * 2. - 1., texture2D(tDepth, uv).r * 2. - 1., 1.);
     return p.xyz / p.w;
@@ -48,7 +55,7 @@ const fragmentShader = /* glsl */ `
         float thickness = .14 + t * .10;
         float confidence = (1.-smoothstep(.0,thickness,gap)) *
           smoothstep(.0,.09,min(edge.x,edge.y)) * (1.-smoothstep(8.,13.,t));
-        return (min(texture2D(tScene,uv).rgb,vec3(3.))-base) * confidence;
+        return (min(safeHdr(texture2D(tScene,uv).rgb),vec3(3.))-base) * confidence;
       }
       previous = q;
       lastGap = gap;
@@ -61,6 +68,7 @@ const fragmentShader = /* glsl */ `
     vec3 n = rawNormal * inversesqrt(max(1.e-18,dot(rawNormal,rawNormal)));
     float z = -p.z;
     vec4 surface = texture2D(tScene,vUv);
+    surface.rgb = safeHdr(surface.rgb);
     vec3 delta = vec3(0.);
     if(z < 90.) {
       // Short, view-space hemisphere gather. Reject disconnected surfaces and sky.
@@ -78,7 +86,7 @@ const fragmentShader = /* glsl */ `
           (1.-smoothstep(.04,radius,dist));
         occlusion += weight;
         if(uUltra > .5 && weight > .001)
-          bounce += min(texture2D(tScene,uv).rgb,vec3(1.5)) * weight;
+          bounce += min(safeHdr(texture2D(tScene,uv).rgb),vec3(1.5)) * weight;
         dir = mat2(-.737,.676,-.676,-.737) * dir;
       }
       delta += (min(surface.rgb,vec3(1.)) * (-.18 * occlusion)

@@ -59,7 +59,12 @@ export class TrackLapTimer {
   // only at the timing boundary so pits, AI and world-space triggers stay put.
   private configureDistance(length: number): void {
     const source = Math.max(100, length);
-    this.totalLengthM = this.trackMode === TrackMode.SPA_FRANCORCHAMPS
+    const officialScaled =
+      this.trackMode === TrackMode.SPA_FRANCORCHAMPS ||
+      this.trackMode === TrackMode.GP_STRECKE ||
+      this.trackMode === TrackMode.NORDSCHLEIFE ||
+      this.trackMode === TrackMode.NURBURGRING_24H;
+    this.totalLengthM = officialScaled
       ? getTrackSectorLayout(this.trackMode).totalLengthM : source;
     this.stationScale = this.totalLengthM / source;
   }
@@ -75,7 +80,7 @@ export class TrackLapTimer {
   private sectorStatuses: ('pending' | 'purple' | 'green' | 'yellow')[] = [];
   private lastSectorDeltaMs: number | null = null;
 
-  constructor(totalLengthM = 20710, private trackMode: TrackMode = TrackMode.NORDSCHLEIFE) {
+  constructor(totalLengthM = 20832, private trackMode: TrackMode = TrackMode.NORDSCHLEIFE) {
     this.configureDistance(totalLengthM);
     this.sectorDefinitions = getTrackSectorDefinitions(trackMode, this.totalLengthM);
     this.sectorCount = this.sectorDefinitions.length;
@@ -211,8 +216,12 @@ export class TrackLapTimer {
     const advance = trackDistanceM - this.prevDistance;
     const span = advance < 0 ? this.totalLengthM + advance : advance;
     // Interpolate ordinary forward crossings only. Never interpolate a reset.
-    const interpolate = this.trackMode === TrackMode.SPA_FRANCORCHAMPS &&
-      elapsed > 0 && elapsed <= 250 && span > 0 && span <= 0.13 * elapsed + 0.5;
+    const interpolate = (
+      this.trackMode === TrackMode.SPA_FRANCORCHAMPS ||
+      this.trackMode === TrackMode.GP_STRECKE ||
+      this.trackMode === TrackMode.NORDSCHLEIFE ||
+      this.trackMode === TrackMode.NURBURGRING_24H
+    ) && elapsed > 0 && elapsed <= 250 && span > 0 && span <= 0.13 * elapsed + 0.5;
     const crossingMs = interpolate && advance < 0 ? nowMs - elapsed * trackDistanceM / span : nowMs;
     this.prevTimeMs = nowMs;
     if (isOffTrack && this.lapStartTime !== null) {

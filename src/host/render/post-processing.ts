@@ -50,6 +50,22 @@ export const CINEMATIC_GRADE_SHADER = {
 
     varying vec2 vUv;
 
+    vec3 safeHdr(vec3 c) {
+      return vec3(
+        (c.r >= 0.0 && c.r < 65000.0) ? min(c.r, 64.0) : 0.0,
+        (c.g >= 0.0 && c.g < 65000.0) ? min(c.g, 64.0) : 0.0,
+        (c.b >= 0.0 && c.b < 65000.0) ? min(c.b, 64.0) : 0.0
+      );
+    }
+
+    vec3 safeDelta(vec3 c) {
+      return vec3(
+        (c.r > -65000.0 && c.r < 65000.0) ? clamp(c.r, -8.0, 8.0) : 0.0,
+        (c.g > -65000.0 && c.g < 65000.0) ? clamp(c.g, -8.0, 8.0) : 0.0,
+        (c.b > -65000.0 && c.b < 65000.0) ? clamp(c.b, -8.0, 8.0) : 0.0
+      );
+    }
+
     void main() {
       vec2 apexCenter = vec2(0.5, 0.52);
       vec2 toCenter = vUv - apexCenter;
@@ -58,7 +74,7 @@ export const CINEMATIC_GRADE_SHADER = {
       float blurAmount = uSpeedNorm * uMotionBlurScale * edgeMask * 0.028;
 
       vec4 baseSample = texture2D(tDiffuse, vUv);
-      vec3 hdr = baseSample.rgb;
+      vec3 hdr = safeHdr(baseSample.rgb);
 
       float depth = texture2D(tDepth,vUv).r;
       float eyeZ = uClip.x / (1. - depth * uClip.y);
@@ -70,15 +86,17 @@ export const CINEMATIC_GRADE_SHADER = {
         for (int i = 1; i <= SAMPLES; i++) {
           float t = float(i) / float(SAMPLES);
           vec2 sampleUv = clamp(vUv - dir * (blurAmount * t), vec2(0.001), vec2(0.999));
-          accum += texture2D(tDiffuse, sampleUv).rgb;
+          accum += safeHdr(texture2D(tDiffuse, sampleUv).rgb);
         }
         hdr = accum / float(SAMPLES + 1);
       }
 
       vec4 light = texture2D(tLighting,vUv);
       float confidence = 1. - smoothstep(.035,.16,abs(light.a-eyeZ)/max(.1,eyeZ));
-      hdr = max(hdr + light.rgb * confidence, vec3(0.));
-      hdr += texture2D(tBloom,vUv).rgb * uBloomStrength;
+      hdr = max(hdr + safeDelta(light.rgb) * confidence, vec3(0.));
+      if (uBloomStrength > 0.0001) {
+        hdr += safeHdr(texture2D(tBloom,vUv).rgb) * uBloomStrength;
+      }
       // Apply subtle time-of-day color balance tint in linear HDR
       hdr *= uTintColor;
 

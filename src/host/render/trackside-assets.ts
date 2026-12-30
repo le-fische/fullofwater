@@ -186,6 +186,39 @@ const EXPLICIT_BRAKING_ZONES: Record<string, ExplicitBrakingZoneSpec[]> = {
     { apexDistM: 2900, turnInDistM: 2860, side: 1, labels: [150, 100, 50], cornerSpeedMs: 52, approachSpeedMs: 74 },      // T7 Würth Kurve
     { apexDistM: 3625, turnInDistM: 3585, side: -1, labels: [150, 100, 50], cornerSpeedMs: 55, approachSpeedMs: 82 },     // T9 Rindt
   ],
+  // 1:1 FIA Grade 1 braking zones for Nürburgring GP-Strecke (5.148 km official)
+  gp_strecke: [
+    { apexDistM: 655, turnInDistM: 615, side: -1, labels: [200, 150, 100, 50], cornerSpeedMs: 21, approachSpeedMs: 74 },    // T1 Castrol-S
+    { apexDistM: 1514, turnInDistM: 1475, side: 1, labels: [100, 50], cornerSpeedMs: 23, approachSpeedMs: 52 },             // T3 Mercedes-Arena
+    { apexDistM: 1826, turnInDistM: 1790, side: -1, labels: [100, 50], cornerSpeedMs: 26, approachSpeedMs: 54 },            // T6 Ford-Kurve
+    { apexDistM: 2363, turnInDistM: 2320, side: -1, labels: [150, 100, 50], cornerSpeedMs: 20, approachSpeedMs: 68 },       // T7 Dunlop-Kehre
+    { apexDistM: 3243, turnInDistM: 3205, side: -1, labels: [150, 100, 50], cornerSpeedMs: 36, approachSpeedMs: 64 },       // T10 Bit-Kurve / Michelin
+    { apexDistM: 4528, turnInDistM: 4485, side: -1, labels: [150, 100, 50], cornerSpeedMs: 22, approachSpeedMs: 71 },       // T13/14 NGK-Schikane
+  ],
+  // 1:1 authentic braking boards for Nürburgring Nordschleife (major heavy braking zones only)
+  nordschleife: [
+    { apexDistM: 265, turnInDistM: 225, side: -1, labels: [100, 50], cornerSpeedMs: 27, approachSpeedMs: 56 },              // Sabine-Schmitz-Kurve
+    { apexDistM: 830, turnInDistM: 790, side: 1, labels: [100, 50], cornerSpeedMs: 33, approachSpeedMs: 64 },               // Hatzenbach
+    { apexDistM: 3875, turnInDistM: 3830, side: -1, labels: [150, 100, 50], cornerSpeedMs: 34, approachSpeedMs: 74 },       // Aremberg
+    { apexDistM: 5110, turnInDistM: 5065, side: -1, labels: [150, 100, 50], cornerSpeedMs: 26, approachSpeedMs: 68 },       // Adenauer Forst
+    { apexDistM: 6235, turnInDistM: 6195, side: -1, labels: [100, 50], cornerSpeedMs: 29, approachSpeedMs: 58 },            // Kallenhard
+    { apexDistM: 7375, turnInDistM: 7335, side: 1, labels: [100, 50], cornerSpeedMs: 24, approachSpeedMs: 54 },             // Wehrseifen
+    { apexDistM: 7705, turnInDistM: 7665, side: -1, labels: [100, 50], cornerSpeedMs: 25, approachSpeedMs: 50 },            // Breidscheid
+    { apexDistM: 8935, turnInDistM: 8895, side: -1, labels: [150, 100, 50], cornerSpeedMs: 25, approachSpeedMs: 62 },       // Bergwerk
+    { apexDistM: 12075, turnInDistM: 12035, side: 1, labels: [100, 50], cornerSpeedMs: 22, approachSpeedMs: 54 },           // Caracciola-Karussell
+    { apexDistM: 14195, turnInDistM: 14150, side: -1, labels: [100, 50], cornerSpeedMs: 30, approachSpeedMs: 60 },          // Brünnchen
+    { apexDistM: 14870, turnInDistM: 14830, side: -1, labels: [100, 50], cornerSpeedMs: 33, approachSpeedMs: 64 },          // Pflanzgarten
+    { apexDistM: 16955, turnInDistM: 16915, side: 1, labels: [100, 50], cornerSpeedMs: 28, approachSpeedMs: 58 },           // Kleines Karussell
+    { apexDistM: 20330, turnInDistM: 20285, side: -1, labels: [200, 150, 100, 50], cornerSpeedMs: 24, approachSpeedMs: 78 }, // Hohenrain-Schikane
+  ],
+  // 1:1 authentic braking boards for Nürburgring 24h Gesamtkurs (GP-Strecke section only — matches real N24 & allowedDistanceRanges)
+  '24h': [
+    { apexDistM: 655, turnInDistM: 615, side: -1, labels: [200, 150, 100, 50], cornerSpeedMs: 21, approachSpeedMs: 74 },    // T1 Castrol-S
+    { apexDistM: 1312, turnInDistM: 1275, side: -1, labels: [100, 50], cornerSpeedMs: 26, approachSpeedMs: 54 },            // Ford-Kurve
+    { apexDistM: 1852, turnInDistM: 1810, side: -1, labels: [150, 100, 50], cornerSpeedMs: 20, approachSpeedMs: 68 },       // Dunlop-Kehre
+    { apexDistM: 2732, turnInDistM: 2690, side: -1, labels: [150, 100, 50], cornerSpeedMs: 36, approachSpeedMs: 64 },       // Bit-Kurve / Michelin
+    { apexDistM: 4016, turnInDistM: 3975, side: -1, labels: [150, 100, 50], cornerSpeedMs: 22, approachSpeedMs: 71 },       // NGK-Schikane
+  ],
 };
 
 /**
@@ -217,6 +250,7 @@ export function detectBrakingZones(
       const z = explicitZones[zoneIndex];
       for (const label of z.labels) {
         const boardDistM = wrapDist(z.turnInDistM - label * unitScaleM);
+        if (!isDistanceInAllowedRanges(boardDistM, profile.allowedDistanceRanges)) continue;
         explicitPlacements.push({
           zoneIndex,
           cornerApexDistM: z.apexDistM,

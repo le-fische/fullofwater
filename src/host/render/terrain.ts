@@ -1,5 +1,6 @@
 import { addWaterDetail, HarborReflection } from './water';
 import { compactStaticGeometry } from './compact-geometry';
+import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import * as THREE from 'three';
 import { getSharedArdennesResources, getSharedSpruceResources } from '../streaming/forest-foliage';
 import { applyEifelAtmosphericFog } from './atmospheric-fog';
@@ -294,7 +295,7 @@ export class CircuitTerrain {
             // At Spa the 25 m DEM cell can contain both the bottom and the
             // climb out of Eau Rouge. Avoid flattening the uphill vertices
             // to the downhill elevation while retaining the local road cap.
-            const allowance = circuitId === 'spa_francorchamps' && (nearestIdx === -2 || inPitCorridor)
+            const allowance = isSpaSpecCircuit(circuitId) && (nearestIdx === -2 || inPitCorridor)
               ? Math.min(0.9, Math.max(0, nearestY - minCellY) * 0.45) : 0;
             ceilingY[idx] = Math.min(ceilingY[idx], minCellY - ceilDep + allowance);
             wy = Math.min(wy, ceilingY[idx]);
@@ -341,7 +342,7 @@ export class CircuitTerrain {
 
     // Limit the slope at the edge of the Spa cut. Two directional sweeps
     // only lower high neighbours, so the road clearance ceiling still holds.
-    if (circuitId === 'spa_francorchamps') {
+    if (isSpaSpecCircuit(circuitId)) {
       const h = this.sculptedHeights;
       const rise = step * 0.7;
       for (let i = 0; i < totalVerts; i++) {
@@ -481,7 +482,7 @@ export class CircuitTerrain {
           b = THREE.MathUtils.lerp(b, rock[2], rockBlend);
         }
 
-        if (circuitId==='spa_francorchamps') {
+        if (isSpaSpecCircuit(circuitId)) {
           // Broad patches of cooler woods and sunlit straw in open meadows.
           const meadow=.5+.25*Math.sin(ix*.31+iz*.18)+.25*Math.cos(iz*.27-ix*.13);
           r*=.85+.46*meadow;
@@ -566,7 +567,7 @@ float tNoiseCoarse = eifelValueNoise( vTerrainWorldPos.xz * 0.045 );
 float tNoiseFine = eifelValueNoise( vTerrainWorldPos.xz * 0.22 );
 float organicGrain = 0.84 + 0.30 * ( tNoiseCoarse * 0.65 + tNoiseFine * 0.35 );
 diffuseColor.rgb *= organicGrain;
-${circuitId==='spa_francorchamps' ? `
+${isSpaSpecCircuit(circuitId) ? `
 float swath = sin(dot(vTerrainWorldPos.xz,vec2(.49,.34)) + 2.2*tNoiseCoarse);
 float grassLight = .91+.18*tNoiseFine+.048*swath;
 diffuseColor.rgb *= mix(vec3(.76,.84,.94),vec3(1.29,1.12,.86),tNoiseCoarse)*grassLight;` : ''}
@@ -823,7 +824,10 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     const isSpaArdennes =
       circuitId === 'spa_francorchamps' ||
       circuitId === 'monza' ||
-      circuitId === 'red_bull_ring';
+      circuitId === 'red_bull_ring' ||
+      circuitId === 'gp_strecke' ||
+      circuitId === 'nordschleife' ||
+      circuitId === '24h';
     const ardennesRes = isSpaArdennes ? getSharedArdennesResources() : null;
     const { geometry: spruceGeo, material: spruceMat } = ardennesRes
       ? { geometry: ardennesRes.lodGeometries[0], material: ardennesRes.material }

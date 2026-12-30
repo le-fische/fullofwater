@@ -2597,6 +2597,24 @@ export class MainMenu {
         }
         return;
       }
+      if (this.options.driverManager && !this.options.driverManager.isGuest()) {
+        const accountTag = this.options.driverManager.getDriverTag();
+        if (tagInput) tagInput.value = accountTag;
+        this.options.onPaddockCustomization?.({
+          liveryIndex: this.selectedLiveryIndex,
+          carNumber: this.selectedCarNumber,
+          driverTag: accountTag,
+          vehicleId: this.selectedCarId,
+        });
+        if (feedbackEl) {
+          feedbackEl.textContent = 'ACCOUNT TAG LOCKED';
+          feedbackEl.style.color = '#fbbf24';
+          setTimeout(() => {
+            if (feedbackEl) feedbackEl.textContent = '';
+          }, 2500);
+        }
+        return;
+      }
       if (tagInput) tagInput.value = raw;
       this.options.driverManager?.updateGuestIdentity(raw, raw, 'GLOBAL');
       this.options.onPaddockCustomization?.({

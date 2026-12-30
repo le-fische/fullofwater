@@ -5,9 +5,9 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
+**Last updated:** 2026-12-30 (Fix guest driverTag lap-saving mismatch, Time Trial restart keybind, uniform settings buttons)
 
-Previous entry dated 2026-12-30 (Spa Ultra 61-car zero late shader stalls)
+Previous entry dated 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
 
 ---
 
@@ -1964,6 +1964,10 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-12-30** — Fixed guest `driverTag` mismatch that rejected clean laps after renaming (`"Lap driverTag does not match"`): `DriverManager.updateGuestIdentity()` now ignores registered accounts and refreshes the guest session cookie on rename; `main-menu.ts` keeps registered account tags locked; and `api-dispatcher.ts` accepts renamed guest submissions holding stale guest cookies (refreshing `Set-Cookie`) while continuing to reject impersonation of registered accounts with `403`/`401`.
+
+- **2026-12-30** — Added `Backspace` restart-session shortcut scoped to solo Time Trial (`time_attack` / `time_trial`) in `src/host/main.ts`, documented it in `src/host/ui/settings-modal.ts`, and sized the settings dock action buttons (`RESUME`, `RESTART SESSION`, `LEAVE SESSION`) identically at `44px` height via equal 3-column grid in `src/host/host.css`.
 
 - **2026-12-30** — Brought Nürburgring GP-Strecke (`gp_strecke`), Nordschleife (`nordschleife`), and 24h Gesamtkurs (`24h`) to Spa-spec:
   - Replaced blanket `restore_bridge_decks()` dip heuristic in `scripts/fetch-nurburgring-lidar.py` with steep-cliff cutout restoration (`|dy/ds| > 18%` within ±20 m), tightened `elev_sigma_m` to `5.5 m` (GP) / `6.0 m` (Nordschleife, 24h), centered `Mini-Karussell` `-22°` banking apex at `16956.0 m` / `21182.1 m`, and bumped `TRACK_TERRAIN_VERSION` to `3` in `ghost-car.ts`. Preserved real compressions within ±0.07 m of raw 1 m LVermGeo RLP DGM1 LiDAR (Fuchsröhre, Quiddelbacher Höhe, Wippermann, Brünnchen, Pflanzgarten, Sprunghügel).

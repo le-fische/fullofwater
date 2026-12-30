@@ -3668,7 +3668,37 @@ var DriverDatabase = class {
       }
     }
     const tagKey = cleanTag.toLowerCase();
-    if (this.tagToUserId.has(tagKey)) {
+    const existingUserId = this.tagToUserId.get(tagKey);
+    if (existingUserId) {
+      const existingAccount = this.users.get(existingUserId);
+      if (isGuest && existingAccount?.isGuest) {
+        const existingProfile = this.profiles.get(existingUserId);
+        if (payload.displayName) {
+          existingAccount.displayName = payload.displayName;
+          if (existingProfile) existingProfile.displayName = payload.displayName;
+        }
+        if (payload.countryCode) {
+          const updatedCountry = payload.countryCode.toUpperCase();
+          existingAccount.countryCode = updatedCountry;
+          if (existingProfile) existingProfile.countryCode = updatedCountry;
+        }
+        if (payload.avatarColor) {
+          existingAccount.avatarColor = payload.avatarColor;
+          if (existingProfile) existingProfile.avatarColor = payload.avatarColor;
+        }
+        this.ensureSocialState(existingUserId);
+        const sessionToken2 = this.createSignedSessionToken(existingAccount);
+        this.sessions.set(sessionToken2, existingUserId);
+        this.saveToDisk();
+        return {
+          success: true,
+          account: existingAccount,
+          profile: existingProfile,
+          stats: this.stats.get(existingUserId),
+          personalRecords: this.personalRecords.get(existingUserId) || [],
+          sessionToken: sessionToken2
+        };
+      }
       return { success: false, message: `Driver tag "${cleanTag}" is already registered.` };
     }
     const emailKey = (payload.email || "").trim().toLowerCase();
@@ -4304,6 +4334,17 @@ var DriverDatabase = class {
     if (!userId) return false;
     const acc = this.users.get(userId);
     return Boolean(acc && !acc.isGuest);
+  }
+  issueGuestSessionToken(driverTag) {
+    const tagKey = driverTag.trim().toLowerCase();
+    const userId = this.tagToUserId.get(tagKey);
+    if (!userId) return null;
+    const account = this.users.get(userId);
+    if (!account || !account.isGuest) return null;
+    const sessionToken = this.createSignedSessionToken(account);
+    this.sessions.set(sessionToken, userId);
+    this.saveToDisk();
+    return sessionToken;
   }
   mergeSharedLeaderboardEntries(circuitId, remoteEntries) {
     if (!Array.isArray(remoteEntries) || remoteEntries.length === 0) return;
@@ -6438,11 +6479,15 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Telemetry values exceed the accepted session bounds." });
       return true;
     }
-    if (authenticatedSession && authenticatedSession.auth.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
-      sendJson(res, 403, { success: false, message: "Telemetry driverTag does not match the signed-in account." });
-      return true;
+    const telemetryTagKey = body.driverTag.trim().toLowerCase();
+    const telemetryTargetRegistered = db.isRegisteredNonGuestAccount(body.driverTag);
+    if (authenticatedSession?.auth.account && authenticatedSession.auth.account.driverTag.toLowerCase() !== telemetryTagKey) {
+      if (!authenticatedSession.auth.account.isGuest || telemetryTargetRegistered) {
+        sendJson(res, 403, { success: false, message: "Telemetry driverTag does not match the signed-in account." });
+        return true;
+      }
     }
-    const rewardUserId = authenticatedSession?.auth.account?.driverTag.toLowerCase() === body.driverTag.trim().toLowerCase() ? authenticatedSession.auth.account.id : void 0;
+    const rewardUserId = authenticatedSession?.auth.account?.driverTag.toLowerCase() === telemetryTagKey ? authenticatedSession.auth.account.id : void 0;
     const updated = db.updateDriverActivity(
       body.driverTag,
       body.deltaKm || 0,
@@ -6488,21 +6533,36 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       sendJson(res, 400, { success: false, message: "Invalid lap submission payload." });
       return true;
     }
+    const targetTagKey = body.driverTag.trim().toLowerCase();
+    const targetIsRegistered = db.isRegisteredNonGuestAccount(body.driverTag);
     let resolvedToken = body.sessionToken || authenticatedSession?.token;
+    let shouldRefreshGuestCookie = false;
     const bodySession = body.sessionToken ? db.getAccountBySession(body.sessionToken) : null;
     if (body.sessionToken && (!bodySession?.success || !bodySession.account)) {
-      if (db.isRegisteredNonGuestAccount(body.driverTag)) {
+      if (targetIsRegistered) {
         sendJson(res, 401, { success: false, message: "Invalid lap submission session." });
         return true;
       }
       resolvedToken = void 0;
     }
-    if (bodySession?.account && bodySession.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
-      sendJson(res, 403, { success: false, message: "Lap driverTag does not match the signed-in account." });
-      return true;
+    if (bodySession?.account && bodySession.account.driverTag.toLowerCase() !== targetTagKey) {
+      if (!bodySession.account.isGuest || targetIsRegistered) {
+        sendJson(res, 403, { success: false, message: "Lap driverTag does not match the signed-in account." });
+        return true;
+      }
+      resolvedToken = void 0;
+      shouldRefreshGuestCookie = true;
     }
-    if (authenticatedSession?.auth.account && authenticatedSession.auth.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
-      sendJson(res, 403, { success: false, message: "Lap driverTag does not match the active session." });
+    if (authenticatedSession?.auth.account && authenticatedSession.auth.account.driverTag.toLowerCase() !== targetTagKey) {
+      if (!authenticatedSession.auth.account.isGuest || targetIsRegistered) {
+        sendJson(res, 403, { success: false, message: "Lap driverTag does not match the active session." });
+        return true;
+      }
+      resolvedToken = void 0;
+      shouldRefreshGuestCookie = true;
+    }
+    if (targetIsRegistered && bodySession?.account?.driverTag.toLowerCase() !== targetTagKey && authenticatedSession?.auth.account?.driverTag.toLowerCase() !== targetTagKey) {
+      sendJson(res, 401, { success: false, message: "Please sign in to submit laps for this registered driver tag." });
       return true;
     }
     const submission = {
@@ -6557,9 +6617,16 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
         result.newWorldRecord = false;
       }
     }
-    const socialAccount = (resolvedToken ? bodySession?.account : void 0) || authenticatedSession?.auth.account;
+    const socialAccount = (resolvedToken && bodySession?.account?.driverTag.toLowerCase() === targetTagKey ? bodySession.account : void 0) || (authenticatedSession?.auth.account?.driverTag.toLowerCase() === targetTagKey ? authenticatedSession.auth.account : void 0);
     const social = socialAccount ? db.getSocialAccountState(socialAccount.id) : null;
-    sendJson(res, result.accepted ? 200 : 422, { ...result, social: social || void 0 });
+    const extraHeaders = {};
+    if (result.accepted && result.entry && shouldRefreshGuestCookie && !targetIsRegistered) {
+      const refreshedToken = db.issueGuestSessionToken(body.driverTag);
+      if (refreshedToken) {
+        extraHeaders["Set-Cookie"] = buildSessionCookieHeader(refreshedToken, 30 * 24 * 60 * 60, isSecure);
+      }
+    }
+    sendJson(res, result.accepted ? 200 : 422, { ...result, social: social || void 0 }, extraHeaders);
     return true;
   }
   if (pathname === "/api/ghost/wr" && req.method === "GET") {

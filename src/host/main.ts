@@ -444,18 +444,7 @@ class HostApplication {
         };
       },
       onRestartSession: () => {
-        this.settingsModal.close();
-        const env = this.environmentManager.getState();
-        void this.startRace(
-          this.currentTrack,
-          this.selectedLiveryIndex,
-          this.selectedCarNumber,
-          env.weather,
-          env.timeOfDayHours,
-          this.sessionLapCount,
-          this.sessionMode,
-          this.lastGridOrder, undefined, undefined, undefined, this.competitionField.grid
-        );
+        this.restartCurrentSession();
       },
       onLeaveSession: () => {
         this.settingsModal.close();
@@ -885,6 +874,26 @@ class HostApplication {
   private isDeveloperAccount(): boolean {
     const account = this.driverManager.getAccount();
     return Boolean(account?.isDeveloper || isDeveloperTag(this.driverManager.getDriverTag()));
+  }
+
+  private restartCurrentSession(): void {
+    if (this.appState !== AppState.RACING || this.isMultiplayerSession()) return;
+    this.settingsModal.close();
+    const env = this.environmentManager.getState();
+    void this.startRace(
+      this.currentTrack,
+      this.selectedLiveryIndex,
+      this.selectedCarNumber,
+      env.weather,
+      env.timeOfDayHours,
+      this.sessionLapCount,
+      this.sessionMode,
+      this.lastGridOrder,
+      undefined,
+      undefined,
+      undefined,
+      this.competitionField.grid
+    );
   }
 
   private isTimeTrialSession(): boolean {
@@ -2700,6 +2709,12 @@ class HostApplication {
             } else {
               this.respawnCarNearCrash('manual');
             }
+          }
+          break;
+        case 'Backspace':
+          if (!e.repeat && this.isTimeTrialSession() && !this.isMultiplayerSession()) {
+            e.preventDefault();
+            this.restartCurrentSession();
           }
           break;
         case 'F4':

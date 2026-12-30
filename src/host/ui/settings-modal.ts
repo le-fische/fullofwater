@@ -590,6 +590,7 @@ export class SettingsModal {
                   <span><kbd>N</kbd> Radar mode</span>
                   <span><kbd>F4</kbd> Performance</span>
                   <span><kbd>F9</kbd> Clean onboard</span>
+                  <span><kbd>BACKSPACE</kbd> Restart (Time Trial)</span>
                   <span><kbd>ESC</kbd> Settings menu</span>
                 </div>
               </div>

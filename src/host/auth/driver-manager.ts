@@ -86,6 +86,7 @@ export class DriverManager {
   private sessionFlightTimeSeconds = 0;
   private sessionMaxSpeedKmh = 0;
   private lastFlushTime = 0;
+  private guestSyncSeq = 0;
 
   // Event callbacks
   public onAuthChange?: (account: UserAccount | null, stats: DriverStats | null) => void;
@@ -489,16 +490,21 @@ export class DriverManager {
    * Instantly updates guest identity (callsign/tag, display name, country) without requiring email.
    */
   public updateGuestIdentity(tag: string, displayName?: string, countryCode?: string): void {
+    // Never mutate or desync a signed-in registered account from its server session.
+    if (this.currentAccount && !this.currentAccount.isGuest) return;
     const cleanTag = tag.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
     if (!cleanTag || cleanTag.length < 2) return;
+
+    const resolvedDisplayName = displayName?.trim() || cleanTag;
+    const resolvedCountry = countryCode ? countryCode.toUpperCase() : 'GLOBAL';
 
     if (!this.currentAccount) {
       this.currentAccount = {
         id: `usr_${cleanTag}`,
         driverTag: cleanTag,
         email: `${cleanTag.toLowerCase()}@guest.local`,
-        displayName: displayName?.trim() || cleanTag,
-        countryCode: countryCode ? countryCode.toUpperCase() : 'GLOBAL',
+        displayName: resolvedDisplayName,
+        countryCode: resolvedCountry,
         avatarColor: '#38bdf8',
         preferredUnits: 'km/h',
         isGuest: true,
@@ -507,7 +513,7 @@ export class DriverManager {
       this.currentProfile = {
         userId: this.currentAccount.id,
         driverTag: cleanTag,
-        displayName: displayName?.trim() || cleanTag,
+        displayName: resolvedDisplayName,
         countryCode: this.currentAccount.countryCode,
         avatarColor: '#38bdf8',
         preferredUnits: 'km/h',
@@ -543,10 +549,53 @@ export class DriverManager {
       }
     }
 
+    // Clear stale guest token so local requests never pair the old cookie/token with the new tag.
+    this.sessionToken = null;
+    clearClientCookie(COOKIE_NAME_SESSION);
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(STORAGE_KEY_GUEST_TAG, cleanTag);
+      localStorage.removeItem(STORAGE_KEY_TOKEN);
     }
     this.notifyAuthChange();
+
+    // Refresh the server-side HttpOnly session cookie for the renamed guest tag.
+    if (typeof fetch === 'function') {
+      const seq = ++this.guestSyncSeq;
+      void fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          driverTag: cleanTag,
+          email: `${cleanTag.toLowerCase()}@guest.local`,
+          displayName: resolvedDisplayName,
+          countryCode: resolvedCountry,
+          isGuest: true,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data: AuthResponse = await res.json();
+          if (seq !== this.guestSyncSeq || !this.currentAccount?.isGuest) return;
+          if (this.currentAccount.driverTag !== cleanTag) return;
+          if (data.success && data.account && data.account.isGuest) {
+            this.currentAccount = data.account;
+            if (data.profile) this.currentProfile = data.profile;
+            if (data.stats) this.currentStats = data.stats;
+            this.sessionToken = data.sessionToken || null;
+            if (this.sessionToken) {
+              setClientCookie(COOKIE_NAME_SESSION, this.sessionToken, 30);
+              if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(STORAGE_KEY_TOKEN, this.sessionToken);
+              }
+            }
+            this.notifyAuthChange();
+          }
+        })
+        .catch(() => {
+          // Offline or test environment: keep local guest tag; server also tolerates stale guest cookies.
+        });
+    }
   }
 
   private notifyAuthChange(): void {

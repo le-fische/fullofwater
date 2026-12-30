@@ -1009,7 +1009,37 @@ export class DriverDatabase {
     }
 
     const tagKey = cleanTag.toLowerCase();
-    if (this.tagToUserId.has(tagKey)) {
+    const existingUserId = this.tagToUserId.get(tagKey);
+    if (existingUserId) {
+      const existingAccount = this.users.get(existingUserId);
+      if (isGuest && existingAccount?.isGuest) {
+        const existingProfile = this.profiles.get(existingUserId);
+        if (payload.displayName) {
+          existingAccount.displayName = payload.displayName;
+          if (existingProfile) existingProfile.displayName = payload.displayName;
+        }
+        if (payload.countryCode) {
+          const updatedCountry = payload.countryCode.toUpperCase();
+          existingAccount.countryCode = updatedCountry;
+          if (existingProfile) existingProfile.countryCode = updatedCountry;
+        }
+        if (payload.avatarColor) {
+          existingAccount.avatarColor = payload.avatarColor;
+          if (existingProfile) existingProfile.avatarColor = payload.avatarColor;
+        }
+        this.ensureSocialState(existingUserId);
+        const sessionToken = this.createSignedSessionToken(existingAccount);
+        this.sessions.set(sessionToken, existingUserId);
+        this.saveToDisk();
+        return {
+          success: true,
+          account: existingAccount,
+          profile: existingProfile,
+          stats: this.stats.get(existingUserId),
+          personalRecords: this.personalRecords.get(existingUserId) || [],
+          sessionToken,
+        };
+      }
       return { success: false, message: `Driver tag "${cleanTag}" is already registered.` };
     }
 
@@ -1797,6 +1827,18 @@ export class DriverDatabase {
     if (!userId) return false;
     const acc = this.users.get(userId);
     return Boolean(acc && !acc.isGuest);
+  }
+
+  public issueGuestSessionToken(driverTag: string): string | null {
+    const tagKey = driverTag.trim().toLowerCase();
+    const userId = this.tagToUserId.get(tagKey);
+    if (!userId) return null;
+    const account = this.users.get(userId);
+    if (!account || !account.isGuest) return null;
+    const sessionToken = this.createSignedSessionToken(account);
+    this.sessions.set(sessionToken, userId);
+    this.saveToDisk();
+    return sessionToken;
   }
 
   public mergeSharedLeaderboardEntries(circuitId: string, remoteEntries: LeaderboardEntry[]): void {

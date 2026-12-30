@@ -679,13 +679,17 @@ export async function handleApiRequest(
       return true;
     }
 
-    if (authenticatedSession && authenticatedSession.auth.account!.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
-      sendJson(res, 403, { success: false, message: 'Telemetry driverTag does not match the signed-in account.' } satisfies ApiResult);
-      return true;
+    const telemetryTagKey = body.driverTag.trim().toLowerCase();
+    const telemetryTargetRegistered = db.isRegisteredNonGuestAccount(body.driverTag);
+    if (authenticatedSession?.auth.account && authenticatedSession.auth.account.driverTag.toLowerCase() !== telemetryTagKey) {
+      if (!authenticatedSession.auth.account.isGuest || telemetryTargetRegistered) {
+        sendJson(res, 403, { success: false, message: 'Telemetry driverTag does not match the signed-in account.' } satisfies ApiResult);
+        return true;
+      }
     }
 
     const rewardUserId =
-      authenticatedSession?.auth.account?.driverTag.toLowerCase() === body.driverTag.trim().toLowerCase()
+      authenticatedSession?.auth.account?.driverTag.toLowerCase() === telemetryTagKey
         ? authenticatedSession.auth.account!.id
         : undefined;
     const updated = db.updateDriverActivity(
@@ -741,22 +745,43 @@ export async function handleApiRequest(
       return true;
     }
 
+    const targetTagKey = body.driverTag.trim().toLowerCase();
+    const targetIsRegistered = db.isRegisteredNonGuestAccount(body.driverTag);
     let resolvedToken: string | undefined = body.sessionToken || authenticatedSession?.token;
+    let shouldRefreshGuestCookie = false;
     const bodySession = body.sessionToken ? db.getAccountBySession(body.sessionToken) : null;
     if (body.sessionToken && (!bodySession?.success || !bodySession.account)) {
-      if (db.isRegisteredNonGuestAccount(body.driverTag)) {
+      if (targetIsRegistered) {
         sendJson(res, 401, { success: false, message: 'Invalid lap submission session.' } satisfies ApiResult);
         return true;
       }
       // Guest / cold-lambda ephemeral token: strip token (no credits minted) so clean lap still ranks.
       resolvedToken = undefined;
     }
-    if (bodySession?.account && bodySession.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
-      sendJson(res, 403, { success: false, message: 'Lap driverTag does not match the signed-in account.' } satisfies ApiResult);
-      return true;
+    if (bodySession?.account && bodySession.account.driverTag.toLowerCase() !== targetTagKey) {
+      if (!bodySession.account.isGuest || targetIsRegistered) {
+        sendJson(res, 403, { success: false, message: 'Lap driverTag does not match the signed-in account.' } satisfies ApiResult);
+        return true;
+      }
+      // Renamed guest holding a stale local token: save under the new guest tag and refresh cookie.
+      resolvedToken = undefined;
+      shouldRefreshGuestCookie = true;
     }
-    if (authenticatedSession?.auth.account && authenticatedSession.auth.account.driverTag.toLowerCase() !== body.driverTag.trim().toLowerCase()) {
-      sendJson(res, 403, { success: false, message: 'Lap driverTag does not match the active session.' } satisfies ApiResult);
+    if (authenticatedSession?.auth.account && authenticatedSession.auth.account.driverTag.toLowerCase() !== targetTagKey) {
+      if (!authenticatedSession.auth.account.isGuest || targetIsRegistered) {
+        sendJson(res, 403, { success: false, message: 'Lap driverTag does not match the active session.' } satisfies ApiResult);
+        return true;
+      }
+      // Renamed guest holding a stale HttpOnly guest cookie: save under the new guest tag and refresh cookie.
+      resolvedToken = undefined;
+      shouldRefreshGuestCookie = true;
+    }
+    if (
+      targetIsRegistered &&
+      bodySession?.account?.driverTag.toLowerCase() !== targetTagKey &&
+      authenticatedSession?.auth.account?.driverTag.toLowerCase() !== targetTagKey
+    ) {
+      sendJson(res, 401, { success: false, message: 'Please sign in to submit laps for this registered driver tag.' } satisfies ApiResult);
       return true;
     }
 
@@ -833,9 +858,18 @@ export async function handleApiRequest(
         result.newWorldRecord = false;
       }
     }
-    const socialAccount = (resolvedToken ? bodySession?.account : undefined) || authenticatedSession?.auth.account;
+    const socialAccount =
+      (resolvedToken && bodySession?.account?.driverTag.toLowerCase() === targetTagKey ? bodySession.account : undefined) ||
+      (authenticatedSession?.auth.account?.driverTag.toLowerCase() === targetTagKey ? authenticatedSession.auth.account : undefined);
     const social = socialAccount ? db.getSocialAccountState(socialAccount.id) : null;
-    sendJson(res, result.accepted ? 200 : 422, { ...result, social: social || undefined });
+    const extraHeaders: Record<string, string> = {};
+    if (result.accepted && result.entry && shouldRefreshGuestCookie && !targetIsRegistered) {
+      const refreshedToken = db.issueGuestSessionToken(body.driverTag);
+      if (refreshedToken) {
+        extraHeaders['Set-Cookie'] = buildSessionCookieHeader(refreshedToken, 30 * 24 * 60 * 60, isSecure);
+      }
+    }
+    sendJson(res, result.accepted ? 200 : 422, { ...result, social: social || undefined }, extraHeaders);
     return true;
   }
 

@@ -154,6 +154,68 @@ export interface GhostKeyframePayload {
   steerRad: number;
 }
 
+export const MAX_STORED_GHOSTS_PER_CLASS = 20;
+
+export function compactGhostTrajectory(
+  frames: GhostKeyframePayload[],
+  maxFrames = 600
+): GhostKeyframePayload[] {
+  if (!Array.isArray(frames) || frames.length === 0) return [];
+  const round = (f: GhostKeyframePayload): GhostKeyframePayload => ({
+    timeMs: Math.round(f.timeMs),
+    distanceM: Math.round(f.distanceM * 100) / 100,
+    x: Math.round(f.x * 100) / 100,
+    y: Math.round(f.y * 100) / 100,
+    z: Math.round(f.z * 100) / 100,
+    qx: Math.round(f.qx * 1000) / 1000,
+    qy: Math.round(f.qy * 1000) / 1000,
+    qz: Math.round(f.qz * 1000) / 1000,
+    qw: Math.round(f.qw * 1000) / 1000,
+    steerRad: Math.round(f.steerRad * 1000) / 1000,
+  });
+
+  if (frames.length <= maxFrames) {
+    return frames.map(round);
+  }
+
+  const keep = new Set<number>([0, frames.length - 1]);
+  // Always keep frames with >15m jump from previous frame so teleport cheats survive compaction.
+  for (let i = 1; i < frames.length; i++) {
+    const a = frames[i - 1];
+    const b = frames[i];
+    const jump = Math.hypot((b.x ?? 0) - (a.x ?? 0), (b.y ?? 0) - (a.y ?? 0), (b.z ?? 0) - (a.z ?? 0));
+    if (jump > 15) {
+      keep.add(i - 1);
+      keep.add(i);
+    }
+  }
+
+  if (keep.size < maxFrames) {
+    const remainingBudget = maxFrames - keep.size;
+    const step = (frames.length - 1) / Math.max(1, remainingBudget + 1);
+    for (let k = 1; k <= remainingBudget; k++) {
+      const idx = Math.min(frames.length - 1, Math.round(k * step));
+      keep.add(idx);
+      if (keep.size >= maxFrames) break;
+    }
+  }
+
+  const sortedIndices = Array.from(keep).sort((a, b) => a - b);
+  if (sortedIndices.length > maxFrames) {
+    // Hard cap while always preserving first and last
+    const capped: number[] = [sortedIndices[0]];
+    const inner = sortedIndices.slice(1, -1);
+    const innerBudget = Math.max(0, maxFrames - 2);
+    const stride = inner.length / Math.max(1, innerBudget);
+    for (let k = 0; k < innerBudget; k++) {
+      capped.push(inner[Math.min(inner.length - 1, Math.floor(k * stride))]);
+    }
+    capped.push(sortedIndices[sortedIndices.length - 1]);
+    return capped.map((i) => round(frames[i]));
+  }
+  return sortedIndices.map((i) => round(frames[i]));
+}
+
 export interface LapSubmissionPayload {
   driverTag: string;
   sessionToken?: string;

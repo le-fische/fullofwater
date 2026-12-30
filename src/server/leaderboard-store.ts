@@ -1,5 +1,11 @@
 import { getCache, type RuntimeCache } from '@vercel/functions';
-import type { GhostKeyframePayload, LeaderboardEntry } from '../common/auth/driver-types';
+import {
+  MAX_STORED_GHOSTS_PER_CLASS,
+  compactGhostTrajectory,
+  normalizeLeaderboardClassBucket,
+  type GhostKeyframePayload,
+  type LeaderboardEntry,
+} from '../common/auth/driver-types';
 
 const BOARD_TTL_SEC = 60 * 60 * 24 * 7; // 7 days (Vercel Runtime Cache max window)
 const MAX_SHARED_BOARD_ENTRIES = 200;
@@ -177,6 +183,10 @@ export class SharedLeaderboardStore {
     return `ghost:${encodeURIComponent(circuitId.toLowerCase())}:${encodeURIComponent(vehicleClass)}:${encodeURIComponent(weather)}`;
   }
 
+  private entryGhostKey(circuitId: string, entryId: string): string {
+    return `entry-ghost:${encodeURIComponent(circuitId.toLowerCase())}:${encodeURIComponent(entryId)}`;
+  }
+
   private setOptions(): { ttl: number } | undefined {
     return this.backend === 'upstash' ? undefined : { ttl: BOARD_TTL_SEC };
   }
@@ -215,7 +225,48 @@ export class SharedLeaderboardStore {
     }
 
     const entryClassKey = normalizeClassKey(entry.vehicleClass);
+    const entryBucket = normalizeLeaderboardClassBucket(entry.vehicleClass);
     const entryWeatherKey = (entry.weather || 'clear').trim().toLowerCase();
+    const bucketEntries = merged.filter(
+      (item) => normalizeLeaderboardClassBucket(item.vehicleClass) === entryBucket
+    );
+    const bucketRank = bucketEntries.findIndex(
+      (item) => leaderboardEntrySlotKey(item) === targetSlot
+    ) + 1;
+    const compactedGhost =
+      ghostTrajectory && ghostTrajectory.length >= 5
+        ? compactGhostTrajectory(ghostTrajectory, 600)
+        : null;
+
+    let boardDirty = false;
+    const savedMine = merged.find((item) => leaderboardEntrySlotKey(item) === targetSlot);
+    if (savedMine && savedMine.lapTimeMs === entry.lapTimeMs) {
+      if (bucketRank > 0 && bucketRank <= MAX_STORED_GHOSTS_PER_CLASS && compactedGhost) {
+        await this.cache.set(this.entryGhostKey(cid, savedMine.id), compactedGhost, opts);
+        if (!savedMine.hasGhostTrajectory) {
+          savedMine.hasGhostTrajectory = true;
+          boardDirty = true;
+        }
+      } else if (bucketRank > MAX_STORED_GHOSTS_PER_CLASS && savedMine.hasGhostTrajectory) {
+        await this.cache.delete(this.entryGhostKey(cid, savedMine.id));
+        savedMine.hasGhostTrajectory = false;
+        boardDirty = true;
+      }
+    }
+
+    // Prune entries pushed beyond Top 20 in this canonical class bucket
+    for (let idx = MAX_STORED_GHOSTS_PER_CLASS; idx < bucketEntries.length; idx++) {
+      const displaced = bucketEntries[idx];
+      if (displaced.hasGhostTrajectory) {
+        await this.cache.delete(this.entryGhostKey(cid, displaced.id));
+        displaced.hasGhostTrajectory = false;
+        boardDirty = true;
+      }
+    }
+    if (boardDirty) {
+      await this.cache.set(this.boardKey(cid), merged, opts);
+    }
+
     const fastestInClassWeather = merged
       .filter(
         (item) =>
@@ -234,15 +285,29 @@ export class SharedLeaderboardStore {
           item.lapTimeMs === entry.lapTimeMs
       );
 
-    if (isSharedClassWeatherLeader && ghostTrajectory && ghostTrajectory.length >= 5) {
+    if (isSharedClassWeatherLeader && compactedGhost) {
       await this.cache.set(
         this.ghostKey(cid, entry.vehicleClass || 'GTE', entry.weather || 'clear'),
-        ghostTrajectory,
+        compactedGhost,
         opts
       );
     }
 
     return merged;
+  }
+
+  public async loadEntryGhost(
+    circuitId: string,
+    entryId: string
+  ): Promise<GhostKeyframePayload[] | null> {
+    const frames = (await this.cache.get(
+      this.entryGhostKey(circuitId, entryId)
+    )) as GhostKeyframePayload[] | null;
+    return Array.isArray(frames) && frames.length > 0 ? frames : null;
+  }
+
+  public async removeEntryGhost(circuitId: string, entryId: string): Promise<void> {
+    await this.cache.delete(this.entryGhostKey(circuitId, entryId));
   }
 
   public async loadWorldRecordGhost(
@@ -263,6 +328,7 @@ export class SharedLeaderboardStore {
     const filtered = existing.filter((entry) => entry.id !== entryId);
     if (target) {
       await this.cache.delete(this.slotKey(cid, target));
+      await this.cache.delete(this.entryGhostKey(cid, target.id));
     }
     if (filtered.length === existing.length) return null;
     filtered.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
@@ -347,6 +413,7 @@ export class SharedLeaderboardStore {
       const remaining = existing.filter((entry) => !toRemove.includes(entry));
       for (const removed of toRemove) {
         await this.cache.delete(this.slotKey(cid, removed));
+        await this.cache.delete(this.entryGhostKey(cid, removed.id));
         if (removed.rank === 1) {
           const ghostInfo = {
             circuitId: cid,
@@ -499,6 +566,34 @@ export async function loadSharedWorldRecordGhost(
     return await ctx.store.loadWorldRecordGhost(circuitId, vehicleClass, weather);
   } catch {
     return null;
+  }
+}
+
+export async function loadSharedEntryGhost(
+  circuitId: string,
+  entryId: string,
+  storeOverride?: SharedLeaderboardStore
+): Promise<GhostKeyframePayload[] | null> {
+  const store = storeOverride || getSharedLeaderboardContext()?.store;
+  if (!store) return null;
+  try {
+    return await store.loadEntryGhost(circuitId, entryId);
+  } catch {
+    return null;
+  }
+}
+
+export async function removeSharedEntryGhost(
+  circuitId: string,
+  entryId: string,
+  storeOverride?: SharedLeaderboardStore
+): Promise<void> {
+  const store = storeOverride || getSharedLeaderboardContext()?.store;
+  if (!store) return;
+  try {
+    await store.removeEntryGhost(circuitId, entryId);
+  } catch {
+    // Non-fatal
   }
 }
 

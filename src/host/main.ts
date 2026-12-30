@@ -21,7 +21,7 @@ import './ui/car-setup-modal.css';
 import { CarSetupModal } from './ui/car-setup-modal';
 import { VehicleRegistry } from '../common/vehicle-registry';
 import { getCarContent, getTrackContent, isDevOnlyTrack, isTrackUnderDevelopment } from '../common/content-registry';
-import { isDeveloperTag } from '../common/auth/driver-types';
+import { compactGhostTrajectory, isDeveloperTag } from '../common/auth/driver-types';
 import { DriverRaceTimingUpdate, RaceTimingSnapshot } from '../common/protocol';
 import { NordschleifeCenterline } from './streaming/centerline';
 import { NordschleifeChunkStreamer } from './streaming/chunk-streamer';
@@ -3466,30 +3466,22 @@ class HostApplication {
         this.lastLapCountForGhost = this.latestLapTelemetry.completedLapCount;
         this.vehicle.onNewLap();
         this.completedLapTimesMs.push(completedLap.timeMs);
+        // Capture this exact lap's recording BEFORE onLapCompleted() clears currentRecording.
+        const rawGhostFrames = completedLap.isValid
+          ? this.ghostCarManager.getCurrentLapRecording()
+          : [];
         this.ghostCarManager.onLapCompleted(completedLap.timeMs, completedLap.isValid);
 
         const sectorSplits = completedLap.sectorTimesMs.filter(
           (s): s is number => s !== null && isFinite(s)
         );
         const inputCategory: InputCategory = 'keyboard';
-        const rawGhostFrames = this.ghostCarManager.getBestRecording();
         const isGhostMonotonic =
           completedLap.isValid &&
           rawGhostFrames.length >= 5 &&
           rawGhostFrames.every((f, idx) => idx === 0 || f.timeMs >= rawGhostFrames[idx - 1].timeMs);
         const safeGhostPayload = isGhostMonotonic
-          ? rawGhostFrames.map((f) => ({
-              timeMs: f.timeMs,
-              distanceM: f.distanceM,
-              x: f.x,
-              y: f.y,
-              z: f.z,
-              qx: f.qx,
-              qy: f.qy,
-              qz: f.qz,
-              qw: f.qw,
-              steerRad: f.steerRad,
-            }))
+          ? compactGhostTrajectory(rawGhostFrames, 600)
           : undefined;
         const completedLapTimeMs = completedLap.timeMs;
         const submittedLapMaxSpeedKmh = Math.max(this.lapMaxSpeedKmh, 1);

@@ -1150,6 +1150,44 @@ dialog.rc-dialog::backdrop {
   margin-top: 2px;
 }
 
+.rc-ghost-svg-wrap {
+  background: #080b11;
+  border: 1px solid var(--rc-border);
+  border-radius: var(--rc-radius-sm);
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.rc-ghost-svg-wrap svg {
+  width: 100%;
+  height: auto;
+  max-height: 240px;
+  display: block;
+}
+
+.rc-ghost-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: var(--rc-mono);
+  font-size: 10px;
+  color: var(--rc-muted);
+}
+
+.rc-ghost-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rc-ghost-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 4px;
+  border-radius: 2px;
+}
+
 .rc-backdrop-scrim {
   display: none;
 }

@@ -39,6 +39,8 @@ import {
   loadAllSharedLeaderboardEntries,
   saveSharedLeaderboardEntryWithStatus,
   loadSharedWorldRecordGhost,
+  loadSharedEntryGhost,
+  removeSharedEntryGhost,
   removeSharedLeaderboardEntry,
   updateSharedLeaderboardEntry,
   removeSharedWorldRecordGhost,
@@ -674,17 +676,54 @@ export async function handleApiRequest(
     }
     let detail = initial;
     if (!detail.ghostSummary && detail.entry.hasGhostTrajectory) {
-      const sharedFrames = await loadSharedWorldRecordGhost(
-        circuitId,
-        detail.entry.vehicleClass || 'GTE',
-        detail.entry.weather || 'clear'
-      );
+      const entryFrames = await loadSharedEntryGhost(circuitId, entryId);
+      const sharedFrames =
+        entryFrames && entryFrames.length > 0
+          ? entryFrames
+          : detail.entry.rank === 1
+            ? await loadSharedWorldRecordGhost(
+                circuitId,
+                detail.entry.vehicleClass || 'GTE',
+                detail.entry.weather || 'clear'
+              )
+            : null;
       if (sharedFrames && sharedFrames.length > 0) {
         const enriched = db.getAdminLapDetail(authenticatedSession.auth.account!.id, circuitId, entryId, sharedFrames);
         if (enriched) detail = enriched;
       }
     }
     sendJson(res, 200, { success: true, ...detail } satisfies AdminLapDetailResponse);
+    return true;
+  }
+
+  // 4j2b. GET /api/admin/times/ghost (download raw per-entry ghost JSON for steward review)
+  if (pathname === '/api/admin/times/ghost' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const adminId = authenticatedSession.auth.account!.id;
+    const circuitId = url.searchParams.get('circuit') || '';
+    const entryId = url.searchParams.get('entryId') || '';
+    if (!circuitId || !entryId) {
+      sendJson(res, 400, { success: false, message: 'circuit and entryId are required.' } satisfies ApiResult);
+      return true;
+    }
+    if (!db.listAdminUsers(adminId)) {
+      sendForbidden(res);
+      return true;
+    }
+    const frames =
+      (await loadSharedEntryGhost(circuitId, entryId)) ||
+      db.getAdminEntryGhost(adminId, circuitId, entryId);
+    if (!frames || frames.length === 0) {
+      sendJson(res, 404, { success: false, message: 'No ghost trajectory stored for this lap.' } satisfies ApiResult);
+      return true;
+    }
+    const safeName = `${circuitId}_${entryId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+    sendJson(res, 200, { circuitId, entryId, frameCount: frames.length, frames }, {
+      'Content-Disposition': `attachment; filename="ghost_${safeName}.json"`,
+    });
     return true;
   }
 
@@ -726,6 +765,7 @@ export async function handleApiRequest(
     if (result.success && result.entry) {
       await updateSharedLeaderboardEntry(body.circuitId, body.entryId, result.entry);
       if (result.clearedGhostKey) {
+        await removeSharedEntryGhost(body.circuitId, body.entryId);
         await removeSharedWorldRecordGhost(
           result.clearedGhostKey.circuitId,
           result.clearedGhostKey.vehicleClass,

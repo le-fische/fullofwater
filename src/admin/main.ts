@@ -2,6 +2,7 @@ import { CIRCUIT_HOMOLOGATION } from '../common/auth/driver-types';
 import { COSMETIC_CATALOG } from '../common/auth/social-types';
 import type {
   AdminDriverRow,
+  AdminGhostSummary,
   AdminLapDetailResponse,
   AdminOverview,
   AdminRoomRow,
@@ -45,6 +46,71 @@ function fmtLap(ms: number | undefined | null): string {
 
 function circuitName(id: string): string {
   return CIRCUIT_HOMOLOGATION[id.toLowerCase()]?.name || id;
+}
+
+function speedToTraceColor(speedKmh: number): string {
+  if (speedKmh < 100) return '#38bdf8';
+  if (speedKmh < 175) return '#4ade80';
+  if (speedKmh < 245) return '#facc15';
+  if (speedKmh < 310) return '#fb923c';
+  return '#f87171';
+}
+
+function renderGhostTraceSvg(summary: AdminGhostSummary): string {
+  const pts = summary.tracePoints || [];
+  if (pts.length < 2) return '';
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  const spanX = Math.max(10, maxX - minX);
+  const spanZ = Math.max(10, maxZ - minZ);
+  const w = 640;
+  const h = 230;
+  const pad = 22;
+  const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanZ);
+  const offsetX = (w - spanX * scale) / 2;
+  const offsetZ = (h - spanZ * scale) / 2;
+  const sx = (x: number) => (offsetX + (x - minX) * scale).toFixed(1);
+  const sy = (z: number) => (offsetZ + (z - minZ) * scale).toFixed(1);
+
+  const segments: string[] = [];
+  const jumps: string[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const stroke = b.isJump ? '#ef4444' : speedToTraceColor(b.speedKmh);
+    const dash = b.isJump ? ' stroke-dasharray="5 4"' : '';
+    const sw = b.isJump ? '2.6' : '2.4';
+    segments.push(`<line x1="${sx(a.x)}" y1="${sy(a.z)}" x2="${sx(b.x)}" y2="${sy(b.z)}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round"${dash} />`);
+    if (b.isJump) {
+      jumps.push(`<circle cx="${sx(b.x)}" cy="${sy(b.z)}" r="5" fill="rgba(239,68,68,0.28)" stroke="#ef4444" stroke-width="1.8" />`);
+    }
+  }
+  const start = pts[0];
+  return `
+    <div class="rc-ghost-svg-wrap">
+      <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="2D top-down ghost telemetry trace colored by speed">
+        ${segments.join('')}
+        ${jumps.join('')}
+        <circle cx="${sx(start.x)}" cy="${sy(start.z)}" r="4.5" fill="#090b10" stroke="#ffffff" stroke-width="2" />
+      </svg>
+      <div class="rc-ghost-legend">
+        <span><i style="background:#38bdf8"></i>&lt;100</span>
+        <span><i style="background:#4ade80"></i>100–175</span>
+        <span><i style="background:#facc15"></i>175–245</span>
+        <span><i style="background:#fb923c"></i>245–310</span>
+        <span><i style="background:#f87171"></i>310+ km/h</span>
+        <span><i style="background:#ef4444;border-radius:999px"></i>Jump &gt;25m</span>
+      </div>
+    </div>
+  `;
 }
 
 const ICONS = {
@@ -1032,15 +1098,27 @@ class RaceControlAdminApp {
         ` : '<div class="rc-alert success">No automatic anti-cheat anomalies detected on this lap.</div>'}
 
         <div class="rc-section-box">
-          <h3>Sector Splits &amp; Ghost Telemetry</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3>Sector Splits &amp; Ghost Telemetry</h3>
+            ${ghostSummary ? `<a class="rc-btn ghost sm" href="/api/admin/times/ghost?circuit=${encodeURIComponent(entry.circuitId)}&entryId=${encodeURIComponent(entry.id)}" target="_blank" rel="noopener">${ICONS.download}<span>Ghost JSON</span></a>` : ''}
+          </div>
           <div class="mono" style="font-size:12px">
             Sectors: ${entry.sectorSplitsMs?.length ? entry.sectorSplitsMs.map((s, i) => `S${i + 1}: ${(s / 1000).toFixed(3)}s`).join(' &middot; ') : 'No splits recorded'}
           </div>
-          <div class="mono" style="font-size:12px;color:var(--rc-muted)">
-            Ghost: ${ghostSummary
-              ? `${ghostSummary.frameCount} frames &middot; ${(ghostSummary.durationMs / 1000).toFixed(2)}s &middot; max jump ${ghostSummary.maxFrameJumpM}m &middot; max inferred ${ghostSummary.maxInferredSpeedKmh} km/h`
-              : entry.hasGhostTrajectory ? 'Flagged present but no payload found in this store.' : 'No ghost attached.'}
-          </div>
+          ${ghostSummary ? `
+            <div class="rc-mini-stats">
+              <div class="rc-mini-stat"><span>Frames</span><strong>${fmtNum(ghostSummary.frameCount)}</strong></div>
+              <div class="rc-mini-stat"><span>Duration</span><strong>${(ghostSummary.durationMs / 1000).toFixed(2)}s</strong></div>
+              <div class="rc-mini-stat"><span>Max Jump</span><strong style="${ghostSummary.maxFrameJumpM > 25 ? 'color:#f87171' : ''}">${ghostSummary.maxFrameJumpM} m</strong></div>
+              <div class="rc-mini-stat"><span>Max / Avg</span><strong>${ghostSummary.maxInferredSpeedKmh} / ${ghostSummary.avgInferredSpeedKmh}</strong></div>
+              <div class="rc-mini-stat"><span>Jumps &gt;25m</span><strong style="${ghostSummary.jumpCountOver25m > 0 ? 'color:#f87171' : 'color:#4ade80'}">${ghostSummary.jumpCountOver25m}</strong></div>
+            </div>
+            ${renderGhostTraceSvg(ghostSummary)}
+          ` : `
+            <div class="mono" style="font-size:12px;color:var(--rc-muted)">
+              ${entry.hasGhostTrajectory ? 'Flagged present but no payload found in this store.' : 'No ghost attached (only Top 20 per class retain ghosts).'}
+            </div>
+          `}
         </div>
 
         <form class="rc-section-box" data-edit-lap>

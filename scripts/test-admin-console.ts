@@ -5,6 +5,7 @@ import { handleApiRequest } from '../src/server/api-dispatcher';
 import { DriverDatabase } from '../src/server/db/driver-database';
 import {
   SharedLeaderboardStore,
+  loadSharedEntryGhost,
   updateSharedLeaderboardEntry,
   removeSharedLeaderboardEntriesByDriver,
 } from '../src/server/leaderboard-store';
@@ -315,6 +316,87 @@ async function run(): Promise<void> {
   });
   assert.equal(namedUserAccept.status, 200, 'Custom username without email must be allowed');
   assert.equal(namedUserAccept.data?.accepted, true);
+
+  // 16. Top-20 per-entry ghosts, P1 deletion isolation, jump detection & raw ghost download
+  const ghostDb = new DriverDatabase({ enablePersistence: false });
+  const ghostAdmin = ghostDb.register({ driverTag: 'LE', email: 'hzguo117@gmail.com', password: randomUUID(), displayName: 'le' });
+  const ghostViewer = ghostDb.register({ driverTag: 'NORMAL_DRV', email: 'normal@test.local', password: randomUUID(), displayName: 'Normal' });
+  const makeTrace = (withJump = false) =>
+    Array.from({ length: 12 }, (_, idx) => ({
+      timeMs: idx * 1000,
+      distanceM: idx * 50 + (withJump && idx >= 6 ? 120 : 0),
+      x: idx * 15,
+      y: 0,
+      z: idx * 45 + (withJump && idx >= 6 ? 120 : 0),
+      qx: 0,
+      qy: 0,
+      qz: 0,
+      qw: 1,
+      steerRad: 0,
+    }));
+
+  const sharedMem = makeMemoryCache();
+  const sharedLb = new SharedLeaderboardStore(sharedMem, 'upstash');
+  const submittedEntries: any[] = [];
+  for (let i = 1; i <= 22; i++) {
+    const tag = `TOP20_D${String(i).padStart(2, '0')}`;
+    const timeMs = 130000 + i * 500;
+    const frames = makeTrace(i === 2); // Rank #2 contains a >25m teleport jump
+    const r = ghostDb.submitLap({
+      driverTag: tag,
+      circuitId: 'spa_francorchamps',
+      vehicleId: 'porsche_911_gt3_r',
+      vehicleClass: 'GT3',
+      weather: 'clear',
+      inputCategory: 'keyboard',
+      totalLapTimeMs: timeMs,
+      sectorSplitsMs: makeSplits(timeMs),
+      topSpeedKmh: 268,
+      isLapValid: true,
+      ghostTrajectory: frames,
+    });
+    assert.equal(r.accepted, true);
+    submittedEntries.push(r.entry!);
+    await sharedLb.saveEntry('spa_francorchamps', r.entry!, frames, i === 1);
+  }
+
+  const p1 = submittedEntries[0];
+  const p2 = submittedEntries[1];
+  const p20 = submittedEntries[19];
+  const p21 = submittedEntries[20];
+  const p22 = submittedEntries[21];
+
+  const boardAfter22 = ghostDb.queryLeaderboard({ circuitId: 'spa_francorchamps', vehicleClass: 'GT3', limit: 25 });
+  assert.equal(boardAfter22.entries.find((e) => e.id === p2.id)?.hasGhostTrajectory, true, 'Rank #2 must keep its ghost');
+  assert.equal(boardAfter22.entries.find((e) => e.id === p20.id)?.hasGhostTrajectory, true, 'Rank #20 must keep its ghost');
+  assert.equal(boardAfter22.entries.find((e) => e.id === p21.id)?.hasGhostTrajectory, false, 'Rank #21 must be pruned');
+  assert.equal(boardAfter22.entries.find((e) => e.id === p22.id)?.hasGhostTrajectory, false, 'Rank #22 must be pruned');
+
+  // Shared store retains P2 & P20, prunes P21
+  assert.ok((await loadSharedEntryGhost('spa_francorchamps', p2.id, sharedLb))?.length === 12);
+  assert.ok((await loadSharedEntryGhost('spa_francorchamps', p20.id, sharedLb))?.length === 12);
+  assert.equal(await loadSharedEntryGhost('spa_francorchamps', p21.id, sharedLb), null);
+
+  // Deleting P1 must NOT wipe P2's stored ghost
+  const delP1 = await req(ghostDb, 'POST', '/api/admin/times/delete', {
+    circuitId: 'spa_francorchamps',
+    entryId: p1.id,
+    reason: 'Testing P1 deletion preserves P2 ghost',
+  }, ghostAdmin.sessionToken);
+  assert.equal(delP1.status, 200);
+
+  const p2Detail = await req(ghostDb, 'GET', `/api/admin/times/detail?circuit=spa_francorchamps&entryId=${encodeURIComponent(p2.id)}`, undefined, ghostAdmin.sessionToken);
+  assert.equal(p2Detail.status, 200);
+  assert.ok(p2Detail.data.ghostSummary, 'P2 ghost must survive P1 deletion');
+  assert.ok(p2Detail.data.ghostSummary.jumpCountOver25m >= 1, 'Teleport jump >25m must be flagged in ghostSummary');
+  assert.ok(Array.isArray(p2Detail.data.ghostSummary.tracePoints) && p2Detail.data.ghostSummary.tracePoints.length >= 2);
+
+  // Raw ghost JSON endpoint is admin-only
+  const ghostDenied = await req(ghostDb, 'GET', `/api/admin/times/ghost?circuit=spa_francorchamps&entryId=${encodeURIComponent(p2.id)}`, undefined, ghostViewer.sessionToken);
+  assert.equal(ghostDenied.status, 403);
+  const ghostOk = await req(ghostDb, 'GET', `/api/admin/times/ghost?circuit=spa_francorchamps&entryId=${encodeURIComponent(p2.id)}`, undefined, ghostAdmin.sessionToken);
+  assert.equal(ghostOk.status, 200);
+  assert.equal(ghostOk.data.frameCount, 12);
 
   console.log('✅ ALL /ADMIN CONSOLE, SECURITY, ANTI-CHEAT & SHARED STORE TESTS PASSED');
 }

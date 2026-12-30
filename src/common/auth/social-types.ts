@@ -227,11 +227,22 @@ export interface AdminOverview {
   recentAudit: AuditLogEntry[];
 }
 
+export interface AdminGhostTracePoint {
+  x: number;
+  z: number;
+  speedKmh: number;
+  timeMs: number;
+  isJump?: boolean;
+}
+
 export interface AdminGhostSummary {
   frameCount: number;
   durationMs: number;
   maxFrameJumpM: number;
   maxInferredSpeedKmh: number;
+  avgInferredSpeedKmh: number;
+  jumpCountOver25m: number;
+  tracePoints: AdminGhostTracePoint[];
 }
 
 export interface AdminLapDetailResponse extends ApiResult {

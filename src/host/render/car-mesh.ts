@@ -1,3 +1,4 @@
+import { FLASH_DURATION, flashPulse } from '../gameplay/headlight-flash';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TireCompound } from '../../common/types';
@@ -38,7 +39,6 @@ export class CarMeshRig {
   private visualWheelRestPos: Array<THREE.Vector3 | null> = [null, null, null, null];
   private initialWheelCompression: Array<number | null> = [null, null, null, null];
   private headlightFlashTimer = 0;
-  private headlightFlashActive = false;
   private currentCameraMode: 'cockpit' | 'halo' | 'tcam' | 'chase' = 'cockpit';
   private graphicsPreset: GraphicsQualityPreset = 'high';
   private cockpitHiddenMeshes: THREE.Object3D[] = [];
@@ -269,25 +269,27 @@ export class CarMeshRig {
   public setHeadlightsEnabled(enabled: boolean): void {
     this.headlightsEnabled = enabled;
     const isF1 = this.catalogEntry.category === 'f1';
+    const pulse = this.isHeadlightFlashOn();
     if (this.mainHeadlightSpot) {
-      this.mainHeadlightSpot.intensity = enabled && !isF1 ? 32.0 : 0.0;
+      this.mainHeadlightSpot.intensity = pulse ? 64 : enabled && !isF1 ? 32 : 0;
     }
-    this.headlightLensMaterial.emissiveIntensity = enabled && !isF1 ? 3.5 : 0.8;
+    this.headlightLensMaterial.emissiveIntensity = pulse ? 6.8 : enabled && !isF1 ? 3.5 : .8;
   }
 
   public getHeadlightsEnabled(): boolean {
     return this.headlightsEnabled;
   }
 
-  public triggerHeadlightFlash(): void {
-    this.headlightFlashTimer = 0.69; // 3 x (140ms ON + 90ms OFF)
-    this.headlightFlashActive = true;
+  public triggerHeadlightFlash(): boolean {
+    if (this.catalogEntry.category === 'f1' || this.headlightFlashTimer > 0) return false;
+    this.headlightFlashTimer = FLASH_DURATION;
+    return true;
   }
 
+  public get flashing() { return this.headlightFlashTimer > 0; }
+
   public isHeadlightFlashOn(): boolean {
-    if (!this.headlightFlashActive || this.headlightFlashTimer <= 0) return false;
-    const elapsed = 0.69 - this.headlightFlashTimer;
-    return (elapsed % 0.23) < 0.14;
+    return flashPulse(this.headlightFlashTimer);
   }
 
   public setOnModelReady(cb: (info: { roofTopY: number; eyeOffset: THREE.Vector3 }) => void): void {
@@ -2083,27 +2085,9 @@ export class CarMeshRig {
       this.ghostShieldMaterial.opacity = 0.28 + pulse * 0.22;
     }
 
-    // 2c. Headlight Flash Strobe (3 pulses x 140ms on / 90ms off)
-    if (this.headlightFlashActive) {
-      this.headlightFlashTimer -= dt;
-      if (this.headlightFlashTimer <= 0) {
-        this.headlightFlashActive = false;
-        this.headlightFlashTimer = 0;
-      }
-    }
+    this.headlightFlashTimer = Math.max(0, this.headlightFlashTimer - dt);
+    this.setHeadlightsEnabled(this.headlightsEnabled);
     const flashOn = this.isHeadlightFlashOn();
-    const isF1Car = this.catalogEntry.category === 'f1';
-    if (!isF1Car && (flashOn || this.headlightsEnabled)) {
-      if (this.mainHeadlightSpot) {
-        this.mainHeadlightSpot.intensity = flashOn ? 64.0 : 32.0;
-      }
-      this.headlightLensMaterial.emissiveIntensity = flashOn ? 6.8 : 3.5;
-    } else if (!isF1Car) {
-      if (this.mainHeadlightSpot) {
-        this.mainHeadlightSpot.intensity = 0;
-      }
-      this.headlightLensMaterial.emissiveIntensity = 0.8;
-    }
     for (const h of this.importedHeadlightMaterials) {
       if (flashOn) {
         h.mat.emissive.setHex(0xf8fafc);
@@ -2141,7 +2125,7 @@ export class CarMeshRig {
     // (Chassis_Body remains 100% intact for true enclosed 3D interiors — no clipping plane cut.)
 
     // 3. Update 4 wheels anchored to exact GLB Wheel_Node_* resting arches + live travel delta
-    const maxTravel = isF1Car ? 0.045 : 0.068;
+    const maxTravel = this.catalogEntry.category === 'f1' ? 0.045 : 0.068;
     for (let i = 0; i < 4; i++) {
       const w = this.vehicle.wheels[i];
       const wheelGroup = this.wheelMeshes[i];

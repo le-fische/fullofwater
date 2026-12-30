@@ -151,7 +151,7 @@ async function runPhaseIIASuite(): Promise<void> {
 
     assert(hostJoin.status === 200, 'Host joined signaling room successfully (200 OK)');
     assert(hostJoin.data.isHost === true, 'Host assigned authoritative host permissions');
-    assert(hostJoin.data.circuit === 'nordschleife', 'Default circuit assigned to Nürburgring Nordschleife');
+    assert(hostJoin.data.circuit === 'spa_francorchamps', 'New signaling rooms default to Spa-Francorchamps');
     assert(hostJoin.data.collisionEnabled === false, 'Default collision mode locked to Pure Ghost Mode');
 
     // 2. Peer 2 joins

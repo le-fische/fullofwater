@@ -1,6 +1,7 @@
 import { PoseLoss } from './pose-loss';
 import type { SpatialOpponentSnapshot } from '../audio/spatial-audio';
-import { QualifyingClock, SPA_QUALIFYING_SECONDS } from '../gameplay/qualifying-clock';
+import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import { QualifyingClock, qualifyingSeconds, qualifyingClearance } from '../gameplay/qualifying-clock';
 import { applyQualifyingOrder, sharedGrid, type FieldDriver, type FieldMode } from '../gameplay/ai-grid';
 import { resolveStartFormat, type StartFormat, type StartFormatPreference } from '../gameplay/race-start';
 import type { FieldFrame } from '../gameplay/shared-field';
@@ -85,6 +86,8 @@ export interface LobbyConfig {
   circuit: TrackMode;        // GP_STRECKE, NORDSCHLEIFE, NURBURGRING_24H, PROVING_GROUND
   lapCount: number;          // 1 to 25
   maxDrivers: number;        // 2 to 10
+  damageEnabled?: boolean;
+  penaltiesEnabled?: boolean;
   collisionEnabled: boolean; // false = Ghost Mode, true = Kinematic Impulse
   isPublic?: boolean;
   startFormat: StartFormat;
@@ -781,6 +784,8 @@ export class WebRTCMultiplayerLobby {
     lapCount: 3,
     maxDrivers: 10,
     sessionStage: 'lobby',
+    damageEnabled: true,
+    penaltiesEnabled: true,
     collisionEnabled: false, // Default: Ghost Mode
     startFormat: 'standing_f1_5lights',
     startPreference: 'auto',
@@ -1754,8 +1759,8 @@ export class WebRTCMultiplayerLobby {
       this.qualiResults.clear();
       this.customGridOrder = null;
       this.lobbyConfig.qualiTimesMs = undefined;
-      if (circuit === TrackMode.SPA_FRANCORCHAMPS)
-        this.spaClock = new QualifyingClock(Math.max(60, this.lobbyConfig.qualiTimeLimitSec ?? SPA_QUALIFYING_SECONDS));
+      if (isSpaSpecCircuit(circuit))
+        this.spaClock = new QualifyingClock(Math.max(60, this.lobbyConfig.qualiTimeLimitSec ?? qualifyingSeconds(circuit)), qualifyingClearance(circuit));
     }
     this.timingTotalLaps = mode === 'qualifying'
       ? Math.max(1, Math.floor(totalLaps ?? this.lobbyConfig.qualiLapCount ?? 3))
@@ -1999,6 +2004,9 @@ export class WebRTCMultiplayerLobby {
         liveryIndex: session.liveryIndex ?? 0,
       });
       const merged = mergeTimingUpdate(current, message.update, true);
+      // A guest on an older client may still report disabled effects.
+      if (this.lobbyConfig.penaltiesEnabled === false) merged.penaltySeconds = 0;
+      if (this.lobbyConfig.damageEnabled === false) merged.damageCode = 0;
       if (this.spaClock && !this.spaClock.accepts(merged)) return;
       this.timingEntries.set(session.peerId, merged);
       if (merged.status === 'finished' && this.timingFirstFinishAtMs === null) {
@@ -2117,6 +2125,7 @@ export class WebRTCMultiplayerLobby {
     for (const p of this.peers.values()) {
       if (!p.meshGroup.visible || p.meshGroup.position.y <= -50) continue;
       list.push({
+        flashing: p.rig.flashing,
         peerId: p.peerId,
         pos: [p.meshGroup.position.x, p.meshGroup.position.y, p.meshGroup.position.z],
         quat: [

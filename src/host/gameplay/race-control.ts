@@ -3,6 +3,9 @@ import { SoloLimits } from './solo-rules';
 // Normalized component losses. A wheel index follows the chassis order FL, FR, RL, RR.
 // Inputs are impulse / mass in the struck car's axes (m/s), never closing speed.
 export class RaceCarState {
+  damageEnabled = true;
+  penaltiesEnabled = true;
+
   front=0;
   rear=0;
   suspension=0;
@@ -24,7 +27,7 @@ export class RaceCarState {
   // Track only rivals actually ahead when the yellow starts, allowing
   // drivers to return a position. Ignore stopped cars and pit traffic.
   yellowStep(dt:number,active:boolean) {
-    if (!active) {
+    if (!active || !this.penaltiesEnabled) {
       this.watch?.clear();
       this.yellowClock=0;
       this.passPenalized=false;
@@ -55,7 +58,7 @@ export class RaceCarState {
   }
 
   get caution() { return this.warning>0 ? this.sector : 0; }
-  get seconds() { return this.penalty+this.limits.remaining; }
+  get seconds() { return this.penaltiesEnabled ? this.penalty+this.limits.remaining : 0; }
   get severity() { return Math.max(this.front,this.rear,this.suspension,this.engine); }
   get repairSeconds() { return Math.ceil(4*this.front+5*this.rear+9*this.suspension+12*this.engine); }
   get drag() { return 1+.17*this.front+.22*this.rear; }
@@ -77,17 +80,19 @@ export class RaceCarState {
     this.cooldown=.75;
     const loss=Math.min(1,(dv-1.5)/10);
     const lateral=Math.abs(side)>Math.abs(forward)*.75;
+    // Contact still produces a caution and can carry a sporting penalty.
+    if (dv>=4) {
+      this.sector=sector;
+      this.warning=6;
+      if (this.penaltiesEnabled && atFault && !lateral && forward<0) this.penalty+=5;
+    }
+    if (!this.damageEnabled) return true;
     if (lateral) {
       this.suspension=Math.min(1,this.suspension+loss);
       if (dv>=6) this.puncture=(forward>0 ? 2 : 0)+(side<0 ? 1 : 0);
     } else if (forward<0) this.front=Math.min(1,this.front+loss);
     else this.rear=Math.min(1,this.rear+loss);
     if (dv>7) this.engine=Math.min(1,this.engine+(dv-7)*.09);
-    if (dv>=4) {
-      this.sector=sector;
-      this.warning=6;
-      if (atFault && !lateral && forward<0) this.penalty+=5;
-    }
     return true;
   }
 
@@ -100,7 +105,7 @@ export class RaceCarState {
       this.sector=sector;
       this.warning=3;
     }
-    if (!fullYellow || !onRoad) {
+    if (!this.penaltiesEnabled || !fullYellow || !onRoad) {
       this.overLimit=0;
       this.speeding=false;
     } else {
@@ -125,6 +130,7 @@ export class RaceCarState {
       2097152*Math.round(this.engine*100)+268435456*(this.puncture+1);
   }
   unpack(code:number) {
+    if (!this.damageEnabled) code=0;
     this.front=(code&127)/100;
     this.rear=((code>>>7)&127)/100;
     this.suspension=((code>>>14)&127)/100;

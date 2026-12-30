@@ -12170,3 +12170,34 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
     transform: none !important;
   }
 }
+
+.race-rule-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 5px 0;
+}
+.race-rule-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.race-rule-controls input {
+  appearance: none;
+  width: 30px;
+  height: 17px;
+  margin: 0;
+  border-radius: 12px;
+  background: radial-gradient(circle at 8.5px 50%, white 5px, transparent 6px), #48566c;
+  cursor: pointer;
+}
+.race-rule-controls input:checked {
+  background: radial-gradient(circle at 21.5px 50%, #101600 5px, transparent 6px), #d2ff00;
+}
+.race-rule-controls input:focus-visible { outline: 2px solid white; outline-offset: 3px; }

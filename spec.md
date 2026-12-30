@@ -34,6 +34,12 @@ Full of Water decouples the user interface across two physical devices:
 - Run `npm run test:ai` after geometry changes. Every roughly 2 m, check the line at ±1 m against the surface resolver and raycast the generated Rapier road mesh. Flag a missing hit or a height discrepancy over 20 cm. Exercise five laps, wet launches, stopping behind the player across the start line and pulling away when clear.
 - A passing line check cannot certify the full road width, barriers, pit transitions, loaded chunk boundaries or a suspension-driven vehicle. Check those separately before enabling contact or passing. Spa's Eau Rouge pit terrain remains a separate concern.
 
+#### Nürburgring AI and timing (2026-12-30)
+
+- Use a separate closed racing line per layout. Apply the vehicle class grip, braking and speed limits before propagating corner speeds backwards. Simulated seeding uses the layout reference and driver variation. Live timing uses actual simulated crossings.
+- Default qualifying sessions last 10 minutes for GP, 13 for Nordschleife and 15 for 24h. Allow existing flying laps to finish, with maximum extensions of 4, 10 and 12 minutes respectively. Size AI qualifying fuel for three laps and unwrap stall distances across the timing line.
+- The [benchmark report](docs/nurburgring-pace.md) distinguishes published references and estimates. The splines measure 5,100 m, 20,703.5 m and 25,249.1 m. Rebuild the lines and recalibrate after geometry changes. Class-equivalent GPS telemetry and matching races are unavailable for some combinations. GP series can also use different chicane configurations. The N24 preset covers two classes supported by the catalog. An authentic NLS grid needs its own combined layout.
+
 #### Spa graphics and full-grid performance (2026-12-30)
 
 - Target above 60 FPS on Ultra with a full field. Spa uses layered pit facades, steel supports, circuit signs and instanced roof equipment. Up to four nearby AI cast shadows using the baked vehicle shape when available.

@@ -588,6 +588,8 @@ export class SettingsModal {
                   <span><kbd>F</kbd> Pit MFD</span>
                   <span><kbd>F2</kbd> Auto / manual</span>
                   <span><kbd>N</kbd> Radar mode</span>
+                  <span><kbd>H</kbd> Headlights</span>
+                  <span><kbd>/</kbd> Flash headlights ×3 (GT / prototypes)</span>
                   <span><kbd>F4</kbd> Performance</span>
                   <span><kbd>F9</kbd> Clean onboard</span>
                   <span><kbd>BACKSPACE</kbd> Restart (Time Trial)</span>

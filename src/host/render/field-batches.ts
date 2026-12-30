@@ -1,3 +1,4 @@
+import { headlampGlow, highBeam, lowBeam } from './headlamp-glow';
 import type { RemoteCarRig } from './remote-car-rig';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -53,6 +54,9 @@ export class FieldBatch {
   private parts: THREE.InstancedMesh[] = [];
   private matrices: THREE.Matrix4[] = [];
   private brakes: boolean[] = [];
+  private beams: number[] = [];
+  private glow?: THREE.InstancedMesh;
+  private lens?: THREE.MeshStandardMaterial;
   private carBounds = new THREE.Sphere(new THREE.Vector3(),4);
   private bounds = new THREE.Sphere();
   private point = new THREE.Vector3();
@@ -100,16 +104,26 @@ export class FieldBatch {
       this.resetCasters();
       scene.add(this.caster);
     }
+    if (rig.category !== 'f1') {
+      const {geometry,material}=headlampGlow(rig.category==='prototype');
+      this.glow=new THREE.InstancedMesh(geometry,material,capacity);
+      this.glow.name='Field headlamps';
+      this.glow.visible=false;
+      this.glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(this.glow);
+    }
     const root=rig.root;
     root.updateWorldMatrix(true,true);
     const inverse = root.matrixWorld.clone().invert();
     for (const child of root.children) child.traverseVisible(mesh => {
-      if (!(mesh instanceof THREE.Mesh) || mesh instanceof THREE.SkinnedMesh) return;
+      if (mesh.name==='Front lens glow' || !(mesh instanceof THREE.Mesh) || mesh instanceof THREE.SkinnedMesh) return;
       const transform = new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld);
       const geo = Array.isArray(mesh.material) ? mesh.geometry.clone().applyMatrix4(transform)
         : distantGeometry(mesh.geometry,transform);
       if (!geo) return;
-      const material = mesh.material;
+      // The template rig may flash independently of every batched instance.
+      const material = mesh.material===rig.headlightLensMaterial
+        ? (this.lens ??= rig.headlightLensMaterial.clone()) : mesh.material;
       const brake = material === rig.brakeLightMaterial;
       const lamp = brake || material === rig.taillightMaterial;
       const part = new THREE.InstancedMesh(geo,lamp ? new THREE.MeshBasicMaterial() : material,lamp ? Math.max(2,capacity) : capacity);
@@ -147,7 +161,8 @@ export class FieldBatch {
     }
   }
 
-  add(matrix: THREE.Matrix4, braking=false) {
+  add(matrix: THREE.Matrix4, braking=false, headlights=false, flash=false) {
+    this.beams.push(flash ? 2 : headlights ? 1 : 0);
     this.matrices.push(matrix);
     this.brakes.push(braking);
   }
@@ -155,7 +170,7 @@ export class FieldBatch {
   // Each model can span both sides of the player. A single group bounding
   // sphere makes every instance render in both cameras even at the grid.
   flush(frustum?: THREE.Frustum, retain=false, eye?: THREE.Vector3, range=65) {
-    let far=0, visible=0;
+    let far=0, visible=0, lit=0;
     let count=0;
     for (let i=0;i<this.matrices.length;i++) {
       const matrix=this.matrices[i];
@@ -168,6 +183,10 @@ export class FieldBatch {
         lamp.setMatrixAt(visible,matrix);
         lamp.setColorAt(visible,this.brakes[i] ? this.braking : color);
       }
+      if (this.glow && this.beams[i]) {
+        this.glow.setMatrixAt(lit,matrix);
+        this.glow.setColorAt(lit++,this.beams[i]===2 ? highBeam : lowBeam);
+      }
       visible++;
       if(this.proxy && eye && this.point.distanceToSquared(eye)>range*range) {
         this.proxy.setMatrixAt(far++,matrix);
@@ -178,6 +197,15 @@ export class FieldBatch {
       count++;
     }
     this.bounds.radius+=4;
+    if (this.glow) {
+      this.glow.count=lit;
+      this.glow.visible=lit>0;
+      this.glow.boundingSphere=this.bounds;
+      if (lit) {
+        this.glow.instanceMatrix.needsUpdate=true;
+        this.glow.instanceColor!.needsUpdate=true;
+      }
+    }
     for (const part of this.parts) {
       part.count=this.lamps.has(part) ? visible : count;
       part.visible=part.count>0;
@@ -193,10 +221,17 @@ export class FieldBatch {
       this.proxy.boundingSphere=this.bounds;
       if(far) this.proxy.instanceMatrix.needsUpdate=true;
     }
-    if (!retain) this.matrices.length=this.brakes.length=0;
+    if (!retain) this.matrices.length=this.brakes.length=this.beams.length=0;
   }
 
   dispose() {
+    this.lens?.dispose();
+    if (this.glow) {
+      this.glow.removeFromParent();
+      this.glow.geometry.dispose();
+      (this.glow.material as THREE.Material).dispose();
+      this.glow.dispose();
+    }
     if (this.caster) {
       this.caster.removeFromParent();
       (this.caster.material as THREE.Material).dispose();

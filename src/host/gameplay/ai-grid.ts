@@ -1,8 +1,9 @@
+import { nurburgringPace } from './nurburgring-pace';
 import { VehicleRegistry } from '../../common/vehicle-registry';
 
-export type GridMode = 'off' | 'duel' | 'class' | 'wec' | 'imsa' | 'spa25';
+export type GridMode = 'off' | 'duel' | 'class' | 'n24' | 'gpGT' | 'wec' | 'imsa' | 'spa25';
 export type Rating = 'B' | 'S' | 'G' | 'P';
-export type Division = 'F1' | 'Hypercar' | 'LMGT3' | 'GTP' | 'LMP2' | 'GTD PRO' | 'GTD' | 'Cup';
+export type Division = 'F1' | 'Hypercar' | 'LMGT3' | 'GTP' | 'LMP2' | 'GTD PRO' | 'GTD' | 'Cup' | 'SP9' | 'SP10';
 export interface Driver {
   tag: string;
   rating: Rating;
@@ -48,6 +49,7 @@ export function validCrew(division: Division, ratings: Rating[]) {
     case 'Hypercar': return count >= 2 && count <= 3 && !bronze;
     case 'GTD': return count === 3 && pro <= 1;
     case 'LMP2': return count === 3 && pro <= 1 && bronze >= 1;
+    case 'SP9': case 'SP10': return count >= 2 && count <= 4;
     case 'GTP': case 'GTD PRO': return count >= 2 && count <= 3;
   }
 }
@@ -121,9 +123,9 @@ export function gridModes(model: string, track: string): GridMode[] {
     if (v.category === 'f1') modes.push('spa25');
     if (['GT3','Hypercar','GTP'].includes(v.class)) modes.push('wec');
     if (['GT3','Hypercar','GTP','LMP2'].includes(v.class)) modes.push('imsa');
-  } else if (track === 'gp_strecke' || track === 'nordschleife' || track === '24h') {
-    if (['GT3','Hypercar','GTP'].includes(v.class)) modes.push('wec');
-    if (['GT3','Hypercar','GTP','LMP2'].includes(v.class)) modes.push('imsa');
+  } else if (v.class === 'GT3' || v.class === 'GT4') {
+    if (track === '24h') modes.push('n24');
+    if (track === 'gp_strecke') modes.push('gpGT');
   }
   return modes;
 }
@@ -136,32 +138,44 @@ export function noise(seed: number) {
 const teams = ['Aster','Meridian','Orion','Cobalt','Falcon','Summit','Slate','Alba','Evergreen','North'];
 const gt = 'porsche_911_rsr_19_992', hyper = 'porsche_963_lmdh';
 const classes: Record<Division, [string,number,Rating[]]> = {
+  SP9: [gt,492741,['P','G','P']], SP10: ['porsche_718_cayman_gt4_rs',540245,['G','S','G']],
   F1: ['redbull_rb22_2026',100562,['P']], Cup: [gt,135400,['P']],
   Hypercar: [hyper,119617,['P','G','P']], LMGT3: [gt,137732,['B','S','P']],
   GTP: [hyper,119617,['P','G','P']], LMP2: ['oreca_07_gibson',125200,['B','S','P']],
   'GTD PRO': [gt,135400,['P','G','P']], GTD: [gt,137200,['S','B','G']],
 };
 
-export function buildGrid(mode: GridMode, model: string, seed: number, wet = false, minSize = 0): Grid {
+export function buildGrid(mode: GridMode, model: string, seed: number, wet = false, minSize = 0, circuit = mode === 'n24' ? '24h' : mode === 'gpGT' ? 'gp_strecke' : 'spa_francorchamps'): Grid {
   const v = VehicleRegistry.getVehicle(model);
-  const divisions: Division[] = mode === 'wec' ? ['Hypercar','LMGT3'] :
+  if (!gridModes(model,circuit).includes(mode)) throw Error('Unsupported field for this layout and car');
+  const divisions: Division[] = mode === 'n24' ? ['SP9','SP10'] : mode === 'wec' ? ['Hypercar','LMGT3'] :
     mode === 'imsa' ? ['GTP','LMP2','GTD PRO','GTD'] : [v.category === 'f1' ? 'F1' : 'Cup'];
-  const playerClass = divisions.length === 1 ? divisions[0] : v.class === 'GT3' ?
+  const playerClass = divisions.length === 1 ? divisions[0] :
+    mode === 'n24' ? (v.class === 'GT3' ? 'SP9' : 'SP10') : v.class === 'GT3' ?
     (mode === 'wec' ? 'LMGT3' : 'GTD PRO') : v.class === 'LMP2' ? 'LMP2' : divisions[0];
   const entries: Entry[] = [];
   // Spa 2025 WEC and Daytona 2026 IMSA entry lists, including human seats.
   const sizes: Partial<Record<Division,number>> = {
+    SP9:26, SP10:9,
+    Cup:mode === 'gpGT' ? (v.class === 'GT3' ? 61 : 38) : undefined,
     Hypercar:18, LMGT3:18, GTP:11, LMP2:14, 'GTD PRO':15, GTD:21,
   };
   if (mode === 'spa25') entries.push(...formulaGrid(wet));
   else for (const division of divisions) {
     const size = Math.max(minSize, sizes[division] ?? (mode === 'duel' ? 3 : mode === 'off' ? 1 : 20));
-    const [base, pole, ratings] = classes[division];
+    const [base, spaPole, ratings] = classes[division];
+    const physicalClass = divisions.length === 1 ? v.class : VehicleRegistry.getVehicle(base).class;
+    const reference = nurburgringPace(circuit, physicalClass);
+    const pole = reference ? reference.qualifying * 1000 : spaPole;
     const rows: Entry[] = [];
     for (let i=0; i<size; i++) {
       const id = entries.length+i+1;
       const tier = i / Math.max(1,size-1);
       const carLoss = tier*.002;
+      // In the 2025 N24 Q1/Q2 sheets the main SP9 field spans ~4%,
+      // with a larger amateur tail in SP10. Keep that spread in drivers.
+      const eventLoss = mode==='n24' ? (division==='SP10' ? .038 : .033)*tier**1.6
+        : mode==='gpGT' ? .024*tier**1.5 : 0;
       const tierName = tier < .3 ? 'Works' : tier < .75 ? 'Independent' : 'Club';
       const lineup = [...ratings];
       if (tierName==='Club' && division==='LMGT3') lineup[2]='S';
@@ -171,13 +185,14 @@ export function buildGrid(mode: GridMode, model: string, seed: number, wet = fal
         const talent = noise(id*37+j);
         const category = {P:0,G:.003,S:.009,B:.024}[rating];
         return { rating, tag: teams[(id+j*3)%10].slice(0,3).toUpperCase()+id,
-          loss: category + tier*.011 + talent*(rating==='B' ? .024 : .005),
+          loss: category + eventLoss + tier*.011 + talent*(rating==='B' ? .024 : .005),
           scatter: .001 + tier*.0015 + category*.15 };
       });
       if (!validCrew(division,crew.map(d=>d.rating))) throw Error('Invalid crew');
-      const qualifier = division==='LMGT3' ? crew[1] : crew[0];
+      const qualifier = division==='LMGT3' ? crew[1] : reference
+        ? crew.reduce((best,d)=>d.loss < best.loss ? d : best) : crew[0];
       const form = (noise(seed+id*83)-.5)*qualifier.scatter*2;
-      const qualifyingMs = Math.round(pole*(1+carLoss+qualifier.loss+form-(division==='LMGT3'?.009:0)));
+      const qualifyingMs = Math.round(pole*(1+carLoss+qualifier.loss+form-(!reference && division==='LMGT3'?.009:0)));
       if (i%2 && division!=='LMGT3' && division!=='LMP2' && division!=='GTD') crew.reverse();
       if (i%2 && division==='LMGT3') [crew[1],crew[2]]=[crew[2],crew[1]];
       rows.push({team:teams[i%10]+' '+(i<10?'Racing':i<20?'Sport':'Motorsport'), division, crew, carLoss, tier:tierName, minutes:driveMinutes(division,crew),
@@ -194,6 +209,15 @@ export function buildGrid(mode: GridMode, model: string, seed: number, wet = fal
     'GTD PRO':[gt,'lexus_rc_f_gt3'],
     GTD:['lamborghini_huracan_gt3_evo2',gt],
   };
+  // Keep the driving model common within each division. Vary exterior models.
+  if (mode === 'n24' || mode === 'gpGT') {
+    const gt3 = [gt,'lexus_rc_f_gt3','bmw_m4_gt3','lamborghini_huracan_gt3_evo2'];
+    const gt4 = ['porsche_718_cayman_gt4_rs','toyota_gr_supra_gt4_evo'];
+    if (mode === 'n24') {
+      skins.SP9 = gt3;
+      skins.SP10 = gt4;
+    } else skins.Cup = v.class === 'GT3' ? gt3 : gt4;
+  }
   entries.forEach((entry,i)=>{
     const pool = skins[entry.division];
     if (pool) entry.visual = pool[i%pool.length];
@@ -286,7 +310,7 @@ export function applyQualifyingOrder(
 ): Grid {
   const entries = grid.entries.map((entry, idx) => ({ ...entry, _origIdx: idx }));
   const CLASS_RANK: Record<Division, number> = {
-    F1: 0, Hypercar: 1, GTP: 2, LMP2: 3, 'GTD PRO': 4, GTD: 5, LMGT3: 6, Cup: 7,
+    F1: 0, Hypercar: 1, GTP: 2, LMP2: 3, 'GTD PRO': 4, GTD: 5, LMGT3: 6, Cup: 7, SP9: 8, SP10: 9,
   };
   const divisionOrder: Division[] = [];
   for (const e of entries) {

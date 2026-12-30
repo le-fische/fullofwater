@@ -1,3 +1,4 @@
+import { nurburgringPace } from './nurburgring-pace';
 import { Vector3, MathUtils } from 'three';
 import type { CircuitCenterline } from '../streaming/centerline';
 import type { VehicleCatalogEntry } from '../../common/vehicle-registry';
@@ -6,7 +7,6 @@ import {
   aiRoadMargin,
   isNurburgringCircuit,
   isSpaSpecCircuit,
-  nurburgringCornerLimit,
   nurburgringLineFraction,
 } from './nurburgring-ai';
 
@@ -43,7 +43,13 @@ export class AiTrack {
     this.aeroGrip = formula ? .0058 : isHypercar ? .00315 : isLmp2 ? .0029 : isLmp3 ? .0025 : isGt4 ? .0014 : .00205;
     this.braking = formula ? 18.5 : isHypercar ? 13.5 : isLmp2 ? 12.2 : isLmp3 ? 11.4 : isGt4 ? 9.8 : 10.6;
     this.traction = formula ? 12.2 : isHypercar ? 9.3 : isLmp2 ? 8.4 : isLmp3 ? 7.8 : isGt4 ? 6.9 : 7.55;
-    this.topSpeed = (vehicle?.specs.topSpeedKmh ?? 298) / 3.6;
+    const trim = nurburgringPace(circuit.circuitId, cls);
+    if (trim) {
+      this.mechanicalGrip *= trim.grip;
+      this.aeroGrip *= trim.grip;
+      this.braking *= trim.grip;
+    }
+    this.topSpeed = Math.min(vehicle?.specs.topSpeedKmh ?? 298, trim?.vmax ?? Infinity) / 3.6;
     this.powerPerKg = 735.5 * 0.9 * (vehicle?.specs.powerPS ?? 515) / (vehicle?.specs.weightKg ?? 1242);
     const { samples, totalLengthM } = circuit;
     const n = Math.ceil(totalLengthM / 2);
@@ -70,7 +76,6 @@ export class AiTrack {
     });
     // Relax a closed polyline towards shorter chords within a conservative driving corridor.
     const tmp = new Vector3();
-    const boundMargin = aiRoadMargin(circuit.circuitId, 12.0);
     if (spaSpec) {
       nodes.forEach((p,i) => {
         const margin = aiRoadMargin(circuit.circuitId, p.width);
@@ -100,7 +105,6 @@ export class AiTrack {
           }
         }
       }
-      void boundMargin;
     } else {
       const offsets = new Float64Array(n);
       for (let pass = 0; pass < 60; pass++) {
@@ -138,9 +142,7 @@ export class AiTrack {
       // v²/r <= mechanical grip (adjusted for vertical compression normal load) + speed-dependent downforce.
       const compGrip = (this.mechanicalGrip * Math.max(-0.0004, p.compression)) / 9.81;
       const lateralLimit = Math.sqrt(this.mechanicalGrip / Math.max(.0001,k - this.aeroGrip - compGrip));
-      const limit = isNurb
-        ? nurburgringCornerLimit(circuit.circuitId, i*this.step) * cornerFactor
-        : spaSpec ? spaCornerLimit(i*this.step) * cornerFactor : Infinity;
+      const limit = !isNurb && spaSpec ? spaCornerLimit(i*this.step) * cornerFactor : Infinity;
       p.speed = Math.min(this.topSpeed, limit, lateralLimit);
     });
     // Propagate braking limits backwards through start/finish. Acceleration is

@@ -88,6 +88,7 @@ export class PitLaneManager {
   private manualLimiterOn = false;
   private plan: PitStopPlan;
   private servicePlan!: PitStopPlan;
+  penaltiesEnabled = true;
   private totalPenaltySec = 0;
   private speedingInfractionCount = 0;
   private lastPenaltyMessage: string | null = null;
@@ -259,7 +260,7 @@ export class PitLaneManager {
     // Speeding detection inside enforced speed zone (grace of +2.5 km/h & 0.25 s)
     const overspeedKmh = inSpeedZone ? Math.max(0, input.speedKmh - limitKmh) : 0;
     const isSpeeding = inSpeedZone && overspeedKmh > 2.5;
-    if (isSpeeding) {
+    if (isSpeeding && (this.penaltiesEnabled || input.sessionMode === 'qualifying')) {
       this.overspeedDurationSec += Math.max(0, dt);
       if (this.overspeedDurationSec >= 0.25) {
         const nextSeverity: 'mild' | 'severe' = overspeedKmh > 20 ? 'severe' : 'mild';

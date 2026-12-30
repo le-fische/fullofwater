@@ -11,6 +11,7 @@ export interface FieldFrame {
   formation?: boolean;
   flag?: RaceFlagStatus;
   control?: number[][];
+  flashes?: number[][]; // [AI slot, end time in host simulation ms]
   greenCm?: number[];
   incident?: CompetitionField['lastIncident'];
 }
@@ -45,13 +46,16 @@ export function decodeQualiPhase(code: number): { inGarage: boolean; qualiPhase?
 export function captureField(field: CompetitionField): FieldFrame {
   const ms = (s:number|null)=>s===null ? -1 : Math.round(s*1000);
   const control:number[][]=[];
+  const flashes:number[][]=[];
   field.cars.forEach((car,i)=>{
+    if (car.flashUntil && car.flashUntil>field.elapsed) flashes.push([i,ms(car.flashUntil)]);
     const code=car.condition.pack();
     if (code || car.condition.seconds) control.push([i,code,car.condition.seconds]);
   });
   return {
     ms:ms(field.elapsed),
     flag:field.flagStatus,
+    flashes:flashes.length ? flashes : undefined,
     control:control.length ? control : undefined,
     formation:field.rollingFormationActive,
     greenCm:field.startFormat==='rolling_3lights' && !field.rollingFormationActive &&
@@ -68,6 +72,9 @@ export function captureField(field: CompetitionField): FieldFrame {
 }
 
 export function validFrame(frame: FieldFrame, field: CompetitionField) {
+  if (frame.flashes!==undefined && (!Array.isArray(frame.flashes) || frame.flashes.length>field.cars.length ||
+      !frame.flashes.every(r=>Array.isArray(r) && r.length===2 && r.every(Number.isSafeInteger) &&
+        r[0]>=0 && r[0]<field.cars.length && r[1]>=frame.ms && r[1]<=frame.ms+901))) return false;
   if (frame.flag!==undefined && (typeof frame.flag!=='string' || !/^(GREEN|FULL_YELLOW|RED|SECTOR_([1-9]|10)_YELLOW)$/.test(frame.flag))) return false;
   if (frame.control!==undefined && (!Array.isArray(frame.control) || frame.control.length>field.cars.length ||
       !frame.control.every(r=>Array.isArray(r) && r.length===3 && r.every(Number.isSafeInteger) &&

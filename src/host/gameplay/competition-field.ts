@@ -1,5 +1,5 @@
 import { aiRoadMargin, isNurburgringCircuit, isSpaSpecCircuit } from './nurburgring-ai';
-import { SPA_QUALIFYING_SECONDS } from './qualifying-clock';
+import { SPA_QUALIFYING_SECONDS, qualifyingSeconds } from './qualifying-clock';
 import { decodeQualiPhase, validFrame, type FieldFrame } from './shared-field';
 import { PitRoute, strategy, type Visit } from './ai-pit';
 import { pitSeries } from './pit-manager';
@@ -61,6 +61,10 @@ export interface GridCar {
   offset: number;
   travel: number;
   braking: boolean;
+  flashUntil?: number;
+  nextFlashAt?: number;
+  pursuitSec?: number;
+  courtesyUntil?: number;
   curvature: number;
   stint: AiStint;
   spin: number;
@@ -223,7 +227,7 @@ export class CompetitionField {
     }
     for (const [i,code,seconds] of frame.control ?? []) {
       this.cars[i].condition.unpack(code);
-      this.cars[i].condition.penalty=seconds;
+      if (this.cars[i].condition.penaltiesEnabled) this.cars[i].condition.penalty=seconds;
     }
     if (frame.formation!==undefined) this.rollingFormationActive=frame.formation;
     this.frameAge=0;
@@ -240,6 +244,7 @@ export class CompetitionField {
       c.driver=row[8];
       c.name=c.entry!.crew[c.driver].tag;
       c.braking=!!row[9];
+      c.flashUntil=undefined;
       // Discard the guest's initial parked visit once the host owns the pose.
       c.pit=undefined;
       c.remotePit=row[10]>=0;
@@ -249,6 +254,7 @@ export class CompetitionField {
       c.inGarage = decoded.inGarage;
       c.qualiPhase = decoded.qualiPhase;
     });
+    for (const [slot,endMs] of frame.flashes ?? []) this.cars[slot].flashUntil=endMs/1000;
     this.followHost(0,first || final);
   }
 
@@ -345,7 +351,8 @@ export class CompetitionField {
       }
       entries.push(e);
     }
-    if (grid.mode!=='wec' && grid.mode!=='imsa') for (const e of entries) e.division=undefined;
+    const multiClass = grid.mode==='wec' || grid.mode==='imsa' || grid.mode==='n24';
+    if (!multiClass) for (const e of entries) e.division=undefined;
     const result = buildRaceTimingSnapshot(entries,snapshot.sessionId,isQuali ? 'qualifying' : 'race',this.laps,false,
       snapshot.updatedAtMs,snapshot.sessionElapsedMs);
     // Measure intervals at the same track position in races, or by best lap in qualifying.
@@ -367,7 +374,7 @@ export class CompetitionField {
           row.intervalMs = Math.max(0,(times.get(split)!-prior)*1000);
         previous = times;
       }
-      if (this.grid.mode==='wec' || this.grid.mode==='imsa') {
+      if (multiClass) {
         const division = row.division!;
         const place = (classes.get(division) ?? 0)+1;
         classes.set(division,place);
@@ -532,12 +539,15 @@ export class CompetitionField {
       // lane instead of assigning boxes beyond the end of the garages.
       const stallWave = this.route ? Math.floor(i / availableStalls.length) : 0;
       const stall = this.route ? availableStalls[i % availableStalls.length] : 0;
+      // Nordschleife garages lie after S/F. PitRoute distances are continuous
+      // from entry across the lap seam, including boxes on the next lap.
+      const stallM = this.route ? this.route.pit.firstStallM + stall*this.route.pit.stallSpacingM : 0;
       const car: GridCar = {
         condition:new RaceCarState(),
         entryIndex: slot,
         stallIndex: stall,
         stallWave,
-        box:this.route ? this.route.arc(this.route.pit.firstStallM+stall*this.route.pit.stallSpacingM) : 0,
+        box:this.route ? this.route.arc(stallM < this.route.entry ? stallM + totalLengthM : stallM) : 0,
         lateralKick:0, yawKick:0, pitLap:-1, stops:0, lastStop:0,
         entry, driver:0, completed:0,
         startGap: rollingSpawn ? rollingSpawn.distanceBehindLineM : totalLengthM - spawn.slotDistanceM,
@@ -573,7 +583,7 @@ export class CompetitionField {
     grid: Grid,
     pit: CircuitPitLaneConfig,
     playerBoxes: number | number[] = 0,
-    durationSec = SPA_QUALIFYING_SECONDS,
+    durationSec = qualifyingSeconds(line.circuit.circuitId),
     wetness = 0
   ): void {
     this.start(line, 4, grid, pit, playerBoxes);
@@ -592,8 +602,8 @@ export class CompetitionField {
       group.push(car);
       waves.set(wave, group);
       this.setQualifyingDriver(car);
-      const qualiFuelL = Math.min(18, Math.max(10, 3.0 * car.stint.track.fuelPerKm * (length / 1000)));
-      car.stint.fuelL = Math.min(qualiFuelL, car.stint.fuelL);
+      const qualiFuelL = Math.min(110, Math.max(10, 3.0 * car.stint.track.fuelPerKm * (length / 1000)));
+      car.stint.fuelL = qualiFuelL;
       car.stint.tyreHealth = 1.0;
       car.stint.temp = 88;
       car.stint.compound = wetness > 0.58 ? 'wet' : wetness > 0.12 ? 'intermediate' : 'slick_soft';
@@ -612,13 +622,20 @@ export class CompetitionField {
       car.gridOffset = 0;
     }
 
+    const ring = isNurburgringCircuit(line.circuit.circuitId);
+    let nextRelease = 1;
     const sortedWaves = [...waves.keys()].sort((a, b) => a - b);
     for (const wave of sortedWaves) {
       const group = waves.get(wave)!;
-      group.sort((a, b) => b.box - a.box);
+      // Send quick cars first to avoid trapping a prototype or SP9 behind
+      // a slower class on its only flyer. Reuse stalls after the whole wave.
+      group.sort((a,b)=>ring ? a.entry!.qualifyingMs-b.entry!.qualifyingMs : b.box-a.box);
       group.forEach((car, idx) => {
         // Stalls are reused only after the previous car has cleared the box.
-        car.releaseAtSec = wave * 28 + 1.0 + idx * 1.5;
+        car.releaseAtSec = ring ? nextRelease : wave * 28 + 1.0 + idx * 1.5;
+        // Keep the GP field inside one outlap to clear the pit exit before
+        // the first flying cars return. The longer layouts allow larger gaps.
+        nextRelease += line.circuit.circuitId==='gp_strecke' ? 1.6 : 3;
         if (wave === 0 && this.route) {
           car.inGarage = false;
           const compound = (car.stint.compound === 'wet' || car.stint.compound === 'intermediate'
@@ -784,7 +801,7 @@ export class CompetitionField {
       }
   }
 
-  public update(playerM: number, playerKmh: number, dt: number, playerOffset = 0, wetness = 0, peers: readonly Traffic[] = [], playerLaps = 0): void {
+  public update(playerM: number, playerKmh: number, dt: number, playerOffset = 0, wetness = 0, peers: readonly Traffic[] = [], playerLaps = 0, flashing = false): void {
     if (!this.line || !Number.isFinite(dt) || dt <= 0) return;
     if (this.elapsed===0 && wetness>.2) {
       for(const car of this.cars) car.stint.compound=wetness>.58 ? 'wet' : 'intermediate';
@@ -792,12 +809,12 @@ export class CompetitionField {
     // Bound the steering step on slow frames, including Spa frame spikes.
     if (dt > 1 / 30) {
       const n = Math.ceil(dt * 30);
-      for (let i = 0; i < n; ++i) this.update(playerM, playerKmh, dt / n, playerOffset, wetness, peers, playerLaps);
+      for (let i = 0; i < n; ++i) this.update(playerM, playerKmh, dt / n, playerOffset, wetness, peers, playerLaps, flashing);
       return;
     }
     this.elapsed += dt;
     const player: Traffic = {distanceM:playerM, speedKmh:playerKmh, offset:playerOffset,
-      division:this.grid?.entries[this.grid.playerSlot].division, completed:playerLaps};
+      division:this.grid?.entries[this.grid.playerSlot].division, completed:playerLaps, flashing};
     const length = this.line.circuit.totalLengthM;
     let warnings=this.humanWarnings;
     for (const c of this.cars) {
@@ -1019,14 +1036,14 @@ export class CompetitionField {
         (this.flagStatus!==RaceFlagStatus.GREEN && this.flagStatus==='SECTOR_'+sector+'_YELLOW');
       const green=!yellow && this.flagStatus!==RaceFlagStatus.RED;
       damage.yellowStep(dt,yellow && !isQuali && car.finish===null);
-      if (yellow && !isQuali && car.finish===null) {
+      if (damage.penaltiesEnabled && yellow && !isQuali && car.finish===null) {
         const gap=(d:number)=>(d-car.distanceM+length*1.5)%length-length*.5;
         if (Math.abs(playerOffset)<7) damage.checkPass('player',gap(playerM),playerKmh);
         for(const peer of peers) if(peer.peerId) damage.checkPass(peer.peerId,gap(peer.distanceM),peer.speedKmh);
         for(const other of activeCars) if(other.finish===null)
           damage.checkPass(other.id,gap(other.distanceM),other.speedKmh);
       }
-      if (!isQuali && this.grid?.limits)
+      if (!isQuali && damage.penaltiesEnabled && this.grid?.limits)
         damage.limits.tick(dt,Math.abs(car.offset)-profile.width/2,car.speedKmh<35);
       const isF1 = line.category === 'f1';
       const isHyper = line.vehicleClass === 'Hypercar' || line.vehicleClass === 'GTP';
@@ -1086,7 +1103,8 @@ export class CompetitionField {
         const room = Math.max(0, gap-6);
         const safeDecel = Math.max(6.5, line.braking*0.65)*grip;
         const kinematic = Math.sqrt(lead**2 + 2*safeDecel*room);
-        const headway = car.move==='pass' || car.move==='avoid' ? 0.14 : 0.28;
+        const headway = car.move==='pass' || car.move==='avoid' ? 0.14 :
+          (car.pursuitSec ?? 0) > .25 ? .18 : .28;
         const desiredGap = 5.8 + lead*headway;
         if (gap < desiredGap) {
           const matchLead = Math.max(0, lead - (desiredGap - gap)*1.35);

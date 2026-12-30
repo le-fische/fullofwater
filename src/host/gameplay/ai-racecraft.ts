@@ -1,3 +1,4 @@
+import { FLASH_DURATION } from './headlight-flash';
 import { aiRoadMargin } from './nurburgring-ai';
 import type { GridCar } from './competition-field';
 import { noise, type Rating } from './ai-grid';
@@ -11,9 +12,11 @@ export interface Traffic {
   division?: string;
   completed?: number;
   peerId?: string;
+  flashing?: boolean;
+  flashUntil?: number;
 }
 
-const paceGroup: Record<string, number> = { GTP:3, Hypercar:3, LMP2:2, LMGT3:1, GTD:1, 'GTD PRO':1 };
+const paceGroup: Record<string, number> = { SP9:2, SP10:1, GTP:3, Hypercar:3, LMP2:2, LMGT3:1, GTD:1, 'GTD PRO':1 };
 
 function hasPriority(car: GridCar, other: Traffic) {
   const division = 'entry' in other ? (other as GridCar).entry?.division : other.division;
@@ -127,6 +130,44 @@ export function racecraft(
   const draft = green && frontInLane && aheadInLane > 5 && aheadInLane < 52 && Math.abs(frontInLane.offset - car.offset) < 2.4
     ? 0.08 * (1 - aheadInLane / 52) : 0;
 
+  // A flash communicates intent. Only faster classes and lapping cars
+  // gain courtesy. Same-class rivals can still defend, with a proactive
+  // response from assertive drivers on straights.
+  const racing = green && !car.qualiPhase && car.finish === null && car.travel > 100;
+  const straight = node.bend < .004 && load < .68;
+  const signalled = racing && rear && behind > 6 && behind < 45 &&
+    Math.abs(rear.offset-car.offset) < 2.65 && rear.speedKmh > 55 &&
+    (rear.flashing || (rear.flashUntil ?? 0) > elapsed);
+  const pressure = signalled && straight && rear && rear.speedKmh >= car.speedKmh-2;
+  if (pressure && rear && hasPriority(car,rear) &&
+      (car.move==='line' || car.move==='defend' ||
+       (car.move==='yield' && elapsed >= (car.courtesyUntil ?? 0)))) {
+    car.move='yield';
+    car.lane=car.offset;
+    car.hold=2.4;
+    // Open space on our own side only. Never cross the approaching car's nose.
+    const side = Math.sign(car.offset || baseOffset || 1);
+    const lane = side * bound * .83;
+    if (behind>13 && side*(car.offset-rear.offset)>=0 && clearSide(lane)) {
+      car.lane=lane;
+      car.courtesyUntil=elapsed+1.8;
+    }
+  }
+
+  // Only follow a human closely when the next lane is actually occupied
+  // by that driver. Preserve braking distance and back out at corner entry.
+  const pursuing = racing && straight && !!frontInLane &&
+    (frontInLane === player || !!frontInLane.peerId) && car.speedKmh>70 &&
+    frontInLane.speedKmh>55 && aheadInLane>6 && aheadInLane<42 &&
+    closing>=-2 && closing<65 && !car.braking && car.move!=='yield';
+  car.pursuitSec = pursuing ? (car.pursuitSec ?? 0)+dt : 0;
+  if (pursuing && line.category!=='f1' && elapsed >= (car.nextFlashAt ?? 0) &&
+      (closing>4 || car.move==='pass' || car.pursuitSec>.65) &&
+      (aheadInLane<28 || closing>10)) {
+    car.flashUntil=elapsed+FLASH_DURATION;
+    car.nextFlashAt=elapsed+12+10*(1-style.aggression);
+  }
+
   car.hold -= dt;
   if (car.hold <= 0 && car.move !== 'line') {
     if (ahead < 10 || behind < 10 || (car.move === 'avoid' && frontInLane && aheadInLane < 18)) car.hold = 0.35;
@@ -231,7 +272,7 @@ export function racecraft(
       if (lane !== null) {
         car.move = 'pass'; car.lane = lane; car.hold = 3.8;
       }
-    } else if (rear && behind > 12 && behind < 32 && rear.speedKmh > car.speedKmh + 3 - style.aggression * 1.5) {
+    } else if (rear && behind > 12 && behind < 32 && (pressure || rear.speedKmh > car.speedKmh + 3 - style.aggression * 1.5)) {
       const rival = cars.find(c => c === rear);
       const yieldLine = hasPriority(car, rear);
       if (yieldLine) {
@@ -259,7 +300,9 @@ export function racecraft(
 
   // A slower class stays predictable through a corner. Do not steer to
   // a fixed lateral coordinate while the racing line moves underneath it.
-  const holdLine = car.move === 'yield' && !car.qualiPhase;
+  const givingRoom = straight && green && elapsed < (car.courtesyUntil ?? 0) &&
+    Math.abs(car.offset-car.lane) < bound && clearSide(car.lane);
+  const holdLine = car.move === 'yield' && !car.qualiPhase && !givingRoom;
   let target = (car.move === 'line' || holdLine) ? baseOffset + biasPart + kerbPart + apexPart + wanderRaw + tyreWash : car.lane;
   let pushedByNeighbor = false;
   // Leave genuine racing room side-by-side for both AI rivals and the human player.

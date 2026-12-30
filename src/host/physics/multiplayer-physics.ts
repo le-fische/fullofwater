@@ -8,6 +8,7 @@ export interface ContactKick {
 }
 
 export interface PeerPhysicsSnapshot {
+  flashing?: boolean;
   receiveOnly?: boolean;
   onImpact?: (kick:ContactKick)=>void;
   peerId: string;

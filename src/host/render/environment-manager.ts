@@ -310,6 +310,7 @@ export class EnvironmentManager {
     trackTempC: 29,
   };
 
+  public automaticHeadlights = false;
   private manualHeadlightOverride: boolean | null = null;
   private elapsedShaderTime = 0;
   private activeScenePresetIndex = 0;
@@ -966,12 +967,8 @@ export class EnvironmentManager {
     updateEifelFogUniforms(this.sunDirection, this.sunColor, this.fog.color, sunElev, Math.max(rain, snow * 0.6));
 
     // Auto-headlight control in dusk, rain, snow, storm, or thick fog
-    if (this.manualHeadlightOverride === null) {
-      this.state.headlightsOn =
-        sunElev < 0.16 || rain >= 0.32 || snow >= 0.25 || this.fog.density >= 0.0014;
-    } else {
-      this.state.headlightsOn = this.manualHeadlightOverride;
-    }
+    this.automaticHeadlights = sunElev < .16 || rain >= .32 || snow >= .25 || this.fog.density >= .0014;
+    this.state.headlightsOn = this.manualHeadlightOverride ?? this.automaticHeadlights;
   }
 
   private stepRainParticles(

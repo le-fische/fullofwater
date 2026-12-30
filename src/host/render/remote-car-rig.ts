@@ -1,3 +1,5 @@
+import { FLASH_DURATION, flashPulse } from '../gameplay/headlight-flash';
+import { headlampGlow, highBeam, lowBeam } from './headlamp-glow';
 import * as THREE from 'three';
 import { VehicleCatalogEntry, VehicleRegistry } from '../../common/vehicle-registry';
 
@@ -11,6 +13,7 @@ export interface RemoteWheelVisualState {
 export const REMOTE_FLAG_BRAKE_LIGHTS = 1 << 4;
 export const REMOTE_FLAG_HEADLIGHTS = 1 << 5;
 export const REMOTE_FLAG_FLASH = 1 << 6;
+export const REMOTE_FLAG_BURST = 1 << 7;
 
 export const createEmptyRemoteWheelState = (): RemoteWheelVisualState => ({
   steerRad: [0, 0, 0, 0],
@@ -44,7 +47,23 @@ export class RemoteCarRig {
   private mountedModel: THREE.Object3D | null = null;
   private disposed = false;
 
-  private readonly headlightLensMaterial = new THREE.MeshStandardMaterial({
+  private burstEnd = 0;
+  private glow?: THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>;
+  get category() { return this.catalogEntry.category; }
+  get flashing() {
+    return this.category !== 'f1' && (this.burstEnd > performance.now() ||
+      !!(this.state.contactMask & REMOTE_FLAG_FLASH) && !(this.state.contactMask & REMOTE_FLAG_BURST));
+  }
+
+  private clearGlow() {
+    if (!this.glow) return;
+    this.glow.removeFromParent();
+    this.glow.geometry.dispose();
+    this.glow.material.dispose();
+    this.glow=undefined;
+  }
+
+  readonly headlightLensMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xfef08a,
     emissiveIntensity: 0.15,
@@ -94,6 +113,7 @@ export class RemoteCarRig {
 
   public mountVehicleModel(model: THREE.Object3D, vehicleId: string): void {
     if (this.disposed) return;
+    this.clearGlow();
     this.mountedModel?.removeFromParent();
     this.catalogEntry = VehicleRegistry.getVehicle(vehicleId);
     model.name = 'Peer_Vehicle_Model';
@@ -189,6 +209,10 @@ export class RemoteCarRig {
     this.state.steerRad = state.steerRad;
     this.state.spinRad = state.spinRad;
     this.state.compression = state.compression;
+    // Reconstruct all pulses on the receiver even if the relay skips a dark interval.
+    if ((state.contactMask & REMOTE_FLAG_BURST) && !(this.state.contactMask & REMOTE_FLAG_BURST)) {
+      this.burstEnd = performance.now() + FLASH_DURATION*1000;
+    }
     this.state.contactMask = state.contactMask;
   }
 
@@ -207,8 +231,23 @@ export class RemoteCarRig {
     }
 
     const isBraking = (this.state.contactMask & REMOTE_FLAG_BRAKE_LIGHTS) !== 0;
-    const headlightsOn = (this.state.contactMask & REMOTE_FLAG_HEADLIGHTS) !== 0;
-    const flashOn = (this.state.contactMask & REMOTE_FLAG_FLASH) !== 0;
+    const mask = this.category === 'f1' ? 0 : this.state.contactMask;
+    const headlightsOn = !!(mask & REMOTE_FLAG_HEADLIGHTS);
+    const remaining = this.burstEnd ? (this.burstEnd-performance.now())/1000 : 0;
+    if (remaining<=0) this.burstEnd=0;
+    const flashOn = (mask & REMOTE_FLAG_BURST) || remaining>0
+      ? this.category !== 'f1' && flashPulse(remaining)
+      : !!(mask & REMOTE_FLAG_FLASH);
+    if (flashOn || headlightsOn) {
+      if (!this.glow) {
+        const {geometry,material}=headlampGlow(this.category==='prototype');
+        this.glow = new THREE.Mesh(geometry,material);
+        this.glow.name='Front lens glow';
+        this.root.add(this.glow);
+      }
+      this.glow.visible=true;
+      this.glow.material.color.copy(flashOn ? highBeam : lowBeam);
+    } else if (this.glow) this.glow.visible=false;
     this.taillightMaterial.emissiveIntensity = isBraking ? 1.95 : headlightsOn ? 1.6 : 1.1;
     this.brakeLightMaterial.emissiveIntensity = isBraking
       ? 3.8
@@ -221,6 +260,7 @@ export class RemoteCarRig {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearGlow();
     this.headlightLensMaterial.dispose();
     this.taillightMaterial.dispose();
     this.brakeLightMaterial.dispose();

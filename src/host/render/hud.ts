@@ -490,6 +490,7 @@ export class HostHud {
             <span><kbd>L</kbd> Lim</span>
             <span><kbd>F</kbd> Pit</span>
             <span><kbd>N</kbd> Map</span>
+            <span id="hud-flash-hint"><kbd>/</kbd> Flash</span>
             <span id="hud-space-hint"><kbd>SPC</kbd></span>
             <span id="hud-transmission-hint"><kbd>F2</kbd> Man</span>
             <span><kbd>F4</kbd> Perf</span>
@@ -1939,6 +1940,8 @@ export class HostHud {
   }
 
   public setSpaceControlHint(isF1: boolean): void {
+    const flash = this.container.querySelector<HTMLElement>('#hud-flash-hint');
+    if (flash) flash.style.display = isF1 ? 'none' : '';
     const el = this.container.querySelector('#hud-space-hint');
     if (el) {
       el.innerHTML = isF1 ? '<kbd>SPACE</kbd> Donuts' : '<kbd>SPACE</kbd> Handbrake';

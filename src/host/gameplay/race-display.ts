@@ -2,7 +2,7 @@ import type { DriverRaceTiming } from '../../common/protocol';
 
 export const classColor: Record<string,string> = {
   Hypercar:'#ff454d', GTP:'#f34553', LMP2:'#55afff', LMGT3:'#ffb22d', GTD:'#64d899',
-  'GTD PRO':'#ffba26', F1:'#ff383f', Cup:'#ff7540',
+  'GTD PRO':'#ffba26', F1:'#ff383f', Cup:'#ff7540', SP9:'#ffce47', SP10:'#4ac8ff',
 };
 
 export function lapsDown(leader: DriverRaceTiming, car: DriverRaceTiming) {
@@ -11,7 +11,7 @@ export function lapsDown(leader: DriverRaceTiming, car: DriverRaceTiming) {
     car.completedLaps - car.lapProgressRatio + 1e-7));
 }
 
-export const CLASS_ORDER = ['F1', 'Hypercar', 'GTP', 'LMP2', 'GTD PRO', 'GTD', 'LMGT3', 'Cup'] as const;
+export const CLASS_ORDER = ['F1', 'Hypercar', 'GTP', 'LMP2', 'GTD PRO', 'GTD', 'LMGT3', 'Cup', 'SP9', 'SP10'] as const;
 const classRank = (division: string) => {
   const idx = CLASS_ORDER.indexOf(division as typeof CLASS_ORDER[number]);
   return idx >= 0 ? idx : 99;
@@ -37,7 +37,7 @@ export function towerGroups(rows: DriverRaceTiming[], local: string | undefined,
   }).sort((a, b) => classRank(a.division) - classRank(b.division));
 }
 
-const performance: Record<string,number> = { GTP:3, Hypercar:3, LMP2:2, LMGT3:1, GTD:1, 'GTD PRO':1 };
+const performance: Record<string,number> = { SP9:2, SP10:1, GTP:3, Hypercar:3, LMP2:2, LMGT3:1, GTD:1, 'GTD PRO':1 };
 export function blueReason(playerClass: string, otherClass: string, gapM: number, progressDelta: number,
                            speedKmh: number, playerKmh: number) {
   if (gapM<=0 || speedKmh<40 || gapM>Math.min(115,speedKmh/3.6*1.5) || speedKmh<playerKmh-5) return '';

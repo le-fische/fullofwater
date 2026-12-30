@@ -1,6 +1,7 @@
+import { flashPulse } from './gameplay/headlight-flash';
 import { FieldBatch } from './render/field-batches';
 import { isSpaSpecCircuit } from './gameplay/nurburgring-ai';
-import { SPA_QUALIFYING_SECONDS } from './gameplay/qualifying-clock';
+import { qualifyingSeconds } from './gameplay/qualifying-clock';
 import * as THREE from 'three';
 import { PhysicsWorld } from './physics/world';
 import { RaycastVehicle } from './physics/raycast-vehicle';
@@ -75,6 +76,7 @@ import {
   REMOTE_FLAG_BRAKE_LIGHTS,
   REMOTE_FLAG_HEADLIGHTS,
   REMOTE_FLAG_FLASH,
+  REMOTE_FLAG_BURST,
 } from './render/remote-car-rig';
 import { DriverManager } from './auth/driver-manager';
 import { LeaderboardModal } from './ui/leaderboard-modal';
@@ -1387,7 +1389,7 @@ class HostApplication {
             effectiveGrid!,
             circuitAssets.features.pitLane,
             reservedHumanBoxes,
-            lobbyCfg.qualiTimeLimitSec ?? SPA_QUALIFYING_SECONDS,
+            lobbyCfg.qualiTimeLimitSec ?? qualifyingSeconds(this.currentTrack),
             this.dryingLine.getAmbientWetness()
           );
         } else {
@@ -1697,6 +1699,21 @@ class HostApplication {
       this.raceDirector.setGantryTransform(new THREE.Vector3(0, 0, 15), new THREE.Vector3(0, 0, 1));
       this.raceDirector.startProcedure(pgSpawn, startHoldDurationSec, waitForGridSync);
     }
+
+    // Snapshot the host's rules once for the session, including shared AI.
+    const rules = this.isMultiplayerSession() ? this.webrtcLobby.lobbyConfig
+      : this.sessionMode === 'quick_race' || this.sessionMode === 'qualifying'
+        ? this.mainMenu.raceRules : undefined;
+    const damageEnabled = rules?.damageEnabled !== false;
+    const penaltiesEnabled = rules?.penaltiesEnabled !== false;
+    this.vehicle.condition.damageEnabled = damageEnabled;
+    this.vehicle.condition.penaltiesEnabled = penaltiesEnabled;
+    for (const car of this.competitionField.cars) {
+      car.condition.damageEnabled = damageEnabled;
+      car.condition.penaltiesEnabled = penaltiesEnabled;
+    }
+    this.pitManager.penaltiesEnabled = penaltiesEnabled;
+    this.raceDirector.penaltiesEnabled = penaltiesEnabled;
 
     // Phase 5: Enable dynamic consumables (tyre wear & fuel mass depletion) and apply car setup
     this.vehicle.applySetup(this.getActiveSetupForCar(this.selectedVehicleId));
@@ -2637,9 +2654,11 @@ class HostApplication {
             this.environmentManager.setManualHeadlights(on);
           }
           break;
-        case 'KeyN':
-          if (!e.repeat && this.carMesh) {
-            this.carMesh.triggerHeadlightFlash();
+        case 'Slash':
+        case 'NumpadDivide':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
+          e.preventDefault();
+          if (!e.repeat && this.carMesh?.triggerHeadlightFlash()) {
             this.hud.showNotification('HIGH-BEAM FLASH');
           }
           break;
@@ -3411,7 +3430,7 @@ class HostApplication {
       if (condition.tick(clampedDelta,sector,speed,onRoad && (raceLive || isQualiSession),
           raceLive && this.competitionField.flagStatus===RaceFlagStatus.FULL_YELLOW))
         this.hud.showNotification('FULL COURSE YELLOW · SPEEDING +5s',3500);
-      if (raceLive && (soloGrid?.limits ?? this.isMultiplayerSession())) {
+      if (raceLive && condition.penaltiesEnabled && (soloGrid?.limits ?? this.isMultiplayerSession())) {
         const message=condition.limits.tick(clampedDelta,
           Math.abs(this.vehicle.currentLateralOffsetM)-trackWidth/2,
           this.isCurrentlyInPitLane || isModalHoldActive || speedNow<35 || this.isWrongWayActive);
@@ -3429,7 +3448,7 @@ class HostApplication {
       const flag=this.competitionField.flagStatus;
       const yellow=raceLive && onRoad && (flag===RaceFlagStatus.FULL_YELLOW || flag==='SECTOR_'+sector+'_YELLOW');
       condition.yellowStep(clampedDelta,yellow);
-      if (yellow && this.centerline) {
+      if (condition.penaltiesEnabled && yellow && this.centerline) {
         const length=this.centerline.totalLengthM;
         const observe=(id:string,d:number,kmh:number)=>{
           const gap=(d-proj.distanceMeters+length*1.5)%length-length*.5;
@@ -3620,7 +3639,7 @@ class HostApplication {
             const hit = line.projectPosition(point, Math.floor((timing?.lapProgressRatio ?? 0)*line.samples.length));
             if (Math.abs(hit.distanceFromCenterlineMeters)>7 || Math.abs(point.y-hit.projectedPosition.y)>4 ||
                 this.tracksideAssets?.isInPitLane(point,hit.distanceMeters)) continue;
-            traffic.push({peerId:peer.peerId, distanceM:along(point,hit), offset:hit.distanceFromCenterlineMeters,
+            traffic.push({peerId:peer.peerId, flashing:peer.flashing, distanceM:along(point,hit), offset:hit.distanceFromCenterlineMeters,
               speedKmh:peer.speedKmh, completed:timing?.completedLaps ?? 0,
               division:soloGrid?.entries.find(e=>e.peerId===peer.peerId)?.division});
             if ((isQualiField || this.raceClockStartMs!==null) && soloGrid?.contact &&
@@ -3628,7 +3647,7 @@ class HostApplication {
           }
           this.competitionField.update(along(this.carPosScratch,proj), speed, clampedDelta,
             this.isCurrentlyInPitLane || this.localRaceFinished ? 20 : this.vehicle.currentLateralOffsetM,
-            this.dryingLine.getAmbientWetness(),traffic,this.latestLapTelemetry?.completedLapCount ?? 0);
+            this.dryingLine.getAmbientWetness(),traffic,this.latestLapTelemetry?.completedLapCount ?? 0, this.carMesh.flashing);
           if (isMp && this.webrtcLobby.getIsHost()) {
             this.fieldFrameAccumulatorMs += frameDelta * 1000;
             if (this.fieldFrameAccumulatorMs >= 100) {
@@ -3668,6 +3687,7 @@ class HostApplication {
 
         this.stage.camera.getWorldDirection(this.camForwardScratch);
         const cockpit=this.cameraCtrl.mode===CameraViewMode.COCKPIT;
+        const aiHeadlights=this.environmentManager.automaticHeadlights;
         for (const [i, car] of this.competitionField.cars.entries()) {
           const rig = this.aiRigs[i];
           const batch = this.batchForCar[i];
@@ -3704,15 +3724,17 @@ class HostApplication {
           // behind the camera, keeping cars alongside at normal detail.
           const inRear = cockpit && this.aiSide.subVectors(car.worldPos,this.carPosScratch)
             .dot(this.camForwardScratch)<-7;
+          const flash=flashPulse((car.flashUntil ?? 0)-this.competitionField.elapsed);
           if (batch && distSq > (inRear ? 7**2 : detailRangeSq)) {
             rig.root.visible = false;
             rig.root.updateMatrix();
-            batch.add(rig.root.matrix,car.braking);
+            batch.add(rig.root.matrix,car.braking,aiHeadlights,flash);
             continue;
           }
           rig.setDistanceLod(distSq, allowShadow && !batch?.hasProxy);
           if (!batch) rig.setDriverIdentity(car.number, car.name);
-          rig.state.contactMask = 15 | (car.braking ? REMOTE_FLAG_BRAKE_LIGHTS : 0);
+          rig.state.contactMask = 15 | (car.braking ? REMOTE_FLAG_BRAKE_LIGHTS : 0) |
+            (aiHeadlights ? REMOTE_FLAG_HEADLIGHTS : 0) | (flash ? REMOTE_FLAG_FLASH : 0);
           rig.state.spinRad.fill(car.spin);
           rig.state.steerRad[0] = rig.state.steerRad[1] = Math.atan(2.7 * car.curvature);
           rig.update();
@@ -3867,6 +3889,7 @@ class HostApplication {
     if (envState.headlightsOn) {
       remoteWheelState.contactMask |= REMOTE_FLAG_HEADLIGHTS;
     }
+    if (this.carMesh.flashing) remoteWheelState.contactMask |= REMOTE_FLAG_BURST;
     if (this.carMesh.isHeadlightFlashOn()) {
       remoteWheelState.contactMask |= REMOTE_FLAG_FLASH;
     }

@@ -1,4 +1,5 @@
 import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import { qualifyingSeconds } from '../gameplay/qualifying-clock';
 import { buildGrid, fieldLabels, gridModes, driverIndex, type FieldMode, type Grid, type GridMode } from '../gameplay/ai-grid';
 import { getRollingStartProfile, resolveStartFormat, type StartFormatPreference } from '../gameplay/race-start';
 import { VehicleRegistry } from '../../common/vehicle-registry';
@@ -40,6 +41,21 @@ export const SINGLEPLAYER_STAGE_ORDER: readonly SingleplayerStage[] = [
   'car',
   'session',
 ];
+
+const raceRuleLabels = { damageEnabled: 'Damage', penaltiesEnabled: 'Penalties' } as const;
+const raceRuleKeys = Object.keys(raceRuleLabels) as Array<keyof typeof raceRuleLabels>;
+type RaceRules = Pick<LobbyConfig, keyof typeof raceRuleLabels>;
+
+function raceRuleControls(id: string, rules: RaceRules) {
+  return `<div class="race-rule-controls" role="group" aria-label="Race rules">
+    ${raceRuleKeys.map(key => `<label><input type="checkbox" role="switch" id="${id}-${key}"
+      ${rules[key] !== false ? 'checked' : ''}> ${raceRuleLabels[key]}</label>`).join('')}
+  </div>`;
+}
+
+function raceRuleSummary(rules: RaceRules) {
+  return raceRuleKeys.map(key => raceRuleLabels[key].toUpperCase() + (rules[key] === false ? ' OFF' : ' ON')).join(' • ');
+}
 
 export interface MainMenuOptions {
   onStartRace: (
@@ -175,6 +191,7 @@ export class MainMenu {
   private startPreference: StartFormatPreference = 'auto';
   private aiSeed = 25;
   private rotateDrivers = false;
+  readonly raceRules = { damageEnabled: true, penaltiesEnabled: true };
   private contact = true;
   private limits = true;
   private aiSeat?: number;
@@ -183,7 +200,7 @@ export class MainMenu {
     if (this.selectedMode !== 'quick_race' || this.aiMode === 'off' ||
         !gridModes(this.selectedCarId,this.selectedTrack).includes(this.aiMode)) return;
     const grid = buildGrid(this.aiMode,this.selectedCarId,this.aiSeed,
-      ['light_rain','heavy_rain','drizzle','storm'].includes(this.selectedWeather));
+      ['light_rain','heavy_rain','drizzle','storm'].includes(this.selectedWeather), 0, this.selectedTrack);
     if (this.aiSeat !== undefined && (grid.entries[this.aiSeat]?.division === grid.entries[grid.playerSlot].division ||
         (grid.entries[grid.playerSlot].division==='GTD PRO' && grid.entries[this.aiSeat]?.division==='GTD'))) {
       grid.entries[grid.playerSlot].player = false;
@@ -204,7 +221,7 @@ export class MainMenu {
     const division = grid.entries[grid.playerSlot].division;
     const eligible = (name:string) => name===division || (name.startsWith('GTD') && division.startsWith('GTD'));
     const historical = grid.mode === 'spa25';
-    const endurance = grid.mode === 'wec' || grid.mode === 'imsa';
+    const endurance = grid.mode === 'wec' || grid.mode === 'imsa' || grid.mode === 'n24';
     const schedule = (entry: Grid['entries'][number]) => {
       const counts = entry.crew.map(()=>0);
       for (let lap=0;lap<this.selectedLapCount;lap++) counts[grid.rotate ? driverIndex(entry.minutes,this.selectedLapCount,lap) : 0]++;
@@ -215,11 +232,12 @@ export class MainMenu {
         <button type="button" data-close>DONE</button></header>
       <p>Select a seat in ${division.startsWith('GTD')?'GTD or GTD Pro':division}. You replace its driver for the whole race. Unranked race.</p>
       <p>${historical ? '2025 Belgian GP qualifying before penalties. Q1 fastest 1:41.010 · 107% threshold 1:48.081. Estimated team pace, shared car model.' :
+        grid.mode === 'n24' ? '2025 Nürburgring 24h · 26 SP9 (GT3) and 9 SP10 (GT4) starters · simulated crews.' :
         'Simulated qualifying · shared performance by class.'}
       ${endurance ? ' Bronze / Silver / Gold / Platinum ratings. Driver changes use whole laps.' : ''}</p>
       <div class="grid-rules">
       <label><input type="checkbox" id="ai-contact" ${grid.contact?'checked':''}> Car-to-car contact</label>
-      <label><input type="checkbox" id="ai-limits" ${grid.limits?'checked':''}> Track limits · 3 strikes, +5s race time</label>
+      <label><input type="checkbox" id="ai-limits" ${grid.limits && this.raceRules.penaltiesEnabled?'checked':''} ${this.raceRules.penaltiesEnabled?'':'disabled'}> Track limits · ${this.raceRules.penaltiesEnabled ? '3 strikes, +5s race time' : 'penalties off'}</label>
       ${endurance?`<label class="ai-swap"><input type="checkbox" id="ai-swap" ${grid.rotate?'checked':''} ${this.selectedLapCount<3?'disabled':''}> Rotate AI drivers · 3+ laps</label>`:''}
       </div><table><thead><tr><th>Grid</th><th>Class</th><th>Team</th><th>Drivers in order</th><th>${historical?'Session':'Class gap'}</th></tr></thead><tbody>
       ${grid.entries.map((e,i)=>{
@@ -931,6 +949,10 @@ export class MainMenu {
     if (circuit) circuit.value = config.circuit;
     const laps = this.rootElement.querySelector('#paddock-laps-display');
     if (laps) laps.textContent = `${config.lapCount} LAPS`;
+    for (const key of raceRuleKeys) {
+      const input = this.rootElement.querySelector<HTMLInputElement>('#paddock-' + key);
+      if (input) input.checked = config[key] !== false;
+    }
     const collision = this.rootElement.querySelector('#paddock-collision-toggle') as HTMLButtonElement | null;
     if (collision) {
       collision.classList.toggle('is-active', config.collisionEnabled);
@@ -947,7 +969,7 @@ export class MainMenu {
     if (startSel) startSel.value = config.startPreference ?? 'auto';
     const readonlyMeta = this.rootElement.querySelector('.paddock-readonly-meta');
     if (readonlyMeta) {
-      readonlyMeta.innerHTML = `${escapeHtml(getTrackContent(config.circuit).name)} &bull; ${config.lapCount} LAPS &bull; ${escapeHtml(fieldLabels[config.fieldMode ?? 'off'])} &bull; ${escapeHtml((config.startPreference ?? 'auto').toUpperCase())} START &bull; ${config.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${config.isPublic ? 'PUBLIC' : 'PRIVATE'}`;
+      readonlyMeta.innerHTML = `${escapeHtml(getTrackContent(config.circuit).name)} &bull; ${config.lapCount} LAPS &bull; ${escapeHtml(fieldLabels[config.fieldMode ?? 'off'])} &bull; ${escapeHtml((config.startPreference ?? 'auto').toUpperCase())} START &bull; ${config.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${raceRuleSummary(config)} &bull; ${config.isPublic ? 'PUBLIC' : 'PRIVATE'}`;
     }
   }
 
@@ -2057,7 +2079,17 @@ export class MainMenu {
   private renderSessionStageView(): string {
     const track = getTrackContent(this.selectedTrack);
     const car = getCarContent(this.selectedCarId);
-    const gridLabels: Record<GridMode,string> = {off:'Solo',duel:'2 AI',class:'20 cars · Single class',wec:'36 cars · WEC',imsa:'61 cars · IMSA',spa25:'20 · F1 Spa 2025'};
+    const modes = gridModes(this.selectedCarId,this.selectedTrack);
+    if (!modes.includes(this.aiMode)) {
+      this.aiMode = 'off';
+      this.aiSeat = undefined;
+    }
+    const gridLabels: Record<GridMode,string> = {
+      off:'Solo', duel:'2 AI', class:'20 cars · Custom class',
+      n24:'35 cars · N24 SP9 + SP10',
+      gpGT: VehicleRegistry.getVehicle(this.selectedCarId).class === 'GT3'
+        ? '61 cars · GT World Challenge' : '38 cars · GT4 European Series',
+      wec:'36 cars · WEC',imsa:'61 cars · IMSA',spa25:'20 · F1 Spa 2025'};
     const resolvedStart = resolveStartFormat({
       track: this.selectedTrack,
       vehicleCategory: VehicleRegistry.getVehicle(this.selectedCarId).category,
@@ -2087,13 +2119,13 @@ export class MainMenu {
                   ? `
                 ${isSpaSpecCircuit(this.selectedTrack) ?
                   `<div class="ai-field"><select aria-label="AI field" id="ai-preview">
-                    ${gridModes(this.selectedCarId,this.selectedTrack).map(m=>`<option value="${m}" ${m===this.aiMode?'selected':''}>${gridLabels[m]}</option>`).join('')}
+                    ${modes.map(m=>`<option value="${m}" ${m===this.aiMode?'selected':''}>${gridLabels[m]}</option>`).join('')}
                   </select><button type="button" id="ai-roster" ${this.selectedGrid()?'':'disabled'}>GRID</button></div>` : ''}
                 ${isSpaSpecCircuit(this.selectedTrack) ?
                   `<div class="ai-field"><label for="spa-quali-mode" style="font-size:10px;color:#94a3b8;font-weight:700;letter-spacing:0.06em;">QUALI</label>
                   <select aria-label="Qualifying format" id="spa-quali-mode">
                     <option value="skip" ${this.qualiMode === 'skip' ? 'selected' : ''}>Simulated</option>
-                    <option value="live" ${this.qualiMode === 'live' ? 'selected' : ''}>Live · 10 min</option>
+                    <option value="live" ${this.qualiMode === 'live' ? 'selected' : ''}>Live · ${qualifyingSeconds(this.selectedTrack)/60} min</option>
                   </select></div>` : ''}
                 <div class="ai-field">
                   <label for="race-start-format" style="font-size:10px;color:#94a3b8;font-weight:700;letter-spacing:0.06em;">START</label>
@@ -2114,6 +2146,7 @@ export class MainMenu {
                     : ''
               }
             </div>
+            ${this.selectedMode === 'quick_race' ? raceRuleControls('solo', this.raceRules) : ''}
             <div class="mode-card-grid session-mode-grid">
               <button class="mode-card session-mode-card ${this.selectedMode === 'quick_race' ? 'is-active' : ''}" data-mode-id="quick_race" type="button">
                 <div class="mode-card-top">
@@ -2454,6 +2487,7 @@ export class MainMenu {
                   </button>
                   <button id="paddock-settings-btn" class="studio-pill" type="button">ADVANCED P2P</button>
                 </div>
+                ${raceRuleControls('paddock', lobbyCfg)}
               </section>
             `
                 : `
@@ -2463,7 +2497,7 @@ export class MainMenu {
                   <button id="paddock-settings-btn" class="paddock-tag-btn" type="button">P2P DETAILS</button>
                 </div>
                 <div class="paddock-readonly-meta">
-                  ${getTrackContent(lobbyCfg.circuit).name} &bull; ${lobbyCfg.lapCount} LAPS &bull; ${fieldLabels[lobbyCfg.fieldMode ?? 'off']} &bull; ${(lobbyCfg.startPreference ?? 'auto').toUpperCase()} START &bull; ${lobbyCfg.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}
+                  ${getTrackContent(lobbyCfg.circuit).name} &bull; ${lobbyCfg.lapCount} LAPS &bull; ${fieldLabels[lobbyCfg.fieldMode ?? 'off']} &bull; ${(lobbyCfg.startPreference ?? 'auto').toUpperCase()} START &bull; ${lobbyCfg.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${raceRuleSummary(lobbyCfg)} &bull; ${lobbyCfg.isPublic ? 'PUBLIC' : 'PRIVATE'}
                 </div>
               </section>
             `
@@ -2731,6 +2765,13 @@ export class MainMenu {
     lapsMinus?.addEventListener('click', () => adjustLaps(-1));
     lapsPlus?.addEventListener('click', () => adjustLaps(1));
 
+    for (const key of raceRuleKeys) {
+      const input = this.rootElement.querySelector<HTMLInputElement>('#paddock-' + key);
+      input?.addEventListener('change', () => {
+        this.options.onUpdateLobbyConfig?.({ [key]: input.checked });
+        this.syncPaddockConfigUI();
+      });
+    }
     const colBtn = this.rootElement.querySelector('#paddock-collision-toggle') as HTMLButtonElement | null;
     colBtn?.addEventListener('click', () => {
       const next = !(this.options.getLobbyConfig?.().collisionEnabled ?? false);
@@ -3016,6 +3057,10 @@ export class MainMenu {
     const ai = this.rootElement.querySelector<HTMLSelectElement>('#ai-preview');
     const roster = this.rootElement.querySelector<HTMLButtonElement>('#ai-roster');
     const qualiSel = this.rootElement.querySelector<HTMLSelectElement>('#spa-quali-mode');
+    for (const key of raceRuleKeys) {
+      const input = this.rootElement.querySelector<HTMLInputElement>('#solo-' + key);
+      input?.addEventListener('change', () => { this.raceRules[key] = input.checked; });
+    }
     const startSel = this.rootElement.querySelector<HTMLSelectElement>('#race-start-format');
     ai?.addEventListener('change', () => {
       this.aiMode = ai.value as GridMode;

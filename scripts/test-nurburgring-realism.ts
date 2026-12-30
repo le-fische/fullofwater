@@ -210,7 +210,18 @@ async function runTests(): Promise<void> {
       if (Math.abs(nd.offset) > nd.width * 0.5 - 0.75 || !Number.isFinite(nd.speed) || nd.speed <= 5) {
         outOfBounds++;
       }
-      estLapS += (aiTrack.step * nd.pathScale) / Math.max(5, nd.speed);
+    }
+    // A backward braking envelope alone assumes instant acceleration on exit.
+    // Warm up one lap before measuring a rolling, power-limited projection.
+    let speed = 0;
+    for (let lap=0; lap<2; lap++) {
+      for (const nd of aiTrack.nodes) {
+        const ds=aiTrack.step*nd.pathScale;
+        const load=aiTrack.lateralLoad(speed,nd.bend,1,nd.compression);
+        const drive=aiTrack.acceleration(speed,nd.grade,Math.sqrt(1-load*load),1,1);
+        speed=Math.min(nd.speed, Math.sqrt(Math.max(1,speed*speed+2*drive*ds)));
+        if (lap) estLapS+=ds/speed;
+      }
     }
     assert(outOfBounds === 0, `[${spec.id}] AI racing line strictly inside road corridor (violations=${outOfBounds})`);
     assert(

@@ -1,14 +1,20 @@
 import type { DriverRaceTiming } from '../../common/protocol';
 
 export const SPA_QUALIFYING_SECONDS = 600;
-const CLEARANCE_SECONDS = 240;
+// Allow for the outlap and staggered pit releases on the long circuits.
+export function qualifyingSeconds(circuit:string) {
+  return circuit === '24h' ? 900 : circuit === 'nordschleife' ? 780 : SPA_QUALIFYING_SECONDS;
+}
+export function qualifyingClearance(circuit:string) {
+  return circuit === '24h' ? 720 : circuit === 'nordschleife' ? 600 : 240;
+}
 
 // Host simulation time excludes loading and solo pauses. At zero only a lap
 // already in progress can improve the classification, once per driver.
 export class QualifyingClock {
   elapsed = 0;
   private pending?: Map<string, number>;
-  constructor(readonly duration = SPA_QUALIFYING_SECONDS) {}
+  constructor(readonly duration = SPA_QUALIFYING_SECONDS, readonly clearance = 240) {}
 
   accepts(row: DriverRaceTiming) {
     if (!this.pending) return true;
@@ -34,6 +40,6 @@ export class QualifyingClock {
       }
     }
     for (const row of rows) if (!row.isConnected) this.pending.delete(row.peerId);
-    return (!aiOnPush && this.pending.size === 0) || this.elapsed >= this.duration + CLEARANCE_SECONDS;
+    return (!aiOnPush && this.pending.size === 0) || this.elapsed >= this.duration + this.clearance;
   }
 }

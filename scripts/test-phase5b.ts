@@ -329,6 +329,19 @@ async function runPhase5bValidationSuite(): Promise<void> {
     assert(paintMat.transparent === false && paintMat.opacity === 1.0, 'Ghost Mode exit restores opaque clearcoat paint');
 
     // HDR Emissive thresholds (> 0.95 bloom threshold, taillight <= 2.0 diffuse guardrail)
+    for (const steady of [false,true]) {
+      carRig.setHeadlightsEnabled(steady);
+      assert(carRig.triggerHeadlightFlash() && !carRig.triggerHeadlightFlash(), 'Only one burst at a time');
+      let pulses=0, prev=false;
+      for (let frame=0;frame<61;frame++) {
+        carRig.update(1/60);
+        carRig.setHeadlightsEnabled(steady);
+        const on=carRig.isHeadlightFlashOn();
+        if (on && !prev) pulses++;
+        prev=on;
+      }
+      assert(pulses===3 && carRig.getHeadlightsEnabled()===steady && !carRig.flashing, 'Three pulses preserve steady lighting');
+    }
     carRig.setHeadlightsEnabled(true);
     (vehicle as any).currentThrottle = 0;
     vehicle.step(1 / 240, 0, 0, 1.0); // Apply full brake

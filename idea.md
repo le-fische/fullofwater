@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-30 (Standalone /admin Race Control backend console, anti-cheat lap review, user management, shared account store)
+**Last updated:** 2026-12-30 (headlight flashing and AI pressure, Nürburgring AI, layout-specific grids and pace references, race damage and penalty switches, standalone /admin Race Control backend console, anti-cheat lap review, user management, shared account store)
 
 Previous entry dated 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
 
@@ -463,6 +463,13 @@ User proposals:
   - **Proving Ground Testing Support:** On the runway test bench, 4-lane boundaries, distance markers, and transverse hash lines pass beneath the vehicle in real-time with the icon locked facing North.
 
 ### 3.10 Nürburgring 24h Layout (Gesamtstrecke) & Interactive Track Selection Menu
+
+Calibrate racing lines, simulated seeding, live qualifying and race pace separately for GP-Strecke, Nordschleife and the 24h layout. Use real class and event references where available. Keep unsupported combinations available as custom races and identify estimates in the [benchmark report](docs/nurburgring-pace.md).
+
+- GP-Strecke has separate GT World Challenge and GT4 European Series fields.
+- Standalone Nordschleife uses custom fields. The NLS course includes part of the GP circuit.
+- The 24h field includes SP9 and SP10 with independent class positions. The regular race lap selector still sets the distance.
+
 User proposal: *"for the ring can we get full 24h layout so nordschliefe + grandprix and have options to switch between, so a simple menu"*
 - **Full 24h Layout:** Seamless integration of the $25.378\text{ km}$ endurance circuit connecting the modern Grand Prix track (GP-Strecke) with the 20.8 km Nordschleife via the bypass link at T13 / Hatzenbach.
 - **Interactive Track Menu (`[Tracks]` button or `[M]` key):**
@@ -1179,6 +1186,11 @@ User request: *"also now if i flip off track, I need to restart, can we make so 
 
 ## 7. Phase 7: Multi-Class Motorsport Ecosystem & Dynamic Series
 
+### Headlight signals in traffic
+
+Tap **/** or **Numpad Divide** for three flashes, day or night. **H** controls steady headlights and **N** opens the map. Drivers should see approaching flashes in rear views in solo and multiplayer races. Same-class rivals can defend. Slower classes and cars being lapped should make room when safe. AI can follow closely and flash to signal a pass, with time between bursts.
+
+
 User request:
 > "phase 5 will be just building more tracks, cars, classes, series, etc and chaning menu based on that"
 
@@ -1219,6 +1231,8 @@ Use real pole times and race pace to benchmark the AI. Drivers should be able to
 - Review fuel consumption, tyre life and grip loss for all cars. Fill gaps in vehicles and liveries. Better low-poly models may replace existing ones when they preserve cockpit visibility, wheel alignment and paint.
 
 #### Race control and damage
+
+Give Damage and Penalties independent switches in Quick Race and the multiplayer paddock. Both start on. The host chooses the rules for the whole field. Contact, caution flags and qualifying lap validity stay independent of race time penalties.
 
 Use Spa as the reference for race control and damage together. Apply the same rules to human and AI drivers in solo and multiplayer. Show the caution, damage and penalties in the cockpit, allow repairs in the pits and include penalties in class results. Keep full grids efficient.
 
@@ -1769,8 +1783,10 @@ Answers to project design questions.
 
 | Date | Q | Decision |
 |------|---|----------|
+| 2026-12-30 | Nürburgring race selection | Use event and class references specific to each layout. Keep WEC and IMSA presets out of the three Nürburgring menus. |
 | 2026-12-30 | Spa Ultra | Prioritize the environment, lighting and buildings with a full-grid target above 60 FPS. Preserve the HD player car. |
 | 2026-12-30 | Graphics and full grids | Start with Spa. Keep HD player cars, reduce distant geometry and measure full-grid performance with the mirror active. |
+| 2026-12-30 | Race rules | Let drivers toggle damage and penalties separately before a race. |
 | 2026-12-29 | Race control and damage | Develop both together for AI and multiplayer, using Spa as the reference and preserving performance. |
 | 2026-12-29 | Spa qualifying | Use a ten-minute session, allow flying laps to finish and keep immediate simulated seeding. Show class wins first. |
 | 2026-12-28 | Missing car recordings | Use a similar car in class and adjust pitch when dedicated samples are unavailable. |
@@ -1964,6 +1980,12 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-12-30** — Added day and night headlight signals, multiplayer mirror visibility and AI pressure when passing.
+
+- **2026-12-30** — Calibrated the three Nürburgring AI lines, qualifying and race pace. Added GP and N24 grids and fixed long-lap qualifying fuel, timing and Nordschleife garage releases.
+
+- **2026-12-30** — Added separate damage and penalty switches for solo and multiplayer races.
 
 - **2026-12-30** — Attached compacted per-entry ghost trajectories (max 600 frames preserving >15 m jumps) for the **Top 20 laps per circuit and class** (`MAX_STORED_GHOSTS_PER_CLASS = 20`) both locally (`entryGhosts`) and in Upstash/Vercel Runtime Cache (`entry-ghost:` keys), automatically pruning entries beyond rank 20. Fixed `src/host/main.ts` to capture the exact completed lap recording before `onLapCompleted()` clears it. Upgraded the `/admin` Lap Inspector with a speed-colored 2D SVG Ghost Track Trace, jump-count (`>25 m`) & avg/max inferred-speed telemetry, and an admin-only `GET /api/admin/times/ghost` raw JSON download.
 

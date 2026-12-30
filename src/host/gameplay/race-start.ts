@@ -340,6 +340,7 @@ export class RaceProcedureDirector {
   private randomHoldDuration = 1.2; // 0.4s to 2.4s
   private initialSpawnPosition: THREE.Vector3 = new THREE.Vector3();
   private maxAllowedCreepM = 0.25; // FIA Jump Start threshold (0.25m)
+  penaltiesEnabled = true;
   private hasJumpStarted = false;
 
   // Rolling Start state (iRacing / ACC / WEC / IMSA)
@@ -640,7 +641,7 @@ export class RaceProcedureDirector {
     // Jump-start detection: Forward movement > 0.25m before lights out
     if (this.standingPhase !== 'LIGHTS_OUT' && this.standingPhase !== 'RACING') {
       const forwardDisplacement = currentCarPos.distanceTo(this.initialSpawnPosition);
-      if (forwardDisplacement > this.maxAllowedCreepM) {
+      if (this.penaltiesEnabled && forwardDisplacement > this.maxAllowedCreepM) {
         this.hasJumpStarted = true;
       }
     }
@@ -745,7 +746,7 @@ export class RaceProcedureDirector {
       }
     } else {
       // Auto Green Flag inside / at end of the Start Zone
-      if (!this.isOverallLeader && this.lastSlotDeltaM < -3.5) {
+      if (this.penaltiesEnabled && !this.isOverallLeader && this.lastSlotDeltaM < -3.5) {
         this.hasJumpStarted = true;
       }
       this.leaderTriggeredGreen = true;

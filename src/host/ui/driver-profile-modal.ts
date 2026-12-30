@@ -237,7 +237,7 @@ export class DriverProfileModal {
             ? `
           <div class="claim-prompt-banner">
             <div class="claim-banner-text">
-              Save your callsign, stats, and leaderboard ranks across browser sessions.
+              Set a driver tag or create an account to save laps to leaderboards and keep your stats.
             </div>
             <button class="claim-action-btn" id="claim-license-cta-btn" type="button">CREATE ACCOUNT</button>
           </div>

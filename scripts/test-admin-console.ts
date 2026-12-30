@@ -271,6 +271,51 @@ async function run(): Promise<void> {
   assert.equal(goodKey.data.account?.isDeveloper, true);
   delete process.env.ADMIN_SECRET;
 
+  // 15. Auto-generated guest tags cannot save laps; custom username without email can
+  const guestApiReject = await req(db, 'POST', '/api/laps/submit', {
+    driverTag: 'GUEST_3338',
+    circuitId: 'spa_francorchamps',
+    vehicleId: 'porsche_911_gt3_r',
+    vehicleClass: 'GT3',
+    weather: 'clear',
+    inputCategory: 'keyboard',
+    totalLapTimeMs: 138000,
+    sectorSplitsMs: makeSplits(138000),
+    topSpeedKmh: 268,
+    isLapValid: true,
+  });
+  assert.equal(guestApiReject.status, 403, 'GUEST_3338 must be rejected with 403');
+  assert.equal(guestApiReject.data?.accepted, false);
+
+  const guestDbReject = db.submitLap({
+    driverTag: 'GUEST',
+    circuitId: 'spa_francorchamps',
+    vehicleId: 'porsche_911_gt3_r',
+    vehicleClass: 'GT3',
+    weather: 'clear',
+    inputCategory: 'keyboard',
+    totalLapTimeMs: 138000,
+    sectorSplitsMs: makeSplits(138000),
+    topSpeedKmh: 268,
+    isLapValid: true,
+  });
+  assert.equal(guestDbReject.accepted, false, 'Bare GUEST tag must be rejected');
+
+  const namedUserAccept = await req(db, 'POST', '/api/laps/submit', {
+    driverTag: 'MONOHEHE',
+    circuitId: 'spa_francorchamps',
+    vehicleId: 'porsche_911_gt3_r',
+    vehicleClass: 'GT3',
+    weather: 'clear',
+    inputCategory: 'keyboard',
+    totalLapTimeMs: 138000,
+    sectorSplitsMs: makeSplits(138000),
+    topSpeedKmh: 268,
+    isLapValid: true,
+  });
+  assert.equal(namedUserAccept.status, 200, 'Custom username without email must be allowed');
+  assert.equal(namedUserAccept.data?.accepted, true);
+
   console.log('✅ ALL /ADMIN CONSOLE, SECURITY, ANTI-CHEAT & SHARED STORE TESTS PASSED');
 }
 

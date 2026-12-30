@@ -118,8 +118,8 @@ export function gridModes(model: string, track: string): GridMode[] {
   const v = VehicleRegistry.getVehicle(model);
   const modes: GridMode[] = ['off','duel','class'];
   if (track === 'spa_francorchamps') {
-    if (track === 'spa_francorchamps' && v.category === 'f1') modes.push('spa25');
-    if (['GT3','Hypercar'].includes(v.class)) modes.push('wec');
+    if (v.category === 'f1') modes.push('spa25');
+    if (['GT3','Hypercar','GTP'].includes(v.class)) modes.push('wec');
     if (['GT3','Hypercar','GTP','LMP2'].includes(v.class)) modes.push('imsa');
   }
   return modes;
@@ -139,7 +139,7 @@ const classes: Record<Division, [string,number,Rating[]]> = {
   'GTD PRO': [gt,135400,['P','G','P']], GTD: [gt,137200,['S','B','G']],
 };
 
-export function buildGrid(mode: GridMode, model: string, seed: number, wet = false): Grid {
+export function buildGrid(mode: GridMode, model: string, seed: number, wet = false, minSize = 0): Grid {
   const v = VehicleRegistry.getVehicle(model);
   const divisions: Division[] = mode === 'wec' ? ['Hypercar','LMGT3'] :
     mode === 'imsa' ? ['GTP','LMP2','GTD PRO','GTD'] : [v.category === 'f1' ? 'F1' : 'Cup'];
@@ -152,7 +152,7 @@ export function buildGrid(mode: GridMode, model: string, seed: number, wet = fal
   };
   if (mode === 'spa25') entries.push(...formulaGrid(wet));
   else for (const division of divisions) {
-    const size = sizes[division] ?? (mode === 'duel' ? 3 : mode === 'off' ? 1 : 20);
+    const size = Math.max(minSize, sizes[division] ?? (mode === 'duel' ? 3 : mode === 'off' ? 1 : 20));
     const [base, pole, ratings] = classes[division];
     const rows: Entry[] = [];
     for (let i=0; i<size; i++) {
@@ -204,29 +204,41 @@ export function buildGrid(mode: GridMode, model: string, seed: number, wet = fal
 }
 
 
-export type FieldMode = 'off' | 'class' | 'wec' | 'imsa' | 'imsaPro';
+export type FieldMode = 'off' | 'duel' | 'class' | 'spa25' | 'wec' | 'imsa' | 'imsaPro';
 export const fieldLabels: Record<FieldMode,string> = {
-  off:'Human drivers only', class:'20 cars · Single class', wec:'36 cars · WEC',
-  imsa:'61 cars · IMSA · GT3 in GTD', imsaPro:'61 cars · IMSA · GT3 in GTD PRO',
+  off:'Human drivers only',
+  duel:'Quick AI · 3 cars minimum',
+  class:'20 cars · Single class',
+  spa25:'20 cars · F1 2025 Spa',
+  wec:'36 cars · WEC (Hypercar + GT3)',
+  imsa:'61 cars · IMSA (GT3 in GTD)',
+  imsaPro:'61 cars · IMSA (GT3 in GTD PRO)',
 };
 export interface FieldDriver { peerId:string; vehicleId:string; carNumber:string }
+
+const sameClassGroup = (a: string, b: string) =>
+  a === b || ((a === 'Hypercar' || a === 'GTP') && (b === 'Hypercar' || b === 'GTP'));
 
 export function sharedGrid(mode: FieldMode, drivers: FieldDriver[], local: string, seed:number, contact:boolean) {
   if (mode==='off' || !drivers.length) return;
   const series = mode==='imsaPro' ? 'imsa' : mode;
-  const grid = buildGrid(series,drivers[0].vehicleId,seed);
   const base = VehicleRegistry.getVehicle(drivers[0].vehicleId);
+  const grid = buildGrid(series, drivers[0].vehicleId, seed, false, series === 'duel' ? Math.max(3, drivers.length + 1) : 0);
   grid.entries[grid.playerSlot].player = false;
   grid.playerSlot = -1;
   grid.contact = contact;
+  grid.limits = true;
   const numbers = new Set(drivers.map(d=>d.carNumber));
   const seats = new Map<Division,FieldDriver[]>();
   for (const driver of drivers) {
     const car = VehicleRegistry.getVehicle(driver.vehicleId);
-    if (series==='class' && car.class!==base.class) throw Error('Select cars in the same class.');
-    if (!gridModes(car.id,'spa_francorchamps').includes(series))
-      throw Error(car.name+' is not eligible for '+series.toUpperCase()+'.');
-    const division: Division = series==='class' ? grid.entries[0].division :
+    if ((series==='class' || series==='duel') && !sameClassGroup(car.class, base.class)) {
+      throw Error(`${car.name} (${car.class}) doesn't match ${base.class}. Pick cars in the same class or switch AI FIELD to WEC / IMSA.`);
+    }
+    if (!gridModes(car.id,'spa_francorchamps').includes(series)) {
+      throw Error(`${car.name} (${car.class}) is not eligible for ${series.toUpperCase()}. Switch cars or choose another AI FIELD.`);
+    }
+    const division: Division = (series==='class' || series==='duel' || series==='spa25') ? grid.entries[0].division :
       series==='wec' ? (car.class==='GT3'?'LMGT3':'Hypercar') :
       car.class==='GT3' ? (mode==='imsaPro'?'GTD PRO':'GTD') : car.class==='LMP2'?'LMP2':'GTP';
     const group = seats.get(division) ?? [];

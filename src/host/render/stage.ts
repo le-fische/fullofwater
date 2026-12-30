@@ -185,7 +185,7 @@ export class RenderStage {
     const nightBand = 1.0 - THREE.MathUtils.smoothstep(sunElev, -0.22, -0.10);
     const dayBand = THREE.MathUtils.smoothstep(sunElev, 0.14, 0.34);
 
-    const dayExp = 0.94 * (1.0 - rainIntensity * 0.08);
+    const dayExp = 1.025 * (1.0 - rainIntensity * 0.08);
     const sunsetExp = 0.88;
     const nightExp = 0.92;
     this.renderer.toneMappingExposure =
@@ -256,7 +256,9 @@ export class RenderStage {
     const perf = this.currentPreset === 'performance';
     const moved = light.target.position.distanceToSquared(this.lastShadowTarget);
     const changed = light.position.distanceToSquared(this.lastShadowLight);
-    const maxFrames = perf ? (moved < 0.01 ? 5 : 2) : this.currentPreset === 'ultra' ? 2 : 3;
+    const underLoad = this.postProcessing.budget.scale < 1;
+    const maxFrames = underLoad ? (moved < .01 ? 5 : 3)
+      : perf ? (moved < .01 ? 5 : 2) : this.currentPreset === 'ultra' ? 2 : 3;
     return (
       !light.shadow.map ||
       this.sunLight.shadow.needsUpdate ||
@@ -269,17 +271,12 @@ export class RenderStage {
     // Refresh immediately after allocation, teleports or light changes. Limit
     // reuse to a few frames even at rest so moving rivals still cast shadows.
     const light = this.sunLight;
-    const perf = this.currentPreset === 'performance';
-    const moved = light.target.position.distanceToSquared(this.lastShadowTarget);
-    const changed = light.position.distanceToSquared(this.lastShadowLight);
-    const maxFrames = perf ? (moved < .01 ? 5 : 2) : this.currentPreset === 'ultra' ? 2 : 3;
-    if (!light.shadow.map || this.sunLight.shadow.needsUpdate ||
-        ++this.shadowFrameCounter >= maxFrames || Math.max(moved, changed) > 16) {
+    if (this.willUpdateShadowThisFrame()) {
       this.sunLight.shadow.needsUpdate = true;
       this.lastShadowTarget.copy(light.target.position);
       this.lastShadowLight.copy(light.position);
       this.shadowFrameCounter = 0;
-    }
+    } else this.shadowFrameCounter++;
     this.postProcessing.render();
   }
 

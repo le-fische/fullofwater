@@ -1,0 +1,157 @@
+import { TrackLapTimer } from '../src/host/streaming/lap-timer';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { RaceCarState } from '../src/host/gameplay/race-control';
+import { CompetitionField, RaceFlagStatus } from '../src/host/gameplay/competition-field';
+import { captureField, validFrame } from '../src/host/gameplay/shared-field';
+import { buildGrid } from '../src/host/gameplay/ai-grid';
+import { buildRaceTimingSnapshot, classifiedTime, createDriverRaceTiming, mergeTimingUpdate } from '../src/host/gameplay/race-timing';
+import { computeEstimatedServiceSec, PitLaneManager } from '../src/host/gameplay/pit-manager';
+import { AiTrack } from '../src/host/gameplay/ai-track';
+import { CircuitCenterline } from '../src/host/streaming/centerline';
+import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
+import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
+import { PORSCHE_963_LMDH } from '../src/vehicles/porsche-963/p963-profile';
+import { WebRTCMultiplayerLobby } from '../src/host/net/webrtc-lobby';
+import { PoseLoss } from '../src/host/net/pose-loss';
+import { TrackMode } from '../src/common/types';
+
+const timer=new TrackLapTimer(7004,TrackMode.SPA_FRANCORCHAMPS);
+assert.equal(timer.flagSectorAt(6740),3);
+assert.equal(timer.flagSectorAt(10),1);
+
+const a=new RaceCarState();
+assert(!a.impact(1,0,1));
+assert(a.impact(-8,0,2,true));
+assert(!a.impact(-8,0,2,true));
+assert(a.front && a.engine && a.power<1 && a.drag>1);
+assert.equal(a.seconds,5);
+assert.equal(a.caution,2);
+a.tick(7,2,110,true);
+assert.equal(a.caution,0);
+a.tick(2,1,0,true);
+assert.equal(a.caution,1);
+a.tick(4,1,0,false);
+assert.equal(a.caution,0);
+a.tick(7,1,120,true,true);
+a.tick(7,1,120,true,true);
+assert.equal(a.seconds,10);
+a.yellowStep(.1,true);
+a.checkPass('slow',10,15);
+a.checkPass('driver',10,100);
+a.checkPass('driver',-10,100);
+a.yellowStep(2.1,true);
+assert(!a.checkPass('slow',-10,0));
+assert(a.checkPass('driver',-10,100));
+assert.equal(a.seconds,15);
+assert(!a.checkPass('driver',-12,100));
+assert(a.impact(0,-7,3));
+const b=new RaceCarState();
+b.unpack(a.pack());
+assert.equal(a.pack(),b.pack());
+assert(b.suspension>0 && b.puncture===1);
+b.service(false,true);
+assert.equal(b.severity,0);
+assert.equal(b.puncture,1);
+b.service(true,false);
+assert.equal(b.pack(),0);
+
+await RAPIER.init();
+const world=new RAPIER.World({x:0,y:-9.81,z:0});
+const player=new RaycastVehicle(world,RAPIER,PORSCHE_963_LMDH,{x:0,y:.5,z:0});
+const grip=player.getEffectiveWheelGripMultiplier(1);
+player.condition.impact(0,-7,2);
+assert(player.getEffectiveWheelGripMultiplier(1)<grip*.3);
+assert(player.getEffectiveWheelGripMultiplier(0)>grip*.5);
+let serviced=0;
+const mgr=new PitLaneManager({onServiceComplete:p=>{
+  player.serviceCar(p.changeTires,undefined,p.repairAndCool);
+  serviced++;
+}});
+mgr.configure('imsa','slick_medium');
+const plan=mgr.updatePlan({repairAndCool:true,repairSeconds:player.condition.repairSeconds});
+const duration=computeEstimatedServiceSec(plan);
+assert(duration>12);
+const box={carPos:new THREE.Vector3(),speedKmh:0,inPitLane:true,trackDistM:0,totalTrackLengthM:7004,
+  assignedPitBoxPos:new THREE.Vector3()};
+mgr.update(duration-1,box);
+assert(player.condition.severity>0);
+mgr.update(1,box);
+mgr.update(1,box);
+assert.equal(serviced,1);
+assert.equal(player.condition.pack(),0);
+world.free();
+
+const id='spa_francorchamps';
+const data=await loadCircuitRuntimeAssets(id);
+const track=new AiTrack(new CircuitCenterline(id,data.rawData,data.config));
+const collision=new CompetitionField();
+collision.start(track,3,buildGrid('duel','porsche_963_lmdh',3),data.features!.pitLane);
+const [trailing,leading]=collision.cars;
+for(const [car,distanceM,speedKmh] of [[trailing,800,170],[leading,804,130]] as const) {
+  car.distanceM=distanceM;
+  car.travel=car.startGap+distanceM;
+  car.speedKmh=speedKmh;
+  car.offset=0;
+}
+collision.update(0,0,1/30,20);
+assert(trailing.condition.front>0 && leading.condition.rear>0);
+assert.equal(trailing.condition.seconds,5);
+assert.equal(leading.condition.seconds,0);
+collision.update(0,0,1/30,20);
+assert.equal(collision.flagStatus,RaceFlagStatus.SECTOR_1_YELLOW);
+
+const host=new CompetitionField(),guest=new CompetitionField();
+for (const field of [host,guest]) field.start(track,3,buildGrid('duel','porsche_963_lmdh',3),data.features!.pitLane);
+const car=host.cars[0];
+car.condition.impact(-6,0,2,true);
+host.update(0,0,1/30,20);
+assert.equal(host.flagStatus,RaceFlagStatus.SECTOR_2_YELLOW);
+host.setHumanWarnings(1);
+host.update(0,0,1/30,20);
+assert.equal(host.flagStatus,RaceFlagStatus.FULL_YELLOW);
+const frame=captureField(host);
+guest.receiveField(JSON.parse(JSON.stringify(frame)));
+assert.equal(guest.flagStatus,host.flagStatus);
+assert.equal(guest.cars[0].condition.seconds,5);
+assert.equal(guest.cars[0].condition.pack(),car.condition.pack());
+assert(!validFrame({...frame,control:[[0,127,-5]]},guest));
+host.setHumanWarnings(0);
+let repaired=false;
+for(let i=0;i<30*300;i++){
+  host.update(0,0,1/30,20);
+  if(car.stops && !car.condition.severity){ repaired=true; break; }
+}
+assert(repaired,'AI never repaired a damaged car');
+assert.equal(host.flagStatus,RaceFlagStatus.GREEN);
+guest.receiveField(captureField(host));
+assert.equal(guest.cars[0].condition.pack(),0);
+assert.equal(guest.cars[0].condition.seconds,5);
+const human=(peerId:string,ms:number,seconds:number)=>{
+  const row=createDriverRaceTiming({peerId,driverTag:peerId,carNumber:'7',liveryIndex:0});
+  return mergeTimingUpdate(row,{...row,status:'finished',completedLaps:3,totalRaceTimeMs:ms,penaltySeconds:seconds});
+};
+const result=buildRaceTimingSnapshot([human('A',360000,5),human('B',363000,0)],'session','race',3,true);
+assert.equal(result.standings[0].peerId,'B');
+assert.equal(result.standings[1].gapToLeaderMs,2000);
+assert.equal(classifiedTime(result.standings[1]),365000);
+assert.equal(result.standings[1].totalRaceTimeMs,360000);
+assert.equal(classifiedTime(buildRaceTimingSnapshot(result.standings,'session','race',3,true).standings[1]),365000);
+
+const loss=new PoseLoss();
+assert.equal(loss.percent(0),undefined);
+for(let n=0;n<40;n++) if(n!==20 && n!==25) loss.observe((0xfffffff0+n)>>>0,n);
+assert.equal(loss.percent(40),5);
+loss.observe(4,41);
+loss.observe(4,42);
+assert.equal(loss.percent(43),2.5);
+assert.equal(loss.percent(4000),undefined);
+const lobby=new WebRTCMultiplayerLobby(new THREE.Scene());
+lobby.setIsHost(true);
+lobby.updateLobbyConfig({circuit:TrackMode.SPA_FRANCORCHAMPS,fieldMode:'imsa',fieldSeed:42});
+assert.equal(lobby.lobbyConfig.fieldMode,'imsa');
+lobby.updateLobbyConfig({circuit:TrackMode.NORDSCHLEIFE});
+assert.equal(lobby.lobbyConfig.fieldMode,'off');
+assert.equal(lobby.lobbyConfig.fieldSeed,undefined);
+console.log('Spa race control, penalties, damage, repairs, multiplayer state and loss telemetry passed');

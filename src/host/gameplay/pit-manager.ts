@@ -19,6 +19,7 @@ export interface PitStopPlan {
   compound: CarSetup['tireCompound'];
   refuelLiters: number; // 0 = no refuel; >0 = target liters to add/fill up to tank capacity
   repairAndCool: boolean;
+  repairSeconds?: number;
 }
 
 export interface PitPenaltyEvent {
@@ -79,7 +80,7 @@ export function computeEstimatedServiceSec(plan: PitStopPlan): number {
   const tyres = plan.changeTires ? (plan.series==='f1' ? 2.5 : plan.series==='wec' ? 14 : 10) : 0;
   const fuel = plan.series==='f1' || plan.refuelLiters<=0 ? 0 : 1.5+plan.refuelLiters/2.5;
   const work = plan.series==='wec' ? tyres+fuel : Math.max(tyres,fuel);
-  return Number((work+(plan.repairAndCool ? 2 : 0)).toFixed(1));
+  return Number((work+(plan.repairAndCool ? 2+(plan.repairSeconds ?? 0) : 0)).toFixed(1));
 }
 
 export class PitLaneManager {
@@ -316,7 +317,7 @@ export class PitLaneManager {
       if (this.pitStopRemainingSec > 0.01) {
         const p=this.servicePlan;
         const action=p.series==='wec' && p.refuelLiters>0 && this.pitStopTotalSec-this.pitStopRemainingSec<1.5+p.refuelLiters/2.5
-          ? 'FUEL' : [p.changeTires && 'TYRES', p.series!=='wec' && p.refuelLiters>0 && 'FUEL',p.repairAndCool && 'BRAKES'].filter(Boolean).join(' + ');
+          ? 'FUEL' : [p.changeTires && 'TYRES', p.series!=='wec' && p.refuelLiters>0 && 'FUEL',p.repairAndCool && 'REPAIR + COOL'].filter(Boolean).join(' + ');
         statusLabel = 'BOX '+(input.boxNumber ?? '')+' · '+action+' · '+this.pitStopRemainingSec.toFixed(1)+'s';
       } else {
         this.pitStopActive = false;

@@ -1,5 +1,6 @@
 import { ScreenLightingPass } from './screen-lighting';
 import * as THREE from 'three';
+import { SceneBudget } from './scene-budget';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { BloomPass } from './bloom';
@@ -59,10 +60,13 @@ export const CINEMATIC_GRADE_SHADER = {
       vec4 baseSample = texture2D(tDiffuse, vUv);
       vec3 hdr = baseSample.rgb;
 
-      if (blurAmount > 0.0002) {
+      float depth = texture2D(tDepth,vUv).r;
+      float eyeZ = uClip.x / (1. - depth * uClip.y);
+      // The dashboard and steering wheel move with the camera.
+      if (blurAmount > 0.0002 && eyeZ > 1.8) {
         vec2 dir = radialDist > 0.0001 ? toCenter / radialDist : vec2(0.0);
         vec3 accum = hdr;
-        const int SAMPLES = 7;
+        const int SAMPLES = 5;
         for (int i = 1; i <= SAMPLES; i++) {
           float t = float(i) / float(SAMPLES);
           vec2 sampleUv = clamp(vUv - dir * (blurAmount * t), vec2(0.001), vec2(0.999));
@@ -72,8 +76,6 @@ export const CINEMATIC_GRADE_SHADER = {
       }
 
       vec4 light = texture2D(tLighting,vUv);
-      float depth = texture2D(tDepth,vUv).r;
-      float eyeZ = uClip.x / (1. - depth * uClip.y);
       float confidence = 1. - smoothstep(.035,.16,abs(light.a-eyeZ)/max(.1,eyeZ));
       hdr = max(hdr + light.rgb * confidence, vec3(0.));
       hdr += texture2D(tBloom,vUv).rgb * uBloomStrength;
@@ -173,11 +175,26 @@ export class PostProcessingPipeline {
     this.applyPreset(initialPreset);
   }
 
+  readonly budget=new SceneBudget();
+
+  // Allocate at the crowded start size during loading. Sustained spare
+  // capacity lets the normal controller restore full resolution.
+  prepareFullGrid() {
+    if (this.currentPreset !== 'ultra') return;
+    this.budget.scale = .88;
+    this.resizeTargets();
+  }
+
+  updateBudget(ms:number,spaGrid:boolean,dense:boolean) {
+    if(this.budget.update(ms,spaGrid && this.currentPreset==='ultra',dense)) this.resizeTargets();
+  }
+
   private resizeTargets(): void {
+    const ratio=Math.max(.7,this.pixelRatio*this.budget.scale);
     // Match WebGLRenderer's integer drawing buffer, including fractional DPR.
     this.composer.setSize(
-      Math.max(1, Math.floor(this.width * this.pixelRatio)),
-      Math.max(1, Math.floor(this.height * this.pixelRatio))
+      Math.max(1, Math.floor(this.width * ratio)),
+      Math.max(1, Math.floor(this.height * ratio))
     );
   }
 
@@ -233,6 +250,7 @@ export class PostProcessingPipeline {
   }
 
   public applyPreset(preset: GraphicsQualityPreset): void {
+    if (this.budget.update(0,false,false)) this.resizeTargets();
     this.currentPreset = preset;
     const config = getGraphicsPresetConfig(preset);
     const isWebGL2 = Boolean(this.renderer.capabilities?.isWebGL2);

@@ -92,7 +92,7 @@ export interface MainMenuOptions {
   onPaddockReadyToggle?: () => boolean;
   onPaddockStartQuali?: () => void;
   onPaddockStartRace?: () => void;
-  onPaddockCustomization?: (cust: { liveryIndex: number; carNumber: string; driverTag: string }) => void;
+  onPaddockCustomization?: (cust: { liveryIndex: number; carNumber: string; driverTag: string; vehicleId?: string }) => void;
   onOpenLobbySettings?: () => void;
 }
 
@@ -154,6 +154,7 @@ export class MainMenu {
   private paddockIsHost = false;
   private paddockIsLocalReady = false;
   private paddockRoster: PaddockRosterEntry[] = [];
+  private paddockNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   private selectedTrack: TrackMode = TrackMode.SPA_FRANCORCHAMPS;
   private trackViewMode: 'gallery' | 'inspect' = 'gallery';
@@ -174,7 +175,7 @@ export class MainMenu {
   private aiSeed = 25;
   private rotateDrivers = false;
   private contact = true;
-  private limits = false;
+  private limits = true;
   private aiSeat?: number;
 
   private selectedGrid(): Grid | undefined {
@@ -217,7 +218,7 @@ export class MainMenu {
       ${endurance ? ' Bronze / Silver / Gold / Platinum ratings. Driver changes use whole laps.' : ''}</p>
       <div class="grid-rules">
       <label><input type="checkbox" id="ai-contact" ${grid.contact?'checked':''}> Car-to-car contact</label>
-      <label><input type="checkbox" id="ai-limits" ${grid.limits?'checked':''}> Track limits · 3 strikes, 5s half throttle on straights</label>
+      <label><input type="checkbox" id="ai-limits" ${grid.limits?'checked':''}> Track limits · 3 strikes, +5s race time</label>
       ${endurance?`<label class="ai-swap"><input type="checkbox" id="ai-swap" ${grid.rotate?'checked':''} ${this.selectedLapCount<3?'disabled':''}> Rotate AI drivers · 3+ laps</label>`:''}
       </div><table><thead><tr><th>Grid</th><th>Class</th><th>Team</th><th>Drivers in order</th><th>${historical?'Session':'Class gap'}</th></tr></thead><tbody>
       ${grid.entries.map((e,i)=>{
@@ -939,6 +940,67 @@ export class MainMenu {
       publicButton.classList.toggle('is-active', !!config.isPublic);
       publicButton.textContent = config.isPublic ? 'PUBLIC' : 'PRIVATE';
     }
+    const fieldSel = this.rootElement.querySelector('#paddock-field-mode') as HTMLSelectElement | null;
+    if (fieldSel) fieldSel.value = config.fieldMode ?? 'off';
+    const startSel = this.rootElement.querySelector('#paddock-start-format') as HTMLSelectElement | null;
+    if (startSel) startSel.value = config.startPreference ?? 'auto';
+    const readonlyMeta = this.rootElement.querySelector('.paddock-readonly-meta');
+    if (readonlyMeta) {
+      readonlyMeta.innerHTML = `${escapeHtml(getTrackContent(config.circuit).name)} &bull; ${config.lapCount} LAPS &bull; ${escapeHtml(fieldLabels[config.fieldMode ?? 'off'])} &bull; ${escapeHtml((config.startPreference ?? 'auto').toUpperCase())} START &bull; ${config.collisionEnabled ? 'CONTACT' : 'GHOST'} &bull; ${config.isPublic ? 'PUBLIC' : 'PRIVATE'}`;
+    }
+  }
+
+  public showPaddockNotice(message: string, isError = true): void {
+    if (this.viewMode !== 'paddock') return;
+    const banner = this.rootElement.querySelector('#paddock-notice-banner') as HTMLElement | null;
+    if (!banner) return;
+    if (this.paddockNoticeTimer) {
+      clearTimeout(this.paddockNoticeTimer);
+      this.paddockNoticeTimer = null;
+    }
+    banner.textContent = message;
+    banner.classList.toggle('is-error', isError);
+    banner.hidden = false;
+    this.paddockNoticeTimer = setTimeout(() => {
+      banner.hidden = true;
+      this.paddockNoticeTimer = null;
+    }, 6000);
+  }
+
+  private clearPaddockNotice(): void {
+    if (this.paddockNoticeTimer) {
+      clearTimeout(this.paddockNoticeTimer);
+      this.paddockNoticeTimer = null;
+    }
+    const banner = this.rootElement.querySelector('#paddock-notice-banner') as HTMLElement | null;
+    if (banner) banner.hidden = true;
+  }
+
+  private renderPaddockVehicleOptions(selectedId: string): string {
+    const classOrder = ['Hypercar', 'GTP', 'LMP2', 'LMP3', 'GT3', 'GT4', 'Formula 1'];
+    const available = this.getAvailableCars();
+    const groups = new Map<string, typeof available>();
+    for (const car of available) {
+      const list = groups.get(car.class) ?? [];
+      list.push(car);
+      groups.set(car.class, list);
+    }
+    const orderedKeys = [
+      ...classOrder.filter((k) => groups.has(k)),
+      ...[...groups.keys()].filter((k) => !classOrder.includes(k)),
+    ];
+    return orderedKeys
+      .map((cls) => {
+        const cars = groups.get(cls)!;
+        const opts = cars
+          .map(
+            (car) =>
+              `<option value="${escapeHtml(car.id)}" ${car.id === selectedId ? 'selected' : ''}>${escapeHtml(car.name)}</option>`
+          )
+          .join('');
+        return `<optgroup label="${escapeHtml(cls.toUpperCase())}">${opts}</optgroup>`;
+      })
+      .join('');
   }
 
   private getReadyStatusSummary(): string {
@@ -2219,6 +2281,7 @@ export class MainMenu {
     return this.paddockRoster
       .map((driver) => {
         const liv = PRESET_LIVERIES[driver.liveryIndex] || PRESET_LIVERIES[0];
+        const car = getCarContent(driver.vehicleId || this.selectedCarId);
         let pillLabel = 'SYNC';
         let pillClass = '';
         if (driver.transportMode === 'local') {
@@ -2237,6 +2300,7 @@ export class MainMenu {
               <span class="driver-num-badge">#${escapeHtml(driver.carNumber)}</span>
               <span class="driver-name-text">${escapeHtml(driver.driverTag)}</span>
               ${driver.isHost ? '<span class="driver-crown-tag">HOST</span>' : ''}
+              <span class="driver-car-chip">${escapeHtml(car.shortName)} &middot; ${escapeHtml(car.class)}</span>
             </div>
             <div class="driver-card-right">
               <span class="driver-ping-pill ${pillClass}">${pillLabel}</span>
@@ -2252,10 +2316,11 @@ export class MainMenu {
 
   private renderPaddock(): void {
     const activeLivery = PRESET_LIVERIES[this.selectedLiveryIndex] || PRESET_LIVERIES[0];
+    const activeCar = getCarContent(this.selectedCarId);
     const currentTag = this.options.driverManager?.getDriverTag() || 'GUEST';
     const lobbyCfg = this.options.getLobbyConfig?.() ?? {
       roomCode: this.paddockRoomCode,
-      circuit: TrackMode.NORDSCHLEIFE,
+      circuit: TrackMode.SPA_FRANCORCHAMPS,
       lapCount: 3,
       maxDrivers: 10,
       sessionStage: 'paddock',
@@ -2310,18 +2375,26 @@ export class MainMenu {
 
             <section class="studio-group">
               <div class="studio-group-head">
+                <span>VEHICLE</span>
+                <span id="paddock-car-class-badge" class="studio-livery-label">${escapeHtml(activeCar.class.toUpperCase())}</span>
+              </div>
+              <div class="paddock-car-row">
+                <button id="paddock-car-prev" class="paddock-car-nav-btn" type="button" title="Previous car" aria-label="Previous car">&lsaquo;</button>
+                <select id="paddock-car-select" class="paddock-select" aria-label="Select vehicle">
+                  ${this.renderPaddockVehicleOptions(activeCar.id)}
+                </select>
+                <button id="paddock-car-next" class="paddock-car-nav-btn" type="button" title="Next car" aria-label="Next car">&rsaquo;</button>
+              </div>
+            </section>
+
+            <section class="studio-group">
+              <div class="studio-group-head">
                 <span>LIVERY</span>
                 <span id="menu-active-livery-name" class="studio-livery-label">${activeLivery.name}</span>
               </div>
               <div class="studio-livery-row">
-                <div class="studio-swatches"${getCompatibleLiveryIndices(
-                  (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).id,
-                  (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).class
-                ).length <= 1 ? ' style="display:none"' : ''}>
-                  ${this.renderCompatibleSwatchesMarkup(
-                    (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).id,
-                    (CAR_CONTENT[this.carPreviewIndex]?.status === 'available' ? CAR_CONTENT[this.carPreviewIndex] : getCarContent(this.selectedCarId)).class
-                  )}
+                <div class="studio-swatches"${getCompatibleLiveryIndices(activeCar.id, activeCar.class).length <= 1 ? ' style="display:none"' : ''}>
+                  ${this.renderCompatibleSwatchesMarkup(activeCar.id, activeCar.class)}
                 </div>
                 <div class="studio-number-box">
                   <span>#</span>
@@ -2409,6 +2482,7 @@ export class MainMenu {
       </div>
 
       <div class="paddock-action-cluster">
+        <div id="paddock-notice-banner" class="paddock-notice-banner" role="alert" hidden></div>
         <div id="paddock-ready-status-banner" class="paddock-ready-status-banner">
           ${this.getReadyStatusSummary()}
         </div>
@@ -2528,6 +2602,7 @@ export class MainMenu {
         liveryIndex: this.selectedLiveryIndex,
         carNumber: this.selectedCarNumber,
         driverTag: raw,
+        vehicleId: this.selectedCarId,
       });
       if (feedbackEl) {
         feedbackEl.textContent = 'SAVED';
@@ -2546,6 +2621,43 @@ export class MainMenu {
     });
     tagInput?.addEventListener('keyup', (e) => e.stopPropagation());
 
+    const selectPaddockVehicle = (vehicleId: string) => {
+      const car = getCarContent(vehicleId);
+      if (!car || car.status !== 'available') return;
+      this.selectedCarId = car.id;
+      this.backdropCarId = car.id;
+      const previewIdx = CAR_CONTENT.findIndex((c) => c.id === car.id);
+      if (previewIdx >= 0) this.carPreviewIndex = previewIdx;
+      this.ensureCompatibleLiveryForVehicle(car.id);
+      this.updateCarSetupUI(car.id);
+      const carSel = this.rootElement.querySelector('#paddock-car-select') as HTMLSelectElement | null;
+      if (carSel) carSel.value = car.id;
+      const classBadge = this.rootElement.querySelector('#paddock-car-class-badge');
+      if (classBadge) classBadge.textContent = car.class.toUpperCase();
+      this.clearPaddockNotice();
+      this.options.onCarChanged?.(car.id);
+      this.options.onPaddockCustomization?.({
+        liveryIndex: this.selectedLiveryIndex,
+        carNumber: this.selectedCarNumber,
+        driverTag: this.options.driverManager?.getDriverTag() || 'RACER',
+        vehicleId: car.id,
+      });
+    };
+
+    const paddockCarSel = this.rootElement.querySelector('#paddock-car-select') as HTMLSelectElement | null;
+    paddockCarSel?.addEventListener('change', () => {
+      selectPaddockVehicle(paddockCarSel.value);
+    });
+    const stepPaddockVehicle = (delta: number) => {
+      const available = this.getAvailableCars();
+      if (available.length === 0) return;
+      const curIdx = Math.max(0, available.findIndex((c) => c.id === this.selectedCarId));
+      const next = available[(curIdx + delta + available.length) % available.length];
+      selectPaddockVehicle(next.id);
+    };
+    this.rootElement.querySelector('#paddock-car-prev')?.addEventListener('click', () => stepPaddockVehicle(-1));
+    this.rootElement.querySelector('#paddock-car-next')?.addEventListener('click', () => stepPaddockVehicle(1));
+
     const swatches = this.rootElement.querySelectorAll('.livery-swatch-btn');
     swatches.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2555,6 +2667,7 @@ export class MainMenu {
           liveryIndex: this.selectedLiveryIndex,
           carNumber: this.selectedCarNumber,
           driverTag: this.options.driverManager?.getDriverTag() || 'RACER',
+          vehicleId: this.selectedCarId,
         });
       });
     });
@@ -2575,6 +2688,7 @@ export class MainMenu {
           liveryIndex: this.selectedLiveryIndex,
           carNumber: this.selectedCarNumber,
           driverTag: this.options.driverManager?.getDriverTag() || 'RACER',
+          vehicleId: this.selectedCarId,
         });
       });
     }

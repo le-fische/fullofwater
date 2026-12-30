@@ -30,9 +30,8 @@ for (let i=0;i<3;i++) {
   limits.tick(1,2,false);
 }
 assert.equal(limits.remaining,5);
-assert.equal(limits.throttle(1,1,false),1);
-assert.equal(limits.throttle(1,1,true),.5);
-assert.equal(limits.remaining,4);
+limits.tick(10,-1,false);
+assert.equal(limits.remaining,5,'time penalties stay on the result');
 assert(tyreWear(200,2,135,1,false,0)>tyreWear(200,2,85,1,false,0));
 assert(tyreWear(200,2,85,1,true,0)>tyreWear(200,2,85,1,true,.7));
 assert(wearGrip(.9)<wearGrip(.3));

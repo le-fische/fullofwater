@@ -11,7 +11,7 @@
     "test:phase4": "tsx scripts/test-phase4.ts",
     "test:graphics": "tsx scripts/test-render-quality.ts",
     "test:spa": "node --import tsx scripts/test-spa-pit-surface.ts && node --import tsx scripts/test-spa-realism.ts && node --import tsx scripts/test-spa-sweeps.ts",
-    "test:ai": "node --import tsx scripts/test-ai.ts && node --import tsx scripts/test-racecraft.ts && node --import tsx scripts/test-solo-race.ts && node --import tsx scripts/test-spa-stops.ts && node --import tsx scripts/test-spa-shared-traffic.ts",
+    "test:ai": "node --import tsx scripts/test-ai.ts && node --import tsx scripts/test-racecraft.ts && node --import tsx scripts/test-solo-race.ts && node --import tsx scripts/test-spa-stops.ts && node --import tsx scripts/test-spa-shared-traffic.ts && node --import tsx scripts/test-race-control.ts",
     "test:phase5": "tsx scripts/test-phase5.ts",
     "test:phase5b": "tsx scripts/test-phase5b.ts",
     "test:phase5c": "tsx scripts/test-phase5c.ts",

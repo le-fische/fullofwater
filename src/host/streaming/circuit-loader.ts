@@ -74,7 +74,10 @@ function buildProvingGroundCenterlineData(): RawCenterlineData {
 
 declare global {
   interface ImportMeta {
-    readonly glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+    readonly glob: {
+      (pattern:string): Record<string, () => Promise<unknown>>;
+      <T>(pattern:string,options:{eager:true;query:string;import:string}):Record<string,T>;
+    };
   }
 }
 

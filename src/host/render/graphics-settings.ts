@@ -68,7 +68,7 @@ export const QUALITY_PRESET_PROFILES = {
     motionBlurScale: 0.0,
     csmCascades: 1,
     shadowMapSize: 512,
-    pmremEnabled: false,
+    pmremEnabled: true,
     maxFloodlights: 1,
   },
 } as const satisfies Readonly<Record<GraphicsQualityPreset, QualityPresetProfile>>;

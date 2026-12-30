@@ -133,7 +133,7 @@ export function racecraft(
   }
 
   // Active corner & straight hazard avoidance for slow, braking, or stalled cars (player or AI).
-  const isHazard = green && car.travel > 35 && frontInLane && aheadInLane > 3.5 && aheadInLane < 48 && (
+  const isHazard = car.travel > 35 && frontInLane && (green || frontInLane.speedKmh<35) && aheadInLane > 3.5 && aheadInLane < 48 && (
     frontInLane.speedKmh < Math.min(58, node.speed * 3.6 * 0.58) ||
     closing > 14 ||
     (closing > 5 && aheadInLane < 34) ||

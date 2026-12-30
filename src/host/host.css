@@ -10188,7 +10188,8 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 
 /* Race director and compact class timing */
 #race-blue-flag {
-  position:fixed; top:22%; left:50%; transform:translateX(-50%); z-index:36;
+  max-width: min(92vw, 760px); text-align: center;
+  position:fixed; top:112px; left:50%; transform:translateX(-50%); z-index:36;
   background:#081426ed; border:1px solid #359bff; border-radius:5px;
   box-shadow:0 6px 24px #00153280; overflow:hidden; color:white;
   font:800 12px/32px var(--premium-mono); letter-spacing:.07em; pointer-events:none;
@@ -10255,6 +10256,8 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   .session-stage-shell .conditions-block { gap:5px }
   .session-stage-shell .race-venue { display:none }
 }
+#race-blue-flag.caution:not([hidden]) ~ #hud-race-start-overlay { display:none !important }
+#race-blue-flag:not([hidden]) ~ #hud-perf-overlay { top:auto !important; bottom:64px }
 #race-blue-flag.penalty { border-color:#ffa73c }
 #race-blue-flag.penalty strong { background:#ffab3b; color:#15100b }
 .grid-rules { display:flex; flex-wrap:wrap; gap:10px 22px; padding:10px; background:#1c2533; align-items:center; margin:10px 0 }
@@ -10446,7 +10449,7 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 }
 
 .hud-top-right.hud-minimal {
-  top: 16px;
+  top: 52px;
   right: 20px;
   width: 214px;
 }
@@ -11343,6 +11346,75 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   font-size: 9.5px;
 }
 
+/* Paddock Vehicle Selector, Roster Car Chip & Session Notice */
+.paddock-car-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.paddock-car-row .paddock-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.paddock-car-nav-btn {
+  width: 28px;
+  height: 30px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.72);
+  color: #e2e8f0;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.paddock-car-nav-btn:hover {
+  border-color: rgba(210, 255, 0, 0.72);
+  color: #d2ff00;
+  background: rgba(210, 255, 0, 0.10);
+}
+
+.driver-car-chip {
+  font-family: var(--premium-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #cbd5e1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  white-space: nowrap;
+}
+
+.paddock-notice-banner {
+  padding: 7px 11px;
+  border-radius: 6px;
+  font-family: var(--premium-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+  color: #fef08a;
+  background: rgba(120, 53, 15, 0.65);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  max-width: 420px;
+  text-align: right;
+}
+
+.paddock-notice-banner.is-error {
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.72);
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
 .mp-floating-drawer {
   width: min(440px, 92vw) !important;
   max-height: 82dvh;
@@ -11955,6 +12027,57 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   .lb-track-hero {
     flex-wrap: wrap;
   }
+}
+
+/* Always-visible CS2-style FPS / Frametime / Ping Telemetry */
+.cs2-telemetry-hud {
+  position: fixed;
+  top: 8px;
+  right: 18px;
+  z-index: 95;
+  pointer-events: none;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  padding: 3px 7px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.36);
+  font-family: var(--premium-mono, 'JetBrains Mono', 'SF Mono', 'Consolas', monospace);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.96), 0 0 6px rgba(0, 0, 0, 0.72);
+}
+
+.cs2-telem-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.cs2-telem-net {
+  gap: 9px;
+}
+
+.cs2-telem-sep {
+  color: rgba(94, 242, 132, 0.75);
+}
+
+.cs2-telem-val.is-ok {
+  color: #5ef284;
+}
+
+.cs2-telem-val.is-warn {
+  color: #facc15;
+}
+
+.cs2-telem-val.is-bad {
+  color: #f87171;
 }
 
 @media (prefers-reduced-motion: reduce) {

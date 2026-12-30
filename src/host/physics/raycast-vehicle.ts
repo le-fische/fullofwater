@@ -1,3 +1,4 @@
+import { RaceCarState } from '../gameplay/race-control';
 import { compoundFactors, fuelFlow, tyreWear, wearGrip } from './race-consumables';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CarProfile, CarSetup, SteeringInputMode, VehicleTelemetry } from '../../common/types';
@@ -43,6 +44,7 @@ export interface WheelState {
 }
 
 export class RaycastVehicle {
+  readonly condition=new RaceCarState();
   public chassisBody: RAPIER.RigidBody;
   public chassisCollider: RAPIER.Collider;
   public profile: CarProfile;
@@ -477,6 +479,7 @@ export class RaycastVehicle {
    * Pit stop service: fits fresh tires (0% wear), resets brake temps, and refuels to target load.
    */
   public serviceCar(freshTires = true, targetFuelLiters?: number, coolBrakes = true): void {
+    this.condition.service(freshTires,coolBrakes);
     if (freshTires) {
       for (const w of this.wheels) {
         w.slipEnergyJ = 0;
@@ -516,7 +519,8 @@ export class RaycastVehicle {
           : 26.5;
     const psiDelta = hotPsi - optimalPsi;
     const pressurePenalty = clamp(1.0 - 0.0045 * psiDelta * psiDelta, 0.90, 1.0);
-    return gripScale * wearPenalty * pressurePenalty;
+    return gripScale * wearPenalty * pressurePenalty * (1-.32*this.condition.suspension) *
+      (this.condition.puncture===wheelIndex ? .25 : 1);
   }
 
   /**
@@ -598,6 +602,8 @@ export class RaycastVehicle {
     // 1. Process driver assists & pedal ramps with Counter-Steer Assist
     let { throttle, brake } = this.assists.processPedalRamps(dt, rawThrottleInput, rawBrakeInput);
     const outOfFuel = this.consumablesEnabled && this.fuelLiters <= 0;
+    throttle *= this.condition.power;
+    if (this.condition.puncture>=0) throttle*=clamp((110-this.currentSpeedKmh)/25,0,1);
     if (outOfFuel) throttle = 0;
     this.lastBrakeInput = brake;
 
@@ -737,7 +743,11 @@ export class RaycastVehicle {
       frontHeightMm: liveFrontHeightMm,
       rearHeightMm: liveRearHeightMm,
     }, f1Out?.activeAero);
-    this.lastAeroBalanceFrontPct = Number((aero.aeroBalanceFront * 100).toFixed(1));
+    aero.downforceFrontN*=1-.55*this.condition.front;
+    aero.downforceRearN*=1-.60*this.condition.rear;
+    aero.dragForceN*=this.condition.drag;
+    const downforce=aero.downforceFrontN+aero.downforceRearN;
+    this.lastAeroBalanceFrontPct = Math.round(1000*(downforce>1 ? aero.downforceFrontN/downforce : aero.aeroBalanceFront))/10;
     const hpFrontWorld = {
       x: chassisPos.x + fwdX * this.frontZ,
       y: chassisPos.y + fwdY * this.frontZ,

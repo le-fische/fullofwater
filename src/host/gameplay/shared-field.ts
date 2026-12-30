@@ -1,4 +1,5 @@
-import type { CompetitionField, QualiPhase } from './competition-field';
+import { validDamage } from './race-control';
+import type { CompetitionField, QualiPhase, RaceFlagStatus } from './competition-field';
 
 // Ordered by AI slot, never by track position. Distances in centimetres,
 // angles in milliradians, elapsed times in milliseconds. One host per race.
@@ -8,6 +9,8 @@ export interface FieldFrame {
   ms: number;
   rows: number[][];
   formation?: boolean;
+  flag?: RaceFlagStatus;
+  control?: number[][];
   greenCm?: number[];
   incident?: CompetitionField['lastIncident'];
 }
@@ -41,8 +44,15 @@ export function decodeQualiPhase(code: number): { inGarage: boolean; qualiPhase?
 
 export function captureField(field: CompetitionField): FieldFrame {
   const ms = (s:number|null)=>s===null ? -1 : Math.round(s*1000);
+  const control:number[][]=[];
+  field.cars.forEach((car,i)=>{
+    const code=car.condition.pack();
+    if (code || car.condition.seconds) control.push([i,code,car.condition.seconds]);
+  });
   return {
     ms:ms(field.elapsed),
+    flag:field.flagStatus,
+    control:control.length ? control : undefined,
     formation:field.rollingFormationActive,
     greenCm:field.startFormat==='rolling_3lights' && !field.rollingFormationActive &&
       field.cars.some(c=>c.travel-(c.greenTravel ?? 0)<125)
@@ -58,6 +68,10 @@ export function captureField(field: CompetitionField): FieldFrame {
 }
 
 export function validFrame(frame: FieldFrame, field: CompetitionField) {
+  if (frame.flag!==undefined && (typeof frame.flag!=='string' || !/^(GREEN|FULL_YELLOW|RED|SECTOR_([1-9]|10)_YELLOW)$/.test(frame.flag))) return false;
+  if (frame.control!==undefined && (!Array.isArray(frame.control) || frame.control.length>field.cars.length ||
+      !frame.control.every(r=>Array.isArray(r) && r.length===3 && r.every(Number.isSafeInteger) &&
+        r[0]>=0 && r[0]<field.cars.length && validDamage(r[1]) && r[2]>=0 && r[2]<=3600))) return false;
   if (frame.formation!==undefined && typeof frame.formation!=='boolean') return false;
   if (frame.greenCm!==undefined && (!Array.isArray(frame.greenCm) || frame.greenCm.length!==field.cars.length ||
       !frame.greenCm.every(x=>Number.isSafeInteger(x) && x>=0 && x<1e9))) return false;

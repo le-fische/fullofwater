@@ -1,3 +1,4 @@
+import { bakeSpaSurface } from './spa-surface';
 import { FoliageCells } from './foliage-lod';
 import { compactStaticGeometry, splitRoadStrips, prepareRoadLod, updateRoadLod } from '../render/compact-geometry';
 import * as THREE from 'three';
@@ -103,8 +104,9 @@ function createTrackDetailTexture(kerbPalette?: KerbPalette): THREE.Texture {
       const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
       const rand = s - Math.floor(s);
       const n1 = (rand - 0.5) * 26;
-      const n2 = Math.sin(x * 0.22) * Math.cos(y * 0.16) * 10;
-      const groove = Math.sin(x * 0.55) * 6;
+      // Avoid a visible checkerboard when the two-metre kerb atlas repeats.
+      const n2 = (u>.33 && u<.67) ? 0 : Math.sin(x * .22)*Math.cos(y * .16)*10;
+      const groove = Math.sin(x * 0.55) * 1.5;
       const lumMod = Math.min(250, Math.max(195, Math.round(228 + n1 + n2 + groove)));
 
       let r = lumMod;
@@ -351,6 +353,11 @@ export class NordschleifeChunkStreamer {
     const detailMap = createTrackDetailTexture(this.features?.kerbPalette);
     const normalMap = createTrackNormalTexture(this.centerline.circuitId);
     const roughnessMap = createTrackRoughnessTexture(this.centerline.circuitId);
+    if(this.centerline.circuitId==='spa_francorchamps') {
+      // Keep painted edges crisp. Micrograin and roughness need fewer taps.
+      normalMap.anisotropy=4;
+      roughnessMap.anisotropy=2;
+    }
     this.trackTextures.push(detailMap, normalMap, roughnessMap);
 
     this.trackMaterial = new THREE.MeshStandardMaterial({
@@ -364,19 +371,33 @@ export class NordschleifeChunkStreamer {
       envMapIntensity: 0.38,
       side: THREE.DoubleSide,
     });
+    const spa=this.centerline.circuitId==='spa_francorchamps';
+    if (spa) this.trackMaterial.defines={...this.trackMaterial.defines, SPA_SURFACE:1};
     applyEifelAtmosphericFog(
       this.trackMaterial,
       (shader) => {
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nvarying vec2 vTrackWeatherUv;')
+          .replace('#include <common>', `#include <common>
+varying vec2 vTrackWeatherUv;
+#ifdef SPA_SURFACE
+attribute float aWheelPath;
+varying float vWheelPath;
+#endif`)
           .replace(
             '#include <uv_vertex>',
-            '#include <uv_vertex>\nvTrackWeatherUv = uv;'
+            `#include <uv_vertex>
+vTrackWeatherUv = uv;
+#ifdef SPA_SURFACE
+vWheelPath = aWheelPath / 2048.;
+#endif`
           );
         shader.fragmentShader = shader.fragmentShader
           .replace(
             '#include <common>',
             `#include <common>
+#ifdef SPA_SURFACE
+varying float vWheelPath;
+#endif
 uniform float uTrackAmbientWetness;
 uniform float uTrackGrooveWetness;
 uniform float uRainIntensityGlobal;
@@ -405,6 +426,16 @@ float trackPuddleNoise(vec2 p) {
 float twU = fract(vTrackWeatherUv.x);
 float twAsphaltMask = smoothstep(0.30, 0.34, twU) * (1.0 - smoothstep(0.66, 0.70, twU));
 float twGrooveMask = smoothstep(0.36, 0.43, twU) * (1.0 - smoothstep(0.57, 0.64, twU));
+#ifdef SPA_SURFACE
+float wheel = abs(vWheelPath);
+twGrooveMask = 1. - smoothstep(1.25,2.65,wheel);
+float wheelWear = 1. - smoothstep(.08,.56,abs(wheel-.86));
+float edgeDist = abs(twU-.5);
+if (edgeDist>.20 && edgeDist<.264) {
+  float scuff = texture2D(normalMap,vEifelWorldPos.xz*.19).g;
+  diffuseColor.rgb *= .76+.31*scuff+.11*smoothstep(.205,.24,edgeDist);
+}
+#endif
 float twLocalWet = mix(uTrackAmbientWetness, uTrackGrooveWetness, twGrooveMask);
 if (twAsphaltMask > 0.01) {
   // World coordinates keep patches continuous at chunk and UV boundaries.
@@ -412,9 +443,16 @@ if (twAsphaltMask > 0.01) {
   float stone = trackPuddleNoise(road * 7.5);
   float grit = texture2D(normalMap,road*.56).r - .5;
   float tarPatch = trackPuddleNoise(road * .48);
+#ifdef SPA_SURFACE
+  float grain = .31*(tarPatch-.5)+.32*(stone-.5)+.33*grit;
+  float stain = smoothstep(.58,.78,tarPatch);
+  float rubber = (.13*wheelWear+.12*twGrooveMask)*(.74+stone*.48);
+  diffuseColor.rgb *= mix(1.,1.24+grain-.10*stain-rubber,smoothstep(.332,.36,min(twU,1.-twU)));
+#else
   float groove = abs(twU-.5)*13. - .94;
   float wear = exp(-groove*groove);
   diffuseColor.rgb *= mix(1., .97 + .22*(tarPatch-.5) + .29*(stone-.5) + .88*grit - .11*wear, twAsphaltMask);
+#endif
 }
 if ((twU > .18 && twU < .23) || (twU > .77 && twU < .82)) {
   vec2 verge = vEifelWorldPos.xz;
@@ -431,6 +469,9 @@ if (twAsphaltMask > 0.01 && twLocalWet > 0.01) {
           .replace(
             '#include <roughnessmap_fragment>',
             `#include <roughnessmap_fragment>
+#ifdef SPA_SURFACE
+roughnessFactor = mix(roughnessFactor,.76-.16*twGrooveMask-.07*wheelWear,twAsphaltMask*.76);
+#endif
 float puddleMask = 0.;
 if (twAsphaltMask > 0.01 && twLocalWet > 0.02) {
   float pn = trackPuddleNoise(vEifelWorldPos.xz * 0.085) * 0.65 + trackPuddleNoise(vEifelWorldPos.xz * 0.24) * 0.35;
@@ -732,6 +773,35 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
     data: ChunkGeometryData,
     enabledInitially: boolean
   ): ActiveChunk {
+    // Dense 3D circuit foliage (InstancedMesh)
+    let surfaceBaked=false;
+    let foliageMesh: FoliageCells | undefined;
+    try {
+      const source = ForestFoliage.createChunkFoliage(
+        this.centerline.samples,
+        startIdx,
+        endIdx,
+        index,
+        {
+          circuitId: this.centerline.circuitId,
+          config: this.config,
+          dem: this.dem,
+          features: this.features,
+          sampleGroundY: this.sampleGroundY,
+        }
+      );
+      if(this.centerline.circuitId==='spa_francorchamps') {
+        bakeSpaSurface(data.visualGeometry,this.centerline.totalLengthM,source,this.features?.bridges);
+        surfaceBaked=true;
+      }
+      foliageMesh = new FoliageCells(source);
+      foliageMesh.setPreset(this.graphicsPreset);
+    } catch (err) {
+      console.warn(`[ChunkStreamer] Foliage creation skipped for chunk ${index}:`, err);
+    }
+
+    if (!surfaceBaked && this.centerline.circuitId==='spa_francorchamps')
+      bakeSpaSurface(data.visualGeometry,this.centerline.totalLengthM,undefined,this.features?.bridges);
     // Visual mesh
     compactStaticGeometry(data.visualGeometry);
     const strips = splitRoadStrips(data.visualGeometry);
@@ -754,28 +824,6 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
     visualMesh.receiveShadow = true;
     visualMesh.castShadow = false; // Optimize shadow map draw calls
 
-    // Dense 3D circuit foliage (InstancedMesh)
-    let foliageMesh: FoliageCells | undefined;
-    try {
-      const source = ForestFoliage.createChunkFoliage(
-        this.centerline.samples,
-        startIdx,
-        endIdx,
-        index,
-        {
-          circuitId: this.centerline.circuitId,
-          config: this.config,
-          dem: this.dem,
-          features: this.features,
-          sampleGroundY: this.sampleGroundY,
-        }
-      );
-      foliageMesh = new FoliageCells(source);
-      foliageMesh.setPreset(this.graphicsPreset);
-    } catch (err) {
-      console.warn(`[ChunkStreamer] Foliage creation skipped for chunk ${index}:`, err);
-    }
-
     // Rapier Collision trimesh
     const colliderDesc = this.rapier.ColliderDesc.trimesh(
       data.collisionVertices,
@@ -796,9 +844,9 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
     };
   }
 
-  public updateFoliageLod(cameraPosition: THREE.Vector3): void {
+  public updateFoliageLod(cameraPosition: THREE.Vector3, underLoad = false): void {
     for (const chunk of this.activeChunks.values()) {
-      chunk.foliageMesh?.updateLod(cameraPosition);
+      chunk.foliageMesh?.updateLod(cameraPosition, underLoad);
       if (this.centerline.circuitId !== 'spa_francorchamps') continue;
       updateRoadLod(chunk.visualMesh.geometry, cameraPosition);
       for (const strip of chunk.visualMesh.children) {
@@ -818,7 +866,8 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
 
   public setMirrorPass(active: boolean): void {
     for (const chunk of this.activeChunks.values()) {
-      chunk.foliageMesh?.setHiddenForMirror(active);
+      if(this.centerline.circuitId==='spa_francorchamps') chunk.foliageMesh?.setMirrorDensity(active);
+      else chunk.foliageMesh?.setHiddenForMirror(active);
       if (!active || this.centerline.circuitId !== 'spa_francorchamps') continue;
       // Reuse the prebuilt far indices for the small mirror only.
       this.reduceMirrorRoad(chunk.visualMesh.geometry);

@@ -653,7 +653,7 @@ export class TracksideAssetsManager {
         }
         this.phase2Stats = buildPhase2TrackMarkingsAndSpecialKerbs(modCtx, this.features);
         if (this.features.inactiveBranches && this.features.inactiveBranches.length > 0) {
-          this.buildInactiveComplexBranches();
+          this.buildInactiveComplexBranches(samples);
         }
         if (this.features.blockoffBarriers && this.features.blockoffBarriers.length > 0) {
           this.buildBlockoffBarriers(samples);
@@ -2957,7 +2957,8 @@ export class TracksideAssetsManager {
     ): void => {
       const pose = this.samplePoseAtWrappedDistance(samples, distM, totalLengthM);
       const pitDir = getPitDir(pose.tangent);
-      const pos = pose.position.clone().addScaledVector(pitDir, latOffsetM);
+      const safeLatOffsetM = Math.max(latOffsetM, pose.trackWidth * 0.5 + w * 0.5 + 0.45);
+      const pos = pose.position.clone().addScaledVector(pitDir, safeLatOffsetM);
       const signGroup = new THREE.Group();
       signGroup.name = signName;
       signGroup.position.copy(pos);
@@ -3043,9 +3044,31 @@ export class TracksideAssetsManager {
         h = 0.85,
         baseHeight = 0.95
       ): void => {
+        // Ensure pit speed-limit roundels never overhang active main track asphalt
+        const safePos = pos.clone();
+        const pitDir = getPitDir(tan);
+        let nearest = samples[0];
+        let bestDistSq = Infinity;
+        for (let i = 0; i < samples.length; i++) {
+          const sp = samples[i];
+          const dx = safePos.x - sp.position.x;
+          const dz = safePos.z - sp.position.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            nearest = sp;
+          }
+        }
+        if (nearest) {
+          const reqClr = (nearest.trackWidth || 12) * 0.5 + w * 0.5 + 0.45;
+          const curDist = Math.sqrt(bestDistSq);
+          if (curDist < reqClr) {
+            safePos.addScaledVector(pitDir, reqClr - curDist + 0.1);
+          }
+        }
         const sg = new THREE.Group();
         sg.name = signName;
-        sg.position.copy(pos);
+        sg.position.copy(safePos);
         const signFwd = tan.clone().negate().normalize();
         const signRight = new THREE.Vector3().crossVectors(up, signFwd).normalize();
         sg.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(signRight, up, signFwd));
@@ -3619,9 +3642,95 @@ export class TracksideAssetsManager {
     return this.brakingMarkerCount;
   }
 
-  private buildInactiveComplexBranches(): void {
+  private buildInactiveComplexBranches(samples: SplinePoint[]): void {
     const branches = this.features?.inactiveBranches;
     if (!branches || branches.length === 0) return;
+
+    // Build 2D spatial grid over active track segments for exact active-road clearance checks.
+    // Prevents inactive-branch Armco, posts, kerbs, and edge lines from jutting onto active asphalt
+    // at shallow-angle Y-junctions (e.g., Nordschleife/GP/24h connectors).
+    const cellSize = 40;
+    const roadGrid = new Map<string, number[]>();
+    const sampleCount = samples.length;
+    for (let i = 0; i < sampleCount; i++) {
+      const sp = samples[i];
+      const key = `${Math.floor(sp.position.x / cellSize)},${Math.floor(sp.position.z / cellSize)}`;
+      let bucket = roadGrid.get(key);
+      if (!bucket) {
+        bucket = [];
+        roadGrid.set(key, bucket);
+      }
+      bucket.push(i);
+    }
+
+    const distPointToSeg2D = (
+      px: number,
+      pz: number,
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number
+    ): { dist: number; t: number } => {
+      const vx = bx - ax;
+      const vz = bz - az;
+      const wx = px - ax;
+      const wz = pz - az;
+      const lenSq = vx * vx + vz * vz;
+      const t = lenSq > 1e-8 ? Math.max(0, Math.min(1, (wx * vx + wz * vz) / lenSq)) : 0;
+      return { dist: Math.hypot(px - (ax + vx * t), pz - (az + vz * t)), t };
+    };
+
+    const exactActiveRoadClearance = (px: number, pz: number): { clr: number; roadY: number } => {
+      const cx = Math.floor(px / cellSize);
+      const cz = Math.floor(pz / cellSize);
+      let bestClr = Infinity;
+      let bestRoadY = 0;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const bucket = roadGrid.get(`${cx + dx},${cz + dz}`);
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k++) {
+            const i = bucket[k];
+            const sp = samples[i];
+            const sp2 = samples[(i + 1) % sampleCount];
+            const { dist, t } = distPointToSeg2D(
+              px,
+              pz,
+              sp.position.x,
+              sp.position.z,
+              sp2.position.x,
+              sp2.position.z
+            );
+            const hw = ((sp.trackWidth || 12) + ((sp2.trackWidth || 12) - (sp.trackWidth || 12)) * t) * 0.5;
+            const clr = dist - hw;
+            if (clr < bestClr) {
+              bestClr = clr;
+              bestRoadY = sp.position.y + (sp2.position.y - sp.position.y) * t;
+            }
+          }
+        }
+      }
+      return { clr: bestClr, roadY: bestRoadY };
+    };
+
+    const pitNodes = this.features?.pitLane?.roadwayPoints;
+    const exactPitLaneClearance = (px: number, pz: number): number => {
+      if (!pitNodes || pitNodes.length < 2) return Infinity;
+      let best = Infinity;
+      for (let i = 0; i < pitNodes.length - 1; i++) {
+        const a = pitNodes[i];
+        const b = pitNodes[i + 1];
+        const { dist, t } = distPointToSeg2D(px, pz, a.x, a.z, b.x, b.z);
+        const hw = (a.widthM + (b.widthM - a.widthM) * t) * 0.5;
+        const clr = dist - hw;
+        if (clr < best) best = clr;
+      }
+      return best;
+    };
+
+    const hasClearance = (px: number, pz: number, minRoadM: number, minPitM: number): boolean =>
+      exactActiveRoadClearance(px, pz).clr >= minRoadM &&
+      exactPitLaneClearance(px, pz) >= minPitM;
 
     const asphaltMat = new THREE.MeshStandardMaterial({
       color: 0x303338,
@@ -3745,7 +3854,7 @@ export class TracksideAssetsManager {
         });
       }
 
-      // Main inactive road deck
+      // Main inactive road deck (depress vertices under active track so inactive asphalt never rises over racing lane)
       const m = ribbonPts.length;
       const deckPos = new Float32Array(m * 2 * 3);
       const deckUv = new Float32Array(m * 2 * 2);
@@ -3753,12 +3862,20 @@ export class TracksideAssetsManager {
       for (let i = 0; i < m; i++) {
         const p = ribbonPts[i];
         const base = i * 6;
-        deckPos[base] = p.x + p.rx * p.halfW;
-        deckPos[base + 1] = p.y;
-        deckPos[base + 2] = p.z + p.rz * p.halfW;
-        deckPos[base + 3] = p.x - p.rx * p.halfW;
-        deckPos[base + 4] = p.y;
-        deckPos[base + 5] = p.z - p.rz * p.halfW;
+        const lx = p.x + p.rx * p.halfW;
+        const lz = p.z + p.rz * p.halfW;
+        const rx = p.x - p.rx * p.halfW;
+        const rz = p.z - p.rz * p.halfW;
+        const lRoad = exactActiveRoadClearance(lx, lz);
+        const rRoad = exactActiveRoadClearance(rx, rz);
+        const ly = lRoad.clr < 0.0 ? Math.min(p.y, lRoad.roadY - 0.08) : p.y;
+        const ry = rRoad.clr < 0.0 ? Math.min(p.y, rRoad.roadY - 0.08) : p.y;
+        deckPos[base] = lx;
+        deckPos[base + 1] = ly;
+        deckPos[base + 2] = lz;
+        deckPos[base + 3] = rx;
+        deckPos[base + 4] = ry;
+        deckPos[base + 5] = rz;
         const uvb = i * 4;
         deckUv[uvb] = 0;
         deckUv[uvb + 1] = p.d * 0.1;
@@ -3779,29 +3896,48 @@ export class TracksideAssetsManager {
       deckMesh.receiveShadow = true;
       this.group.add(deckMesh);
 
-      // White painted edge lines on interior portion of branch (skip 14m at junctions)
+      // White painted edge lines on interior portion of branch, split cleanly outside active track & pit lane
       const innerPts = ribbonPts.filter((p) => p.d >= 14 && p.d <= totalLen - 14);
       if (innerPts.length >= 2) {
         const avgHalfW = innerPts.reduce((acc, p) => acc + p.halfW, 0) / innerPts.length;
         const lineW = 0.16;
-        const linePtsL = innerPts.map((p) => ({
-          x: p.x,
-          y: p.y,
-          z: p.z,
-          rx: p.rx,
-          rz: p.rz,
-          halfW: p.halfW,
-        }));
-        const leftGeo = makeRibbon(linePtsL, avgHalfW - 0.18, avgHalfW - 0.18 - lineW, 0.022);
-        const rightGeo = makeRibbon(linePtsL, -(avgHalfW - 0.18 - lineW), -(avgHalfW - 0.18), 0.022);
-        const leftLine = new THREE.Mesh(leftGeo, whiteLineMat);
-        const rightLine = new THREE.Mesh(rightGeo, whiteLineMat);
-        leftLine.name = `InactiveBranchLineL_${branch.id}`;
-        rightLine.name = `InactiveBranchLineR_${branch.id}`;
-        this.group.add(leftLine, rightLine);
+        const buildFilteredLineRuns = (side: 1 | -1, label: string) => {
+          const off = side * (avgHalfW - 0.18 - lineW * 0.5);
+          const leftOff = side === 1 ? avgHalfW - 0.18 : -(avgHalfW - 0.18 - lineW);
+          const rightOff = side === 1 ? avgHalfW - 0.18 - lineW : -(avgHalfW - 0.18);
+          let run: typeof innerPts = [];
+          const flush = () => {
+            if (run.length >= 2) {
+              const mesh = new THREE.Mesh(makeRibbon(run, leftOff, rightOff, 0.022), whiteLineMat);
+              mesh.name = `${label}_${branch.id}`;
+              this.group.add(mesh);
+            }
+            run = [];
+          };
+          for (const p of innerPts) {
+            const px = p.x + p.rx * off;
+            const pz = p.z + p.rz * off;
+            if (!hasClearance(px, pz, 0.45, 0.35)) {
+              flush();
+              continue;
+            }
+            if (run.length > 0) {
+              const prev = run[run.length - 1];
+              const mx = 0.5 * (prev.x + prev.rx * off + px);
+              const mz = 0.5 * (prev.z + prev.rz * off + pz);
+              if (!hasClearance(mx, mz, 0.45, 0.35)) {
+                flush();
+              }
+            }
+            run.push(p);
+          }
+          flush();
+        };
+        buildFilteredLineRuns(1, 'InactiveBranchLineL');
+        buildFilteredLineRuns(-1, 'InactiveBranchLineR');
       }
 
-      // Optional shoulder kerbs
+      // Optional shoulder kerbs (only where entire kerb footprint clears active track & pit lane)
       if (branch.hasKerbs && innerPts.length >= 2) {
         const kerbW = 0.85;
         for (let i = 0; i < innerPts.length - 1; i++) {
@@ -3812,9 +3948,21 @@ export class TracksideAssetsManager {
           const yaw = Math.atan2(b.x - a.x, b.z - a.z);
           const mat = Math.floor(a.d / 2.2) % 2 === 0 ? kerbRedMat : kerbWhiteMat;
           for (const side of [-1, 1] as const) {
-            const kOff = side * (0.5 * (a.halfW + b.halfW) + kerbW * 0.45);
-            const mx = 0.5 * (a.x + b.x) + 0.5 * (a.rx + b.rx) * kOff;
-            const mz = 0.5 * (a.z + b.z) + 0.5 * (a.rz + b.rz) * kOff;
+            const kOffA = side * (a.halfW + kerbW * 0.45);
+            const kOffB = side * (b.halfW + kerbW * 0.45);
+            const ax = a.x + a.rx * kOffA;
+            const az = a.z + a.rz * kOffA;
+            const bx = b.x + b.rx * kOffB;
+            const bz = b.z + b.rz * kOffB;
+            const mx = 0.5 * (ax + bx);
+            const mz = 0.5 * (az + bz);
+            if (
+              !hasClearance(ax, az, 0.65, 0.45) ||
+              !hasClearance(mx, mz, 0.65, 0.45) ||
+              !hasClearance(bx, bz, 0.65, 0.45)
+            ) {
+              continue;
+            }
             const my = 0.5 * (a.y + b.y) + 0.028;
             const kerbGeo = new THREE.BoxGeometry(kerbW, 0.06, segLen + 0.05);
             const kerb = new THREE.Mesh(kerbGeo, mat);
@@ -3825,11 +3973,15 @@ export class TracksideAssetsManager {
         }
       }
 
-      // Optional twin Armco guardrails (stopping 16m from active track endpoints)
+      // Optional twin Armco guardrails (stopping 16m from endpoints AND strictly clear of active road & pit lane)
       if (branch.hasArmco && totalLen > 40) {
         const armcoPts = ribbonPts.filter((p) => p.d >= 16 && p.d <= totalLen - 16);
         const beamH = 0.31;
         const postGeo = new THREE.BoxGeometry(0.11, 0.95, 0.11);
+        const isRailPtClear = (cx: number, cz: number, rx: number, rz: number): boolean =>
+          hasClearance(cx, cz, 1.80, 1.00) &&
+          hasClearance(cx + rx * 0.25, cz + rz * 0.25, 1.80, 1.00) &&
+          hasClearance(cx - rx * 0.25, cz - rz * 0.25, 1.80, 1.00);
         for (let i = 0; i < armcoPts.length - 1; i++) {
           const a = armcoPts[i];
           const b = armcoPts[i + 1];
@@ -3838,9 +3990,23 @@ export class TracksideAssetsManager {
           const yaw = Math.atan2(b.x - a.x, b.z - a.z);
           const pitch = -Math.atan2(b.y - a.y, segLen);
           for (const side of [-1, 1] as const) {
-            const bOff = side * (0.5 * (a.halfW + b.halfW) + 2.4);
-            const mx = 0.5 * (a.x + b.x) + 0.5 * (a.rx + b.rx) * bOff;
-            const mz = 0.5 * (a.z + b.z) + 0.5 * (a.rz + b.rz) * bOff;
+            const bOffA = side * (a.halfW + 2.4);
+            const bOffB = side * (b.halfW + 2.4);
+            const ax = a.x + a.rx * bOffA;
+            const az = a.z + a.rz * bOffA;
+            const bx = b.x + b.rx * bOffB;
+            const bz = b.z + b.rz * bOffB;
+            const mx = 0.5 * (ax + bx);
+            const mz = 0.5 * (az + bz);
+            const mrx = 0.5 * (a.rx + b.rx);
+            const mrz = 0.5 * (a.rz + b.rz);
+            if (
+              !isRailPtClear(ax, az, a.rx, a.rz) ||
+              !isRailPtClear(mx, mz, mrx, mrz) ||
+              !isRailPtClear(bx, bz, b.rx, b.rz)
+            ) {
+              continue;
+            }
             const my = 0.5 * (a.y + b.y);
             const railGeo = new THREE.BoxGeometry(0.1, beamH, segLen + 0.12);
             const railUpper = new THREE.Mesh(railGeo, armcoBeamMat);
@@ -3851,9 +4017,9 @@ export class TracksideAssetsManager {
             railLower.rotation.set(pitch, yaw, 0, 'YXZ');
             this.group.add(railUpper, railLower);
 
-            if (i % 2 === 0) {
+            if (i % 2 === 0 && isRailPtClear(ax, az, a.rx, a.rz)) {
               const post = new THREE.Mesh(postGeo, armcoPostMat);
-              post.position.set(a.x + a.rx * bOff, a.y + 0.44, a.z + a.rz * bOff);
+              post.position.set(ax, a.y + 0.44, az);
               post.rotation.y = yaw;
               this.group.add(post);
             }

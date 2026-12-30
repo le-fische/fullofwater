@@ -73,8 +73,8 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
     vec3 drift = vec3(uTime*.00065,0.,uTime*.00029);
     float transmission = 1.;
     float lit = 0.;
-    for (int i=0; i<8; ++i) {
-      float h = (float(i)+.5)/8.;
+    for (int i=0; i<6; ++i) {
+      float h = (float(i)+.5)/6.;
       vec3 p = ray * (.102 + h*.032) + drift;
       p.y = .31 + h*.052;
       float profile = 4.*h*(1.-h);
@@ -82,7 +82,7 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
       float density = smoothstep(.63-.34*uCloudCoverage,.79-.28*uCloudCoverage,
                                  field - .24*(1.-profile));
       if (density < .001) continue;
-      float opacity = 1.-exp(-density*.68);
+      float opacity = 1.-exp(-density*.91);
       float sunlight = clamp(.52 + (h-.5)*.58 + (field-cloudField(p+sun*.012))*1.8,0.,1.);
       lit += transmission*opacity*sunlight;
       transmission *= 1.-opacity;
@@ -187,10 +187,10 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
     float zenithFade = 1.0 - smoothstep(0.68, 0.99, dir.y) * 0.35;
     float cloudAlpha = 0.;
     float thickness = 0.;
-    if (horizonFade > 0.) {
+    if (horizonFade > 0. && uVolume>=0.) {
       if (uVolume > .5) {
         vec2 volume = cloudVolume(dir,sunDir);
-        cloudAlpha = volume.x * horizonFade;
+        cloudAlpha = volume.x * horizonFade * mix(.72,1.,uRainIntensity);
         thickness = 1. - volume.y;
       } else {
         vec2 cloudUv = dir.xz * 1.35 / (max(dir.y, .03) + .20) + vec2(.010,.005)*uTime;
@@ -360,6 +360,7 @@ export class SkyIblManager {
   private pmremGenerator: PmremProvider | null = null;
   private currentEnvRT: PmremRenderTargetLike | null = null;
   private pmremEnabled = true;
+  private lowCostSky = false;
   private environmentIntensity = 0.26;
 
   private lastBakedElevRad: number | null = null;
@@ -437,6 +438,7 @@ export class SkyIblManager {
   }
 
   public setSkyQuality(preset: 'high' | 'ultra' | 'performance'): void {
+    this.lowCostSky = preset === 'performance';
     const volume = preset === 'ultra';
     if (volume && !this.noise) this.noise = cloudNoise();
     if (!volume && this.noise) {
@@ -447,10 +449,10 @@ export class SkyIblManager {
       if (mat.uniforms.uVolume.value !== Number(volume)) this.lastBakedElevRad = null;
       mat.uniforms.uVolume.value = Number(volume);
       mat.uniforms.uNoise.value = volume ? this.noise : null;
-      mat.uniforms.uPanorama.value = this.pmremEnabled ? this.panorama : null;
-      mat.uniforms.uPanoramaWeight.value = this.panorama && this.pmremEnabled ? .69 : 0;
+      mat.uniforms.uPanorama.value = this.panorama;
+      mat.uniforms.uPanoramaWeight.value = this.panorama ? .69 : 0;
     }
-    if (preset === 'performance' || this.loading || this.panorama || typeof window === 'undefined') return;
+    if (this.loading || this.panorama || typeof window === 'undefined') return;
     this.loading = true;
     new HDRLoader().load('/assets/kloofendal_48d_partly_cloudy_1k.hdr', texture => {
       this.loading = false;
@@ -458,8 +460,8 @@ export class SkyIblManager {
       this.panorama = texture;
       texture.wrapS = THREE.RepeatWrapping;
       for (const mat of [this.skyMaterial, this.bakeSkyMaterial]) {
-        mat.uniforms.uPanorama.value = this.pmremEnabled ? texture : null;
-        mat.uniforms.uPanoramaWeight.value = this.pmremEnabled ? .69 : 0;
+        mat.uniforms.uPanorama.value = texture;
+        mat.uniforms.uPanoramaWeight.value = .69;
       }
       this.lastBakedElevRad = null;
     }, undefined, () => {
@@ -487,6 +489,12 @@ export class SkyIblManager {
     return this.environmentIntensity;
   }
 
+  public setMirrorView(active:boolean) {
+    // The mirror is only a few hundred pixels across. Sample the panorama
+    // instead of raymarching the cloud volume a second time.
+    this.skyMaterial.uniforms.uVolume.value=active && this.panorama ? -1 : Number(!!this.noise);
+  }
+
   public setPmremEnabled(enabled: boolean): void {
     if (this.pmremEnabled === enabled) return;
     this.pmremEnabled = enabled;
@@ -510,7 +518,7 @@ export class SkyIblManager {
       return true;
     }
     return (
-      Math.abs(elevRad - this.lastBakedElevRad) > this.elevThresholdRad ||
+      Math.abs(elevRad - this.lastBakedElevRad) > (this.lowCostSky ? .075 : this.elevThresholdRad) ||
       weather !== this.lastBakedWeather
     );
   }
@@ -540,7 +548,7 @@ export class SkyIblManager {
     const { dayBand, sunsetBand, nightBand } = computeAtmosphereBands(sunElev);
 
     // Calibrated PMREM IBL intensity (dark crushed shadows at night, clean clearcoat reflections by day/sunset)
-    const dayEnv = 0.26 * (1.0 - rainIntensity * 0.25);
+    const dayEnv = 0.30 * (1.0 - rainIntensity * 0.25);
     const sunsetEnv = 0.20 * (1.0 - rainIntensity * 0.22);
     const nightEnv = 0.06;
     this.environmentIntensity =

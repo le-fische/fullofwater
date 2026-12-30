@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-29 (v0.9.5 once-per-version release notes notification)
+**Last updated:** 2026-12-30 (Spa Ultra 61-car zero late shader stalls, headlight decoupling, foliage/road LOD, cockpit wheel culling)
 
 Previous entry dated 2026-12-29 (Spa frame pacing and shared multiclass traffic)
 
@@ -1215,10 +1215,17 @@ Use real pole times and race pace to benchmark the AI. Drivers should be able to
 #### Regular races and broadcast timing
 - Default to regular lap races. Six-hour sessions are unnecessary. Offer driver changes as an option for short races.
 - Use F1, WEC and IMSA broadcasts as timing references. Separate classes, keep the player visible and show full laps down when the gap reaches one lap.
-- Warn the player with a blue flag for lapping traffic or a faster class catching them. Explore physical contact and penalties as separate optional rules.
+- Warn the player with a blue flag for lapping traffic or a faster class catching them. Use race-time penalties for infractions and keep contact configurable.
 - Review fuel consumption, tyre life and grip loss for all cars. Fill gaps in vehicles and liveries. Better low-poly models may replace existing ones when they preserve cockpit visibility, wheel alignment and paint.
 
+#### Race control and damage
+
+Use Spa as the reference for race control and damage together. Apply the same rules to human and AI drivers in solo and multiplayer. Show the caution, damage and penalties in the cockpit, allow repairs in the pits and include penalties in class results. Keep full grids efficient.
+
 #### Spa pit strategy, contact and performance
+- Aim for Gridline-quality environments, buildings and lighting at Spa while keeping Ultra above 60 FPS with a full grid. Include the start and busy corners in the target.
+- Start the visual upgrade at Spa. Keep the HD player cars and cockpits, prioritize nearby opponents and keep a full grid smooth. Improve track wear, baked shading, forests, crowds, fences and sky lighting together. Use simpler geometry for distant traffic and the rear camera. Compare frame times on the grid and in traffic through Bruxelles, No Name and Pouhon.
+- Use [Gridline](https://gamelarp.com/play/gridline) as a reference for how polished a browser circuit can look while driving smoothly. Its track quality and performance stood out.
 - Slowdowns also happen in Performance at 70% render scale. Check frame times at Bruxelles, No Name and Pouhon with the cockpit mirror on, both in traffic and with open road.
 - Validate racecraft and multiplayer together at Spa. A prototype needs to clear groups of GT cars, abandon a blocked pass and leave room through Bruxelles. Slower classes should hold a predictable line. Use the same field for both drivers from qualifying through class results.
 - Use Spa as the reference for proper player and AI stops. Change tyres and refuel according to the series. AI should decide when to pit based on fuel range, tyre condition, weather and optional driver changes.
@@ -1752,7 +1759,6 @@ Agent suggestions. **None of these are accepted yet.** Move an item into the mai
 | P24 | **Leaderboard WR Ghost Racing** | Launching a session against any leaderboard entry's recorded WR ghost directly from the hotlap table (tabled for later per user request). |
 | P25 | **FEA Tyre Sidewall Flex & Multi-Layer Cavity Thermodynamics** | Deferred overkill simulation detail: finite-element sidewall carcass deflection + separate tread/carcass/inner-air thermal layers and flat-spotting (current 3-parameter hot-PSI + carcass temp + Pacejka model covers baseline tuning first). |
 | P26 | **Per-Car Homologation Damper Dyno Curves** | Deferred realism pass item: measuring exact manufacturer damper dyno force-velocity tables per chassis (current smart-floored 4-way slow/fast bump & rebound curves establish the system architecture first). |
-| P28 | **Selective detail by view (agent suggestion, not accepted)** | Retain HD player cockpits and close bodywork. Test simpler distant silhouettes, kerb edges and scenery inspired by the reference before committing to a full art change. |
 | P27 | **First AI race milestone (agent suggestion, not accepted)** | Benchmark a solo lap, then race three GT3 opponents over five laps at the Red Bull Ring. Check braking, side-by-side space, overtaking, tyre wear, finishing order and frame pacing before scaling up to a championship. |
 
 ---
@@ -1763,6 +1769,9 @@ Answers to project design questions.
 
 | Date | Q | Decision |
 |------|---|----------|
+| 2026-12-30 | Spa Ultra | Prioritize the environment, lighting and buildings with a full-grid target above 60 FPS. Preserve the HD player car. |
+| 2026-12-30 | Graphics and full grids | Start with Spa. Keep HD player cars, reduce distant geometry and measure full-grid performance with the mirror active. |
+| 2026-12-29 | Race control and damage | Develop both together for AI and multiplayer, using Spa as the reference and preserving performance. |
 | 2026-12-29 | Spa qualifying | Use a ten-minute session, allow flying laps to finish and keep immediate simulated seeding. Show class wins first. |
 | 2026-12-28 | Missing car recordings | Use a similar car in class and adjust pitch when dedicated samples are unavailable. |
 | 2026-12-28 | Porsche gearbox sound | Keep the logarithmic whine from the approved 911 GT3 R driving preview. |
@@ -1955,6 +1964,22 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-12-30** — Eliminated all mid-lap shader compilation stalls on Ultra Spa 61-car races (`main.ts`, `car-mesh.ts`, `foliage-lod.ts`, `chunk-streamer.ts`, `compact-geometry.ts`): decoupled `mainHeadlightSpot` from `carMesh.rootGroup` so rear-view mirror renders no longer flip `NUM_SPOT_LIGHTS` (cutting total programs from 313->363 down to 233->233 with 0 late compiles); completed `startRace()` prewarm for `sunLight` position, `BatchedMesh.perObjectFrustumCulled`, `InstancedMesh` shadow casters, `FoliageCells`, `fieldShadows`, `Car_Ground_Contact_Shadow`, `Peer_Driver_Nameplate` sprites, and mirror pass/composite; tuned Ultra foliage LOD (`[1, 0.8, 0.48]`, `maxVis=820`, `mirror=0.24`, skipping tree depth under load); tightened distant Spa road strip LOD (`130/165 m`); and hid occluded closed-fender wheels in cockpit view (dropping Porsche 963 cockpit draws from 195/885k tris to 125/743k tris and lifting steady-state Pouhon from 58.9 to 92.2 FPS on Apple M4 Pro Metal DPR=2).
+
+- **2026-12-30** — Added the Spa Ultra frame-rate target and the pit building, grandstand and daylight pass. Track slow frames alongside averages.
+
+- **2026-12-30** — Applied the visual reference to Spa first. Added racing-line wear, baked shading, denser trackside scenery, cached sky reflections and lighter opponent and mirror rendering.
+
+- **2026-12-30** — Recorded Gridline as a track quality and performance reference.
+
+- **2026-12-29** — Added automatic cautions, time penalties, component damage and repairs for Spa solo and multiplayer races. Corrected network loss reporting and reset the Spa field when switching circuits.
+
+- **2026-12-29** — Fixed multiplayer Paddock car selection and multiplayer AI racing with friends (`main-menu.ts`, `main.ts`, `webrtc-lobby.ts`, `ai-grid.ts`, `signal-room-store.ts`, `driver-database.ts`, `host.css`): added a live **VEHICLE** picker (`#paddock-car-select`, prev/next arrows, grouped by class) inside the Paddock sidebar that syncs `vehicleId` to the showroom and remote peers; added driver car/class chips to Paddock roster cards; changed signaling server default room circuit from `'nordschleife'` to `'spa_francorchamps'` (plus host normalization when creating/joining empty rooms) so `AI FIELD` always appears; synced `#paddock-field-mode`, `#paddock-start-format`, and guest readonly lobby summary in `syncPaddockConfigUI()`; surfaced launch/compatibility errors directly in `#paddock-notice-banner` instead of swallowing them in Showroom mode; and expanded `FieldMode` to include `duel` (Quick AI) and `spa25` (F1 2025 Spa) while treating `GTP` and `Hypercar` as compatible in `wec`/`class`/`duel`.
+
+- **2026-12-29** — Added an always-visible CS2-style telemetry readout (`#cs2-telemetry-hud`) in the top-right corner across both Showroom and Racing modes (`main.ts`, `host.css`): displays `Max XX.Xms | Avg XXXFPS` and `XX ping  ↓0.0%  ↑0.0%` in green/yellow/red monospace with tabular numerals, updated every 500 ms with zero layout thrash, and nudged `.hud-top-right.hud-minimal` to `top: 52px` to prevent overlap with the speedometer.
+
+- **2026-12-29** — Fixed visual-only barriers, Armco rails, posts, kerbs, and pit speed-limit signs encroaching onto the active racing surface across Nürburgring (`nordschleife`, `gp`, `24h`) and other circuits (`trackside-assets.ts`, `modular-trackside-assets.ts`): added 2D spatial active-road and pit-lane clearance guards to `buildInactiveComplexBranches()` (depressing deck vertices below active track, splitting white edge lines, skipping kerbs < 0.65m and Armco/posts < 1.80m from active road or < 1.00m from pit lane), added Voronoi/corridor clamping and midpoint run-splitting to `buildModularBarrierZones()`, and pushed `placePitSign()` / `addWorldPitSign()` roundels clear of active main-track asphalt. Stride-1 3D mesh audit dropped encroaching barrier/sign hits from 8/3/10 down to **0/0/0** on `nordschleife`/`gp`/`24h` with zero barrier encroachments on `spa_francorchamps`.
 
 - **2026-12-29** — Bumped `CURRENT_APP_VERSION` to `0.9.5` in `src/common/release-notes.ts` and prepended the once-per-version update notification covering the ACC-style bento hub, CAD tile art, 3D showroom carousel & showcase mode, Cinturato Full Wet favicon, 36-car multiclass roster, live Spa qualifying & rolling starts, frameless HUD, Spa frame pacing, and garage/audio/collision fixes (updated `scripts/test-release-notes.ts` to compute the next patch version dynamically).
 

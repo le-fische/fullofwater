@@ -2015,7 +2015,7 @@ export class DriverDatabase {
     if (!room) {
       room = {
         roomCode: code,
-        circuit: 'nordschleife',
+        circuit: 'spa_francorchamps',
         sessionStage: 'lobby',
         lapCount: 3,
         maxDrivers: 10,
@@ -2189,7 +2189,7 @@ export class DriverDatabase {
     if (!room) {
       room = {
         roomCode: code,
-        circuit: 'nordschleife',
+        circuit: 'spa_francorchamps',
         sessionStage: 'lobby',
         lapCount: 3,
         maxDrivers: 10,
@@ -2357,7 +2357,7 @@ export class DriverDatabase {
     if (!room) {
       room = {
         roomCode: code,
-        circuit: 'nordschleife',
+        circuit: 'spa_francorchamps',
         sessionStage: 'lobby',
         lapCount: 3,
         maxDrivers: 10,

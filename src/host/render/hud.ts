@@ -25,8 +25,10 @@ export interface HudData {
   lapCount?: number;
   isLapValid?: boolean;
   flagStatus?: string;
+  flagSector?: number;
   blueFlag?: string;
   penaltySeconds?: number;
+  damage?: string;
   opponentCars?: Array<{ x: number; z: number; color: string; number: string }>;
   sectorSplits?: SectorSplit[];
   currentSectorIndex?: number;
@@ -465,7 +467,7 @@ export class HostHud {
             <span id="hud-range">—</span>
           </div>
           <div class="hud-pit-menu-row">
-            <span>COOL BRAKES</span>
+            <span>REPAIR + COOL</span>
             <button type="button" class="hud-mfd-btn is-on" id="hud-mfd-repair">ON</button>
           </div>
         </div>
@@ -837,7 +839,7 @@ export class HostHud {
   public updateRaceStart(state: RaceStartState): void {
     if (!this.startOverlayEl) return;
 
-    if (!state.visible) {
+    if (!state.visible || (state.isGreenFlag && this.blueFlagEl.classList.contains('caution'))) {
       if (this.lastStartVisible !== false) {
         this.lastStartVisible = false;
         this.startOverlayEl.style.display = 'none';
@@ -1612,7 +1614,7 @@ export class HostHud {
       flagBorder = '#60adff';
       flagColor = '#ffffff';
     } else if (flagStatus === 'FULL_YELLOW') {
-      flagText = 'FCY / VSC';
+      flagText = 'FCY · 80';
       flagBg = isFlashing ? 'rgba(234, 179, 8, 0.34)' : 'rgba(161, 98, 7, 0.2)';
       flagBorder = '#eab308';
       flagColor = '#fef08a';
@@ -1622,7 +1624,7 @@ export class HostHud {
       flagBorder = '#ef4444';
       flagColor = '#fca5a5';
     } else if (flagStatus.startsWith('SECTOR_')) {
-      const secNum = flagStatus.includes('1') ? 'S1' : flagStatus.includes('2') ? 'S2' : 'S3';
+      const secNum = 'S'+flagStatus.split('_')[1];
       flagText = `YELLOW ${secNum}`;
       flagBg = isFlashing ? 'rgba(250, 204, 21, 0.34)' : 'rgba(161, 98, 7, 0.2)';
       flagBorder = '#facc15';
@@ -1794,15 +1796,20 @@ export class HostHud {
     }
 
     const penalty = data.penaltySeconds ?? 0;
-    this.blueFlagEl.hidden = !data.blueFlag && penalty<=0;
-    this.blueFlagEl.classList.toggle('penalty',!data.blueFlag && penalty>0);
+    const flag=data.flagStatus;
+    const localYellow=flag==='SECTOR_'+data.flagSector+'_YELLOW';
+    const caution=flag==='FULL_YELLOW' ? 'FCY · 80 KM/H' : flag==='RED' ? 'RED FLAG' :
+      flag?.startsWith('SECTOR_') ? 'YELLOW · S'+flag.split('_')[1] : '';
+    const title=caution || (data.blueFlag ? 'BLUE FLAG' : penalty ? 'TIME PENALTY' : 'DAMAGE');
+    this.blueFlagEl.hidden=!(caution || data.blueFlag || penalty || data.damage);
+    this.blueFlagEl.classList.toggle('caution',!!caution);
+    this.blueFlagEl.classList.toggle('penalty',!data.blueFlag || !!caution);
     if (!this.blueFlagEl.hidden) {
-      const title = data.blueFlag ? 'BLUE FLAG' : 'TRACK LIMITS';
+      const detail=[caution ? flag==='RED' ? 'STOP' : flag==='FULL_YELLOW' || localYellow ? 'SLOW · NO PASSING' : 'CAUTION AHEAD' : data.blueFlag,
+        penalty ? '+'+penalty+'s' : '',data.damage].filter(Boolean).join(' · ');
       if (this.blueFlagEl.firstElementChild!.textContent!==title) this.blueFlagEl.firstElementChild!.textContent=title;
-      if (!data.blueFlag) this.blueFlagEl.lastElementChild!.textContent = penalty.toFixed(1)+'s · HALF THROTTLE';
+      if (this.blueFlagEl.lastElementChild!.textContent!==detail) this.blueFlagEl.lastElementChild!.textContent=detail;
     }
-    if (data.blueFlag && this.blueFlagEl.lastElementChild!.textContent !== data.blueFlag)
-      this.blueFlagEl.lastElementChild!.textContent = data.blueFlag;
     this.updateTimingTower(data.raceTiming ?? null, data.localPeerId, data.trackLengthM, nowMs);
 
     // Phase 3.3 + Stage 2: Throttle slow-changing env, tyre & fuel DOM updates to ~15 Hz
@@ -2277,6 +2284,8 @@ export class HostHud {
         ? 'DNF'
         : entry.status === 'finished'
         ? 'FIN'
+        : entry.penaltySeconds ? '+'+Number(entry.penaltySeconds)+'s'
+        : entry.damageCode ? 'DMG'
         : !entry.isConnected
         ? 'OFF'
         : !inPit && !entry.isLapValid && !(snapshot.mode === 'qualifying' && noTimedLapYet)

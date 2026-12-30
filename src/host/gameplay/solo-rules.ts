@@ -25,12 +25,6 @@ export class SoloLimits {
     if (++this.strikes < 3) return 'TRACK LIMITS · '+this.strikes+' / 3';
     this.strikes = 0;
     this.remaining += 5;
-    return 'TRACK LIMITS · 5s HALF THROTTLE ON STRAIGHTS';
-  }
-
-  throttle(request: number, dt: number, straight: boolean) {
-    if (!straight || this.remaining<=0 || request<=.5) return request;
-    this.remaining = Math.max(0,this.remaining-dt);
-    return .5;
+    return 'TRACK LIMITS · +5s TIME PENALTY';
   }
 }

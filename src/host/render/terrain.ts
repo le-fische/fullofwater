@@ -481,6 +481,13 @@ export class CircuitTerrain {
           b = THREE.MathUtils.lerp(b, rock[2], rockBlend);
         }
 
+        if (circuitId==='spa_francorchamps') {
+          // Broad patches of cooler woods and sunlit straw in open meadows.
+          const meadow=.5+.25*Math.sin(ix*.31+iz*.18)+.25*Math.cos(iz*.27-ix*.13);
+          r*=.85+.46*meadow;
+          g*=.78+.26*meadow;
+          b*=.96-.24*meadow;
+        }
         const noise = Math.sin(ix * 0.45) * Math.cos(iz * 0.45) * 0.02;
         const maxCh =
           config.biome === 'desert_middle_east'
@@ -559,6 +566,10 @@ float tNoiseCoarse = eifelValueNoise( vTerrainWorldPos.xz * 0.045 );
 float tNoiseFine = eifelValueNoise( vTerrainWorldPos.xz * 0.22 );
 float organicGrain = 0.84 + 0.30 * ( tNoiseCoarse * 0.65 + tNoiseFine * 0.35 );
 diffuseColor.rgb *= organicGrain;
+${circuitId==='spa_francorchamps' ? `
+float swath = sin(dot(vTerrainWorldPos.xz,vec2(.49,.34)) + 2.2*tNoiseCoarse);
+float grassLight = .91+.18*tNoiseFine+.048*swath;
+diffuseColor.rgb *= mix(vec3(.76,.84,.94),vec3(1.29,1.12,.86),tNoiseCoarse)*grassLight;` : ''}
 float slateFactor = 1.0 - smoothstep( 0.62, 0.86, clamp( vTerrainWorldNormal.y, 0.0, 1.0 ) );
 float strata = 0.78 + 0.34 * sin( vTerrainWorldPos.y * 0.48 + tNoiseCoarse * 4.2 );
 vec3 slateTint = vec3( 0.14, 0.14, 0.13 ) * strata * ( 0.85 + 0.3 * tNoiseFine );

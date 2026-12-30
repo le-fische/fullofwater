@@ -1,3 +1,4 @@
+import { PoseLoss } from './pose-loss';
 import type { SpatialOpponentSnapshot } from '../audio/spatial-audio';
 import { QualifyingClock, SPA_QUALIFYING_SECONDS } from '../gameplay/qualifying-clock';
 import { applyQualifyingOrder, sharedGrid, type FieldDriver, type FieldMode } from '../gameplay/ai-grid';
@@ -682,6 +683,9 @@ interface RemotePeerSession {
   interpolator: HermiteTrajectoryInterpolator;
   clock: StablePeerClock;
   lastPoseSequence: number | null;
+  loss?:PoseLoss;
+  outboundLoss?:number;
+  lossAt?:number;
   lastHitSeq?: number;
   lastHitAt?: number;
   pendingHit?: ContactKick & {received:number};
@@ -756,6 +760,7 @@ export class WebRTCMultiplayerLobby {
     { driverTag?: string; liveryIndex?: number; carNumber?: string; vehicleId?: string; isHost?: boolean }
   >();
   private poseSequence = 0;
+  private relaySequence = 0;
   private poseSendAccumulatorMs = 0;
   private readonly poseSendIntervalMs = 1000 / 60;
   private poseRelayAccumulatorMs = 0;
@@ -1372,6 +1377,7 @@ export class WebRTCMultiplayerLobby {
   }
 
   private prepareSharedFieldConfig(includeQualiTimes: boolean): boolean {
+    this.normalizeField();
     const mode = this.lobbyConfig.fieldMode ?? 'off';
     if (mode === 'off') {
       this.lobbyConfig.fieldDrivers = undefined;
@@ -1427,6 +1433,20 @@ export class WebRTCMultiplayerLobby {
         void this.sendSignalBrokerMessage('ai_field_frame', message);
       }
     }
+  }
+
+  // Show the worst measured peer in each direction. Unavailable data is
+  // distinct from a measured zero (solo, relay or an older client).
+  public getPoseLoss() {
+    let down:number|undefined,up:number|undefined;
+    const now=performance.now();
+    for(const p of this.peers.values()){
+      if (p.transportMode!=='p2p' || p.dc?.readyState!=='open') continue;
+      const sample=p.loss?.percent(now);
+      if (sample!==undefined) down=Math.max(down ?? 0,sample);
+      if (p.outboundLoss!==undefined && now-(p.lossAt ?? 0)<6000) up=Math.max(up ?? 0,p.outboundLoss);
+    }
+    return {down,up};
   }
 
   public getTransportSummary(): {
@@ -1618,12 +1638,18 @@ export class WebRTCMultiplayerLobby {
     return newPin;
   }
 
+  private normalizeField(): void {
+    if (this.lobbyConfig.circuit===TrackMode.SPA_FRANCORCHAMPS) return;
+    Object.assign(this.lobbyConfig,{fieldMode:'off',fieldDrivers:undefined,fieldSeed:undefined,qualiTimesMs:undefined});
+  }
+
   public updateLobbyConfig(patch: Partial<LobbyConfig>): void {
     if (!this.isHost || this.isSessionActive()) return;
     if (patch.maxDrivers !== undefined) {
       patch.maxDrivers = Math.max(this.getPaddockRoster().length, Math.max(2, Math.min(16, patch.maxDrivers)));
     }
     Object.assign(this.lobbyConfig, patch);
+    this.normalizeField();
     if (patch.collisionEnabled !== undefined) {
       this.updateCollisionBtnUI();
       this.syncPeerColliders();
@@ -2039,6 +2065,7 @@ export class WebRTCMultiplayerLobby {
   }
 
   private hitSeq=0;
+  public onReceivedImpact?: (x:number,z:number,fault:ContactKick['fault'])=>void;
   public lastIncident?: {peer:string;fault:ContactKick['fault'];at:number};
 
   // One authority per directly connected pair. The receiver still separates
@@ -2058,6 +2085,7 @@ export class WebRTCMultiplayerLobby {
         const v=body.linvel(),w=body.angvel();
         body.setLinvel({x:v.x+hit.x,y:v.y,z:v.z+hit.z},true);
         body.setAngvel({x:w.x,y:Math.max(-3.5,Math.min(3.5,w.y+hit.yaw)),z:w.z},true);
+        this.onReceivedImpact?.(hit.x,hit.z,hit.fault);
         this.lastIncident={peer:p.peerId,fault:hit.fault,at:now};
       } else {
         // Compensate for the interpolated remote pose until a new velocity arrives.
@@ -2167,14 +2195,22 @@ export class WebRTCMultiplayerLobby {
           if (generation !== this.roomGeneration || this.roomId !== normalizedRoomId) return;
           if (data && data.success) {
             this.isHost = !!data.isHost;
+            const incomingCircuit = data.circuit || this.lobbyConfig.circuit;
+            const shouldNormalizeToSpa =
+              this.isHost &&
+              incomingCircuit !== TrackMode.SPA_FRANCORCHAMPS &&
+              (!Array.isArray(data.activePeers) || data.activePeers.length === 0);
             this.applyIncomingLobbyConfig({
-              circuit: data.circuit || this.lobbyConfig.circuit,
+              circuit: shouldNormalizeToSpa ? TrackMode.SPA_FRANCORCHAMPS : incomingCircuit,
               sessionStage: data.sessionStage || 'lobby',
               lapCount: data.lapCount ?? this.lobbyConfig.lapCount,
               collisionEnabled: data.collisionEnabled ?? this.lobbyConfig.collisionEnabled,
               maxDrivers: data.maxDrivers ?? this.lobbyConfig.maxDrivers,
               isPublic: data.isPublic ?? this.lobbyConfig.isPublic,
             } as Partial<LobbyConfig>);
+            if (shouldNormalizeToSpa) {
+              this.broadcastLobbyConfig();
+            }
             await this.reconcileActivePeers(data.activePeers, data.peerDetails);
             this.closeModal();
             this.onEnterPaddock?.(this.roomId, this.isHost);
@@ -3143,6 +3179,7 @@ export class WebRTCMultiplayerLobby {
 
   private applyIncomingLobbyConfig(config: Partial<LobbyConfig>): void {
     this.lobbyConfig = { ...this.lobbyConfig, ...config };
+    this.normalizeField();
     this.renderCircuitSelectOptions();
     if (this.circuitSelectEl) this.circuitSelectEl.value = this.lobbyConfig.circuit;
     if (this.lapInputEl) this.lapInputEl.value = String(this.lobbyConfig.lapCount);
@@ -3670,6 +3707,13 @@ export class WebRTCMultiplayerLobby {
     if (transport === 'relay' && this.isPeerDataChannelHealthy(session, arrivalMs)) {
       return;
     }
+    if (transport!==session.transportMode) {
+      session.lastPoseSequence=null;
+      session.loss=undefined;
+      session.outboundLoss=undefined;
+    }
+    if (transport==='p2p' && decoded.sequence!==undefined)
+      (session.loss ??= new PoseLoss()).observe(decoded.sequence,arrivalMs);
     if (
       decoded.sequence !== undefined &&
       session.lastPoseSequence !== null &&
@@ -3763,6 +3807,8 @@ export class WebRTCMultiplayerLobby {
       session.interpolator.setTransportProfile('p2p');
       session.clock.reset();
       session.lastPoseSequence = null;
+      session.loss = undefined;
+      session.outboundLoss = undefined;
       if (!wasRelay && !(this.gridStagingHoldActive && session.stagedGridPose)) {
         session.meshGroup.visible = false;
       }
@@ -3799,6 +3845,7 @@ export class WebRTCMultiplayerLobby {
             type?: string;
             payload?: any;
             peerId?: string;
+            loss?: number;
             ts?: number;
             holdDurationSec?: number;
             timingSessionId?: string;
@@ -3820,11 +3867,13 @@ export class WebRTCMultiplayerLobby {
           }
           if (message.kind === '__ping' && typeof message.ts === 'number') {
             try {
-              session.dc?.send(JSON.stringify({ kind: '__pong', ts: message.ts }));
+              session.dc?.send(JSON.stringify({ kind: '__pong', ts: message.ts, loss:session.loss?.percent(performance.now()) }));
             } catch (_e) {}
             return;
           }
           if (message.kind === '__pong' && typeof message.ts === 'number') {
+            session.outboundLoss=typeof message.loss==='number' && message.loss>=0 && message.loss<=100 ? message.loss : undefined;
+            session.lossAt=performance.now();
             const sampleRtt = Math.max(1, Math.min(2000, performance.now() - message.ts));
             session.rttMs = session.rttMs && session.rttMs > 0
               ? session.rttMs * 0.7 + sampleRtt * 0.3
@@ -4133,6 +4182,8 @@ export class WebRTCMultiplayerLobby {
     session.wheelSpinRad = 0;
     session.interpolator.clear();
     session.lastPoseSequence = null;
+    session.loss = undefined;
+    session.outboundLoss = undefined;
     session.lastUpdateMs = nowMs;
 
     const wheelState = createEmptyRemoteWheelState();
@@ -4266,8 +4317,8 @@ export class WebRTCMultiplayerLobby {
       this.poseRelayAccumulatorMs += Math.min(Math.max(dt, 0), 0.25) * 1000;
       if (this.poseRelayAccumulatorMs >= this.poseRelayIntervalMs && !this.poseRelayInFlight) {
         this.poseRelayAccumulatorMs %= this.poseRelayIntervalMs;
-        const relaySeq = (this.poseSequence + 1) >>> 0;
-        this.poseSequence = relaySeq;
+        const relaySeq = (this.relaySequence + 1) >>> 0;
+        this.relaySequence = relaySeq;
         const r3 = (v: number) => Math.round(v * 1000) / 1000;
         const r4 = (v: number) => Math.round(v * 10000) / 10000;
         const payload = {

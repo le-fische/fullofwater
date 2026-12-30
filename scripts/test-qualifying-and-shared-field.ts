@@ -54,7 +54,44 @@ assert.throws(() =>
     true
   )
 );
-console.log('PASS sharedGrid WEC (36) / IMSA (61) / GTD PRO / class guard');
+const duelShared = sharedGrid(
+  'duel',
+  [
+    { peerId: 'p1', vehicleId: 'porsche_963_lmdh', carNumber: '5' },
+    { peerId: 'p2', vehicleId: 'acura_arx_06', carNumber: '10' },
+  ],
+  'p2',
+  19,
+  true
+)!;
+assert.equal(duelShared.entries.length, 3);
+assert.equal(duelShared.entries.filter((e) => e.player).length, 2);
+const wecGtpShared = sharedGrid(
+  'wec',
+  [
+    { peerId: 'p1', vehicleId: 'porsche_963_lmdh', carNumber: '5' },
+    { peerId: 'p2', vehicleId: 'acura_arx_06', carNumber: '10' },
+    { peerId: 'p3', vehicleId: 'porsche_911_rsr_19_992', carNumber: '91' },
+  ],
+  'p2',
+  27,
+  true
+)!;
+assert.equal(wecGtpShared.entries.length, 36);
+assert.equal(wecGtpShared.entries.find((e) => e.peerId === 'p2')!.division, 'Hypercar');
+const f1Shared = sharedGrid(
+  'spa25',
+  [
+    { peerId: 'p1', vehicleId: 'redbull_rb22_2026', carNumber: '1' },
+    { peerId: 'p2', vehicleId: 'redbull_rb22_2026', carNumber: '44' },
+  ],
+  'p1',
+  7,
+  true
+)!;
+assert.equal(f1Shared.entries.length, 20);
+assert.equal(f1Shared.entries.filter((e) => e.player).length, 2);
+console.log('PASS sharedGrid WEC (36) / IMSA (61) / GTD PRO / duel / spa25 / GTP-Hypercar / class guard');
 
 // 2. applyQualifyingOrder preserves class blocks and real measured times
 const humanTimes = new Map<string, number>([

@@ -88,7 +88,7 @@ function keyPart(value: string): string {
 function defaultMeta(roomCode: string): SharedSignalMeta {
   return {
     roomCode,
-    circuit: 'nordschleife',
+    circuit: 'spa_francorchamps',
     sessionStage: 'lobby',
     lapCount: 3,
     maxDrivers: 10,

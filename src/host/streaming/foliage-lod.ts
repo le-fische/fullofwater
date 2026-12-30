@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GraphicsQualityPreset } from '../render/graphics-settings';
 
-const ULTRA = [1, 1, 1];
+const ULTRA = [1, 0.8, 0.48];
 const HIGH = [1, .85, .68];
 const PERFORMANCE = [.78, .55, .40];
 
@@ -106,6 +106,26 @@ export class FoliageCells extends THREE.Group {
   }
 
   private savedVisibility = true;
+  private readonly mirrorCounts:number[]=[];
+  private readonly mirrorRanges:number[]=[];
+
+  // Reuse the shuffled cells. One card per tree and a subset of the
+  // trunks keep the forest silhouette in the mirror without another upload.
+  setMirrorDensity(active:boolean):void {
+    for(let i=0;i<this.cells.length;i++) {
+      const cell=this.cells[i];
+      if(active) {
+        this.mirrorCounts[i]=cell.count;
+        this.mirrorRanges[i]=cell.geometry.drawRange.count;
+        cell.count=Math.ceil(cell.count*.24);
+        cell.geometry.setDrawRange(0,6);
+      } else if(this.mirrorCounts[i]!==undefined) {
+        cell.count=this.mirrorCounts[i];
+        cell.geometry.setDrawRange(0,this.mirrorRanges[i]);
+      }
+    }
+    if(!active) this.mirrorCounts.length=this.mirrorRanges.length=0;
+  }
 
   setHiddenForMirror(hidden: boolean): void {
     // Hide the group in one operation, preserving each cell's LOD visibility.
@@ -113,21 +133,21 @@ export class FoliageCells extends THREE.Group {
     this.visible = hidden ? false : this.savedVisibility;
   }
 
-  updateLod(camera: THREE.Vector3): void {
+  updateLod(camera: THREE.Vector3, underLoad = false): void {
     const perf = this.preset === 'performance';
     const ultra = this.preset === 'ultra';
     const density = ultra ? ULTRA : perf ? PERFORMANCE : HIGH;
-    const maxVis = ultra ? 1100 : perf ? 380 : 680;
+    const maxVis = ultra ? 820 : perf ? 380 : 640;
     for (const cell of this.cells) {
       const bounds = cell.boundingSphere!;
       const distance = bounds.center.distanceTo(camera) - bounds.radius;
       const inRange = distance < maxVis;
       cell.visible = inRange;
-      // Avoid alpha-tested tree shadow-map depth stalls on Performance/High mid-lap.
-      cell.castShadow = ultra && distance < 38;
+      // Avoid alpha-tested tree shadow-map depth stalls on Performance/High or under sustained load.
+      cell.castShadow = ultra && !underLoad && distance < 26;
       const prev = cell.userData.lod;
-      const near = (ultra ? 185 : perf ? 55 : 115) + (prev === 0 ? 24 : 0);
-      const far = (ultra ? 600 : perf ? 260 : 420) + (prev === 1 ? 48 : 0);
+      const near = (ultra ? 120 : perf ? 55 : 100) + (prev === 0 ? 24 : 0);
+      const far = (ultra ? 400 : perf ? 240 : 340) + (prev === 1 ? 48 : 0);
       const tier = !inRange ? 2 : distance < near ? 0 : distance < far ? 1 : 2;
       if (tier === prev) continue;
       cell.userData.lod = tier;

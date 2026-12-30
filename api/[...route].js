@@ -4449,7 +4449,7 @@ var DriverDatabase = class {
     if (!room) {
       room = {
         roomCode: code,
-        circuit: "nordschleife",
+        circuit: "spa_francorchamps",
         sessionStage: "lobby",
         lapCount: 3,
         maxDrivers: 10,
@@ -4595,7 +4595,7 @@ var DriverDatabase = class {
     if (!room) {
       room = {
         roomCode: code,
-        circuit: "nordschleife",
+        circuit: "spa_francorchamps",
         sessionStage: "lobby",
         lapCount: 3,
         maxDrivers: 10,
@@ -4725,7 +4725,7 @@ var DriverDatabase = class {
     if (!room) {
       room = {
         roomCode: code,
-        circuit: "nordschleife",
+        circuit: "spa_francorchamps",
         sessionStage: "lobby",
         lapCount: 3,
         maxDrivers: 10,
@@ -4975,7 +4975,7 @@ function keyPart(value) {
 function defaultMeta(roomCode) {
   return {
     roomCode,
-    circuit: "nordschleife",
+    circuit: "spa_francorchamps",
     sessionStage: "lobby",
     lapCount: 3,
     maxDrivers: 10,

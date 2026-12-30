@@ -28,6 +28,8 @@ export class CarMeshRig {
   public rootGroup = new THREE.Group();
   public chassisGroup = new THREE.Group();
   public cockpit!: CockpitRig;
+  public contactShadow!: THREE.Mesh;
+  private readonly shadowUp=new THREE.Vector3();
   public wheelMeshes: THREE.Group[] = [];
 
   private steerGroups: THREE.Group[] = [];
@@ -65,8 +67,11 @@ export class CarMeshRig {
   private taillightMaterial!: THREE.MeshStandardMaterial;
   private brakeLightMaterial!: THREE.MeshStandardMaterial;
 
-  // Working Racing Headlights (single consolidated beam; 0 spots for F1)
+  // Working Racing Headlights (single consolidated beam; 0 spots for F1).
+  // Kept outside rootGroup so hiding the car body during rear-view mirror renders never
+  // toggles NUM_SPOT_LIGHTS (which forces shader/shadow-depth recompilation stalls).
   private headlightsGroup = new THREE.Group();
+  private headlightLightGroup = new THREE.Group();
   private mainHeadlightSpot: THREE.SpotLight | null = null;
   private headlightsEnabled = false;
   private proxyWingMesh: THREE.Mesh | null = null;
@@ -100,6 +105,7 @@ export class CarMeshRig {
     this.activeCarNumber = PRESET_LIVERIES[this.currentLiveryIndex]?.carNumber || '1';
     this.rootGroup.add(this.chassisGroup);
     scene.add(this.rootGroup);
+    scene.add(this.headlightLightGroup);
 
     this.chassisGroup.add(this.proxyGroup);
     this.chassisGroup.add(this.modelGroup);
@@ -134,8 +140,8 @@ export class CarMeshRig {
       const dy = (y - half) / half;
       for (let x = 0; x < size; x++) {
         const dx = (x - half) / half;
-        const r2 = dx * dx * 1.15 + dy * dy * 1.05;
-        const falloff = Math.exp(-r2 * 2.6) * Math.max(0, 1.0 - r2 * 0.92);
+        const r2 = dx ** 4 + dy ** 4;
+        const falloff = 1-THREE.MathUtils.smoothstep(r2,.28,1.04);
         const alpha = Math.min(255, Math.max(0, Math.round(falloff * 215)));
         const idx = (y * size + x) * 4;
         data[idx] = 8;
@@ -153,8 +159,8 @@ export class CarMeshRig {
     const isF1 = this.catalogEntry.category === 'f1';
     const isPrototype = this.catalogEntry.category === 'prototype';
     const shadowGeo = new THREE.PlaneGeometry(
-      isF1 ? 1.95 : isPrototype ? 2.05 : 2.35,
-      isF1 ? 5.15 : isPrototype ? 5.15 : 4.95
+      isF1 ? 2.5 : isPrototype ? 2.7 : 2.85,
+      isF1 ? 6.1 : isPrototype ? 5.9 : 5.7
     );
     shadowGeo.rotateX(-Math.PI / 2);
     const shadowMat = new THREE.MeshBasicMaterial({
@@ -172,6 +178,7 @@ export class CarMeshRig {
       isPrototype ? 0.12 : 0.14
     );
     shadowMesh.renderOrder = 2;
+    this.contactShadow=shadowMesh;
     this.chassisGroup.add(shadowMesh);
   }
 
@@ -255,8 +262,8 @@ export class CarMeshRig {
     this.mainHeadlightSpot = new THREE.SpotLight(0xfffbeb, 0, 260, Math.PI / 2.5, 0.74, 0.45);
     this.mainHeadlightSpot.position.set(0.0, hlY, hlZ);
     this.mainHeadlightSpot.target.position.set(0.0, -0.15, 80.0);
-    this.headlightsGroup.add(this.mainHeadlightSpot);
-    this.headlightsGroup.add(this.mainHeadlightSpot.target);
+    this.headlightLightGroup.add(this.mainHeadlightSpot);
+    this.headlightLightGroup.add(this.mainHeadlightSpot.target);
   }
 
   public setHeadlightsEnabled(enabled: boolean): void {
@@ -314,6 +321,10 @@ export class CarMeshRig {
     // Always hide the static GLB steering wheel whenever our live animated steering wheel is active
     for (const obj of this.staticWheelMeshes) {
       obj.visible = !showLiveWheel;
+    }
+    for (let i = 0; i < this.wheelMeshes.length; i++) {
+      // Open-wheel F1 cars show their front wheels from cockpit; closed-fender GT3/LMP2/Hypercars enclose all 4 wheels.
+      this.wheelMeshes[i].visible = !isCockpit || (isF1 && i < 2);
     }
     this.syncCarShadowCasting();
   }
@@ -2024,6 +2035,20 @@ export class CarMeshRig {
     // 1. Strictly align chassis group with interpolated physics rigid body pose
     this.chassisGroup.position.set(chassisPos.x, chassisPos.y, chassisPos.z);
     this.chassisGroup.quaternion.set(chassisRot.x, chassisRot.y, chassisRot.z, chassisRot.w);
+    this.headlightLightGroup.position.copy(this.chassisGroup.position);
+    this.headlightLightGroup.quaternion.copy(this.chassisGroup.quaternion);
+
+    // Ground the contact patch on the suspension rays instead of assuming
+    // every chassis origin is 34 cm above the surface.
+    const up=this.shadowUp.set(0,1,0).applyQuaternion(this.chassisGroup.quaternion);
+    let height=0, contacts=0;
+    for(const wheel of this.vehicle.wheels) if(wheel.isInContact) {
+      const [x,y,z]=wheel.contactPointWorld;
+      height+=(x-chassisPos.x)*up.x+(y-chassisPos.y)*up.y+(z-chassisPos.z)*up.z;
+      contacts++;
+    }
+    this.contactShadow.visible=contacts>=2 && up.y>.5;
+    if(contacts) this.contactShadow.position.y=height/contacts+.035;
 
     // 2. Update modular cockpit (steering wheel, gloved hands, LCD dash, shift LEDs)
     const telemetry = this.vehicle.getTelemetry();
@@ -2263,6 +2288,12 @@ export class CarMeshRig {
     this.lightSignatures.dispose();
     this.exhaustFlames.dispose();
     for (const t of this.numberplateTextures) t.dispose();
+    const patch=this.contactShadow;
+    patch.geometry.dispose();
+    const material=patch.material as THREE.MeshBasicMaterial;
+    material.map?.dispose();
+    material.dispose();
     this.scene.remove(this.rootGroup);
+    this.scene.remove(this.headlightLightGroup);
   }
 }

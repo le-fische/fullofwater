@@ -1,3 +1,4 @@
+import { validDamage } from './race-control';
 import {
   DriverRaceTiming,
   DriverRaceTimingUpdate,
@@ -21,6 +22,9 @@ export function sanitizeTimingUpdate(update: DriverRaceTimingUpdate): DriverRace
   const status: RaceTimingStatus =
     update.status === 'finished' || update.status === 'dnf' ? update.status : 'racing';
   return {
+    penaltySeconds: Math.min(3600, Math.max(0, Math.floor(Number.isFinite(update.penaltySeconds) ? update.penaltySeconds! : 0))),
+    damageCode: validDamage(update.damageCode ?? 0) ? update.damageCode ?? 0 : 0,
+    cautionSector: Number.isInteger(update.cautionSector) && update.cautionSector!>=1 && update.cautionSector!<=10 ? update.cautionSector : 0,
     completedLaps: Math.max(0, Math.floor(Number.isFinite(update.completedLaps) ? update.completedLaps : 0)),
     currentLapTimeMs: Math.max(0, Number.isFinite(update.currentLapTimeMs) ? update.currentLapTimeMs : 0),
     lastLapTimeMs: nonNegativeOrNull(update.lastLapTimeMs),
@@ -71,11 +75,19 @@ export function mergeTimingUpdate(
   return {
     ...current,
     ...sanitized,
+    // Unordered telemetry can arrive after a newer penalty report.
+    penaltySeconds:Math.max(current.penaltySeconds ?? 0,sanitized.penaltySeconds ?? 0),
     isConnected,
     finishPosition: sanitized.status === 'finished' ? current.finishPosition : null,
     gapToLeaderMs: null,
     intervalMs: null,
   };
+}
+
+// Keep raw elapsed time in the protocol. Snapshots may be rebuilt with the
+// AI field repeatedly and must never accumulate the same penalty twice.
+export function classifiedTime(entry:DriverRaceTiming) {
+  return entry.totalRaceTimeMs===null ? null : entry.totalRaceTimeMs+(entry.penaltySeconds ?? 0)*1000;
 }
 
 function compareRaceEntries(a: DriverRaceTiming, b: DriverRaceTiming): number {
@@ -84,7 +96,7 @@ function compareRaceEntries(a: DriverRaceTiming, b: DriverRaceTiming): number {
     return statusRank[a.status] - statusRank[b.status];
   }
   if (a.status === 'finished') {
-    return (a.totalRaceTimeMs ?? Infinity) - (b.totalRaceTimeMs ?? Infinity);
+    return b.completedLaps-a.completedLaps || (classifiedTime(a) ?? Infinity) - (classifiedTime(b) ?? Infinity);
   }
   if (a.status === 'dnf') {
     return b.completedLaps - a.completedLaps;
@@ -158,13 +170,13 @@ export function buildRaceTimingSnapshot(
     const previous = standings[i - 1];
     const reference = mode === 'qualifying'
       ? entry.bestLapTimeMs
-      : entry.totalRaceTimeMs;
+      : classifiedTime(entry);
     const leaderReference = mode === 'qualifying'
       ? leader.bestLapTimeMs
-      : leader.totalRaceTimeMs;
+      : classifiedTime(leader);
     const previousReference = mode === 'qualifying'
       ? previous?.bestLapTimeMs ?? null
-      : previous?.totalRaceTimeMs ?? null;
+      : previous ? classifiedTime(previous) : null;
 
     if (i > 0 && reference !== null && leaderReference !== null && (mode === 'qualifying' || entry.completedLaps === leader.completedLaps)) {
       entry.gapToLeaderMs = Math.max(0, reference - leaderReference);

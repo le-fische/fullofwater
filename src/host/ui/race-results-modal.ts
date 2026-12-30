@@ -1,5 +1,5 @@
 import { RaceTimingSnapshot } from '../../common/protocol';
-import { formatRaceTimeMs } from '../gameplay/race-timing';
+import { classifiedTime, formatRaceTimeMs } from '../gameplay/race-timing';
 
 export interface RaceResultsModalOptions {
   onRestart?: () => void;
@@ -58,7 +58,7 @@ export class RaceResultsModal {
     const resultTime = (entry: typeof group[number]) =>
       snapshot.isFinal && entry.status==='racing'
         ? entry.completedLaps+' LAP'+(entry.completedLaps===1 ? '' : 'S')
-        : formatRaceTimeMs(entry.totalRaceTimeMs);
+        : formatRaceTimeMs(classifiedTime(entry));
     const podiumOrder = [group[1], group[0], group[2]];
     const podium = podiumOrder.map((entry) => {
       if (!entry || entry.status === 'dnf') {
@@ -94,7 +94,7 @@ export class RaceResultsModal {
         <tr class="${isLocal ? 'race-result-local' : ''}">
           <td>${entry.division ? escapeHtml(entry.division)+' P'+entry.classPosition+' · Overall ' : ''}P${entry.finishPosition ?? '--'}</td>
           <td><span class="race-result-car">#${escapeHtml(entry.carNumber)}</span> ${escapeHtml(entry.driverTag)}${isLocal ? ' <span class="race-result-you">YOU</span>' : ''}</td>
-          <td class="race-result-time">${total}</td>
+          <td class="race-result-time">${total}${!isQuali && entry.penaltySeconds ? ' (+'+Number(entry.penaltySeconds)+'s)' : ''}</td>
           <td>${formatRaceTimeMs(entry.bestLapTimeMs)}</td>
           <td><span class="race-result-status status-${entry.status}">${status}</span></td>
         </tr>

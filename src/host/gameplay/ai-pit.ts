@@ -30,15 +30,18 @@ export function strategy(car: GridCar, laps: number, series: PitSeries, wet: num
   // A dry Formula GP needs two slick specifications. Short sprint grids stay stop-free.
   const alternate = series==='f1' && laps>=12 && !rain && !car.stops &&
     car.completed+1 >= Math.ceil(laps*(stint.plan==='early' ? .4 : .56));
-  if (!(weather || needFuel || worn || alternate || swap)) return;
+  const damage=car.condition;
+  const puncture=damage.puncture>=0;
+  const repair=damage.severity>=.35 || (damage.severity>=.12 && left>=4);
+  if (!(weather || needFuel || worn || alternate || swap || puncture || repair)) return;
   const plan: PitStopPlan = {
-    series, changeTires: weather || worn || alternate || stint.tyreHealth<.6,
+    series, changeTires: puncture || weather || worn || alternate || stint.tyreHealth<.6,
     compound: wet>.58 ? 'wet' : wet>.12 && (rain || weather) ? 'intermediate' : left<=5 ? 'slick_soft' :
       (alternate || left>15) ? 'slick_hard' : 'slick_medium',
     refuelLiters: series==='f1' ? 0 : Math.min(110-stint.fuelL,Math.max(0,Math.ceil((left+.18)*burn*1.06-available))),
-    repairAndCool:false
+    repairAndCool:repair, repairSeconds:damage.repairSeconds
   };
-  return {plan, reason: weather?'WEATHER':needFuel?'FUEL':swap?'DRIVER':'TYRES',
+  return {plan, reason: puncture?'PUNCTURE':repair?'DAMAGE':weather?'WEATHER':needFuel?'FUEL':swap?'DRIVER':'TYRES',
     remaining:Math.max(swap ? 12 : 0,computeEstimatedServiceSec(plan))};
 }
 
@@ -124,6 +127,7 @@ export class PitRoute {
           car.lastStop=car.completed;
         }
         st.fuelL=Math.min(110,st.fuelL+visit.plan.refuelLiters);
+        car.condition.service(visit.plan.changeTires,visit.plan.repairAndCool);
         car.stops++;
         visit.served=true;
       }

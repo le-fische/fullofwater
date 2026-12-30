@@ -1,5 +1,6 @@
 import { buildBarrierStrips } from '../physics/barrier-strips';
 import * as THREE from 'three';
+import { spaPanel } from './spa-architecture';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
   BarrierAssetStyle,
@@ -365,6 +366,10 @@ function makeWireMeshMaterial(
     ctx.lineTo(i, 64);
     ctx.stroke();
   }
+  // Continuous tension cables remain legible after mip filtering.
+  ctx.fillStyle='#65717a';
+  ctx.fillRect(0,0,64,3);
+  ctx.fillRect(0,32,64,2);
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -653,6 +658,135 @@ export function buildModularBarrierZones(
     return rotMat;
   };
 
+  // Spatial 2D grid over active track segments for Voronoi/corridor clamping & run-splitting
+  const gridCellSize = 40;
+  const roadGrid = new Map<string, number[]>();
+  const sampleCount = ctx.samples.length;
+  for (let i = 0; i < sampleCount; i++) {
+    const sp = ctx.samples[i];
+    const key = `${Math.floor(sp.position.x / gridCellSize)},${Math.floor(sp.position.z / gridCellSize)}`;
+    let bucket = roadGrid.get(key);
+    if (!bucket) {
+      bucket = [];
+      roadGrid.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+
+  const distPointToSeg2D = (
+    px: number,
+    pz: number,
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number
+  ): { dist: number; t: number } => {
+    const vx = bx - ax;
+    const vz = bz - az;
+    const wx = px - ax;
+    const wz = pz - az;
+    const lenSq = vx * vx + vz * vz;
+    const t = lenSq > 1e-8 ? Math.max(0, Math.min(1, (wx * vx + wz * vz) / lenSq)) : 0;
+    return { dist: Math.hypot(px - (ax + vx * t), pz - (az + vz * t)), t };
+  };
+
+  const exactActiveRoadClearance = (
+    px: number,
+    pz: number,
+    excludeDistM: number | null,
+    minArcSepM: number
+  ): number => {
+    const cx = Math.floor(px / gridCellSize);
+    const cz = Math.floor(pz / gridCellSize);
+    let bestClr = Infinity;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const bucket = roadGrid.get(`${cx + dx},${cz + dz}`);
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const i = bucket[k];
+          const sp = ctx.samples[i];
+          if (excludeDistM !== null) {
+            const rawD = Math.abs(sp.distance - excludeDistM);
+            const arcSep = Math.min(rawD, ctx.totalLengthM - rawD);
+            if (arcSep < minArcSepM) continue;
+          }
+          const sp2 = ctx.samples[(i + 1) % sampleCount];
+          const { dist, t } = distPointToSeg2D(
+            px,
+            pz,
+            sp.position.x,
+            sp.position.z,
+            sp2.position.x,
+            sp2.position.z
+          );
+          const hw = ((sp.trackWidth || 12) + ((sp2.trackWidth || 12) - (sp.trackWidth || 12)) * t) * 0.5;
+          const clr = dist - hw;
+          if (clr < bestClr) bestClr = clr;
+        }
+      }
+    }
+    return bestClr;
+  };
+
+  const pitNodes = features.pitLane?.roadwayPoints;
+  const exactPitLaneClearance = (px: number, pz: number): number => {
+    if (!pitNodes || pitNodes.length < 2) return Infinity;
+    let best = Infinity;
+    for (let i = 0; i < pitNodes.length - 1; i++) {
+      const a = pitNodes[i];
+      const b = pitNodes[i + 1];
+      const { dist, t } = distPointToSeg2D(px, pz, a.x, a.z, b.x, b.z);
+      const hw = (a.widthM + (b.widthM - a.widthM) * t) * 0.5;
+      const clr = dist - hw;
+      if (clr < best) best = clr;
+    }
+    return best;
+  };
+
+  const clampBarrierOffsetToOtherTrack = (
+    origin: THREE.Vector3,
+    latVec: THREE.Vector3,
+    ownDistM: number,
+    ownHalfW: number,
+    desiredOffsetM: number
+  ): number | null => {
+    const cx = Math.floor(origin.x / gridCellSize);
+    const cz = Math.floor(origin.z / gridCellSize);
+    let maxOffset = desiredOffsetM;
+    const searchCells = Math.max(1, Math.ceil((desiredOffsetM + 18) / gridCellSize));
+    for (let dxC = -searchCells; dxC <= searchCells; dxC++) {
+      for (let dzC = -searchCells; dzC <= searchCells; dzC++) {
+        const bucket = roadGrid.get(`${cx + dxC},${cz + dzC}`);
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const sp = ctx.samples[bucket[k]];
+          const rawD = Math.abs(sp.distance - ownDistM);
+          const arcSep = Math.min(rawD, ctx.totalLengthM - rawD);
+          if (arcSep < 20) continue;
+          const dx = sp.position.x - origin.x;
+          const dz = sp.position.z - origin.z;
+          const u = dx * latVec.x + dz * latVec.z;
+          if (u <= 0.5) continue;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > (maxOffset + 25) * (maxOffset + 25)) continue;
+          // Exact 2D Voronoi bisector limit
+          const bisector = dSq / (2 * u) - 1.2;
+          if (bisector < maxOffset) maxOffset = bisector;
+          // Hard corridor clearance around nearby track leg
+          const vSq = Math.max(0, dSq - u * u);
+          const rClear = (sp.trackWidth || 12) * 0.5 + 1.5;
+          if (vSq < rClear * rClear) {
+            const clearDist = u - Math.sqrt(rClear * rClear - vSq);
+            if (clearDist < maxOffset) maxOffset = clearDist;
+          }
+        }
+      }
+    }
+    if (maxOffset < ownHalfW + 0.85) return null;
+    return Math.min(desiredOffsetM, Math.max(ownHalfW + 1.25, maxOffset));
+  };
+
   for (let zi = 0; zi < zones.length; zi++) {
     const zone = zones[zi];
     const sides: Array<'left' | 'right'> =
@@ -662,9 +796,23 @@ export function buildModularBarrierZones(
       const style: BarrierAssetStyle = zone.style;
       const stepM = style === 'tecpro' ? 1.5 : style === 'tyre_wall' ? 2.4 : 4.0;
       const dists = buildWrappedDistanceSequence(zone.startM, zone.endM, ctx.totalLengthM, stepM);
-      const pts: THREE.Vector3[] = [];
-      const tangents: THREE.Vector3[] = [];
-      const sidesVec: THREE.Vector3[] = [];
+      const minRoadClr = style === 'pit_wall_fia' ? 0.1 : 0.45;
+      const checkPit = style !== 'pit_wall_fia';
+
+      const isPtValid = (px: number, pz: number): boolean =>
+        exactActiveRoadClearance(px, pz, null, 0) >= minRoadClr &&
+        (!checkPit || exactPitLaneClearance(px, pz) >= -0.05);
+
+      const subRuns: Array<{ pts: THREE.Vector3[]; tangents: THREE.Vector3[]; sidesVec: THREE.Vector3[] }> = [];
+      let currRun: { pts: THREE.Vector3[]; tangents: THREE.Vector3[]; sidesVec: THREE.Vector3[] } = {
+        pts: [],
+        tangents: [],
+        sidesVec: [],
+      };
+      const flushRun = () => {
+        if (currRun.pts.length >= 2) subRuns.push(currRun);
+        currRun = { pts: [], tangents: [], sidesVec: [] };
+      };
 
       for (const d of dists) {
         const pose = ctx.samplePoseAtWrappedDistance(ctx.samples, d, ctx.totalLengthM);
@@ -672,9 +820,9 @@ export function buildModularBarrierZones(
         const driverRight = new THREE.Vector3().crossVectors(fwd, up).normalize();
         const latVec = side === 'right' ? driverRight : driverRight.clone().negate();
 
-        let offsetM = zone.offsetM;
-        if (offsetM === undefined) {
-          offsetM = lookupBarrierOffsetAtDist(
+        let offsetM: number | null = zone.offsetM ?? null;
+        if (offsetM === null) {
+          const desired = lookupBarrierOffsetAtDist(
             d,
             side,
             features,
@@ -683,13 +831,40 @@ export function buildModularBarrierZones(
             pose.position,
             latVec
           );
+          offsetM = clampBarrierOffsetToOtherTrack(
+            pose.position,
+            latVec,
+            d,
+            pose.trackWidth * 0.5,
+            desired
+          );
+        }
+        if (offsetM === null) {
+          flushRun();
+          continue;
         }
         const sign = side === 'right' ? 1 : -1;
         const surf = sampleBankedTrackSurface(ctx, d, sign * offsetM);
-        pts.push(surf.pos);
-        tangents.push(fwd);
-        sidesVec.push(latVec);
+        if (!isPtValid(surf.pos.x, surf.pos.z)) {
+          flushRun();
+          continue;
+        }
+        if (currRun.pts.length > 0) {
+          const prev = currRun.pts[currRun.pts.length - 1];
+          const mx = 0.5 * (prev.x + surf.pos.x);
+          const mz = 0.5 * (prev.z + surf.pos.z);
+          if (!isPtValid(mx, mz)) {
+            flushRun();
+          }
+        }
+        currRun.pts.push(surf.pos);
+        currRun.tangents.push(fwd);
+        currRun.sidesVec.push(latVec);
       }
+      flushRun();
+
+      for (const run of subRuns) {
+        const { pts, tangents, sidesVec } = run;
 
       if (style === 'concrete_wall') {
         const wallH = zone.heightM ?? 1.15;
@@ -945,6 +1120,7 @@ export function buildModularBarrierZones(
 
       // Skip barriers right inside any configured open pit zone cutout if needed
       void isDistanceInWrappedRange;
+      }
     }
   }
   return stats;
@@ -991,18 +1167,21 @@ export function buildModularPitComplex(
     envMapIntensity: 0.06,
     name: 'Modular_PitBuilding_Roof',
   });
+  const spa=ctx.circuitId==='spa_francorchamps';
   const pitShutterMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
+    map: spa ? spaPanel('shutter',ctx.textures) : null,
+    color: spa ? 0xffffff : 0x334155,
     roughness: 0.80,
     metalness: 0.15,
     envMapIntensity: 0.06,
     name: 'Modular_PitBuilding_Shutters',
   });
   const pitGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.38,
-    metalness: 0.35,
-    envMapIntensity: 0.15,
+    map: spa ? spaPanel('glazing',ctx.textures) : null,
+    color: spa ? 0xffffff : 0x0f172a,
+    roughness: spa ? .2 : .38,
+    metalness: .35,
+    envMapIntensity: spa ? 1.35 : .15,
     name: 'Modular_PitBuilding_Glass',
   });
   const pitTrimMat = new THREE.MeshStandardMaterial({
@@ -1389,6 +1568,29 @@ export function buildModularPitComplex(
     glassBand.position.set(frontFacePos.x, frontFacePos.y + 6.0, frontFacePos.z);
     glassBand.quaternion.setFromRotationMatrix(rotMat);
     ctx.group.add(glassBand);
+    if (spa) {
+      // Thin sill, roof shadow gap, zinc parapet and paired terrace rails.
+      // Reuse the existing material buckets and leave the garage aperture clear.
+      for (const [height,depth,thickness,offset] of [
+        [4.88,.46,.14,-.15],[7.13,.68,.22,-.21],[7.37,.52,.13,-.14],
+        [7.72,.07,.07,.15],[8.09,.07,.08,.15]
+      ]) {
+        const beam=new THREE.Mesh(boxGeo,height===7.37 ? pitTrimMat : pitRoofMat);
+        beam.scale.set(depth,thickness,bayLen*1.003);
+        beam.position.copy(frontFacePos).addScaledVector(pitDir,offset);
+        beam.position.y+=height;
+        beam.quaternion.copy(bayQuat);
+        ctx.group.add(beam);
+      }
+      for (const z of [-.48,0,.48]) {
+        const post=new THREE.Mesh(boxGeo,pitRoofMat);
+        post.scale.set(.09,.86,.09);
+        post.position.copy(frontFacePos).addScaledVector(pitDir,.15).addScaledVector(hTan,z*bayLen);
+        post.position.y+=7.7;
+        post.quaternion.copy(bayQuat);
+        ctx.group.add(post);
+      }
+    }
 
     // Circuit-specific architectural facade mullions along upper F1 pit building glass band
     if (ctx.circuitId === 'spa_francorchamps' || ctx.circuitId === 'monza') {

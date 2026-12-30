@@ -519,6 +519,20 @@ export class EnvironmentManager {
     this.scene.add(this.sprayPoints);
   }
 
+  // Only the forward camera sees the windscreen. Draw once during loading
+  // so the first sun-facing corner never has to link this program.
+  static readonly windshieldLayer = 1;
+
+  warmWindshield(render: () => void): void {
+    const visible = this.windshieldQuad.visible;
+    this.windshieldQuad.visible = true;
+    try {
+      render();
+    } finally {
+      this.windshieldQuad.visible = visible;
+    }
+  }
+
   private initWindshieldShader(): void {
     this.windshieldMaterial = new THREE.ShaderMaterial({
       vertexShader: WINDSHIELD_DROPLET_VERTEX_SHADER,
@@ -540,6 +554,7 @@ export class EnvironmentManager {
 
     const quadGeo = new THREE.PlaneGeometry(2, 2);
     this.windshieldQuad = new THREE.Mesh(quadGeo, this.windshieldMaterial);
+    this.windshieldQuad.layers.set(EnvironmentManager.windshieldLayer);
     this.windshieldQuad.frustumCulled = false;
     this.windshieldQuad.renderOrder = 999;
     this.windshieldQuad.visible = false;
@@ -885,11 +900,11 @@ export class EnvironmentManager {
       const dayT = Math.min(1.0, (sunElev - 0.22) / 0.78);
       this.skyColor.setHex(0x88b4dc).lerp(new THREE.Color(0x64748b), Math.max(rain, overcastDim) * 0.65);
       if (snow > 0.05) this.skyColor.lerp(new THREE.Color(0xc2d0df), snow * 0.55);
-      this.sunColor.setHex(0xfff6e5).lerp(new THREE.Color(0xcbd5e1), Math.max(rain, overcastDim) * 0.48);
-      this.groundColor.setHex(snow > 0.1 ? 0x3a4654 : 0x0c1117);
+      this.sunColor.setHex(0xfff2dd).lerp(new THREE.Color(0xcbd5e1), Math.max(rain, overcastDim) * 0.48);
+      this.groundColor.setHex(snow > 0.1 ? 0x3a4654 : 0x31312c);
 
-      this.dirLight.intensity = (1.75 + 0.55 * dayT) * cloudDimming + lightning * 2.2;
-      this.hemiLight.intensity = (0.14 + 0.08 * dayT + snow * 0.10) * cloudDimming + lightning * 0.9;
+      this.dirLight.intensity = (1.82 + 0.68 * dayT) * cloudDimming + lightning * 2.2;
+      this.hemiLight.intensity = (0.17 + 0.10 * dayT + snow * 0.10) * cloudDimming + lightning * 0.9;
     } else if (sunElev > -0.18) {
       const twilightT = (sunElev + 0.18) / 0.4;
       this.skyColor
@@ -946,7 +961,7 @@ export class EnvironmentManager {
 
     const baseFogDens =
       this.activeSceneOverride?.fogDensity ?? activeSnap?.effectiveFogDensity ?? WEATHER_PROFILES.clear.fogDensity;
-    this.fog.density = Math.min(0.0042, baseFogDens);
+    this.fog.density = Math.min(0.0042, baseFogDens + 0.00014 * Math.max(0,sunElev) * (1-rain));
 
     updateEifelFogUniforms(this.sunDirection, this.sunColor, this.fog.color, sunElev, Math.max(rain, snow * 0.6));
 

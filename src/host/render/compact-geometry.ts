@@ -121,7 +121,7 @@ export function updateRoadLod(geometry: THREE.BufferGeometry, camera: THREE.Vect
   const sphere = geometry.boundingSphere;
   if (!full || !sphere) return;
   const far = geometry.drawRange.start !== 0;
-  const threshold = sphere.radius + (far ? 215 : 255);
+  const threshold = sphere.radius + (far ? 130 : 165);
   const reduce = sphere.center.distanceToSquared(camera) > threshold * threshold;
   if (reduce !== far) geometry.setDrawRange(reduce ? full : 0, reduce ? geometry.index!.count - full : full);
 }

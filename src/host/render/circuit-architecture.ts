@@ -1,5 +1,6 @@
 import { addWaterDetail } from './water';
 import * as THREE from 'three';
+import { spaPanel } from './spa-architecture';
 import { SplinePoint } from '../streaming/centerline';
 import { DemGrid, isInsidePolygon, sampleDem } from '../../common/circuit-registry';
 import {
@@ -360,6 +361,35 @@ export class CircuitArchitecture {
       emissive: crowdTex ? 0xffffff : 0xcbd5e1,
       emissiveIntensity: 0.44,
     });
+    // One cutout atlas shared by every Spa terrace. Separate heads above
+    // each riser give the crowd a silhouette against the sky.
+    let spectators: THREE.MeshBasicMaterial | undefined;
+    if (features.circuitId==='spa_francorchamps' && typeof document!=='undefined') {
+      const canvas=document.createElement('canvas');
+      canvas.width=1024;
+      canvas.height=32;
+      const ctx=canvas.getContext('2d')!;
+      const shirts=['#243241','#657587','#951d25','#e7c04b','#d4d2c8','#43454a','#246099','#dd6022'];
+      for(let i=0;i<64;i++) {
+        const seed=Math.abs(Math.sin(i*91.47)*18743);
+        if(seed%1<.12) continue;
+        const x=i*16+8, y=5+Math.floor(seed%7);
+        ctx.fillStyle=shirts[Math.floor(seed*17)%shirts.length];
+        ctx.fillRect(x-6,y+5,12,24);
+        ctx.fillStyle=['#825136','#d0a07a','#e9bf98'][Math.floor(seed*5)%3];
+        ctx.beginPath();
+        ctx.arc(x,y+2,3.6,0,Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle=seed%1>.72?'#d4d4dc':'#362b25';
+        ctx.fillRect(x-4,y-2,8,3);
+      }
+      const atlas=new THREE.CanvasTexture(canvas);
+      atlas.colorSpace=THREE.SRGBColorSpace;
+      atlas.wrapS=THREE.RepeatWrapping;
+      this.textures.push(atlas);
+      spectators=new THREE.MeshBasicMaterial({map:atlas,alphaTest:.35,side:THREE.DoubleSide});
+      this.materials.push(spectators);
+    }
     const roofMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
       roughness: 0.78,
@@ -368,6 +398,10 @@ export class CircuitArchitecture {
       emissive: 0x94a3b8,
       emissiveIntensity: 0.25,
     });
+    const spa=features.circuitId==='spa_francorchamps';
+    const banner=spa ? spaPanel('banner',this.textures) : null;
+    const signage=banner ? new THREE.MeshBasicMaterial({map:banner}) : null;
+    if(signage) this.materials.push(signage);
     const fasciaMat = new THREE.MeshStandardMaterial({
       color: features.kerbPalette.primaryHex,
       roughness: 0.82,
@@ -495,6 +529,15 @@ export class CircuitArchitecture {
         step.scale.set(tierW * 0.96, tierH * 0.38, lengthM * 0.98);
         step.position.set(xOff, h - tierH * 0.22, 0);
         g.add(step);
+        if(spectators) {
+          const row=new THREE.PlaneGeometry(lengthM*.97,1.1);
+          const uv=row.attributes.uv;
+          for(let v=0;v<uv.count;v++) uv.setX(v,uv.getX(v)*lengthM/39+t*.317);
+          const fans=new THREE.Mesh(row,spectators);
+          fans.rotation.y=-Math.PI/2;
+          fans.position.set(xOff,h+.49,0);
+          g.add(fans);
+        }
       }
 
       // Stepped vertical concourse stair aisles every ~18m along length
@@ -563,6 +606,7 @@ export class CircuitArchitecture {
         // Flush canopy roof + structural cantilever trusses (no front overhang into pit lanes or track runoffs)
         const roofTilt = style === 'historic_covered' ? -0.10 : -0.05;
         const roof = new THREE.Mesh(boxGeo, roofMat);
+        roof.castShadow=features.circuitId==='spa_francorchamps';
         roof.scale.set(widthM * 1.04, 0.38, lengthM * 1.02);
         roof.position.set(-widthM * 0.01, gs.heightM + 2.65, 0);
         roof.rotation.z = roofTilt;
@@ -576,6 +620,13 @@ export class CircuitArchitecture {
           rib.position.set(-widthM * 0.01, gs.heightM + 2.42, lz);
           rib.rotation.z = roofTilt;
           g.add(rib);
+          if(spa) {
+            const brace=new THREE.Mesh(boxGeo,trussMat);
+            brace.scale.set(widthM*.72,.16,.18);
+            brace.position.set(widthM*.08,gs.heightM+1.39,lz);
+            brace.rotation.z=-Math.atan2(1.86,widthM*.72);
+            g.add(brace);
+          }
 
           const post = new THREE.Mesh(pillarGeo, backWallMat);
           post.scale.set(1.1, gs.heightM + 2.8, 1.1);
@@ -587,6 +638,17 @@ export class CircuitArchitecture {
         fascia.scale.set(0.28, 0.78, lengthM * 1.02);
         fascia.position.set(-widthM * 0.53, gs.heightM + (style === 'historic_covered' ? 1.85 : 2.15), 0);
         g.add(fascia);
+        if(signage) {
+          const panel=new THREE.PlaneGeometry(lengthM*.98,1.04);
+          const uv=panel.attributes.uv;
+          const repeats=Math.max(1,Math.round(lengthM/22));
+          for(let v=0;v<uv.count;v++) uv.setX(v,uv.getX(v)*repeats);
+          const sign=new THREE.Mesh(panel,signage);
+          sign.rotation.y=-Math.PI/2;
+          sign.position.copy(fascia.position);
+          sign.position.x-=.152;
+          g.add(sign);
+        }
       }
 
       this.group.add(g);
@@ -619,6 +681,7 @@ export class CircuitArchitecture {
 
     const isHarbor = features.circuitId === 'monaco';
     const isFullNight = features.nightLighting === 'full';
+    const spa=features.circuitId==='spa_francorchamps';
     const facadeTex = this.createBuildingFacadeTexture(isHarbor);
     const wallMat = new THREE.MeshStandardMaterial({
       ...(facadeTex ? { map: facadeTex, emissiveMap: facadeTex } : {}),
@@ -641,6 +704,23 @@ export class CircuitArchitecture {
     );
     this.materials.push(wallMat, roofMat);
 
+    // Keep windows in metre-scale bays above ground even on steep sites.
+    if(spa && facadeTex) {
+      facadeTex.repeat.set(1,1);
+      facadeTex.anisotropy=4;
+      wallMat.onBeforeCompile=shader=>{
+        shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
+          #ifdef USE_INSTANCING
+            float span = abs(normal.x)>.5 ? length(instanceMatrix[2].xyz) : length(instanceMatrix[0].xyz);
+            vMapUv.x*=max(1.,floor(span/19.+.5));
+            vMapUv.y=1.-(1.-uv.y)*length(instanceMatrix[1].xyz)/10.;
+            #ifdef USE_EMISSIVEMAP
+              vEmissiveMapUv=vMapUv;
+            #endif
+          #endif`);
+      };
+      facadeTex.wrapT=THREE.RepeatWrapping;
+    }
     const bodies = new THREE.InstancedMesh(unitBox, wallMat, valid.length);
     const roofs = new THREE.InstancedMesh(unitBox, roofMat, valid.length);
     bodies.name = `${features.circuitId}_OSM_Buildings`;
@@ -688,6 +768,28 @@ export class CircuitArchitecture {
     bodies.instanceMatrix.needsUpdate = true;
     roofs.instanceMatrix.needsUpdate = true;
     if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+    if(spa) {
+      bodies.receiveShadow=true;
+      roofs.castShadow=true;
+      const fittings=new THREE.InstancedMesh(unitBox,roofMat,valid.length*3);
+      fittings.name='Spa_Roof_Plant';
+      let count=0;
+      for(let i=0;i<valid.length;i++) {
+        const b=valid[i];
+        if(Math.min(b.widthM,b.lengthM)<5) continue;
+        roofs.getMatrixAt(i,dummy.matrix);
+        dummy.matrix.decompose(dummy.position,dummy.quaternion,dummy.scale);
+        const origin=dummy.position.clone();
+        for(let j=0;j<(b.lengthM>15?3:1);j++) {
+          dummy.position.set(-.18*b.widthM,.66,j===0?0:j===1?3:-3).applyQuaternion(dummy.quaternion).add(origin);
+          dummy.scale.set(1.45,.88,2.1);
+          dummy.updateMatrix();
+          fittings.setMatrixAt(count++,dummy.matrix);
+        }
+      }
+      fittings.count=count;
+      this.group.add(fittings);
+    }
     this.group.add(bodies, roofs);
   }
 
@@ -963,6 +1065,7 @@ export class CircuitArchitecture {
         }
 
         const soffit = new THREE.Mesh(soffitGeo, abutmentMat);
+        soffit.castShadow=features.circuitId==='spa_francorchamps';
         soffit.position.set(bridgeCenterX, deckY, 0);
         g.add(soffit);
 

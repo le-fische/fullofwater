@@ -35,6 +35,7 @@ import { resolveVehicleProfile } from '../common/vehicle-bop';
 import { applyQualifyingOrder, sharedGrid, type Grid } from './gameplay/ai-grid';
 import { captureField } from './gameplay/shared-field';
 import { AiTrack } from './gameplay/ai-track';
+import { fieldProxy } from './render/field-proxy';
 import { opponentTemplate } from './render/opponent-lod';
 import { loadVehicleTemplate } from './render/vehicle-model-cache';
 import { MainMenu } from './ui/main-menu';
@@ -137,6 +138,10 @@ class HostApplication {
   private latestLapTelemetry?: LapTelemetry;
   public competitionField = new CompetitionField();
   private aiRigs: RemoteCarRig[] = [];
+  private fieldShadows?: THREE.InstancedMesh;
+  private denseTraffic=false;
+  private readonly shadowPose=new THREE.Matrix4();
+  private readonly shadowOffset=new THREE.Vector3();
   private readonly fieldFrustum=new THREE.Frustum();
   private readonly fieldProjection=new THREE.Matrix4();
   private readonly prepareMirrorField=(camera: THREE.Camera)=>this.prepareFieldView(camera,true);
@@ -145,7 +150,11 @@ class HostApplication {
     camera.updateWorldMatrix(true,false);
     this.fieldFrustum.setFromProjectionMatrix(this.fieldProjection.multiplyMatrices(
       camera.projectionMatrix,camera.matrixWorldInverse));
-    for (const batch of this.fieldBatches.values()) batch.flush(this.fieldFrustum,mirror);
+    const quality=this.graphicsSettings.getActiveProfile().qualityPreset;
+    const compact=quality==='performance' || this.denseTraffic ||
+      this.stage.postProcessing.budget.scale <= .76;
+    const range=mirror ? (compact ? 11 : 16) : this.denseTraffic ? 32 : compact ? 40 : quality==='high' ? 72 : 95;
+    for (const batch of this.fieldBatches.values()) batch.flush(this.fieldFrustum,mirror,camera.position,range);
   }
 
   private fieldBatches = new Map<string,FieldBatch>();
@@ -279,6 +288,12 @@ class HostApplication {
   private frameCount = 0;
   private lastFpsUpdateTime = performance.now();
   private currentFps = 60;
+  private cs2PeakFrameMs = 0;
+  private cs2MaxEl: HTMLElement | null = null;
+  private cs2FpsEl: HTMLElement | null = null;
+  private cs2PingEl: HTMLElement | null = null;
+  private cs2DownEl: HTMLElement | null = null;
+  private cs2UpEl: HTMLElement | null = null;
 
   // Physics fixed timestep accumulator (240 Hz)
   private physicsAccumulator = 0;
@@ -372,6 +387,8 @@ class HostApplication {
     this.pitManager = new PitLaneManager({
       onPenalty: (ev) => {
         this.hud?.showNotification(ev.message);
+        if (this.vehicle && !ev.isQualifyingInvalidation && !this.localRaceFinished && this.raceClockStartMs!==null)
+          this.vehicle.condition.penalty+=ev.seconds;
         if (ev.isQualifyingInvalidation) {
           this.lapTimer?.invalidateCurrentLap();
         }
@@ -387,6 +404,7 @@ class HostApplication {
             ? Math.min(this.vehicle.fuelCapacityLiters, this.vehicle.fuelLiters + plan.refuelLiters)
             : undefined;
         this.vehicle.serviceCar(plan.changeTires, targetFuel, plan.repairAndCool);
+        this.hud.setPitPlan(this.pitManager.updatePlan({repairSeconds:this.vehicle.condition.repairSeconds}));
         this.hud?.showNotification('PIT SERVICE COMPLETE — GO GO GO');
       },
     });
@@ -630,6 +648,10 @@ class HostApplication {
       onPaddockStartQuali: () => this.webrtcLobby.launchHostQualifying(),
       onPaddockStartRace: () => this.webrtcLobby.launchHostRace(),
       onPaddockCustomization: (cust) => {
+        if (cust.vehicleId) {
+          this.selectedVehicleId = VehicleRegistry.getVehicle(cust.vehicleId).id;
+          this.showroomStage.setVehicleId(this.selectedVehicleId);
+        }
         this.selectedLiveryIndex = cust.liveryIndex;
         this.selectedCarNumber = cust.carNumber;
         this.showroomStage.setLivery(cust.liveryIndex);
@@ -658,6 +680,7 @@ class HostApplication {
     if (!hudContainer) throw new Error('Missing #hud-root');
     this.hud = new HostHud(hudContainer);
     this.hud.setDriverManager(this.driverManager);
+    this.mountCs2TelemetryHud();
     this.hud.onOpenSettings = () => this.settingsModal.open();
     this.hud.onOpenChat = () => this.openChat();
     this.hud.onSkipQualifying = () => this.skipOrFinishQualifying();
@@ -712,6 +735,7 @@ class HostApplication {
 
     // 7b. Initialize Phase 3 & Phase 5B Subsystems (Environment, Ghost Car, WebRTC P2P)
     this.applyGraphicsSettings(this.graphicsSettings.getSettings());
+    this.stage.camera.layers.enable(EnvironmentManager.windshieldLayer);
     this.environmentManager = new EnvironmentManager(
       this.stage.scene,
       this.stage.sunLight,
@@ -725,7 +749,11 @@ class HostApplication {
     this.webrtcLobby.setDriverTag(this.driverManager.getDriverTag());
     this.webrtcLobby.setDeveloperAccess(this.isDeveloperAccount());
     this.webrtcLobby.onSessionLocked = message => {
-      if (this.appState === AppState.RACING) this.hud.showNotification(message, 5000);
+      if (this.appState === AppState.RACING) {
+        this.hud.showNotification(message, 5000);
+      } else {
+        this.mainMenu.showPaddockNotice(message, true);
+      }
     };
     this.webrtcLobby.onStartQualifying = (cfg) => {
       this.startRace(
@@ -754,6 +782,7 @@ class HostApplication {
     this.webrtcLobby.onRaceLightsSync = (holdDurationSec) => {
       this.raceDirector?.releaseSynchronizedStart(holdDurationSec);
     };
+    this.webrtcLobby.onReceivedImpact=(x,z,fault)=>this.recordImpact(x,z,fault==='local');
     this.webrtcLobby.captureFinalField = () => this.competitionField.grid && this.isMultiplayerSession()
       ? captureField(this.competitionField) : undefined;
     this.webrtcLobby.onFieldFrame = (frame, final) => {
@@ -949,6 +978,20 @@ class HostApplication {
     return this.sessionMode;
   }
 
+  private recordImpact(x:number,z:number,atFault=false) {
+    const vehicle=this.vehicle;
+    if (!vehicle || this.localRaceFinished || this.isTimeTrialSession() ||
+        this.raceDirector?.isProcedureActive() || this.pitManager.servicing) return;
+    const q=vehicle.chassisBody.rotation();
+    const fx=2*(q.x*q.z+q.w*q.y),fz=1-2*(q.x*q.x+q.y*q.y);
+    const state=vehicle.condition;
+    const before=state.penalty;
+    const sector=this.isCurrentlyInPitLane ? 0 : (this.lapTimer?.flagSectorAt(vehicle.currentTrackDistanceM) ?? 0);
+    if (!state.impact(x*fx+z*fz,x*fz-z*fx,sector,atFault && this.raceClockStartMs!==null)) return;
+    this.hud.setPitPlan(this.pitManager.updatePlan({repairSeconds:state.repairSeconds}));
+    if (state.penalty>before) this.hud.showNotification('AVOIDABLE REAR CONTACT · +5s',3500);
+  }
+
   private sendLocalRaceTiming(now: number): void {
     if (!this.latestLapTelemetry) return;
     const timingMode = this.sessionMode === 'qualifying' ? 'qualifying' : 'race';
@@ -966,7 +1009,11 @@ class HostApplication {
       totalRaceTimeMs = completedLapTotal + this.latestLapTelemetry.currentLapTimeMs;
     }
 
+    const condition=this.vehicle?.condition;
     const update: DriverRaceTimingUpdate = {
+      penaltySeconds:timingMode==='race' ? condition?.seconds : 0,
+      damageCode:condition?.pack(),
+      cautionSector:this.localRaceFinished || this.isCurrentlyInPitLane ? 0 : condition?.caution,
       runPhase: timingMode === 'qualifying' ? this.isCurrentlyInPitLane ? 'PIT'
         : this.qualifyingTimedLapStarted ? 'PUSH' : 'OUT' : undefined,
       completedLaps: this.latestLapTelemetry.completedLapCount,
@@ -1352,6 +1399,12 @@ class HostApplication {
         }
         const models = new Set(this.competitionField.cars.map(c=>c.entry!.visual ?? c.entry!.model));
         const templates = new Map<string,THREE.Group>();
+        const proxies=new Map<string,THREE.BufferGeometry>();
+        const bakeReady=Promise.all([...models].map(async id=>{
+          if(this.competitionField.cars.length<10) return;
+          const geo=await fieldProxy(id);
+          if(geo) proxies.set(id,geo);
+        }));
         const pending = [...models];
         const loadNext = async () => {
           while (pending.length && generation === this.raceStartGeneration) {
@@ -1363,7 +1416,7 @@ class HostApplication {
             }
           }
         };
-        await Promise.all([loadNext(),loadNext()]);
+        await Promise.all([loadNext(),loadNext(),bakeReady]);
         if (generation !== this.raceStartGeneration) return;
         this.aiModelOffsetsY = [];
         for (const car of this.competitionField.cars) {
@@ -1375,7 +1428,7 @@ class HostApplication {
           if (car.inGarage) rig.root.visible = false;
           if (template && this.competitionField.cars.length >= 10 && !this.fieldBatches.has(model)) {
             this.fieldBatches.set(model,new FieldBatch(this.stage.scene,rig,
-              this.competitionField.cars.filter(c => (c.entry!.visual ?? c.entry!.model) === model).length));
+              this.competitionField.cars.filter(c => (c.entry!.visual ?? c.entry!.model) === model).length,proxies.get(model)));
           }
           this.batchForCar.push(this.fieldBatches.get(model));
           this.aiRigs.push(rig);
@@ -1677,6 +1730,16 @@ class HostApplication {
     await this.yieldToBrowser();
     if (generation !== this.raceStartGeneration) return;
     this.carMesh = new CarMeshRig(this.stage.scene, this.vehicle);
+    if(this.aiRigs.length) {
+      const patch=this.carMesh.contactShadow;
+      const shadows=new THREE.InstancedMesh(patch.geometry,patch.material,this.aiRigs.length);
+      shadows.count=0;
+      shadows.frustumCulled=false;
+      shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      shadows.renderOrder=2;
+      this.stage.scene.add(shadows);
+      this.fieldShadows=shadows;
+    }
     this.carMesh.setGraphicsPreset(this.graphicsSettings.getSettings().qualityPreset);
     this.carMesh.setLivery(liveryIndex, this.selectedCarNumber);
     this.carMesh.setTireCompound(this.vehicle.getSetup().tireCompound);
@@ -1769,12 +1832,24 @@ class HostApplication {
     this.cameraCtrl.reset();
     this.carMesh.update(1/60, this.renderChassisPos, this.renderChassisQuat, 1.0);
     this.cameraCtrl.update(1/60,this.renderChassisPos,this.renderChassisQuat);
+    this.stage.updateFramePostFX(
+      0,
+      this.environmentManager.getShadowLightDirection(this.shadowDirScratch),
+      this.environmentManager.getSolarElevationFactor(),
+      0
+    );
+    this.stage.updateLight(this.renderChassisPos);
     const savedCull: Array<{ obj: THREE.Object3D; fc: boolean }> = [];
+    const savedBatchedCull: Array<{ obj: THREE.BatchedMesh; pfc: boolean }> = [];
+    if (this.currentTrack === TrackMode.SPA_FRANCORCHAMPS && this.aiRigs.length >= 40 &&
+        !spawnedInGarageBay) this.stage.postProcessing.prepareFullGrid();
     const savedAiVis = this.aiRigs.map((r) => r.root.visible);
     const seen=new Set<string>();
     const prewarmPos=new THREE.Vector3(0,0,12).applyQuaternion(this.renderChassisQuat).add(this.renderChassisPos);
+    let warmedLabelRig: RemoteCarRig | undefined;
     for (const [i,rig] of this.aiRigs.entries()) {
-      const entry=this.competitionField.cars[i].entry!;
+      const car=this.competitionField.cars[i];
+      const entry=car.entry!;
       const id=entry.visual ?? entry.model;
       if(seen.has(id)) continue;
       seen.add(id);
@@ -1783,11 +1858,59 @@ class HostApplication {
       rig.setDistanceLod(0, true);
       rig.root.updateMatrix();
       this.batchForCar[i]?.add(rig.root.matrix);
+      this.batchForCar[i]?.addCaster(rig.root.matrix);
+      if (!warmedLabelRig) {
+        rig.setDriverIdentity(car.number, car.name);
+        rig.updateFieldLabel(this.stage.scene, true);
+        warmedLabelRig = rig;
+      }
     }
-    for (const batch of this.fieldBatches.values()) batch.flush();
+    // Include the long-distance shader in the pre-race compile.
+    const farPose=new THREE.Matrix4().makeTranslation(prewarmPos.x,prewarmPos.y,prewarmPos.z+150);
+    for (const batch of this.fieldBatches.values()) {
+      if(batch.hasProxy) batch.add(farPose);
+      batch.flush(undefined,false,prewarmPos);
+    }
+    // Force-warm one instanced foliage cell shadow caster so its customDepthMaterial compiles upfront.
+    let savedFoliageCell: { cell: THREE.InstancedMesh; visible: boolean; castShadow: boolean; fc: boolean } | undefined;
+    if (this.streamer) {
+      for (const chunk of this.streamer.activeChunks.values()) {
+        const cell = chunk.foliageMesh?.cells.find((c) => c.count > 0);
+        if (cell) {
+          savedFoliageCell = { cell, visible: cell.visible, castShadow: cell.castShadow, fc: cell.frustumCulled };
+          cell.visible = true;
+          cell.castShadow = true;
+          cell.frustumCulled = false;
+          break;
+        }
+      }
+    }
+    // Force-warm instanced contact-shadow decal shader (fieldShadows) for both main and mirror passes.
+    if (this.fieldShadows) {
+      this.shadowPose.makeTranslation(prewarmPos.x, prewarmPos.y + 0.055, prewarmPos.z);
+      this.fieldShadows.setMatrixAt(0, this.shadowPose);
+      this.fieldShadows.count = 1;
+      this.fieldShadows.visible = true;
+      this.fieldShadows.frustumCulled = false;
+      this.fieldShadows.instanceMatrix.needsUpdate = true;
+    }
+    // Force-warm Car_Ground_Contact_Shadow so its MeshBasicMaterial compiles upfront.
+    const savedContactShadowVis = this.carMesh.contactShadow.visible;
+    this.carMesh.contactShadow.visible = true;
+    // Ensure any instanced shadow casters (e.g. OSM_Roofs, Field shadow casters) compile during prewarm.
+    const savedInstShadows: Array<{ obj: THREE.InstancedMesh; visible: boolean; fc: boolean }> = [];
     this.stage.scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && obj.frustumCulled) {
+      if (((obj as THREE.Mesh).isMesh || (obj as THREE.Sprite).isSprite) && obj.frustumCulled) {
         savedCull.push({ obj, fc: true });
+        obj.frustumCulled = false;
+      }
+      if (obj instanceof THREE.BatchedMesh && obj.perObjectFrustumCulled) {
+        savedBatchedCull.push({ obj, pfc: true });
+        obj.perObjectFrustumCulled = false;
+      }
+      if (obj instanceof THREE.InstancedMesh && obj.castShadow && obj.count > 0 && !obj.visible) {
+        savedInstShadows.push({ obj, visible: obj.visible, fc: obj.frustumCulled });
+        obj.visible = true;
         obj.frustumCulled = false;
       }
     });
@@ -1797,15 +1920,45 @@ class HostApplication {
     } catch {
       // Non-fatal in headless or software contexts
     }
-    this.stage.render();
+    this.environmentManager.warmWindshield(() => this.stage.render());
+    this.carMesh.contactShadow.visible = savedContactShadowVis;
     if (this.cameraCtrl.mode===CameraViewMode.COCKPIT) {
       const rear=new THREE.Vector3(0,0,-12).applyQuaternion(this.renderChassisQuat).add(this.renderChassisPos);
       for (const rig of this.aiRigs) {
         if (rig.root.visible) rig.root.position.copy(rear);
       }
-      this.rearViewMirror.render(this.stage.renderer,this.stage.scene,this.renderChassisPos,this.renderChassisQuat,this.carMesh.rootGroup);
+      if (warmedLabelRig) warmedLabelRig.updateFieldLabel(this.stage.scene, true);
+      if (this.fieldShadows) {
+        this.shadowPose.makeTranslation(rear.x, rear.y + 0.055, rear.z);
+        this.fieldShadows.setMatrixAt(0, this.shadowPose);
+        this.fieldShadows.instanceMatrix.needsUpdate = true;
+      }
+      try {
+        this.stage.skyIbl.setMirrorView(true);
+        this.streamer?.setMirrorPass(true);
+        this.rearViewMirror.render(this.stage.renderer,this.stage.scene,this.renderChassisPos,this.renderChassisQuat,this.carMesh.rootGroup);
+      } finally {
+        this.stage.skyIbl.setMirrorView(false);
+        this.streamer?.setMirrorPass(false);
+      }
+      this.rearViewMirror.compositeToViewport(this.stage.renderer);
       this.rearViewMirror.reset();
     }
+    if (warmedLabelRig) warmedLabelRig.updateFieldLabel(this.stage.scene, false);
+    if (this.fieldShadows) {
+      this.fieldShadows.count = 0;
+      this.fieldShadows.instanceMatrix.needsUpdate = true;
+    }
+    if (savedFoliageCell) {
+      savedFoliageCell.cell.visible = savedFoliageCell.visible;
+      savedFoliageCell.cell.castShadow = savedFoliageCell.castShadow;
+      savedFoliageCell.cell.frustumCulled = savedFoliageCell.fc;
+    }
+    for (const s of savedInstShadows) {
+      s.obj.visible = s.visible;
+      s.obj.frustumCulled = s.fc;
+    }
+    for (const s of savedBatchedCull) s.obj.perObjectFrustumCulled = s.pfc;
     for (const s of savedCull) s.obj.frustumCulled = s.fc;
     for (let i = 0; i < this.aiRigs.length; i++) {
       this.aiRigs[i].root.visible = savedAiVis[i];
@@ -1914,6 +2067,11 @@ class HostApplication {
     this.fieldBatches.clear();
     this.batchForCar.length=0;
     for (const rig of this.aiRigs) rig.dispose();
+    this.fieldShadows?.removeFromParent();
+    this.fieldShadows?.dispose();
+    this.fieldShadows=undefined;
+    this.denseTraffic=false;
+    this.stage.postProcessing.updateBudget(0,false,false);
     this.aiRigs = [];
     this.competitionField.clear();
     this.audio.stopEngine();
@@ -2775,18 +2933,85 @@ class HostApplication {
     };
   }
 
+  private mountCs2TelemetryHud(): void {
+    if (typeof document === 'undefined' || !document.body) return;
+    const existing = document.getElementById('cs2-telemetry-hud');
+    const el = existing ?? document.createElement('div');
+    if (!existing) {
+      el.id = 'cs2-telemetry-hud';
+      el.className = 'cs2-telemetry-hud';
+      el.setAttribute('aria-hidden', 'true');
+      el.innerHTML = `
+        <div class="cs2-telem-row">
+          <span class="cs2-telem-val is-ok" id="cs2-telem-max">Max --.-ms</span>
+          <span class="cs2-telem-sep">|</span>
+          <span class="cs2-telem-val is-ok" id="cs2-telem-fps">Avg --FPS</span>
+        </div>
+        <div class="cs2-telem-row cs2-telem-net">
+          <span class="cs2-telem-val is-ok" id="cs2-telem-ping">-- ping</span>
+          <span class="cs2-telem-val is-ok" id="cs2-telem-down">↓—</span>
+          <span class="cs2-telem-val is-ok" id="cs2-telem-up">↑—</span>
+        </div>
+      `;
+      document.body.appendChild(el);
+    }
+    this.cs2MaxEl = el.querySelector('#cs2-telem-max');
+    this.cs2FpsEl = el.querySelector('#cs2-telem-fps');
+    this.cs2PingEl = el.querySelector('#cs2-telem-ping');
+    this.cs2DownEl = el.querySelector('#cs2-telem-down');
+    this.cs2UpEl = el.querySelector('#cs2-telem-up');
+  }
+
+  private setCs2Stat(el: HTMLElement | null, text: string, tone: 'is-ok' | 'is-warn' | 'is-bad'): void {
+    if (!el) return;
+    if (el.textContent !== text) el.textContent = text;
+    const cls = `cs2-telem-val ${tone}`;
+    if (el.className !== cls) el.className = cls;
+  }
+
+  private updateCs2Telemetry(avgFps: number, peakMs: number): void {
+    if (!this.cs2MaxEl) return;
+    const maxTone = peakMs <= 16.7 ? 'is-ok' : peakMs <= 33.3 ? 'is-warn' : 'is-bad';
+    const fpsTone = avgFps >= 55 ? 'is-ok' : avgFps >= 30 ? 'is-warn' : 'is-bad';
+    this.setCs2Stat(this.cs2MaxEl, `Max ${peakMs.toFixed(1)}ms`, maxTone);
+    this.setCs2Stat(this.cs2FpsEl, `Avg ${avgFps}FPS`, fpsTone);
+
+    const net = this.webrtcLobby?.getTransportSummary?.();
+    if (net && net.mode === 'p2p' && net.avgRttMs > 0) {
+      const rtt = Math.round(net.avgRttMs);
+      const pingTone = rtt < 70 ? 'is-ok' : rtt <= 130 ? 'is-warn' : 'is-bad';
+      this.setCs2Stat(this.cs2PingEl, `${rtt} ping`, pingTone);
+    } else if (net && net.mode === 'relay') {
+      const label = net.avgRttMs > 0 ? `${Math.round(net.avgRttMs)} ping` : 'relay ping';
+      this.setCs2Stat(this.cs2PingEl, label, 'is-warn');
+    } else {
+      this.setCs2Stat(this.cs2PingEl, '-- ping', 'is-ok');
+    }
+    const loss=this.webrtcLobby.getPoseLoss();
+    const showLoss=(el:HTMLElement|null,arrow:string,value?:number)=>this.setCs2Stat(el,
+      arrow+(value===undefined ? '—' : value.toFixed(1)+'%'),
+      value===undefined || value<1 ? 'is-ok' : value<5 ? 'is-warn' : 'is-bad');
+    showLoss(this.cs2DownEl,'↓',loss.down);
+    showLoss(this.cs2UpEl,'↑',loss.up);
+  }
+
   private mainLoop(now: number): void {
     requestAnimationFrame(this.mainLoop.bind(this));
 
-    const frameDelta = Math.min((now - this.lastFrameTime) / 1000, 0.1);
+    const rawFrameMs = this.lastFrameTime > 0 ? Math.max(0, Math.min(now - this.lastFrameTime, 500)) : 0;
+    const frameDelta = Math.min(rawFrameMs / 1000, 0.1);
     this.lastFrameTime = now;
+    if (rawFrameMs > this.cs2PeakFrameMs) this.cs2PeakFrameMs = rawFrameMs;
 
-    // Calculate FPS
+    // Calculate FPS & CS2-style peak frametime
     this.frameCount++;
     if (now - this.lastFpsUpdateTime > 500) {
       this.currentFps = Math.round((this.frameCount * 1000) / (now - this.lastFpsUpdateTime));
+      const peakMs = this.cs2PeakFrameMs;
+      this.cs2PeakFrameMs = 0;
       this.frameCount = 0;
       this.lastFpsUpdateTime = now;
+      this.updateCs2Telemetry(this.currentFps, peakMs);
     }
 
     if (this.appState === AppState.LOADING) return;
@@ -2841,7 +3066,7 @@ class HostApplication {
     const isProcedureActive = Boolean(this.raceDirector?.isProcedureActive());
     const isRollingFormation = this.competitionField.rollingFormationActive;
     const isStandingGridHold = isProcedureActive && !isRollingFormation;
-    const isQualiSession = this.competitionField.sessionMode === 'qualifying';
+    const isQualiSession = this.sessionMode === 'qualifying';
     this.vehicle.setReverseLock(isProcedureActive || isModalHoldActive || this.pitManager.servicing);
     this.webrtcLobby.setGridStagingActive(isStandingGridHold);
 
@@ -2874,14 +3099,10 @@ class HostApplication {
     const soloGrid = this.competitionField.grid;
     const soloContactActive = !!soloGrid && !isStandingGridHold && !isModalHoldActive &&
       (this.raceClockStartMs!==null || isQualiSession || isRollingFormation);
-    const soloActive = soloContactActive &&
-      !this.isWrongWayActive && !this.isCurrentlyInPitLane && !isQualiSession && !isRollingFormation && this.raceClockStartMs!==null;
+    const condition=this.vehicle.condition;
+    const raceLive=this.raceClockStartMs!==null && !isProcedureActive && !this.localRaceFinished &&
+      !isQualiSession && !this.isTimeTrialSession() && this.sessionMode!=='practice';
     const opponents = soloContactActive ? this.competitionField.nearbyPhysics(this.vehicle.chassisBody.translation()) : [];
-    if (soloActive && soloGrid?.limits) {
-      const road = this.competitionField.roadAt(this.vehicle.currentTrackDistanceM);
-      inputs.throttle = this.competitionField.limits.throttle(inputs.throttle,clampedDelta,
-        !!road && road.bend<.002 && speedNow>60 && Math.abs(inputs.steer)<.18 && !effectiveHandbrake);
-    }
     if ((activePeers.length || opponents.length) && !isStandingGridHold) {
       const currBodyPos = this.vehicle.chassisBody.translation();
       const currBodyRot = this.vehicle.chassisBody.rotation();
@@ -2957,7 +3178,13 @@ class HostApplication {
         rawInputs.steeringMode,
         this.manualTransmission && this.keyState.clutch ? 1 : 0
       );
+      const preWall=this.vehicle.chassisBody.linvel();
       this.physicsWorld.step();
+      // Measure only the impulse inside this step. Respawns, network corrections
+      // and car-to-car impulses must not also be counted as wall impacts.
+      const postWall=this.vehicle.chassisBody.linvel();
+      const dx=postWall.x-preWall.x,dz=postWall.z-preWall.z;
+      if (dx*dx+dz*dz>12.25 && !isModalHoldActive) this.recordImpact(dx,dz);
       if (
         activePeers.length > 0 &&
         this.webrtcLobby.lobbyConfig.collisionEnabled &&
@@ -2965,6 +3192,7 @@ class HostApplication {
         !isStandingGridHold && !isModalHoldActive
       ) {
         const res = resolvePeerVehicleContacts(this.vehicle.chassisBody, activePeers, this.fixedDt, localContactSpec);
+        if (res.impact) this.recordImpact(res.impact.x,res.impact.z,res.impact.fault==='local');
         if (res.collided && (res.impactIntensity ?? 0) > maxFrameImpactIntensity) {
           maxFrameImpactIntensity = res.impactIntensity ?? 0;
           frameImpactScrape = Boolean(res.isScrape);
@@ -2978,6 +3206,7 @@ class HostApplication {
           other.pos[2] += other.vel[2]*this.fixedDt;
         }
         const res = resolvePeerVehicleContacts(this.vehicle.chassisBody, opponents, this.fixedDt, localContactSpec);
+        if (res.impact) this.recordImpact(res.impact.x,res.impact.z,res.impact.fault==='local');
         if (res.collided && (res.impactIntensity ?? 0) > maxFrameImpactIntensity) {
           maxFrameImpactIntensity = res.impactIntensity ?? 0;
           frameImpactScrape = Boolean(res.isScrape);
@@ -3043,7 +3272,7 @@ class HostApplication {
     const clock=soloGrid ? this.competitionField.elapsed*1000 : performance.now();
     const involved = !soloGrid || !this.competitionField.lastIncident?.peerId ||
       this.competitionField.lastIncident.peerId===this.webrtcLobby.getLocalPeerId();
-    if (involved && incident && clock-(soloGrid ? incident.at*1000 : incident.at)<120 && now-this.lastContactNotice>3500) {
+    if (involved && incident && condition.penalty===0 && clock-(soloGrid ? incident.at*1000 : incident.at)<120 && now-this.lastContactNotice>3500) {
       this.lastContactNotice=now;
       this.hud.showNotification(incident.fault==='unclear' ? 'CONTACT · RACING INCIDENT' :
         'REAR CONTACT · '+(incident.fault==='local' ? 'YOU HIT THE CAR AHEAD' : 'HIT FROM BEHIND'),2400);
@@ -3159,13 +3388,47 @@ class HostApplication {
       }
       if(!started && this.latestLapTelemetry.lapCount) this.vehicle.beginFuelLap();
       this.currentLandmarkName = proj.landmarkName;
-      if (soloGrid?.limits && !isModalHoldActive) {
-        const road = this.competitionField.roadAt(proj.distanceMeters);
-        if (road) {
-          const message = this.competitionField.limits.tick(clampedDelta,
-            Math.abs(this.vehicle.currentLateralOffsetM)-road.width/2,
-            !soloActive || this.isCurrentlyInPitLane || speedNow<35 || this.isWrongWayActive);
-          if (message) this.hud.showNotification(message,3500);
+      const sector=this.lapTimer.flagSectorAt(proj.distanceMeters);
+      const trackWidth=this.centerline.samples[this.lastSampleIndex]?.trackWidth ?? 12;
+      const onRoad=!this.isCurrentlyInPitLane && !isProcedureActive && !this.localRaceFinished &&
+        !isModalHoldActive && Math.abs(this.vehicle.currentLateralOffsetM)<trackWidth/2+1;
+      if (condition.tick(clampedDelta,sector,speed,onRoad && (raceLive || isQualiSession),
+          raceLive && this.competitionField.flagStatus===RaceFlagStatus.FULL_YELLOW))
+        this.hud.showNotification('FULL COURSE YELLOW · SPEEDING +5s',3500);
+      if (raceLive && (soloGrid?.limits ?? this.isMultiplayerSession())) {
+        const message=condition.limits.tick(clampedDelta,
+          Math.abs(this.vehicle.currentLateralOffsetM)-trackWidth/2,
+          this.isCurrentlyInPitLane || isModalHoldActive || speedNow<35 || this.isWrongWayActive);
+        if (message) this.hud.showNotification(message,3500);
+      }
+      // The host includes human cautions in the shared field. Human-only
+      // lobbies use the same timing stream even with no AI frames.
+      let warnings=condition.caution && !this.isCurrentlyInPitLane ? 1<<(condition.caution-1) : 0;
+      const humans=this.webrtcLobby.getRaceTimingSnapshot()?.standings;
+      if (humans) for (const row of humans) {
+        if (row.peerId!==this.webrtcLobby.getLocalPeerId() && row.isConnected && row.status==='racing' &&
+            row.cautionSector && row.cautionSector<=10) warnings|=1<<(row.cautionSector-1);
+      }
+      this.competitionField.setHumanWarnings(warnings);
+      const flag=this.competitionField.flagStatus;
+      const yellow=raceLive && onRoad && (flag===RaceFlagStatus.FULL_YELLOW || flag==='SECTOR_'+sector+'_YELLOW');
+      condition.yellowStep(clampedDelta,yellow);
+      if (yellow && this.centerline) {
+        const length=this.centerline.totalLengthM;
+        const observe=(id:string,d:number,kmh:number)=>{
+          const gap=(d-proj.distanceMeters+length*1.5)%length-length*.5;
+          if (condition.checkPass(id,gap,kmh))
+            this.hud.showNotification('PASS UNDER YELLOW · +5s',3500);
+        };
+        for (const car of this.competitionField.cars) if (!car.inGarage && !car.pit && !car.remotePit && car.finish===null)
+          observe(car.id,car.distanceM,car.speedKmh);
+        for (const peer of activePeers) {
+          const row=humans?.find(r=>r.peerId===peer.peerId);
+          if (row?.status!=='racing' || row.inPits) continue;
+          const point=new THREE.Vector3().fromArray(peer.pos);
+          const hit=this.centerline.projectPosition(point,Math.floor(row.lapProgressRatio*this.centerline.samples.length));
+          if (!hit.isOffTrack && !this.tracksideAssets?.isInPitLane(point,hit.distanceMeters))
+            observe(peer.peerId,hit.distanceMeters,peer.speedKmh);
         }
       }
 
@@ -3328,6 +3591,8 @@ class HostApplication {
       const runField = !sessionFinal && (this.isMultiplayerSession() || !isModalHoldActive);
       if (this.aiRigs.length) {
         const fieldStart=performance.now();
+        const shadows=this.fieldShadows;
+        if(shadows) shadows.count=0;
         const isQualiField = this.competitionField.sessionMode === 'qualifying';
         const isMp = this.isMultiplayerSession();
         const isMpGuest = isMp && !this.webrtcLobby.getIsHost();
@@ -3350,7 +3615,7 @@ class HostApplication {
             traffic.push({peerId:peer.peerId, distanceM:along(point,hit), offset:hit.distanceFromCenterlineMeters,
               speedKmh:peer.speedKmh, completed:timing?.completedLaps ?? 0,
               division:soloGrid?.entries.find(e=>e.peerId===peer.peerId)?.division});
-            if (!isQualiField && this.raceClockStartMs!==null && soloGrid?.contact &&
+            if ((isQualiField || this.raceClockStartMs!==null) && soloGrid?.contact &&
                 this.webrtcLobby.lobbyConfig.collisionEnabled) this.competitionField.resolveGuestContact(peer,clampedDelta);
           }
           this.competitionField.update(along(this.carPosScratch,proj), speed, clampedDelta,
@@ -3366,7 +3631,9 @@ class HostApplication {
         }
         const preset = this.graphicsSettings.getSettings().qualityPreset;
         const maxAiDistSq = (preset === 'performance' ? 240 : preset === 'high' ? 310 : 380) ** 2;
-        const detailRangeSq = (preset === 'performance' ? 18 : preset === 'high' ? 26 : 34) ** 2;
+        let detailRangeSq = (preset === 'performance' ? 18 : preset === 'high' ? 26 : 34) ** 2;
+        let nearbyCount=0;
+        for (const batch of this.fieldBatches.values()) batch.resetCasters();
         const shadowRangeSq = Math.min(detailRangeSq,45 ** 2);
         // Identify the 4 closest AI cars within 45m to cap active shadow casters
         const shadowSlots: Array<{ idx: number; distSq: number }> = [];
@@ -3374,9 +3641,15 @@ class HostApplication {
           const car = this.competitionField.cars[i];
           if (car.inGarage) continue;
           const distSq = car.worldPos.distanceToSquared(this.carPosScratch);
+          if (distSq<100**2) nearbyCount++;
           if (distSq < shadowRangeSq) {
             shadowSlots.push({ idx: i, distSq });
           }
+        }
+        // Hysteresis prevents repeated switches as a pack spreads out.
+        this.denseTraffic=nearbyCount>=(this.denseTraffic ? 9 : 14);
+        if (this.denseTraffic || this.stage.postProcessing.budget.scale <= .76) {
+          detailRangeSq=Math.min(detailRangeSq,12**2);
         }
         if (shadowSlots.length > 4) shadowSlots.sort((a, b) => a.distSq - b.distSq);
         let sh0 = -1, sh1 = -1, sh2 = -1, sh3 = -1;
@@ -3406,6 +3679,15 @@ class HostApplication {
           this.aiSide.crossVectors(car.up, car.forward).normalize();
           this.aiBasis.makeBasis(this.aiSide, car.up, car.forward);
           rig.root.quaternion.setFromRotationMatrix(this.aiBasis).normalize();
+          if (allowShadow && batch?.hasProxy) {
+            rig.root.updateMatrix();
+            batch.addCaster(rig.root.matrix);
+          }
+          if(shadows && distSq<100**2) {
+            this.shadowOffset.copy(car.worldPos).addScaledVector(car.up,.055);
+            this.shadowPose.makeRotationFromQuaternion(rig.root.quaternion).setPosition(this.shadowOffset);
+            shadows.setMatrixAt(shadows.count++,this.shadowPose);
+          }
           if (batch && distSq < 110**2) {
             rig.setDriverIdentity(car.number,car.name);
             rig.updateFieldLabel(this.stage.scene,true);
@@ -3414,19 +3696,20 @@ class HostApplication {
           // behind the camera, keeping cars alongside at normal detail.
           const inRear = cockpit && this.aiSide.subVectors(car.worldPos,this.carPosScratch)
             .dot(this.camForwardScratch)<-7;
-          if (batch && distSq > (inRear ? 10**2 : detailRangeSq)) {
+          if (batch && distSq > (inRear ? 7**2 : detailRangeSq)) {
             rig.root.visible = false;
             rig.root.updateMatrix();
             batch.add(rig.root.matrix,car.braking);
             continue;
           }
-          rig.setDistanceLod(distSq, allowShadow);
+          rig.setDistanceLod(distSq, allowShadow && !batch?.hasProxy);
           if (!batch) rig.setDriverIdentity(car.number, car.name);
           rig.state.contactMask = 15 | (car.braking ? REMOTE_FLAG_BRAKE_LIGHTS : 0);
           rig.state.spinRad.fill(car.spin);
           rig.state.steerRad[0] = rig.state.steerRad[1] = Math.atan(2.7 * car.curvature);
           rig.update();
         }
+        if(shadows) shadows.instanceMatrix.needsUpdate=true;
         fieldMs=performance.now()-fieldStart;
       }
 
@@ -3629,6 +3912,7 @@ class HostApplication {
       this.hud.updateRaceStart(raceStartState);
       if (raceStartState.jumpStartInfraction && !this.rollingJumpNotified && this.activeStartFormat === 'rolling_3lights') {
         this.rollingJumpNotified = true;
+        condition.penalty+=5;
         this.hud.showNotification('EARLY PASS / JUMP START PENALTY (+5.0s)', 4500);
       }
       if (
@@ -3706,9 +3990,11 @@ class HostApplication {
       info.reset();
     }
     const mirrorStart=performance.now();
-    if (showRearScreen && this.rearViewMirror.shouldCapture(now, this.stage.willUpdateShadowThisFrame())) {
+    const limitMirror = this.denseTraffic || this.stage.postProcessing.budget.scale <= .76;
+    if (showRearScreen && this.rearViewMirror.shouldCapture(now, this.stage.willUpdateShadowThisFrame(), limitMirror)) {
       const sectors = this.terrain?.getMountainForestSectors();
       try {
+        this.stage.skyIbl.setMirrorView(true);
         this.streamer?.setMirrorPass(true);
         if (sectors) {
           for (const sector of sectors) {
@@ -3723,6 +4009,7 @@ class HostApplication {
         );
         if (perfEnabled) this.mirrorCaptures++;
       } finally {
+        this.stage.skyIbl.setMirrorView(false);
         this.streamer?.setMirrorPass(false);
         for (const sector of this.mirrorHiddenSectors) sector.visible = true;
         this.mirrorHiddenSectors.length = 0;
@@ -3865,11 +4152,14 @@ class HostApplication {
       this.cameraCtrl.mode === CameraViewMode.TCAM
         ? (VehicleRegistry.getVehicle(this.selectedVehicleId).category === 'f1' ? 'T-CAM' : 'ROOF')
         : this.cameraCtrl.mode.toUpperCase();
-    const blueFlag = this.isCurrentlyInPitLane || this.localRaceFinished || !this.latestLapTelemetry?.lapCount
+    const blueFlag = this.competitionField.flagStatus!==RaceFlagStatus.GREEN || this.isCurrentlyInPitLane || this.localRaceFinished || !this.latestLapTelemetry?.lapCount
       ? '' : this.competitionField.blueFlag(this.vehicle.currentTrackDistanceM, this.latestLapTelemetry.completedLapCount, speed);
     this.hud.update({
       blueFlag,
-      penaltySeconds: this.competitionField.limits.remaining,
+      penaltySeconds:condition.seconds,
+      damage:condition.severity || condition.puncture>=0 ? condition.summary : '',
+      flagStatus:this.competitionField.flagStatus,
+      flagSector:this.lapTimer?.flagSectorAt(this.vehicle.currentTrackDistanceM),
       telemetry,
       fps: this.currentFps,
       cameraMode: camLabel,
@@ -3991,7 +4281,10 @@ class HostApplication {
       );
     }
 
-    this.streamer?.updateFoliageLod(this.stage.camera.position);
+    const foliageUnderLoad = this.denseTraffic || this.stage.postProcessing.budget.scale < 1;
+    this.stage.postProcessing.updateBudget(rawFrameMs,
+      this.currentTrack===TrackMode.SPA_FRANCORCHAMPS && this.aiRigs.length>=20,this.denseTraffic);
+    this.streamer?.updateFoliageLod(this.stage.camera.position, foliageUnderLoad);
 
     // Update shadow frustum & speed-coupled HDR post-processing uniforms
     this.stage.updateFramePostFX(

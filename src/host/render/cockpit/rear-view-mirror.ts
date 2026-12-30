@@ -138,10 +138,10 @@ export class RearViewMirrorRenderer {
 
   /** Budget against wall time, including frames spent refreshing the shadow map.
    * Defer at most one frame. A missing shadow map must never starve the feed. */
-  shouldCapture(nowMs: number, shadowDue: boolean): boolean {
+  shouldCapture(nowMs: number, shadowDue: boolean, denseTraffic=false): boolean {
     if (!this.isEnabled) return false;
     const elapsed = nowMs - this.lastCaptureMs;
-    if (this.hasRenderedOnce && elapsed + .5 < this.intervalMs) return false;
+    if (this.hasRenderedOnce && elapsed + .5 < (denseTraffic ? 1000/30 : this.intervalMs)) return false;
     if (this.hasRenderedOnce && shadowDue && !this.deferred && elapsed < 30) {
       this.deferred = true;
       return false;
@@ -186,10 +186,13 @@ export class RearViewMirrorRenderer {
     const wasVisible = carRootGroup?.visible;
     const prevTarget = renderer.getRenderTarget();
     const prevToneMapping = renderer.toneMapping;
-    const prevShadowEnabled = renderer.shadowMap.enabled;
+    const { autoUpdate, needsUpdate } = renderer.shadowMap;
     try {
       if (carRootGroup) carRootGroup.visible = false;
-      renderer.shadowMap.enabled = false;
+      // Reuse the existing shadow atlas. Disabling shadows here forces
+      // a second shader variant the first time each material enters the mirror.
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = false;
       if (this.hdrConfigured) renderer.toneMapping = THREE.NoToneMapping;
       renderer.setRenderTarget(this.renderTarget);
       prepareView?.(this.rearCamera);
@@ -197,7 +200,8 @@ export class RearViewMirrorRenderer {
     } finally {
       renderer.setRenderTarget(prevTarget);
       renderer.toneMapping = prevToneMapping;
-      renderer.shadowMap.enabled = prevShadowEnabled;
+      renderer.shadowMap.autoUpdate = autoUpdate;
+      renderer.shadowMap.needsUpdate = needsUpdate;
       if (carRootGroup) carRootGroup.visible = wasVisible!;
     }
     this.lastCaptureMs = nowMs;

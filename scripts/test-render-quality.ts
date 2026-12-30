@@ -24,11 +24,16 @@ let activeTarget: THREE.WebGLRenderTarget | null = null;
 const mirrorRenderer = {
   capabilities: {isWebGL2: true},
   extensions: {has: () => true},
-  shadowMap: {enabled: true},
+  shadowMap: {enabled: true, autoUpdate: true, needsUpdate: true},
   toneMapping: THREE.ACESFilmicToneMapping,
   getRenderTarget: () => activeTarget,
   setRenderTarget: (target: THREE.WebGLRenderTarget | null) => { activeTarget = target; },
-  render: () => { captures++; },
+  render: () => {
+    assert.equal(mirrorRenderer.shadowMap.enabled, true);
+    assert.equal(mirrorRenderer.shadowMap.autoUpdate, false);
+    assert.equal(mirrorRenderer.shadowMap.needsUpdate, false);
+    captures++;
+  },
 } as unknown as THREE.WebGLRenderer;
 for (const [preset, expected] of [['ultra',60],['high',40],['performance',30]] as const) {
   mirror.setQualityPreset(preset);
@@ -44,6 +49,13 @@ for (const [preset, expected] of [['ultra',60],['high',40],['performance',30]] a
   assert.equal(activeTarget,null);
 }
 mirror.setQualityPreset('ultra');
+mirror.reset();
+captures=0;
+for(let i=0;i<120;i++) {
+  const now=i*1000/120;
+  if(mirror.shouldCapture(now,true,true)) mirror.render(mirrorRenderer,scene,pos,rotation,root,now);
+}
+assert.equal(captures,30);
 for (const everyFrame of [false,true]) {
   mirror.reset();
   captures = 0;
@@ -65,6 +77,8 @@ assert.equal(root.visible,true);
 assert.equal(activeTarget,null);
 assert.equal(mirrorRenderer.shadowMap.enabled,true);
 assert.equal(mirrorRenderer.toneMapping,THREE.ACESFilmicToneMapping);
+assert.equal(mirrorRenderer.shadowMap.autoUpdate, true);
+assert.equal(mirrorRenderer.shadowMap.needsUpdate, true);
 mirror.dispose();
 
 const renderer = {
@@ -106,6 +120,14 @@ for (const cell of forest.cells) {
     assert.equal(cell.geometry.getAttribute('aTreeVariant').getX(i), variant[m.elements[12] / 3]);
   }
 }
+forest.setPreset('ultra');
+forest.updateLod(new THREE.Vector3());
+const saved=forest.cells.map(c=>[c.count,c.geometry.drawRange.count]);
+forest.setMirrorDensity(true);
+assert(forest.cells[0].count<saved[0][0]);
+assert.equal(forest.cells[0].geometry.drawRange.count,6);
+forest.setMirrorDensity(false);
+assert.deepEqual(forest.cells.map(c=>[c.count,c.geometry.drawRange.count]),saved);
 forest.dispose();
 source.material.dispose();
 
@@ -180,7 +202,25 @@ console.log('Render quality, resolution, foliage, geometry and water checks pass
   const {RemoteCarRig}=await import('../src/host/render/remote-car-rig');
   const scene=new THREE.Scene();
   const rig=new RemoteCarRig('test');
-  const batch=new FieldBatch(scene,rig,3);
+  const {decodeFieldProxy}=await import('../src/host/render/field-proxy');
+  const {readFileSync,readdirSync}=await import('node:fs');
+  const dir=new URL('../src/host/render/field/',import.meta.url);
+  const files=readdirSync(dir).filter(f=>f.endsWith('.bin'));
+  assert(files.length>=9);
+  const meshes=files.map(f=>{
+    const geo=decodeFieldProxy(Uint8Array.from(readFileSync(new URL(f,dir))).buffer);
+    geo.computeBoundingBox();
+    const size=geo.boundingBox!.getSize(new THREE.Vector3());
+    assert(size.z>3 && size.z<7 && size.x>1 && size.x<3,f+' dimensions '+size.toArray());
+    assert(geo.index!.count<30000);
+    return geo;
+  });
+  const batch=new FieldBatch(scene,rig,3,meshes[0]);
+  const proxy=scene.getObjectByName('Field silhouette') as THREE.InstancedMesh;
+  const caster = scene.getObjectByName('Field shadow casters') as THREE.InstancedMesh;
+  assert(caster.castShadow && !caster.visible && caster.geometry === proxy.geometry);
+  batch.addCaster(new THREE.Matrix4().makeTranslation(0,0,5));
+  meshes.slice(1).forEach(m=>m.dispose());
   const camera=new THREE.PerspectiveCamera(60,1,.1,100);
   const view=()=> {
     camera.updateMatrixWorld();
@@ -191,12 +231,18 @@ console.log('Render quality, resolution, foliage, geometry and water checks pass
   batch.add(new THREE.Matrix4().makeTranslation(0,0,-25));
   batch.add(new THREE.Matrix4().makeTranslation(0,0,-30),true);
   camera.rotation.y=Math.PI;
-  batch.flush(view(),true);
+  batch.flush(view(),true,camera.position,16);
+  assert.equal(proxy.count,1);
+  assert(caster.visible && caster.count === 1);
+  batch.resetCasters();
+  assert(!caster.visible);
+  assert.equal(caster.count,0);
   const lamp=scene.children.find(c=>(c as THREE.InstancedMesh).instanceColor) as THREE.InstancedMesh;
   assert.equal(lamp.count,1);
   assert(lamp.instanceColor!.getX(0)>1);
   camera.rotation.y=0;
   batch.flush(view());
+  assert.equal(proxy.count,0);
   assert.equal(lamp.count,2);
   assert(lamp.instanceColor!.getX(0)<1 && lamp.instanceColor!.getX(1)>1);
   batch.flush(view());
@@ -204,4 +250,28 @@ console.log('Render quality, resolution, foliage, geometry and water checks pass
   batch.dispose();
   assert.equal(scene.children.length,0);
   rig.dispose();
+}
+
+{
+  const { SceneBudget } = await import('../src/host/render/scene-budget');
+  const budget = new SceneBudget();
+  function frames(n: number, ms: number, dense = true) {
+    for (let i = 0; i < n; i++) budget.update(ms, true, dense);
+  }
+  frames(100, 1000/60);
+  frames(1, 300);
+  frames(1, NaN);
+  assert.equal(budget.scale, 1);
+  frames(80, 18);
+  assert.equal(budget.scale, .88);
+  frames(200, 25);
+  assert.equal(budget.scale, .76);
+  frames(100, 10);
+  assert.equal(budget.scale, .76);
+  frames(900, 10);
+  assert.equal(budget.scale, 1);
+  frames(160, 22);
+  assert.equal(budget.scale, .76);
+  assert(budget.update(0, false, false));
+  assert.equal(budget.scale, 1);
 }

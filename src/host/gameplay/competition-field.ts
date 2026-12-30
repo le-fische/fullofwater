@@ -4,11 +4,12 @@ import { PitRoute, strategy, type Visit } from './ai-pit';
 import { pitSeries } from './pit-manager';
 import type { CircuitPitLaneConfig } from '../../common/circuit-features';
 import * as THREE from 'three';
-import { SoloLimits } from './solo-rules';
+import { RaceCarState } from './race-control';
+import { getSectorIndexAtDistance, getTrackSectorDefinitions, type TrackSectorDefinition } from '../../common/track-sectors';
 import { resolvePeerVehicleContacts, type PeerPhysicsSnapshot } from '../physics/multiplayer-physics';
 import { blueReason } from './race-display';
 import type { RaceTimingSnapshot } from '../../common/protocol';
-import { createDriverRaceTiming, buildRaceTimingSnapshot } from './race-timing';
+import { classifiedTime, createDriverRaceTiming, buildRaceTimingSnapshot } from './race-timing';
 import { applyQualifyingOrder, driverIndex, noise, type Grid, type Entry } from './ai-grid';
 import { createDriverStyle, racecraft, type DriverStyle, type Move, type Traffic } from './ai-racecraft';
 import { VehicleRegistry } from '../../common/vehicle-registry';
@@ -29,6 +30,13 @@ export enum RaceFlagStatus {
   SECTOR_1_YELLOW = 'SECTOR_1_YELLOW',
   SECTOR_2_YELLOW = 'SECTOR_2_YELLOW',
   SECTOR_3_YELLOW = 'SECTOR_3_YELLOW',
+  SECTOR_4_YELLOW = 'SECTOR_4_YELLOW',
+  SECTOR_5_YELLOW = 'SECTOR_5_YELLOW',
+  SECTOR_6_YELLOW = 'SECTOR_6_YELLOW',
+  SECTOR_7_YELLOW = 'SECTOR_7_YELLOW',
+  SECTOR_8_YELLOW = 'SECTOR_8_YELLOW',
+  SECTOR_9_YELLOW = 'SECTOR_9_YELLOW',
+  SECTOR_10_YELLOW = 'SECTOR_10_YELLOW',
   FULL_YELLOW = 'FULL_YELLOW',
   RED = 'RED',
 }
@@ -36,6 +44,7 @@ export enum RaceFlagStatus {
 export type QualiPhase = 'garage' | 'release' | 'outlap' | 'push' | 'inlap' | 'parked';
 
 export interface GridCar {
+  condition: RaceCarState;
   id: string;
   entryIndex?: number;
   number: string;
@@ -108,7 +117,27 @@ export class CompetitionField {
   private line?: AiTrack;
   private readonly nearbyRivals: GridCar[] = [];
   private route?: PitRoute;
-  limits = new SoloLimits();
+  private sectors: TrackSectorDefinition[]=[];
+  private humanWarnings=0;
+  private automaticFlag=RaceFlagStatus.GREEN;
+
+  setHumanWarnings(mask:number) {
+    this.humanWarnings=mask;
+    if (!this.cars.length) this.applyWarnings(mask);
+  }
+
+  private applyWarnings(mask:number) {
+    const next=mask===0 ? RaceFlagStatus.GREEN : (mask & (mask-1))!==0 ? RaceFlagStatus.FULL_YELLOW :
+      'SECTOR_'+(32-Math.clz32(mask))+'_YELLOW' as RaceFlagStatus;
+    // Preserve manual race director overrides, including red flag.
+    if (this.flagStatus===this.automaticFlag) this.flagStatus=next;
+    this.automaticFlag=next;
+  }
+
+  private sectorAt(d:number) {
+    return 1+getSectorIndexAtDistance(this.sectors,d);
+  }
+
 
   roadAt(distance: number) {
     const line = this.line;
@@ -157,6 +186,10 @@ export class CompetitionField {
           car.lastImpactAt = this.elapsed;
           const f=car.forward, scale=Math.max(.001,f.x*f.x+f.z*f.z);
           const inPit = Boolean(car.pit || car.remotePit);
+          if (!this.remoteFrame && !this.rollingFormationActive) {
+            car.condition.impact((x*f.x+z*f.z)/scale,(x*f.z-z*f.x)/scale,inPit ? 0 : this.sectorAt(car.distanceM),
+              this.sessionMode==='race' && fault==='peer');
+          }
           const dFwd = THREE.MathUtils.clamp((x*f.x+z*f.z)/scale, -5.5, 5.5);
           const latLimit = inPit ? 0.9 : 2.6;
           const dLat = THREE.MathUtils.clamp((x*f.z-z*f.x)/scale, -latLimit, latLimit);
@@ -182,6 +215,15 @@ export class CompetitionField {
     const first = !this.remoteFrame;
     this.remoteFrame=frame;
     this.lastIncident=frame.incident;
+    if (frame.flag) this.flagStatus=frame.flag;
+    for (const car of this.cars) {
+      car.condition.unpack(0);
+      car.condition.penalty=0;
+    }
+    for (const [i,code,seconds] of frame.control ?? []) {
+      this.cars[i].condition.unpack(code);
+      this.cars[i].condition.penalty=seconds;
+    }
     if (frame.formation!==undefined) this.rollingFormationActive=frame.formation;
     this.frameAge=0;
     this.elapsed=frame.ms/1000;
@@ -264,6 +306,8 @@ export class CompetitionField {
       const e = createDriverRaceTiming({peerId:c.id,driverTag:c.name,
         carNumber:c.number,liveryIndex:0});
       e.division=c.entry?.division;
+      e.damageCode=c.condition.pack();
+      e.penaltySeconds=isQuali ? 0 : c.condition.seconds;
       const inPitNow = !!(c.pit || c.remotePit || c.inGarage || c.qualiPhase === 'parked' || c.qualiPhase === 'garage');
       e.inPits = inPitNow;
       if (isQuali) {
@@ -306,6 +350,7 @@ export class CompetitionField {
     // Measure intervals at the same track position in races, or by best lap in qualifying.
     const classes = new Map<string,number>();
     const classLeaders = new Map<string,Map<number,number>>();
+    const classFinish = new Map<string,number>();
     const classPoleMs = new Map<string,number>();
     let previous: Map<number,number> | undefined;
     for (const row of result.standings) {
@@ -334,6 +379,14 @@ export class CompetitionField {
             row.classGapMs = Math.max(0, row.bestLapTimeMs - pole);
           }
         } else {
+          const finish=classifiedTime(row);
+          if (finish!==null && row.status==='finished') {
+            const key=division+'/'+row.completedLaps;
+            if (place===1) classFinish.set(key,finish);
+            const first=classFinish.get(key);
+            if (first!==undefined) row.classGapMs=finish-first;
+            continue;
+          }
           if (place===1) classLeaders.set(division,times);
           const reference = classLeaders.get(division)?.get(split);
           if (reference!==undefined && split>0) row.classGapMs = Math.max(0,(times.get(split)!-reference)*1000);
@@ -382,7 +435,8 @@ export class CompetitionField {
     this.lastIncident=undefined;
     this.timingSource = this.timingCache = undefined;
     this.splits.clear();
-    this.limits = new SoloLimits();
+    this.humanWarnings=0;
+    this.automaticFlag=RaceFlagStatus.GREEN;
     this.grid = undefined;
     this.sessionMode = 'race';
     this.startFormat = 'standing_f1_5lights';
@@ -450,6 +504,7 @@ export class CompetitionField {
     if(line.circuit.circuitId==='spa_francorchamps' && pit?.roadwayPoints?.length && pit.stallCount>=20)
       this.route=new PitRoute(pit,line);
     const { samples, totalLengthM } = line.circuit;
+    this.sectors=getTrackSectorDefinitions(line.circuit.circuitId,totalLengthM);
     this.grid = grid;
     this.laps = laps;
     const profiles = new Map<string,AiTrack>();
@@ -476,6 +531,7 @@ export class CompetitionField {
       const stallWave = this.route ? Math.floor(i / availableStalls.length) : 0;
       const stall = this.route ? availableStalls[i % availableStalls.length] : 0;
       const car: GridCar = {
+        condition:new RaceCarState(),
         entryIndex: slot,
         stallIndex: stall,
         stallWave,
@@ -741,6 +797,14 @@ export class CompetitionField {
     const player: Traffic = {distanceM:playerM, speedKmh:playerKmh, offset:playerOffset,
       division:this.grid?.entries[this.grid.playerSlot].division, completed:playerLaps};
     const length = this.line.circuit.totalLengthM;
+    let warnings=this.humanWarnings;
+    for (const c of this.cars) {
+      const onRoad=!c.pit && !c.inGarage && c.finish===null && !this.rollingFormationActive;
+      c.condition.tick(dt,this.sectorAt(c.distanceM),c.speedKmh,onRoad,
+        this.sessionMode==='race' && this.flagStatus===RaceFlagStatus.FULL_YELLOW);
+      if (onRoad && c.condition.caution) warnings|=1<<(c.condition.caution-1);
+    }
+    this.applyWarnings(warnings);
     const weatherGrip = 1 - 0.32 * THREE.MathUtils.clamp(wetness,0,1);
     const isQuali = this.sessionMode === 'qualifying';
     if (isQuali && this.elapsed >= this.qualiDurationSec) this.qualiChequered = true;
@@ -890,7 +954,7 @@ export class CompetitionField {
       }
       if (car.inGarage) continue;
       const previousShift = car.shift;
-      const speed = car.speedKmh / 3.6;
+      let speed = car.speedKmh / 3.6;
       const profile = line.sample(car.distanceM, this.ahead, this.normal);
       if (car.lateralKick || car.yawKick) {
         // Post-contact AI stabilization: clamp strictly inside track bounds and zero outward
@@ -926,6 +990,18 @@ export class CompetitionField {
         const gap = (other.distanceM-car.distanceM+length)%length;
         nearest = Math.min(nearest,gap);
         if (gap<=350 || length-gap<=65) activeCars.push(other);
+        // Only actual longitudinal overlap with a substantial closing speed.
+        // Most encounters are resolved by the footprint reservation below.
+        if (gap<4.45 && Math.abs(car.offset-other.offset)<1.9 && this.grid?.contact &&
+            car.finish===null && other.finish===null && car.speedKmh-other.speedKmh>14.4) {
+          const kick=Math.min(8.5,(car.speedKmh-other.speedKmh)/7.2);
+          if (car.condition.impact(-kick,0,this.sectorAt(car.distanceM),!isQuali)) {
+            other.condition.impact(kick,0,this.sectorAt(other.distanceM));
+            other.speedKmh+=kick*3.6;
+            car.speedKmh-=kick*3.6;
+            speed=car.speedKmh/3.6;
+          }
+        }
       }
       if (isQuali) {
         stint.mode = car.qualiPhase === 'push' ? 'attack' : car.qualiPhase === 'outlap' ? 'balanced' : 'save';
@@ -934,7 +1010,22 @@ export class CompetitionField {
       }
       const commitment = 1/(1+car.lapLoss);
       const gripCommit = Math.pow(commitment, 1.35);
-      const powerCommit = 1/(1+car.lapLoss*0.45);
+      const damage=car.condition;
+      const powerCommit = damage.power/(1+car.lapLoss*0.45);
+      const sector=this.sectorAt(car.distanceM);
+      const yellow=this.flagStatus===RaceFlagStatus.FULL_YELLOW ||
+        (this.flagStatus!==RaceFlagStatus.GREEN && this.flagStatus==='SECTOR_'+sector+'_YELLOW');
+      const green=!yellow && this.flagStatus!==RaceFlagStatus.RED;
+      damage.yellowStep(dt,yellow && !isQuali && car.finish===null);
+      if (yellow && !isQuali && car.finish===null) {
+        const gap=(d:number)=>(d-car.distanceM+length*1.5)%length-length*.5;
+        if (Math.abs(playerOffset)<7) damage.checkPass('player',gap(playerM),playerKmh);
+        for(const peer of peers) if(peer.peerId) damage.checkPass(peer.peerId,gap(peer.distanceM),peer.speedKmh);
+        for(const other of activeCars) if(other.finish===null)
+          damage.checkPass(other.id,gap(other.distanceM),other.speedKmh);
+      }
+      if (!isQuali && this.grid?.limits)
+        damage.limits.tick(dt,Math.abs(car.offset)-profile.width/2,car.speedKmh<35);
       const isF1 = line.category === 'f1';
       const isHyper = line.vehicleClass === 'Hypercar' || line.vehicleClass === 'GTP';
       const isLmp2 = line.vehicleClass === 'LMP2';
@@ -945,19 +1036,25 @@ export class CompetitionField {
       const qualiPowerBoost = isPush ? (isF1 ? 1.055 : isLmp2 ? 1.01 : isHyper ? 1.005 : 1.005) : 1;
       const qualiTopSpeedBoost = isPush && isF1 ? 1.03 : 1;
       const rainTyre=stint.compound==='wet' || stint.compound==='intermediate';
-      const grip = (rainTyre ? .84+wetness*.04 : weatherGrip) * stint.grip * gripCommit * qualiGripBoost;
+      const grip = (rainTyre ? .84+wetness*.04 : weatherGrip) * stint.grip * gripCommit * qualiGripBoost *
+        damage.grip*(1-(damage.front*.16+damage.rear*.2)*Math.min(1,(speed/70)**2));
       const load = line.lateralLoad(speed,profile.bend,grip,profile.compression);
       const lastRate = car.latVel;
-      const draft = this.grid ? racecraft(car,activeCars,player,dt,this.flagStatus===RaceFlagStatus.GREEN,load,grip,this.elapsed,peers) : 0;
+      const draft = this.grid ? racecraft(car,activeCars,player,dt,green,load,grip,this.elapsed,peers) : 0;
       const steeringLoad = (car.latVel - lastRate) / (dt * Math.max(1, 14 * grip));
       const longitudinal = Math.sqrt(Math.max(0, 1 - load*load - steeringLoad*steeringLoad));
-      let target = Math.min(profile.speed * Math.sqrt(grip), line.topSpeed * qualiTopSpeedBoost);
-      if (isPush && isF1 && profile.speed >= line.topSpeed * 0.995) {
+      let target = Math.min(profile.speed * Math.sqrt(grip), line.topSpeed * qualiTopSpeedBoost / Math.cbrt(damage.drag));
+      if (isPush && isF1 && !damage.severity && profile.speed >= line.topSpeed * 0.995) {
         target = line.topSpeed * qualiTopSpeedBoost;
       }
       if (isQuali) {
         if (car.qualiPhase === 'outlap') target *= 0.95;
         else if (car.qualiPhase === 'inlap') target *= 0.85;
+      }
+      if (damage.puncture>=0) target=Math.min(target,95/3.6);
+      if (yellow) {
+        target*=.75;
+        if (car.move==='pass' || car.move==='defend') car.move='line';
       }
       if (car.move==='yield') target *= .97;
       if (!isQuali && car.mistakeAt !== undefined && car.distanceM >= car.mistakeAt &&
@@ -978,7 +1075,8 @@ export class CompetitionField {
       // Avoids phantom braking / accordion traffic jams at high speed while still stopping behind stalled cars.
       const follow = (distance: number, offset: number, kmh: number) => {
         const gap = (distance-car.distanceM+length)%length;
-        if (gap > 350 || Math.abs(offset-car.offset) > 2.15) return;
+        if (gap > 350 || Math.abs(offset)>7) return;
+        if (Math.abs(offset-car.offset)>2.15 && !(yellow && kmh>=35 && gap>5)) return;
         // Allow an actively dodging car to carry momentum once pulling past the blocked line.
         if ((car.move === 'avoid' || car.move === 'pass') &&
             Math.abs(car.lane - offset) >= 2.4 && Math.abs(car.offset - offset) > 1.75 && gap > 11) return;

@@ -1,5 +1,6 @@
 import type { RemoteCarRig } from './remote-car-rig';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { compactStaticGeometry } from './compact-geometry';
 
 // Build once from the assembled car (including the extracted wheels). Collapse
@@ -58,7 +59,47 @@ export class FieldBatch {
   private lamps = new Map<THREE.InstancedMesh,THREE.Color>();
   private braking = new THREE.Color(3,.04,.01);
 
-  constructor(scene: THREE.Scene, rig: RemoteCarRig, capacity: number) {
+  private proxy?: THREE.InstancedMesh;
+  private caster?: THREE.InstancedMesh;
+
+  resetCasters() {
+    if (this.caster) {
+      this.caster.count = 0;
+      this.caster.visible = false;
+    }
+  }
+
+  addCaster(matrix: THREE.Matrix4) {
+    const caster = this.caster;
+    if (!caster) return;
+    caster.visible = true;
+    caster.setMatrixAt(caster.count++, matrix);
+    caster.instanceMatrix.needsUpdate = true;
+  }
+
+  get hasProxy() { return !!this.proxy; }
+  constructor(scene: THREE.Scene, rig: RemoteCarRig, capacity: number, geometry?: THREE.BufferGeometry) {
+    if (geometry) {
+      this.proxy=new THREE.InstancedMesh(geometry,new THREE.MeshLambertMaterial({
+        vertexColors:true,side:THREE.DoubleSide
+      }),capacity);
+      this.proxy.name='Field silhouette';
+      this.proxy.visible=false;
+      this.proxy.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(this.proxy);
+      // Shadow draws use the baked body even when the camera sees the HD rig.
+      // Keep these instances independent of the mirror and main view frusta.
+      const material = new THREE.MeshBasicMaterial({
+        colorWrite: false, depthWrite: false, side: THREE.DoubleSide
+      });
+      this.caster = new THREE.InstancedMesh(geometry, material, Math.min(capacity, 4));
+      this.caster.name = 'Field shadow casters';
+      this.caster.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.caster.frustumCulled = false;
+      this.caster.castShadow = true;
+      this.resetCasters();
+      scene.add(this.caster);
+    }
     const root=rig.root;
     root.updateWorldMatrix(true,true);
     const inverse = root.matrixWorld.clone().invert();
@@ -71,7 +112,7 @@ export class FieldBatch {
       const material = mesh.material;
       const brake = material === rig.brakeLightMaterial;
       const lamp = brake || material === rig.taillightMaterial;
-      const part = new THREE.InstancedMesh(geo,lamp ? new THREE.MeshBasicMaterial() : material,capacity);
+      const part = new THREE.InstancedMesh(geo,lamp ? new THREE.MeshBasicMaterial() : material,lamp ? Math.max(2,capacity) : capacity);
       if (lamp) this.lamps.set(part,new THREE.Color(brake ? 0x420000 : 0xbc1000));
       part.name='Distant_'+mesh.name;
       part.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -80,6 +121,30 @@ export class FieldBatch {
       this.parts.push(part);
       scene.add(part);
     });
+    // A distant wheel no longer steers independently. Join its material
+    // siblings in car space once, keeping emissive brake instances dynamic.
+    const buckets=new Map<string,THREE.InstancedMesh[]>();
+    for(const part of this.parts) {
+      if(this.lamps.has(part) || Array.isArray(part.material) || part.material.transparent) continue;
+      const key=part.material.uuid+Object.keys(part.geometry.attributes).join('/');
+      const list=buckets.get(key);
+      if(list) list.push(part);
+      else buckets.set(key,[part]);
+    }
+    for(const list of buckets.values()) {
+      if(list.length<2) continue;
+      const merged=mergeGeometries(list.map(p=>p.geometry));
+      if(!merged) continue;
+      for(const part of list) {
+        part.geometry.dispose();
+        if(part===list[0]) part.geometry=merged;
+        else {
+          part.removeFromParent();
+          part.dispose();
+          this.parts.splice(this.parts.indexOf(part),1);
+        }
+      }
+    }
   }
 
   add(matrix: THREE.Matrix4, braking=false) {
@@ -89,33 +154,60 @@ export class FieldBatch {
 
   // Each model can span both sides of the player. A single group bounding
   // sphere makes every instance render in both cameras even at the grid.
-  flush(frustum?: THREE.Frustum, retain=false) {
+  flush(frustum?: THREE.Frustum, retain=false, eye?: THREE.Vector3, range=65) {
+    let far=0, visible=0;
     let count=0;
     for (let i=0;i<this.matrices.length;i++) {
       const matrix=this.matrices[i];
       this.point.setFromMatrixPosition(matrix);
       this.carBounds.center.copy(this.point);
       if (frustum && !frustum.intersectsSphere(this.carBounds)) continue;
-      if (!count) this.bounds.set(this.point,0);
+      if (!visible) this.bounds.set(this.point,0);
       else this.bounds.expandByPoint(this.point);
-      for (const part of this.parts) part.setMatrixAt(count,matrix);
-      for (const [lamp,color] of this.lamps) lamp.setColorAt(count,this.brakes[i] ? this.braking : color);
+      for (const [lamp,color] of this.lamps) {
+        lamp.setMatrixAt(visible,matrix);
+        lamp.setColorAt(visible,this.brakes[i] ? this.braking : color);
+      }
+      visible++;
+      if(this.proxy && eye && this.point.distanceToSquared(eye)>range*range) {
+        this.proxy.setMatrixAt(far++,matrix);
+        continue;
+      }
+      for (const part of this.parts) if (!this.lamps.has(part)) part.setMatrixAt(count,matrix);
+
       count++;
     }
     this.bounds.radius+=4;
     for (const part of this.parts) {
-      part.visible=count>0;
-      part.count=count;
-      if (count) {
+      part.count=this.lamps.has(part) ? visible : count;
+      part.visible=part.count>0;
+      if (part.visible) {
         part.boundingSphere=this.bounds;
         part.instanceMatrix.needsUpdate=true;
         if (part.instanceColor) part.instanceColor.needsUpdate=true;
       }
     }
+    if(this.proxy) {
+      this.proxy.visible=far>0;
+      this.proxy.count=far;
+      this.proxy.boundingSphere=this.bounds;
+      if(far) this.proxy.instanceMatrix.needsUpdate=true;
+    }
     if (!retain) this.matrices.length=this.brakes.length=0;
   }
 
   dispose() {
+    if (this.caster) {
+      this.caster.removeFromParent();
+      (this.caster.material as THREE.Material).dispose();
+      this.caster.dispose();
+    }
+    if(this.proxy) {
+      this.proxy.removeFromParent();
+      this.proxy.geometry.dispose();
+      (this.proxy.material as THREE.Material).dispose();
+      this.proxy.dispose();
+    }
     for (const part of this.parts) {
       part.removeFromParent();
       part.geometry.dispose();

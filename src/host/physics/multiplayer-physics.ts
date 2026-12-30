@@ -36,6 +36,7 @@ export interface SlipstreamState {
 }
 
 export interface PeerContactResult {
+  impact?: ContactKick;
   collided: boolean;
   maxPenetrationM: number;
   maxClosingSpeedMs: number;
@@ -205,6 +206,7 @@ export function resolvePeerVehicleContacts(
   let maxClosingSpeedMs = 0;
   let maxImpactIntensity = 0;
   let anyScrape = false;
+  let impact: ContactKick|undefined;
 
   const localHalfW = localSpec?.halfWidthM ?? CAR_HALF_WIDTH_M;
   const localHalfL = localSpec?.halfLengthM ?? CAR_HALF_LENGTH_M;
@@ -346,18 +348,20 @@ export function resolvePeerVehicleContacts(
       const deltaYaw = clamp(rawDeltaYaw, -yawCap, yawCap);
       newYawVel = clamp(aw.y + deltaYaw, -3.2, 3.2);
 
+      const aligned = localAxes.fx * peerAxes.fx + localAxes.fz * peerAxes.fz > 0.94;
+      const frontal = mtvX * localAxes.fx + mtvZ * localAxes.fz;
+      const forwards = lv.x * localAxes.fx + lv.z * localAxes.fz > 0 && pvx * peerAxes.fx + pvz * peerAxes.fz >= 0;
+      const fault =
+        aligned && forwards && Math.abs(frontal) > 0.95 && closing > 3
+          ? frontal < 0
+            ? 'local'
+            : 'peer'
+          : 'unclear';
+      if (jnA>=2 && closing>=maxClosingSpeedMs)
+        impact={x:newVx-lv.x,z:newVz-lv.z,yaw:deltaYaw,fault};
       if (peer.onImpact) {
         const bx = -mtvX * jnB + tx * jt * (weightB / Math.max(0.05, weightA));
         const bz = -mtvZ * jnB + tz * jt * (weightB / Math.max(0.05, weightA));
-        const aligned = localAxes.fx * peerAxes.fx + localAxes.fz * peerAxes.fz > 0.94;
-        const frontal = mtvX * localAxes.fx + mtvZ * localAxes.fz;
-        const forwards = lv.x * localAxes.fx + lv.z * localAxes.fz > 0 && pvx * peerAxes.fx + pvz * peerAxes.fz >= 0;
-        const fault =
-          aligned && forwards && Math.abs(frontal) > 0.95 && closing > 3
-            ? frontal < 0
-              ? 'local'
-              : 'peer'
-            : 'unclear';
         // Immediately update peer proxy velocity so subsequent 240 Hz substeps separate cleanly (no 16x stacking)
         peer.vel[0] = clamp(peer.vel[0] + bx, -MAX_PEER_SPEED_COMPONENT_MS, MAX_PEER_SPEED_COMPONENT_MS);
         peer.vel[2] = clamp(peer.vel[2] + bz, -MAX_PEER_SPEED_COMPONENT_MS, MAX_PEER_SPEED_COMPONENT_MS);
@@ -381,6 +385,7 @@ export function resolvePeerVehicleContacts(
     maxPenetrationM,
     maxClosingSpeedMs,
     impactIntensity: maxImpactIntensity,
+    impact,
     isScrape: anyScrape,
   };
 }

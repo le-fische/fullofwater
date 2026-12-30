@@ -24,6 +24,9 @@ export type RaceTimingMode = 'race' | 'qualifying';
 export type RaceTimingStatus = 'racing' | 'finished' | 'dnf';
 
 export interface DriverRaceTimingUpdate {
+  penaltySeconds?: number;
+  damageCode?: number;
+  cautionSector?: number;
   runPhase?: 'OUT' | 'PUSH' | 'IN' | 'PIT';
   completedLaps: number;
   currentLapTimeMs: number;

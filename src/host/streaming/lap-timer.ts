@@ -48,6 +48,10 @@ export class TrackLapTimer {
   private prevDistance = 0;
   private prevTimeMs: number | null = null;
   private stationScale = 1;
+  // Grid, out-lap and pit incidents may precede the first timed crossing.
+  public flagSectorAt(stationM:number) {
+    return 1+getSectorIndexAtDistance(this.sectorDefinitions,stationM*this.stationScale);
+  }
   public get timingLengthM(): number { return this.totalLengthM; }
   private hasPassedHalfway = false;
   private totalLengthM = 0;

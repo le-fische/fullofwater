@@ -388,6 +388,13 @@ async function runPhase5bValidationSuite(): Promise<void> {
       overlay.visible === false && (uniforms.uCockpitFactor.value as number) === 0.0,
       'Dry windshield glare disabled in exterior chase camera view'
     );
+    const camera = new THREE.PerspectiveCamera();
+    assert(!camera.layers.test(overlay.layers), 'Mirror camera excludes the front windshield');
+    camera.layers.enable(EnvironmentManager.windshieldLayer);
+    envMgr.warmWindshield(() => {
+      assert(camera.layers.test(overlay.layers) && overlay.visible, 'Forward camera warms windshield');
+    });
+    assert(!overlay.visible, 'Preloading restores windshield visibility');
 
     carRig.dispose();
   }

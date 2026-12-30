@@ -24,6 +24,12 @@ const streamer = new NordschleifeChunkStreamer(scene,world,RAPIER,spline,{config
 streamer.update(0);
 if (streamer.activeChunks.size !== 4) throw Error('Spa should stay fully resident');
 const chunks = [...streamer.activeChunks.values()];
+for(const chunk of chunks) {
+  const g=chunk.visualMesh.geometry;
+  const path=g.getAttribute('aWheelPath');
+  if (!path || path.count!==g.getAttribute('position').count || path.getX(11)>=path.getX(20))
+    throw Error('Missing or reversed Spa surface wear');
+}
 const strips = chunks.map(c => c.collisionCollider);
 const positions = strips.map(c => c.vertices());
 let indexCount = 0;

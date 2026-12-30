@@ -635,7 +635,8 @@ export class ForestFoliage {
     }
 
     // Scale buffer capacity proportionally to chunk length so dense Ardennes corridors never truncate early
-    const maxTrees = Math.max(920, Math.ceil(sampleCount * (isSpaArdennes ? 3.8 : 2.6)));
+    const spaForest=options.circuitId==='spa_francorchamps' && !!forestPolyBounds;
+    const maxTrees = Math.max(920, Math.ceil(sampleCount * (spaForest ? 10 : isSpaArdennes ? 3.8 : 2.6)));
     const chunkGeometry = geometry.clone();
     const variantArray = new Float32Array(maxTrees);
     const variantAttr = new THREE.InstancedBufferAttribute(variantArray, 1);
@@ -859,6 +860,13 @@ export class ForestFoliage {
             scaleH,
             widthScale
           );
+        }
+
+        // Break up the regular roadside rows with lower crowns and a second
+        // backing row. All candidates still pass the mapped woodland mask.
+        if (spaForest && rng() < (inSpaIconicForest ? .92 : .64)) {
+          placeTree(side*(barrierOffset+7+rng()*17),rng()*10-5,.48+rng()*.37,1.06+rng()*.4);
+          placeTree(side*(barrierOffset+32+rng()*31),rng()*13-6,1.15+rng()*.58,1.25+rng()*.48);
         }
 
         // Tier 3: Outer ridge

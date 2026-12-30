@@ -1,3 +1,5 @@
+import { createFogBeams } from './fog-beams';
+import { roadLighting } from './road-lighting';
 import { FLASH_DURATION, flashPulse } from '../gameplay/headlight-flash';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -72,6 +74,7 @@ export class CarMeshRig {
   // toggles NUM_SPOT_LIGHTS (which forces shader/shadow-depth recompilation stalls).
   private headlightsGroup = new THREE.Group();
   private headlightLightGroup = new THREE.Group();
+  private fogBeams?: ReturnType<typeof createFogBeams>;
   private mainHeadlightSpot: THREE.SpotLight | null = null;
   private headlightsEnabled = false;
   private proxyWingMesh: THREE.Mesh | null = null;
@@ -258,8 +261,10 @@ export class CarMeshRig {
     const isPrototype = this.catalogEntry.category === 'prototype';
     const hlY = isPrototype ? 0.36 : 0.39;
     const hlZ = isPrototype ? 2.2 : 1.85;
-    // Consolidated single wide dual-purpose forward beam (replaces 5 separate car SpotLights).
-    this.mainHeadlightSpot = new THREE.SpotLight(0xfffbeb, 0, 260, Math.PI / 2.5, 0.74, 0.45);
+    this.fogBeams = createFogBeams(isPrototype);
+    this.headlightLightGroup.add(this.fogBeams.mesh);
+    // The road receives a single light. Visible scattering is per lamp.
+    this.mainHeadlightSpot = new THREE.SpotLight(0xfffbeb, 0, roadLighting.range, roadLighting.angle, 0.74, 0.45);
     this.mainHeadlightSpot.position.set(0.0, hlY, hlZ);
     this.mainHeadlightSpot.target.position.set(0.0, -0.15, 80.0);
     this.headlightLightGroup.add(this.mainHeadlightSpot);
@@ -270,10 +275,13 @@ export class CarMeshRig {
     this.headlightsEnabled = enabled;
     const isF1 = this.catalogEntry.category === 'f1';
     const pulse = this.isHeadlightFlashOn();
+    this.fogBeams?.update(enabled, pulse);
     if (this.mainHeadlightSpot) {
-      this.mainHeadlightSpot.intensity = pulse ? 64 : enabled && !isF1 ? 32 : 0;
+      this.mainHeadlightSpot.distance = roadLighting.range;
+      this.mainHeadlightSpot.angle = roadLighting.angle;
+      this.mainHeadlightSpot.intensity = pulse ? roadLighting.flashBeam : enabled && !isF1 ? roadLighting.beam : 0;
     }
-    this.headlightLensMaterial.emissiveIntensity = pulse ? 6.8 : enabled && !isF1 ? 3.5 : .8;
+    this.headlightLensMaterial.emissiveIntensity = (pulse ? 6.8 : enabled && !isF1 ? 3.5 : .8) * roadLighting.lens;
   }
 
   public getHeadlightsEnabled(): boolean {
@@ -2091,10 +2099,10 @@ export class CarMeshRig {
     for (const h of this.importedHeadlightMaterials) {
       if (flashOn) {
         h.mat.emissive.setHex(0xf8fafc);
-        h.mat.emissiveIntensity = 7.0;
+        h.mat.emissiveIntensity = 7.0 * roadLighting.lens;
       } else {
         h.mat.emissive.setHex(h.baseHex);
-        h.mat.emissiveIntensity = this.headlightsEnabled ? Math.max(h.baseEmissive, 4.2) : 1.15;
+        h.mat.emissiveIntensity = (this.headlightsEnabled ? Math.max(h.baseEmissive, 4.2) : 1.15) * roadLighting.lens;
       }
     }
     for (const r of this.importedRearLightMaterials) {
@@ -2278,6 +2286,7 @@ export class CarMeshRig {
     material.map?.dispose();
     material.dispose();
     this.scene.remove(this.rootGroup);
+    this.fogBeams?.dispose();
     this.scene.remove(this.headlightLightGroup);
   }
 }

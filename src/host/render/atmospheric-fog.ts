@@ -150,6 +150,8 @@ varying vec3 vEifelWorldPos;`
   float sunScatter = pow( max( dot( eifelViewDir, uSunDir ), 0.0 ), 5.0 ) * uSunScatterStrength;
   vec3 eifelFogCol = mix( fogColor, uValleyFogColor, valleyTintMix );
   eifelFogCol += uSunScatterColor * sunScatter;
+  // Distant trees and terrain must converge to the same colour as cars and sky.
+  eifelFogCol = mix(eifelFogCol, fogColor, smoothstep(0.65, 1.0, fogFactor));
   gl_FragColor.rgb = mix( gl_FragColor.rgb, eifelFogCol, clamp( fogFactor, 0.0, 1.0 ) );
 #endif`
       );

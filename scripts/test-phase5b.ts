@@ -13,6 +13,7 @@ import { VehicleRegistry } from '../src/common/vehicle-registry';
 import { RaycastVehicle } from '../src/host/physics/raycast-vehicle';
 import { CarMeshRig } from '../src/host/render/car-mesh';
 import { GtCockpit } from '../src/host/render/cockpit/gt-cockpit';
+import { roadLighting } from '../src/host/render/road-lighting';
 import { EnvironmentManager } from '../src/host/render/environment-manager';
 import { NordschleifeCenterline } from '../src/host/streaming/centerline';
 import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
@@ -358,6 +359,71 @@ async function runPhase5bValidationSuite(): Promise<void> {
       brakeMat.emissiveIntensity === 3.8 && headlightMat.emissiveIntensity === 3.5,
       `HDR brake (${brakeMat.emissiveIntensity}) & headlight (${headlightMat.emissiveIntensity}) lenses pierce bloom cleanly`
     );
+
+    const weatherScene = new THREE.Scene();
+    const lighting = new EnvironmentManager(weatherScene, new THREE.DirectionalLight(), new THREE.HemisphereLight());
+    const spot = (carRig as any).mainHeadlightSpot as THREE.SpotLight;
+    lighting.setWeather('clear');
+    lighting.setTimeOfDay(13);
+    lighting.setManualHeadlights(true);
+    carRig.setHeadlightsEnabled(true);
+    const day = spot.intensity;
+    assert(day < .5 && spot.distance < 45 && spot.angle < .4 && !roadLighting.circuitLights,
+      'Noon headlights leave the circuit lights off and limit road spill');
+    carRig.triggerHeadlightFlash();
+    carRig.update(.02);
+    assert(spot.intensity > day && spot.intensity < 1 && headlightMat.emissiveIntensity > 2.5,
+      'A daytime flash is visible at the lens without illuminating the track');
+    for (let i=0; i<60; i++) carRig.update(1/60);
+    lighting.setTimeOfDay(0);
+    lighting.setManualHeadlights(false);
+    carRig.setHeadlightsEnabled(true);
+    assert(spot.intensity > 24 && spot.intensity < 32 && spot.distance > 210 && roadLighting.circuitLights,
+      'Night keeps long throw with reduced brightness and independent circuit lighting');
+    const fog = lighting.setWeather('fog');
+    carRig.setHeadlightsEnabled(true);
+    const density = (weatherScene.fog as THREE.FogExp2).density;
+    const contrast = (m:number) => Math.exp(-((density*m)**2));
+    assert(fog.fogDensity === density &&
+      contrast(200) < .015 && contrast(25) > .85 && spot.distance < 80,
+      'Thick fog hides distant outlines, limits beam reach and preserves nearby road contrast');
+    const beams = scene.getObjectByName('Twin fog beams') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const beamUniforms = beams.material.uniforms;
+    const steadyPower = beamUniforms.strength.value;
+    const steadyReach = beamUniforms.reach.value;
+    const positions = beams.geometry.getAttribute('position');
+    assert(beams.visible && steadyPower > 0 && positions.getX(0) < 0 && positions.getX(4) > 0,
+      'Two separate beams are visible from the player car in dense fog');
+    for (const hour of [0,13]) {
+      lighting.setTimeOfDay(hour);
+      for (const steady of [true,false]) {
+        carRig.setHeadlightsEnabled(steady);
+        const baseline = steady ? beamUniforms.strength.value : 0;
+        carRig.triggerHeadlightFlash();
+        let pulses=0, last=false;
+        for (let frame=0;frame<61;frame++) {
+          carRig.update(1/60);
+          const bright=beams.visible && beamUniforms.reach.value>steadyReach && beamUniforms.strength.value>3*baseline;
+          if (bright && !last) pulses++;
+          last=bright;
+        }
+        assert(pulses===3 && beams.visible===steady, 'Three fog pulses restore the previous headlight state');
+      }
+    }
+    lighting.setTimeOfDay(0);
+    lighting.setWeather('clear');
+    carRig.setHeadlightsEnabled(true);
+    assert(!beams.visible, 'Clear air skips the scattering draw');
+    assert(roadLighting.mist===0 && roadLighting.range>210, 'Clear weather restores range');
+    let previousBeam = 27;
+    for (let hour=1; hour<=12; hour+=.05) {
+      lighting.setTimeOfDay(hour);
+      assertMonotonic(roadLighting.beam,previousBeam);
+      previousBeam=roadLighting.beam;
+    }
+    function assertMonotonic(beam:number, previous:number) {
+      if (beam > previous + .001 || previous - beam > 2) throw Error('Abrupt beam change at dawn');
+    }
 
     // GtCockpit Alcantara & carbon weave
     const cockpit = new GtCockpit();

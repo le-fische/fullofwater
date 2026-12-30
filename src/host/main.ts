@@ -1,3 +1,4 @@
+import { roadLighting } from './render/road-lighting';
 import { flashPulse } from './gameplay/headlight-flash';
 import { FieldBatch } from './render/field-batches';
 import { isSpaSpecCircuit } from './gameplay/nurburgring-ai';
@@ -3808,6 +3809,7 @@ class HostApplication {
       prevSnap?.windSpeedMs ?? 3,
       prevSnap?.solar.sunElevationSin ?? 0.5
     );
+    let tyreWetness = this.dryingLine.getAmbientWetness();
     if (this.centerline) {
       const playerProj =
         playerTrackProj ??
@@ -3821,7 +3823,16 @@ class HostApplication {
         speed,
         frameDelta * 0.65
       );
-      if (this.dryingLine.getAmbientWetness() >= 0.002) {
+      if (tyreWetness >= 0.002) {
+        const spray = this.environmentManager.wetParticles;
+        const camera = this.stage.camera.position;
+        tyreWetness = this.dryingLine.getWaterDepthAt(playerProj.distanceMeters,playerProj.distanceFromCenterlineMeters);
+        for (let i=0;i<this.aiRigs.length;i++) {
+          const car = this.competitionField.cars[i];
+          if (!car || car.inGarage || car.worldPos.distanceToSquared(camera)>130**2) continue;
+          const water = this.dryingLine.getWaterDepthAt(car.distanceM,car.offset);
+          spray.source(i,car.worldPos,car.forward,car.speedKmh,water,camera);
+        }
         const opps = this.webrtcLobby.getSpatialOpponentSnapshots();
         for (let oi = 0; oi < opps.length; oi++) {
           const opp = opps[oi];
@@ -3829,6 +3840,8 @@ class HostApplication {
             const op = this.centerline.projectPosition(
               this.carForwardScratch.set(opp.position.x, opp.position.y, opp.position.z)
             );
+            spray.source(opp.id,opp.position,opp.velocity,opp.speedKmh,
+              this.dryingLine.getWaterDepthAt(op.distanceMeters,op.distanceFromCenterlineMeters),camera);
             this.dryingLine.clearWaterAlongGroove(
               op.distanceMeters,
               op.distanceFromCenterlineMeters,
@@ -3853,7 +3866,8 @@ class HostApplication {
       this.camForwardScratch,
       chassisPos.y,
       carWorldForSpray,
-      surfSummary.snowCover
+      surfSummary.snowCover,
+      tyreWetness
     );
     this.carMesh.setHeadlightsEnabled(envState.headlightsOn);
 
@@ -3872,13 +3886,13 @@ class HostApplication {
       this.tracksideAssets.updateNightFloodlights(
         this.carPosScratch,
         this.carForwardScratch,
-        envState.headlightsOn,
+        roadLighting.circuitLights,
         this.graphicsSettings.getActiveProfile().maxFloodlights
       );
     }
     this.circuitArchitecture?.update(
       frameDelta,
-      envState.headlightsOn || this.environmentManager.getSolarElevationFactor() < 0.0
+      roadLighting.circuitLights
     );
 
     // Step Phase 3.4C & Phase II-A WebRTC DataChannel P2P Multiplayer

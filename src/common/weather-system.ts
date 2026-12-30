@@ -111,7 +111,7 @@ export const WEATHER_PROFILES: Record<ActiveWeatherKind, WeatherProfileTarget> =
     cloudCoverage: 0.82,
     rainIntensity: 0.0,
     snowIntensity: 0.0,
-    fogDensity: 0.0029,
+    fogDensity: 0.0105,
     windSpeedMs: 1.4,
     ambientTempSeaLevelC: 9.5,
     humidity: 0.97,

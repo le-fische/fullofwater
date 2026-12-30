@@ -1,3 +1,5 @@
+import { WetParticles } from './wet-particles';
+import { roadLighting } from './road-lighting';
 import * as THREE from 'three';
 import { EnvironmentState, WeatherCondition } from '../../common/types';
 import {
@@ -95,7 +97,7 @@ export const EIFEL_SCENE_PRESETS: readonly EifelScenePreset[] = [
     name: 'Dense Highland Fog',
     timeOfDayHours: 8.25,
     weather: 'fog',
-    fogDensity: 0.0029,
+    fogDensity: WEATHER_PROFILES.fog.fogDensity,
     cloudCoverage: 0.82,
     overcastDim: 0.54,
     fogTintHex: 0x7d92a2,
@@ -153,39 +155,27 @@ const WINDSHIELD_DROPLET_FRAGMENT_SHADER = /* glsl */ `
     return fract(p.x * p.y);
   }
 
-  vec3 dropletLayer(vec2 uv, float t, float scale) {
-    vec2 aspect = vec2(2.0, 1.0);
-    vec2 gridUv = uv * scale * aspect;
-    float verticalFlow = mix(1.2, -1.9, clamp(uSpeedKmh / 210.0, 0.0, 1.0));
-    gridUv.y += t * verticalFlow;
-
-    vec2 id = floor(gridUv);
-    vec2 localUv = fract(gridUv) - 0.5;
-
+  uniform float uGlassFlow;
+  vec3 dropletLayer(vec2 uv, float rate, float scale) {
+    // Keep beads attached to glass. Integrate airflow so accelerating never
+    // multiplies the entire elapsed time by the new speed.
+    vec2 grid = uv * vec2(1.8,1.0) * scale;
+    grid.y += hash21(vec2(floor(grid.x),scale));
+    vec2 id = floor(grid);
     float n = hash21(id);
-    t += n * 6.283185;
-
-    float dropX = (n - 0.5) * 0.65;
-    float wiggle = sin(t + sin(t + sin(t) * 0.5)) * 0.15;
-    dropX += wiggle * (0.5 - abs(dropX));
-
-    float dropY = -sin(t * 0.85) * 0.35;
-    vec2 delta = (localUv - vec2(dropX, dropY)) / aspect;
-    float d = length(delta);
-
-    float mainDrop = 1.0 - smoothstep(0.02, 0.18, d);
-
-    vec2 trailDelta = (localUv - vec2(dropX, t * 0.15)) / aspect;
-    trailDelta.y = (fract(trailDelta.y * 4.0) - 0.5) / 4.0;
-    float trailDrop = (1.0 - smoothstep(0.01, 0.09, length(trailDelta))) *
-                      smoothstep(-0.05, 0.35, localUv.y - dropY) *
-                      (1.0 - smoothstep(dropY, 0.45, localUv.y));
-
-    float combined = max(mainDrop, trailDrop * 0.72);
-    vec2 normalOffset = delta * combined * 6.0;
-    return vec3(normalOffset, combined);
+    float phase = fract(n + uGlassFlow * rate * (.38 + .7*n));
+    float life = smoothstep(0.,.13,phase)*(1.-smoothstep(.82,1.,phase));
+    float fast = smoothstep(40.,200.,uSpeedKmh);
+    float radius = mix(.035,.124,pow(hash21(id+13.2),1.6));
+    float slide = smoothstep(.1,.9,phase)-.5;
+    vec2 center = vec2((hash21(id+8.7)-.5)*.62 + slide*(uv.x-.5)*.17,slide*.54);
+    vec2 q = (fract(grid)-.5-center)/radius;
+    q.y /= 1.+.65*fast;
+    float d = length(q);
+    float bead = 1.-smoothstep(.68,1.,d);
+    float tail = (1.-smoothstep(.0,.29,abs(q.x)))*(1.-smoothstep(.6,2.4,abs(q.y)));
+    return vec3(q*bead, life*max(bead,.25*fast*tail));
   }
-
 
   void main() {
     if (uCockpitFactor <= 0.5) {
@@ -206,18 +196,19 @@ const WINDSHIELD_DROPLET_FRAGMENT_SHADER = /* glsl */ `
     float outAlpha = 0.0;
 
     if (precip > 0.01) {
-      vec3 layer1 = dropletLayer(vUv, uTime * 1.15, 14.0);
-      vec3 layer2 = dropletLayer(vUv + vec2(0.37, 0.61), uTime * 1.55, 22.0);
+      vec3 layer1 = dropletLayer(vUv, 1.15, 16.0);
+      vec3 layer2 = dropletLayer(vUv + vec2(0.37, 0.61), 1.55, 28.0);
       vec2 normal = layer1.xy + layer2.xy * 0.7;
 
       float rawDrop = clamp(layer1.z + layer2.z * 0.75, 0.0, 1.0);
       float maskedDrop = rawDrop * precip * peripheralMask;
 
-      float fresnel = clamp(length(normal) * 1.6, 0.0, 1.0);
-      vec3 rainCol = mix(vec3(0.76, 0.86, 0.96), vec3(0.95, 0.98, 1.0), fresnel);
+      float glint = smoothstep(.08,.66,dot(normal, vec2(-.55,.84)));
+      vec3 rainCol = mix(vec3(.075,.11,.15), vec3(.89,.95,1.), glint);
+      rainCol *= mix(.35,1.,smoothstep(-.18,.15,uSunElevation));
       vec3 snowCol = vec3(0.88, 0.93, 1.0);
       vec3 dropColor = mix(rainCol, snowCol, clamp(uSnowIntensity * 1.1, 0.0, 1.0));
-      float rainAlpha = clamp(maskedDrop * 0.13, 0.0, 0.15);
+      float rainAlpha = maskedDrop * (.16 + .34*glint);
       outColor += dropColor * rainAlpha;
       outAlpha += rainAlpha;
     }
@@ -318,12 +309,7 @@ export class EnvironmentManager {
   private fogTintScratch = new THREE.Color();
   private softTex: THREE.CanvasTexture | null = null;
 
-  // Procedural 3D Rain Particle Emitter (LineSegments outside cabin)
-  private rainCount = 2200;
-  private rainSegments!: THREE.LineSegments;
-  private rainPositions!: Float32Array;
-  private rainBasePositions!: Float32Array;
-  private rainMaterial!: THREE.LineBasicMaterial;
+  readonly wetParticles: WetParticles;
 
   // Procedural 3D Snowfall Particle Emitter
   private snowCount = 1800;
@@ -332,15 +318,6 @@ export class EnvironmentManager {
   private snowBasePositions!: Float32Array;
   private snowSeeds!: Float32Array;
   private snowMaterial!: THREE.PointsMaterial;
-
-  // Rear Tire Wet-Weather Spray Plume Emitter
-  private sprayCount = 160;
-  private sprayPoints!: THREE.Points;
-  private sprayPositions!: Float32Array;
-  private sprayVelocities!: Float32Array;
-  private sprayAges!: Float32Array;
-  private sprayMaterial!: THREE.PointsMaterial;
-  private sprayCursor = 0;
 
   // Windshield Droplet / Snow Overlay
   private windshieldQuad!: THREE.Mesh;
@@ -377,9 +354,8 @@ export class EnvironmentManager {
     }
 
     this.softTex = createSoftParticleTexture();
-    this.initRainEmitter();
+    this.wetParticles = new WetParticles(scene);
     this.initSnowEmitter();
-    this.initSprayEmitter();
     this.initWindshieldShader();
 
     this.controller.setWeather('clear', true);
@@ -415,44 +391,6 @@ export class EnvironmentManager {
     const angle = Math.random() * Math.PI * 2.0;
     const radius = 4.8 + Math.random() * 31.2;
     return [Math.cos(angle) * radius, Math.sin(angle) * radius];
-  }
-
-  private initRainEmitter(): void {
-    this.rainPositions = new Float32Array(this.rainCount * 6);
-    this.rainBasePositions = new Float32Array(this.rainCount * 3);
-
-    for (let i = 0; i < this.rainCount; i++) {
-      const [x, z] = this.sampleExteriorRainXZ();
-      const y = Math.random() * 19.0;
-      this.rainBasePositions[i * 3 + 0] = x;
-      this.rainBasePositions[i * 3 + 1] = y;
-      this.rainBasePositions[i * 3 + 2] = z;
-
-      const idx = i * 6;
-      this.rainPositions[idx + 0] = x;
-      this.rainPositions[idx + 1] = y;
-      this.rainPositions[idx + 2] = z;
-      this.rainPositions[idx + 3] = x;
-      this.rainPositions[idx + 4] = y - 0.65;
-      this.rainPositions[idx + 5] = z;
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3).setUsage(THREE.DynamicDrawUsage));
-
-    this.rainMaterial = new THREE.LineBasicMaterial({
-      color: 0xdbeafe,
-      transparent: true,
-      opacity: 0.0,
-      depthTest: true,
-      depthWrite: false,
-    });
-
-    this.rainSegments = new THREE.LineSegments(geo, this.rainMaterial);
-    this.rainSegments.frustumCulled = false;
-    this.rainSegments.visible = false;
-    this.rainSegments.name = 'Procedural_Rain_Emitter';
-    this.scene.add(this.rainSegments);
   }
 
   private initSnowEmitter(): void {
@@ -493,33 +431,6 @@ export class EnvironmentManager {
     this.scene.add(this.snowPoints);
   }
 
-  private initSprayEmitter(): void {
-    this.sprayPositions = new Float32Array(this.sprayCount * 3);
-    this.sprayVelocities = new Float32Array(this.sprayCount * 3);
-    this.sprayAges = new Float32Array(this.sprayCount);
-    this.sprayAges.fill(99);
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(this.sprayPositions, 3).setUsage(THREE.DynamicDrawUsage));
-
-    this.sprayMaterial = new THREE.PointsMaterial({
-      color: 0xdbeafe,
-      size: 1.85,
-      map: this.softTex ?? undefined,
-      transparent: true,
-      opacity: 0.0,
-      depthTest: true,
-      depthWrite: false,
-      sizeAttenuation: true,
-    });
-
-    this.sprayPoints = new THREE.Points(geo, this.sprayMaterial);
-    this.sprayPoints.frustumCulled = false;
-    this.sprayPoints.visible = false;
-    this.sprayPoints.name = 'Tire_Wet_Spray_Emitter';
-    this.scene.add(this.sprayPoints);
-  }
-
   // Only the forward camera sees the windscreen. Draw once during loading
   // so the first sun-facing corner never has to link this program.
   static readonly windshieldLayer = 1;
@@ -543,6 +454,7 @@ export class EnvironmentManager {
       depthWrite: false,
       uniforms: {
         uTime: { value: 0.0 },
+        uGlassFlow: { value: 0.0 },
         uRainIntensity: { value: 0.0 },
         uSnowIntensity: { value: 0.0 },
         uSpeedKmh: { value: 0.0 },
@@ -733,7 +645,8 @@ export class EnvironmentManager {
     cameraForward?: THREE.Vector3,
     elevationM?: number,
     carWorldPos?: THREE.Vector3,
-    snowCover = 0.0
+    snowCover = 0.0,
+    tyreWetness = ambientTrackWetness
   ): EnvironmentState {
     const effElev = typeof elevationM === 'number' && Number.isFinite(elevationM) ? elevationM : cameraPos.y;
     this.state.elevationM = effElev;
@@ -775,14 +688,10 @@ export class EnvironmentManager {
       this.moonDirection
     );
 
-    // 2. Step wind-coupled 3D rain streaks strictly outside cabin
-    if (snap.rainIntensity > 0.01) {
-      this.rainSegments.visible = true;
-      this.rainMaterial.opacity = 0.14 + 0.22 * snap.rainIntensity;
-      this.stepRainParticles(dt, cameraPos, carVelocityWorld, snap);
-    } else {
-      this.rainSegments.visible = false;
+    if (carWorldPos) {
+      this.wetParticles.source(-1,carWorldPos,carVelocityWorld,speedKmh,tyreWetness,cameraPos);
     }
+    this.wetParticles.update(dt,cameraPos,carVelocityWorld,snap,this.graphicsPreset);
 
     // 3. Step swirling 3D snowflakes when snowing
     if (snap.snowIntensity > 0.01) {
@@ -791,15 +700,6 @@ export class EnvironmentManager {
       this.stepSnowParticles(dt, cameraPos, carVelocityWorld, snap);
     } else {
       this.snowPoints.visible = false;
-    }
-
-    // 4. Rear tire wet-weather spray plumes (chase/exterior views & rear mirror)
-    if (carWorldPos && ambientTrackWetness > 0.18 && speedKmh > 45 && !isCockpitOrHoodView) {
-      this.sprayPoints.visible = true;
-      this.sprayMaterial.opacity = Math.min(0.42, (speedKmh / 240) * ambientTrackWetness * 0.44);
-      this.stepSprayPlumes(dt, carWorldPos, carVelocityWorld, ambientTrackWetness, speedKmh);
-    } else if (this.sprayPoints.visible) {
-      this.sprayPoints.visible = false;
     }
 
     // 5. Step peripheral windshield droplet / snow shader overlay
@@ -814,12 +714,15 @@ export class EnvironmentManager {
     }
 
     const hasPrecip = snap.rainIntensity > 0.01 || snap.snowIntensity > 0.01;
+    sunFacing *= 1 - roadLighting.mist;
     const showDryGlare =
       this.graphicsPreset !== 'performance' && sunElev > -0.15 && sunFacing > 0.35;
     const showWindshield = isCockpitOrHoodView && (hasPrecip || showDryGlare);
 
     this.windshieldQuad.visible = showWindshield;
     this.windshieldMaterial.uniforms.uTime.value = this.elapsedShaderTime;
+    this.windshieldMaterial.uniforms.uGlassFlow.value += dt *
+      THREE.MathUtils.lerp(-.46, 2.25, THREE.MathUtils.smoothstep(speedKmh,20,240));
     this.windshieldMaterial.uniforms.uRainIntensity.value = snap.rainIntensity;
     this.windshieldMaterial.uniforms.uSnowIntensity.value = snap.snowIntensity;
     this.windshieldMaterial.uniforms.uSpeedKmh.value = speedKmh;
@@ -956,72 +859,23 @@ export class EnvironmentManager {
     this.hemiLight.groundColor.copy(this.groundColor);
     if (this.skyIbl) {
       this.scene.background = null;
-    } else {
-      this.scene.background = this.skyColor.clone();
     }
 
     const baseFogDens =
       this.activeSceneOverride?.fogDensity ?? activeSnap?.effectiveFogDensity ?? WEATHER_PROFILES.clear.fogDensity;
-    this.fog.density = Math.min(0.0042, baseFogDens + 0.00014 * Math.max(0,sunElev) * (1-rain));
+    this.fog.density = Math.min(0.014, baseFogDens + 0.00014 * Math.max(0,sunElev) * (1-rain));
+
+    this.state.fogDensity = this.fog.density;
+    roadLighting.update(sunElev, this.fog.density, rain, snow,
+      this.activeSceneOverride?.cloudCoverage ?? activeSnap?.cloudCoverage ?? 0);
+    this.dirLight.intensity *= 1 - .8 * roadLighting.mist;
+    if (!this.skyIbl) this.scene.background = this.skyColor.clone().lerp(this.fog.color, roadLighting.mist);
 
     updateEifelFogUniforms(this.sunDirection, this.sunColor, this.fog.color, sunElev, Math.max(rain, snow * 0.6));
 
     // Auto-headlight control in dusk, rain, snow, storm, or thick fog
     this.automaticHeadlights = sunElev < .16 || rain >= .32 || snow >= .25 || this.fog.density >= .0014;
     this.state.headlightsOn = this.manualHeadlightOverride ?? this.automaticHeadlights;
-  }
-
-  private stepRainParticles(
-    dt: number,
-    cameraPos: THREE.Vector3,
-    carVelocityWorld: THREE.Vector3,
-    snap: WeatherSnapshot
-  ): void {
-    const fallSpeed = 22.0 + 11.0 * snap.rainIntensity;
-    const windX = Math.cos(snap.windHeadingRad) * snap.windSpeedMs;
-    const windZ = Math.sin(snap.windHeadingRad) * snap.windSpeedMs;
-    const streakScale = 0.034;
-    const vx = windX - carVelocityWorld.x * 0.28;
-    const vy = -fallSpeed;
-    const vz = windZ - carVelocityWorld.z * 0.28;
-
-    const budget = this.graphicsPreset === 'ultra' ? 1 : this.graphicsPreset === 'high' ? .8 : .45;
-    const count = Math.ceil(this.rainCount * budget * (.25 + .75 * snap.rainIntensity));
-    this.rainSegments.geometry.setDrawRange(0, count * 2);
-    for (let i = 0; i < count; i++) {
-      const bIdx = i * 3;
-      let rx = this.rainBasePositions[bIdx + 0] + windX * dt * 0.45;
-      let ry = this.rainBasePositions[bIdx + 1] - fallSpeed * dt;
-      let rz = this.rainBasePositions[bIdx + 2] + windZ * dt * 0.45;
-
-      if (ry < -3.0 || rx * rx + rz * rz < 4.6 * 4.6 || rx * rx + rz * rz > 38 * 38) {
-        ry = 14.0 + Math.random() * 6.5;
-        const [nx, nz] = this.sampleExteriorRainXZ();
-        rx = nx;
-        rz = nz;
-      }
-
-      this.rainBasePositions[bIdx + 0] = rx;
-      this.rainBasePositions[bIdx + 1] = ry;
-      this.rainBasePositions[bIdx + 2] = rz;
-
-      const wx = cameraPos.x + rx;
-      const wy = cameraPos.y + ry;
-      const wz = cameraPos.z + rz;
-
-      const pIdx = i * 6;
-      this.rainPositions[pIdx + 0] = wx;
-      this.rainPositions[pIdx + 1] = wy;
-      this.rainPositions[pIdx + 2] = wz;
-      this.rainPositions[pIdx + 3] = wx + vx * streakScale;
-      this.rainPositions[pIdx + 4] = wy + vy * streakScale;
-      this.rainPositions[pIdx + 5] = wz + vz * streakScale;
-    }
-
-    const positions = this.rainSegments.geometry.getAttribute('position') as THREE.BufferAttribute;
-    positions.clearUpdateRanges();
-    positions.addUpdateRange(0, count * 6);
-    positions.needsUpdate = true;
   }
 
   private stepSnowParticles(
@@ -1068,47 +922,6 @@ export class EnvironmentManager {
     positions.clearUpdateRanges();
     positions.addUpdateRange(0, count * 3);
     positions.needsUpdate = true;
-  }
-
-  private stepSprayPlumes(
-    dt: number,
-    carWorldPos: THREE.Vector3,
-    carVelocityWorld: THREE.Vector3,
-    wetness: number,
-    speedKmh: number
-  ): void {
-    const speedMag = Math.hypot(carVelocityWorld.x, carVelocityWorld.z);
-    const fx = speedMag > 0.5 ? carVelocityWorld.x / speedMag : 0;
-    const fz = speedMag > 0.5 ? carVelocityWorld.z / speedMag : -1;
-    const rx = -fz;
-    const rz = fx;
-
-    const spawnPerFrame = Math.min(6, Math.max(1, Math.floor((speedKmh / 65) * wetness * 2.5)));
-    for (let s = 0; s < spawnPerFrame; s++) {
-      const idx = this.sprayCursor;
-      this.sprayCursor = (this.sprayCursor + 1) % this.sprayCount;
-      const side = (idx % 2 === 0 ? -1 : 1) * 0.85;
-      const p = idx * 3;
-      this.sprayPositions[p + 0] = carWorldPos.x - fx * 2.1 + rx * side + (Math.random() - 0.5) * 0.35;
-      this.sprayPositions[p + 1] = carWorldPos.y + 0.25 + Math.random() * 0.2;
-      this.sprayPositions[p + 2] = carWorldPos.z - fz * 2.1 + rz * side + (Math.random() - 0.5) * 0.35;
-      this.sprayVelocities[p + 0] = (Math.random() - 0.5) * 1.4 - fx * 2.5;
-      this.sprayVelocities[p + 1] = 1.6 + Math.random() * 1.4 * wetness;
-      this.sprayVelocities[p + 2] = (Math.random() - 0.5) * 1.4 - fz * 2.5;
-      this.sprayAges[idx] = 0;
-    }
-
-    for (let i = 0; i < this.sprayCount; i++) {
-      if (this.sprayAges[i] > 1.2) continue;
-      this.sprayAges[i] += dt;
-      const p = i * 3;
-      this.sprayPositions[p + 0] += this.sprayVelocities[p + 0] * dt;
-      this.sprayPositions[p + 1] += this.sprayVelocities[p + 1] * dt;
-      this.sprayPositions[p + 2] += this.sprayVelocities[p + 2] * dt;
-      this.sprayVelocities[p + 1] *= 0.94;
-    }
-
-    (this.sprayPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
   }
 
   public formatTimeOfDay(): string {

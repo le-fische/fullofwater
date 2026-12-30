@@ -1,3 +1,4 @@
+import { roadLighting } from './road-lighting';
 import * as THREE from 'three';
 
 // One front-facing, depth-tested quad for both lenses. This also works in
@@ -25,5 +26,15 @@ export function headlampGlow(prototype:boolean) {
   const material = new THREE.MeshBasicMaterial({
     transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, map:lenses
   });
+  // Additive light must fade to black, otherwise even a fully fogged
+  // lens adds the fog colour on top of the horizon.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>', `
+      #ifdef FOG_EXP2
+        gl_FragColor.a *= exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+      #endif
+    `);
+  };
+  material.onBeforeRender = () => { material.opacity = roadLighting.halo; };
   return {geometry,material};
 }

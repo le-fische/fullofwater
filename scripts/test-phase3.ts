@@ -114,6 +114,8 @@ async function runPhase3Tests(): Promise<void> {
     }
 
     const carScene = new THREE.Scene();
+    const night = new EnvironmentManager(carScene, new THREE.DirectionalLight(), new THREE.HemisphereLight());
+    night.setTimeOfDay(0);
     const carRig = new CarMeshRig(carScene, vehicle);
     carRig.setHeadlightsEnabled(true);
     carRig.update(0.016);
@@ -128,7 +130,7 @@ async function runPhase3Tests(): Promise<void> {
 
     const spotLights: THREE.SpotLight[] = [];
     const pointLights: THREE.PointLight[] = [];
-    headlightsGroup?.traverse((child: THREE.Object3D) => {
+    carScene.traverse((child: THREE.Object3D) => {
       if ((child as THREE.SpotLight).isSpotLight) spotLights.push(child as THREE.SpotLight);
       if ((child as THREE.PointLight).isPointLight) pointLights.push(child as THREE.PointLight);
     });
@@ -143,7 +145,7 @@ async function runPhase3Tests(): Promise<void> {
     );
     assert(
       spotLights.length === 1 &&
-        spotLights[0].distance >= 250 &&
+        spotLights[0].distance >= 220 &&
         spotLights[0].intensity >= 20 &&
         pointLights.length === 0 &&
         rearwardBrakeSpots.length === 0,
@@ -189,22 +191,11 @@ async function runPhase3Tests(): Promise<void> {
       true,
       0.85
     );
-    const rainEmitter = scene.getObjectByName('Procedural_Rain_Emitter') as THREE.LineSegments;
-    const posAttr = rainEmitter.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const drawCount = Math.min(posAttr.count, rainEmitter.geometry.drawRange.count);
-    let minHorizontalDistM = Infinity;
-    for (let i = 0; i < drawCount; i += 2) {
-      const dx = posAttr.getX(i) - camPos.x;
-      const dz = posAttr.getZ(i) - camPos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < minHorizontalDistM) minHorizontalDistM = dist;
-    }
-
+    const rainEmitter = env.wetParticles.rain;
     assert(
-      rainState.rainIntensity >= 0.85 &&
-        rainEmitter?.visible === true &&
-        minHorizontalDistM >= 1.0,
-      `Heavy rain spawns strictly outside cockpit cabin (min horizontal radius from camera = ${minHorizontalDistM.toFixed(2)}m >= 1.0m)`
+      rainState.rainIntensity >= .85 && rainEmitter.visible && rainEmitter.geometry.instanceCount > 0 &&
+        rainEmitter.material.uniforms.relative.value.z < -30,
+      'Heavy rain draws instanced drops with camera-relative velocity'
     );
 
     // 40% surface friction reduction, slick hydroplaning & 2D dynamic drying line

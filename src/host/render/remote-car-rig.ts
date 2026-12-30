@@ -1,3 +1,4 @@
+import { roadLighting } from './road-lighting';
 import { FLASH_DURATION, flashPulse } from '../gameplay/headlight-flash';
 import { headlampGlow, highBeam, lowBeam } from './headlamp-glow';
 import * as THREE from 'three';
@@ -254,7 +255,7 @@ export class RemoteCarRig {
       : headlightsOn
       ? 0.65
       : 0.22;
-    this.headlightLensMaterial.emissiveIntensity = flashOn ? 6.8 : headlightsOn ? 3.2 : 0.12;
+    this.headlightLensMaterial.emissiveIntensity = (flashOn ? 6.8 : headlightsOn ? 3.2 : 0.12) * roadLighting.lens;
   }
 
   public dispose(): void {

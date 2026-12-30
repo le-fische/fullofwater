@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-30 (headlight flashing and AI pressure, Nürburgring AI, layout-specific grids and pace references, race damage and penalty switches, standalone /admin Race Control backend console, anti-cheat lap review, user management, shared account store)
+**Last updated:** 2026-12-30 (rain and tyre spray, twin beams in fog, dynamic headlight exposure and dense fog, headlight flashing and AI pressure, Nürburgring AI, layout-specific grids and pace references, race damage and penalty switches, standalone /admin Race Control backend console, anti-cheat lap review, user management, shared account store)
 
 Previous entry dated 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
 
@@ -1190,6 +1190,12 @@ User request: *"also now if i flip off track, I need to restart, can we make so 
 
 Tap **/** or **Numpad Divide** for three flashes, day or night. **H** controls steady headlights and **N** opens the map. Drivers should see approaching flashes in rear views in solo and multiplayer races. Same-class rivals can defend. Slower classes and cars being lapped should make room when safe. AI can follow closely and flash to signal a pass, with time between bursts.
 
+Daytime headlights should be visible at the lens without lighting up the road or track sides. Fade the beam with daylight and weather, soften nighttime glare slightly and keep circuit lighting independent of the driver's switch. Thick fog should obscure distant outlines while keeping the nearby road visible. The driver should see two beams in fog, with a distinct brightening and longer reach on each flash.
+
+### Wet-weather visibility
+
+Rain should move with wind and appear to streak past the car at speed. Water on the windshield should bead and move with airflow. Cars should throw up dense spray at the tyres and leave drifting mist in their wake. Include the player, AI and multiplayer traffic, with less spray on a drying line and a shared rendering budget for the grid.
+
 
 User request:
 > "phase 5 will be just building more tracks, cars, classes, series, etc and chaning menu based on that"
@@ -1980,6 +1986,12 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-12-30** — Reworked rain streaks, windshield beads and tyre spray for the player and nearby traffic.
+
+- **2026-12-30** — Added two visible headlight beams in fog and stronger flash pulses from the driver’s seat.
+
+- **2026-12-30** — Tied beam intensity, reach and glare to daylight and weather. Matched the sky and scenery in dense fog.
 
 - **2026-12-30** — Added day and night headlight signals, multiplayer mirror visibility and AI pressure when passing.
 

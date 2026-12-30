@@ -1,3 +1,4 @@
+import { roadLighting } from './road-lighting';
 import * as THREE from 'three';
 
 /**
@@ -301,7 +302,7 @@ export class VehicleLightSignatureRig {
     pitLimiterActive: boolean
   ): void {
     this.pulseTime += dt;
-    const frontIntensity = flashOn ? 6.5 : headlightsEnabled ? 3.8 : 1.15;
+    const frontIntensity = (flashOn ? 6.5 : headlightsEnabled ? 3.8 : 1.15) * roadLighting.lens;
     for (const m of this.frontMats) {
       m.emissiveIntensity = frontIntensity;
     }

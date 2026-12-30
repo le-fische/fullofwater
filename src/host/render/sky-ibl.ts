@@ -58,6 +58,10 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
   uniform float uSnowIntensity;
   uniform float uLightningFlash;
   uniform float uIncludeSun;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+    uniform vec3 fogColor;
+  #endif
   uniform sampler2D uPanorama;
   uniform float uPanoramaWeight;
   uniform highp sampler3D uNoise;
@@ -264,6 +268,10 @@ const SKY_DOME_FRAGMENT_SHADER = /* glsl */ `
 
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    #ifdef FOG_EXP2
+      float mist = smoothstep(0.0028, 0.0105, fogDensity);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, mist * (1.0 - 0.18 * smoothstep(0.16, 0.85, yPos)));
+    #endif
   }
 `;
 
@@ -416,8 +424,9 @@ export class SkyIblManager {
       depthTest: true,
       depthWrite: false,
       depthFunc: THREE.LessEqualDepth,
-      fog: false,
+      fog: includeSun,
       uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         uTime: { value: 0.0 },
         uNoise: { value: null },
         uVolume: { value: 0 },

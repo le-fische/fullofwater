@@ -1,4 +1,11 @@
-import { LeaderboardEntry, LeaderboardFilter, InputCategory, isDeveloperTag, computeLapAverageSpeedKmh } from '../../common/auth/driver-types';
+import {
+  LeaderboardEntry,
+  LeaderboardFilter,
+  InputCategory,
+  isDeveloperTag,
+  computeLapAverageSpeedKmh,
+  normalizeLeaderboardClassBucket,
+} from '../../common/auth/driver-types';
 import { getTrackContent, getVisibleTrackContent, isDevOnlyTrack } from '../../common/content-registry';
 import { DriverManager } from '../auth/driver-manager';
 import { getCountryOption } from '../../common/auth/countries';
@@ -11,6 +18,21 @@ function escapeHtml(value: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+function getShortClassLabel(bucket: string): string {
+  if (bucket === 'Formula 1') return 'F1';
+  if (bucket === 'Hypercar') return 'HYPER';
+  return bucket.toUpperCase();
+}
+
+function getClassBadgeVariant(bucket: string): string {
+  if (bucket === 'Formula 1') return 'is-f1';
+  if (bucket === 'Hypercar') return 'is-hyper';
+  if (bucket === 'LMP2') return 'is-lmp2';
+  if (bucket === 'LMP3') return 'is-lmp3';
+  if (bucket === 'GT4') return 'is-gt4';
+  return 'is-gt3';
 }
 
 export interface LeaderboardModalOptions {
@@ -193,11 +215,11 @@ export class LeaderboardModal {
         <div class="lb-subfilters">
           <div class="lb-filter-row" id="lb-class-pills" role="group" aria-label="Filter by car class">
             <button class="lb-chip active" data-class="all" type="button">ALL</button>
-            <button class="lb-chip" data-class="GTE" type="button">GT3</button>
-            <button class="lb-chip" data-class="LMDh" type="button">HYPER</button>
             <button class="lb-chip" data-class="Formula 1" type="button">F1</button>
+            <button class="lb-chip" data-class="Hypercar" type="button">HYPER</button>
             <button class="lb-chip" data-class="LMP2" type="button">LMP2</button>
-            <button class="lb-chip" data-class="Cup" type="button">CUP</button>
+            <button class="lb-chip" data-class="LMP3" type="button">LMP3</button>
+            <button class="lb-chip" data-class="GT3" type="button">GT3</button>
             <button class="lb-chip" data-class="GT4" type="button">GT4</button>
           </div>
 
@@ -213,12 +235,12 @@ export class LeaderboardModal {
           <table class="leaderboard-table lb-v2-table">
             <thead>
               <tr>
-                <th style="width: 56px;">POS</th>
+                <th id="lb-first-col-header" style="width: 78px;">CLASS</th>
                 <th>DRIVER</th>
                 <th>CAR</th>
                 <th style="width: 78px;">INPUT</th>
                 <th style="width: 118px;">TIME</th>
-                <th style="width: 92px;">GAP</th>
+                <th style="width: 102px;">GAP</th>
                 <th style="width: 102px; text-align: right;">TOP</th>
                 <th style="width: 102px; text-align: right;">AVG</th>
               </tr>
@@ -290,19 +312,38 @@ export class LeaderboardModal {
         this.refresh();
       });
     });
+    const tbodyEl = this.modalEl.querySelector('#lb-table-body');
+    tbodyEl?.addEventListener('click', (event) => {
+      const row = (event.target as HTMLElement | null)?.closest('tr[data-jump-class]') as HTMLElement | null;
+      if (!row) return;
+      const targetClass = row.getAttribute('data-jump-class');
+      if (!targetClass) return;
+      this.currentClass = targetClass;
+      this.modalEl.querySelectorAll('#lb-class-pills .lb-chip').forEach((p) => {
+        p.classList.toggle('active', p.getAttribute('data-class') === targetClass);
+      });
+      void this.refresh();
+    });
   }
 
   public async refresh(): Promise<void> {
     const tbody = this.modalEl.querySelector('#lb-table-body');
     if (!tbody) return;
 
+    const isClassLeadersView = this.currentClass === 'all';
+    const subEl = this.modalEl.querySelector('.lb-v2-sub');
+    if (subEl) subEl.textContent = isClassLeadersView ? 'CLASS RECORDS' : 'TOP 25';
+    const firstColHeader = this.modalEl.querySelector('#lb-first-col-header');
+    if (firstColHeader) firstColHeader.textContent = isClassLeadersView ? 'CLASS' : 'POS';
+
     tbody.innerHTML = `<tr><td colspan="8" class="lb-loading">Loading sector rankings...</td></tr>`;
 
     const filter: LeaderboardFilter = {
       circuitId: this.currentCircuit,
-      vehicleClass: this.currentClass !== 'all' ? this.currentClass : undefined,
+      vehicleClass: !isClassLeadersView ? this.currentClass : undefined,
       weather: this.currentWeather !== 'all' ? this.currentWeather : undefined,
       inputCategory: this.currentInput !== 'all' ? (this.currentInput as InputCategory) : undefined,
+      classLeadersOnly: isClassLeadersView,
       limit: 25,
     };
 
@@ -325,10 +366,18 @@ export class LeaderboardModal {
     tbody.innerHTML = '';
     res.entries.forEach((entry: LeaderboardEntry) => {
       const tr = document.createElement('tr');
-      tr.className = `lb-row ${entry.rank === 1 ? 'lb-row-gold' : entry.rank === 2 ? 'lb-row-silver' : entry.rank === 3 ? 'lb-row-bronze' : ''}`;
+      const bucket = normalizeLeaderboardClassBucket(entry.vehicleClass);
+      tr.className = isClassLeadersView
+        ? 'lb-row lb-row-class-leader'
+        : `lb-row ${entry.rank === 1 ? 'lb-row-gold' : entry.rank === 2 ? 'lb-row-silver' : entry.rank === 3 ? 'lb-row-bronze' : ''}`;
+      if (isClassLeadersView) {
+        tr.setAttribute('data-jump-class', bucket);
+        tr.setAttribute('title', `View all ${getShortClassLabel(bucket)} times`);
+      }
 
-      const rankBadge =
-        entry.rank === 1
+      const rankBadge = isClassLeadersView
+        ? `<span class="lb-class-leader-badge ${getClassBadgeVariant(bucket)}">${escapeHtml(getShortClassLabel(bucket))}</span>`
+        : entry.rank === 1
           ? '<span class="rank-badge rank-gold">P1</span>'
           : entry.rank === 2
           ? '<span class="rank-badge rank-silver">P2</span>'
@@ -338,7 +387,7 @@ export class LeaderboardModal {
 
       const deltaFormatted =
         entry.deltaToLeaderMs === 0
-          ? '<span class="delta-leader">LEADER</span>'
+          ? `<span class="delta-leader">${isClassLeadersView ? 'OVERALL P1' : 'LEADER'}</span>`
           : `<span class="delta-plus">+${(entry.deltaToLeaderMs / 1000).toFixed(3)}s</span>`;
 
       const inputType = entry.inputCategory === 'gyro' ? 'gyro' : entry.inputCategory === 'wheel' ? 'wheel' : 'keyboard';

@@ -73,6 +73,10 @@ function webSocketBridgePlugin(): Plugin {
 
       // Phase I: Driver Accounts, Database, Stats, Hotlap Leaderboard & Session Pairing API Dispatcher
       server.middlewares.use(async (req, res, next) => {
+        if (req.url && (req.url === '/admin' || req.url === '/admin/' || req.url.startsWith('/admin?') || req.url.startsWith('/admin/?'))) {
+          const qIndex = req.url.indexOf('?');
+          req.url = qIndex >= 0 ? `/admin.html${req.url.slice(qIndex)}` : '/admin.html';
+        }
         if (req.url && req.url.startsWith('/api/')) {
           try {
             const handled = await handleApiRequest(req, res);
@@ -271,6 +275,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: './index.html',
+        admin: './admin.html',
       },
       output: {
         manualChunks(id) {

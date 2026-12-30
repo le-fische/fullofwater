@@ -1,4 +1,5 @@
 import { IncomingMessage, ServerResponse } from 'http';
+import crypto from 'crypto';
 import { globalDriverDatabase, DriverDatabase } from './db/driver-database';
 import {
   RegisterPayload,
@@ -7,10 +8,14 @@ import {
   LapSubmissionPayload,
   LeaderboardFilter,
   AuthResponse,
+  CIRCUIT_HOMOLOGATION,
 } from '../common/auth/driver-types';
 import {
   AdminChatResponse,
+  AdminLapDetailResponse,
   AdminOverviewResponse,
+  AdminRoomsResponse,
+  AdminShortTagsResponse,
   AdminTimesResponse,
   AdminUsersResponse,
   ApiResult,
@@ -30,16 +35,79 @@ import {
 } from './signal-room-store';
 import {
   loadSharedLeaderboardEntries,
+  loadAllSharedLeaderboardEntries,
   saveSharedLeaderboardEntryWithStatus,
   loadSharedWorldRecordGhost,
   removeSharedLeaderboardEntry,
+  updateSharedLeaderboardEntry,
+  removeSharedWorldRecordGhost,
+  removeSharedLeaderboardEntriesByDriver,
   isSharedLeaderboardEnabled,
   getActiveLeaderboardBackend,
 } from './leaderboard-store';
+import {
+  isSharedAccountStoreEnabled,
+  getActiveAccountStoreBackend,
+  loadSharedAccountSnapshot,
+  saveSharedAccountSnapshot,
+} from './account-store';
 import { resolveServerIceServers } from './ice-servers';
-import { loadSharedUserSetups, saveSharedUserSetups } from './setup-store';
+import {
+  isSharedSetupStoreEnabled,
+  loadSharedUserSetups,
+  saveSharedUserSetups,
+} from './setup-store';
 import type { SavedCarSetupPreset } from '../common/car-setup';
 import type { CarSetup } from '../common/types';
+
+const ADMIN_LOGIN_ATTEMPTS = new Map<string, { count: number; resetAt: number }>();
+
+function checkAdminLoginRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = ADMIN_LOGIN_ATTEMPTS.get(ip);
+  if (!entry || now > entry.resetAt) {
+    ADMIN_LOGIN_ATTEMPTS.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    return true;
+  }
+  if (entry.count >= 10) return false;
+  entry.count += 1;
+  return true;
+}
+
+function getAllCircuitIds(): string[] {
+  return Object.keys(CIRCUIT_HOMOLOGATION);
+}
+
+async function hydrateSharedAccounts(db: DriverDatabase): Promise<void> {
+  if (!isSharedAccountStoreEnabled()) return;
+  const snapshot = await loadSharedAccountSnapshot();
+  if (snapshot) db.hydrateSharedAccountSnapshot(snapshot);
+}
+
+async function persistSharedAccounts(db: DriverDatabase): Promise<void> {
+  if (!isSharedAccountStoreEnabled()) return;
+  await saveSharedAccountSnapshot(db.exportSharedAccountSnapshot());
+}
+
+async function hydrateSharedLeaderboardsForAdmin(db: DriverDatabase, circuitId?: string): Promise<void> {
+  if (!isSharedLeaderboardEnabled()) return;
+  if (circuitId) {
+    const entries = await loadSharedLeaderboardEntries(circuitId);
+    if (entries && entries.length > 0) db.mergeSharedLeaderboardEntries(circuitId, entries);
+    return;
+  }
+  const all = await loadAllSharedLeaderboardEntries(getAllCircuitIds());
+  if (!all) return;
+  for (const [cid, entries] of Object.entries(all)) {
+    db.mergeSharedLeaderboardEntries(cid, entries);
+  }
+}
+
+function getRequestClientIp(req: IncomingMessage): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
 
 async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
   // Vercel Node.js serverless runtime pre-parses req.body and drains the stream
@@ -256,7 +324,9 @@ export async function handleApiRequest(
       sendJson(res, 400, { success: false, message: 'Missing driverTag in request body.' });
       return true;
     }
+    await hydrateSharedAccounts(db);
     const result = db.register(body, !!body.isGuest);
+    if (result.success) await persistSharedAccounts(db);
     const headers: Record<string, string> = {};
     if (result.success && result.sessionToken) {
       headers['Set-Cookie'] = buildSessionCookieHeader(result.sessionToken, 30 * 24 * 60 * 60, isSecure);
@@ -272,6 +342,7 @@ export async function handleApiRequest(
       sendJson(res, 400, { success: false, message: 'Missing driverTagOrEmail.' });
       return true;
     }
+    await hydrateSharedAccounts(db);
     const result = db.login(body);
     const headers: Record<string, string> = {};
     if (result.success && result.sessionToken) {
@@ -370,13 +441,53 @@ export async function handleApiRequest(
       sendJson(res, 400, { success: false, message: 'Missing guestTag, newDriverTag, or email.' });
       return true;
     }
+    await hydrateSharedAccounts(db);
     const result = db.claimGuestAccount(body);
+    if (result.success) await persistSharedAccounts(db);
     const headers: Record<string, string> = {};
     if (result.success && result.sessionToken) {
       headers['Set-Cookie'] = buildSessionCookieHeader(result.sessionToken, 30 * 24 * 60 * 60, isSecure);
     }
     sendJson(res, result.success ? 200 : 400, result, headers);
     return true;
+  }
+
+  // 4a. POST /api/admin/login (optional ADMIN_SECRET env-gated owner session login)
+  if (pathname === '/api/admin/login' && req.method === 'POST') {
+    const configuredSecret = process.env.ADMIN_SECRET?.trim();
+    if (!configuredSecret) {
+      sendJson(res, 404, { success: false, message: 'Admin key login is not enabled.' } satisfies ApiResult);
+      return true;
+    }
+    const clientIp = getRequestClientIp(req);
+    if (!checkAdminLoginRateLimit(clientIp)) {
+      sendJson(res, 429, { success: false, message: 'Too many admin login attempts. Try again later.' } satisfies ApiResult);
+      return true;
+    }
+    const body = await readJsonBody<{ secret?: string }>(req);
+    const supplied = typeof body?.secret === 'string' ? body.secret : '';
+    const expectedBuf = Buffer.from(configuredSecret, 'utf-8');
+    const suppliedBuf = Buffer.from(supplied, 'utf-8');
+    const valid =
+      expectedBuf.length === suppliedBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, suppliedBuf);
+    if (!valid) {
+      sendJson(res, 401, { success: false, message: 'Invalid admin key.' } satisfies ApiResult);
+      return true;
+    }
+    await hydrateSharedAccounts(db);
+    const auth = db.ensureDeveloperOwnerSession();
+    await persistSharedAccounts(db);
+    const headers: Record<string, string> = {};
+    if (auth.sessionToken) {
+      headers['Set-Cookie'] = buildSessionCookieHeader(auth.sessionToken, 30 * 24 * 60 * 60, isSecure);
+    }
+    sendJson(res, 200, auth, headers);
+    return true;
+  }
+
+  if (pathname.startsWith('/api/admin/')) {
+    await hydrateSharedAccounts(db);
   }
 
   const authenticatedSession = resolveRequestAccount(req, url, cookies, db);
@@ -473,11 +584,23 @@ export async function handleApiRequest(
   // 4h. GET /api/admin/overview
   if (pathname === '/api/admin/overview' && req.method === 'GET') {
     if (!authenticatedSession) {
-      sendUnauthorized(res);
+      sendJson(res, 401, {
+        success: false,
+        message: 'Sign in to continue.',
+        adminSecretEnabled: Boolean(process.env.ADMIN_SECRET?.trim()),
+      });
       return true;
     }
     const userId = authenticatedSession.auth.account!.id;
-    const overview = db.getAdminOverview(userId);
+    await hydrateSharedLeaderboardsForAdmin(db);
+    const overview = db.getAdminOverview(userId, {
+      leaderboardBackend: getActiveLeaderboardBackend(),
+      accountBackend: getActiveAccountStoreBackend(),
+      signalBackend: isSharedSignalStoreEnabled() ? 'vercel-cache' : 'memory',
+      setupBackend: isSharedSetupStoreEnabled() ? 'shared' : 'memory',
+      runtime: process.env.VERCEL === '1' ? 'vercel' : 'local',
+      adminSecretEnabled: Boolean(process.env.ADMIN_SECRET?.trim()),
+    });
     if (!overview) {
       sendForbidden(res);
       return true;
@@ -493,6 +616,7 @@ export async function handleApiRequest(
       sendUnauthorized(res);
       return true;
     }
+    await hydrateSharedLeaderboardsForAdmin(db);
     const users = db.listAdminUsers(authenticatedSession.auth.account!.id);
     if (!users) {
       sendForbidden(res);
@@ -509,14 +633,107 @@ export async function handleApiRequest(
       return true;
     }
     const circuitId = url.searchParams.get('circuit') || undefined;
+    const vehicleClass = url.searchParams.get('class') || undefined;
+    const status = url.searchParams.get('status') || 'all';
+    const rawSort = url.searchParams.get('sort') || 'newest';
+    const sort = rawSort === 'fastest' || rawSort === 'suspicious' ? rawSort : 'newest';
     const search = url.searchParams.get('search') || '';
-    const limit = parseBoundedInteger(url.searchParams.get('limit'), 100, 1, 200);
-    const result = db.listAdminTimes(authenticatedSession.auth.account!.id, circuitId, search, limit);
+    const limit = parseBoundedInteger(url.searchParams.get('limit'), 200, 1, 500);
+    await hydrateSharedLeaderboardsForAdmin(db, circuitId);
+    const result = db.listAdminTimes(authenticatedSession.auth.account!.id, circuitId, search, limit, {
+      vehicleClass,
+      status,
+      sort,
+    });
     if (!result) {
       sendForbidden(res);
       return true;
     }
     sendJson(res, 200, { success: true, ...result } satisfies AdminTimesResponse);
+    return true;
+  }
+
+  // 4j2. GET /api/admin/times/detail
+  if (pathname === '/api/admin/times/detail' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const circuitId = url.searchParams.get('circuit') || '';
+    const entryId = url.searchParams.get('entryId') || '';
+    if (!circuitId || !entryId) {
+      sendJson(res, 400, { success: false, message: 'circuit and entryId are required.' } satisfies ApiResult);
+      return true;
+    }
+    await hydrateSharedLeaderboardsForAdmin(db, circuitId);
+    const initial = db.getAdminLapDetail(authenticatedSession.auth.account!.id, circuitId, entryId);
+    if (!initial) {
+      sendJson(res, 404, { success: false, message: 'Timed entry not found or unauthorized.' } satisfies ApiResult);
+      return true;
+    }
+    let detail = initial;
+    if (!detail.ghostSummary && detail.entry.hasGhostTrajectory) {
+      const sharedFrames = await loadSharedWorldRecordGhost(
+        circuitId,
+        detail.entry.vehicleClass || 'GTE',
+        detail.entry.weather || 'clear'
+      );
+      if (sharedFrames && sharedFrames.length > 0) {
+        const enriched = db.getAdminLapDetail(authenticatedSession.auth.account!.id, circuitId, entryId, sharedFrames);
+        if (enriched) detail = enriched;
+      }
+    }
+    sendJson(res, 200, { success: true, ...detail } satisfies AdminLapDetailResponse);
+    return true;
+  }
+
+  // 4j3. POST /api/admin/times/update
+  if (pathname === '/api/admin/times/update' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{
+      circuitId?: string;
+      entryId?: string;
+      lapTimeMs?: number;
+      topSpeedKmh?: number;
+      vehicleClass?: string;
+      weather?: string;
+      verificationStatus?: 'unreviewed' | 'verified' | 'flagged';
+      reviewNote?: string;
+      clearGhost?: boolean;
+      reason?: string;
+    }>(req);
+    if (!body?.circuitId || !body.entryId || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'circuitId, entryId, and reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    await hydrateSharedLeaderboardsForAdmin(db, body.circuitId);
+    const result = db.updateLeaderboardTime(authenticatedSession.auth.account!.id, {
+      circuitId: body.circuitId,
+      entryId: body.entryId,
+      lapTimeMs: body.lapTimeMs,
+      topSpeedKmh: body.topSpeedKmh,
+      vehicleClass: body.vehicleClass,
+      weather: body.weather,
+      verificationStatus: body.verificationStatus,
+      reviewNote: body.reviewNote,
+      clearGhost: body.clearGhost,
+      reason: body.reason,
+    });
+    if (result.success && result.entry) {
+      await updateSharedLeaderboardEntry(body.circuitId, body.entryId, result.entry);
+      if (result.clearedGhostKey) {
+        await removeSharedWorldRecordGhost(
+          result.clearedGhostKey.circuitId,
+          result.clearedGhostKey.vehicleClass,
+          result.clearedGhostKey.weather
+        );
+      }
+      await persistSharedAccounts(db);
+    }
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
     return true;
   }
 
@@ -531,9 +748,39 @@ export async function handleApiRequest(
       sendJson(res, 400, { success: false, message: 'Circuit, timed entry, and moderation reason are required.' } satisfies ApiResult);
       return true;
     }
+    await hydrateSharedLeaderboardsForAdmin(db, body.circuitId);
     const result = db.deleteLeaderboardTime(authenticatedSession.auth.account!.id, body.circuitId, body.entryId, body.reason);
     if (result.success) {
       await removeSharedLeaderboardEntry(body.circuitId, body.entryId);
+      await persistSharedAccounts(db);
+    }
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4k2. POST /api/admin/times/bulk-delete
+  if (pathname === '/api/admin/times/bulk-delete' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ targets?: Array<{ circuitId: string; entryId: string }>; reason?: string }>(req);
+    if (!Array.isArray(body?.targets) || body.targets.length === 0 || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'targets[] and reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    await hydrateSharedLeaderboardsForAdmin(db);
+    const result = db.bulkDeleteLeaderboardTimes(authenticatedSession.auth.account!.id, body.targets, body.reason);
+    if (result.deleted > 0) {
+      for (const target of body.targets) {
+        if (target?.circuitId && target?.entryId) {
+          await removeSharedLeaderboardEntry(target.circuitId, target.entryId);
+        }
+      }
+      for (const ghost of result.clearedGhostKeys) {
+        await removeSharedWorldRecordGhost(ghost.circuitId, ghost.vehicleClass, ghost.weather);
+      }
+      await persistSharedAccounts(db);
     }
     sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
     return true;
@@ -567,6 +814,7 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.moderateChatMessage(authenticatedSession.auth.account!.id, body.messageId, body.action, body.reason);
+    if (result.success) await persistSharedAccounts(db);
     sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
     return true;
   }
@@ -583,6 +831,106 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.setChatMute(authenticatedSession.auth.account!.id, body.userId, body.minutes, body.reason);
+    if (result.success) await persistSharedAccounts(db);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4n2. POST /api/admin/users/update
+  if (pathname === '/api/admin/users/update' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{
+      userId?: string;
+      driverTag?: string;
+      displayName?: string;
+      countryCode?: string;
+      email?: string;
+      isDeveloper?: boolean;
+      isGuest?: boolean;
+      reason?: string;
+    }>(req);
+    if (!body?.userId || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'userId and reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    await hydrateSharedLeaderboardsForAdmin(db);
+    const result = db.updateUserAccount(authenticatedSession.auth.account!.id, {
+      userId: body.userId,
+      driverTag: body.driverTag,
+      displayName: body.displayName,
+      countryCode: body.countryCode,
+      email: body.email,
+      isDeveloper: body.isDeveloper,
+      isGuest: body.isGuest,
+      reason: body.reason,
+    });
+    if (result.success) await persistSharedAccounts(db);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4n3. POST /api/admin/users/ban
+  if (pathname === '/api/admin/users/ban' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ userId?: string; banned?: boolean; reason?: string; purgeLaps?: boolean }>(req);
+    if (!body?.userId || typeof body.banned !== 'boolean' || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'userId, banned, and reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    await hydrateSharedLeaderboardsForAdmin(db);
+    const result = db.setUserBan(
+      authenticatedSession.auth.account!.id,
+      body.userId,
+      body.banned,
+      body.reason,
+      Boolean(body.purgeLaps)
+    );
+    if (result.success) {
+      if (body.banned && body.purgeLaps && result.driverTag) {
+        await removeSharedLeaderboardEntriesByDriver(getAllCircuitIds(), result.driverTag, body.userId);
+      }
+      await persistSharedAccounts(db);
+    }
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4n4. POST /api/admin/users/delete
+  if (pathname === '/api/admin/users/delete' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{
+      userId?: string;
+      driverTag?: string;
+      purgeLaps?: boolean;
+      reason?: string;
+    }>(req);
+    if (!body?.userId || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'userId and reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    await hydrateSharedLeaderboardsForAdmin(db);
+    const result = db.deleteUserAccount(
+      authenticatedSession.auth.account!.id,
+      body.userId,
+      body.reason,
+      body.purgeLaps !== false,
+      body.driverTag
+    );
+    if (result.success) {
+      if (body.purgeLaps !== false && result.driverTag) {
+        await removeSharedLeaderboardEntriesByDriver(getAllCircuitIds(), result.driverTag, body.userId);
+      }
+      await persistSharedAccounts(db);
+    }
     sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
     return true;
   }
@@ -599,6 +947,7 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.adjustCurrency(authenticatedSession.auth.account!.id, body.userId, body.currency, body.amount, body.reason);
+    if (result.success) await persistSharedAccounts(db);
     sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
     return true;
   }
@@ -615,6 +964,7 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.grantMembership(authenticatedSession.auth.account!.id, body.userId, body.days, body.reason);
+    if (result.success) await persistSharedAccounts(db);
     sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
     return true;
   }
@@ -631,7 +981,91 @@ export async function handleApiRequest(
       return true;
     }
     const result = db.grantCosmeticToUser(authenticatedSession.auth.account!.id, body.userId, body.cosmeticId, body.reason);
+    if (result.success) await persistSharedAccounts(db);
     sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4q2. GET /api/admin/rooms
+  if (pathname === '/api/admin/rooms' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const localRooms = db.listAdminRooms(authenticatedSession.auth.account!.id);
+    if (!localRooms) {
+      sendForbidden(res);
+      return true;
+    }
+    const sharedRooms = await listSharedPublicSignalRooms();
+    const byCode = new Map(localRooms.map((r) => [r.roomCode, r]));
+    if (sharedRooms) {
+      for (const r of sharedRooms) {
+        if (!byCode.has(r.roomCode)) {
+          byCode.set(r.roomCode, {
+            roomCode: r.roomCode,
+            hostTag: r.hostTag,
+            circuit: r.circuit,
+            sessionStage: 'lobby',
+            lapCount: r.lapCount,
+            driverCount: r.driverCount,
+            maxDrivers: r.maxDrivers,
+            collisionEnabled: false,
+            isPublic: true,
+            lastActivity: Date.now(),
+          });
+        }
+      }
+    }
+    sendJson(res, 200, { success: true, rooms: Array.from(byCode.values()) } satisfies AdminRoomsResponse);
+    return true;
+  }
+
+  // 4q3. GET / POST /api/admin/short-tags
+  if (pathname === '/api/admin/short-tags' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const tags = db.listAuthorizedShortTags(authenticatedSession.auth.account!.id);
+    if (!tags) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, { success: true, tags } satisfies AdminShortTagsResponse);
+    return true;
+  }
+  if (pathname === '/api/admin/short-tags' && req.method === 'POST') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    const body = await readJsonBody<{ tag?: string; enabled?: boolean; reason?: string }>(req);
+    if (!body?.tag || typeof body.enabled !== 'boolean' || !body.reason) {
+      sendJson(res, 400, { success: false, message: 'tag, enabled, and reason are required.' } satisfies ApiResult);
+      return true;
+    }
+    const result = db.setAuthorizedShortTag(authenticatedSession.auth.account!.id, body.tag, body.enabled, body.reason);
+    if (result.success) await persistSharedAccounts(db);
+    sendJson(res, result.success ? 200 : result.message === 'Admin authorization required.' ? 403 : 400, result);
+    return true;
+  }
+
+  // 4q4. GET /api/admin/export (sanitized JSON backup — excludes password hashes & session tokens)
+  if (pathname === '/api/admin/export' && req.method === 'GET') {
+    if (!authenticatedSession) {
+      sendUnauthorized(res);
+      return true;
+    }
+    await hydrateSharedLeaderboardsForAdmin(db);
+    const snapshot = db.exportAdminSanitizedSnapshot(authenticatedSession.auth.account!.id);
+    if (!snapshot) {
+      sendForbidden(res);
+      return true;
+    }
+    sendJson(res, 200, snapshot, {
+      'Content-Disposition': `attachment; filename="fullofwater-admin-export-${new Date().toISOString().slice(0, 10)}.json"`,
+    });
     return true;
   }
 
@@ -718,6 +1152,7 @@ export async function handleApiRequest(
       vehicleClass: url.searchParams.get('class') || undefined,
       weather: url.searchParams.get('weather') || undefined,
       inputCategory: (url.searchParams.get('input') as any) || undefined,
+      classLeadersOnly: url.searchParams.get('mode') === 'class_leaders',
       limit: parseInt(url.searchParams.get('limit') || '50', 10),
       offset: parseInt(url.searchParams.get('offset') || '0', 10),
     };

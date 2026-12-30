@@ -84,6 +84,10 @@ export interface LeaderboardEntry {
   averageSpeedKmh?: number;
   timestamp: number;
   hasGhostTrajectory: boolean;
+  verificationStatus?: 'unreviewed' | 'verified' | 'flagged';
+  reviewNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: number;
 }
 
 const CANONICAL_CIRCUIT_LENGTH_KM: Record<string, number> = {
@@ -109,11 +113,30 @@ export function computeLapAverageSpeedKmh(circuitId: string, lapTimeMs: number):
   return (lengthKm * 3_600_000) / lapTimeMs;
 }
 
+export function normalizeLeaderboardClassBucket(vehicleClass?: string): string {
+  const clean = (vehicleClass || 'GT3').trim();
+  const key = clean.toLowerCase();
+  if (key === 'gt3' || key === 'gte' || key === 'lmgt3' || key === 'gtd' || key === 'gtd pro' || key === 'gtd_pro') {
+    return 'GT3';
+  }
+  if (key === 'hypercar' || key === 'gtp' || key === 'lmdh' || key === 'lmh') {
+    return 'Hypercar';
+  }
+  if (key === 'formula 1' || key === 'f1' || key === 'formula1') {
+    return 'Formula 1';
+  }
+  if (key === 'lmp2') return 'LMP2';
+  if (key === 'lmp3') return 'LMP3';
+  if (key === 'gt4') return 'GT4';
+  return clean || 'GT3';
+}
+
 export interface LeaderboardFilter {
   circuitId?: string;
   vehicleClass?: string;
   weather?: string;
   inputCategory?: InputCategory | 'all';
+  classLeadersOnly?: boolean;
   limit?: number;
   offset?: number;
 }

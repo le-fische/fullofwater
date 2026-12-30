@@ -363,6 +363,7 @@ export class AdminDashboardModal {
             </div>
           </div>
           <div class="admin-dashboard-header-actions">
+            <a class="admin-dashboard-button secondary compact" href="/admin" target="_blank" rel="noopener">OPEN /ADMIN ↗</a>
             <div class="admin-dashboard-session">
               <span class="admin-dashboard-micro-label">SIGNED IN</span>
               <strong>${escapeHtml(identity)}</strong>

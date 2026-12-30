@@ -945,6 +945,7 @@ export class DriverManager {
     if (filter.vehicleClass) params.set('class', filter.vehicleClass);
     if (filter.weather) params.set('weather', filter.weather);
     if (filter.inputCategory) params.set('input', filter.inputCategory);
+    if (filter.classLeadersOnly) params.set('mode', 'class_leaders');
     if (filter.limit) params.set('limit', filter.limit.toString());
     if (filter.offset) params.set('offset', filter.offset.toString());
     params.set('_t', Date.now().toString());

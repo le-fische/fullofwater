@@ -12008,6 +12008,67 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   color: #64748b;
 }
 
+.lb-row-class-leader {
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.lb-row-class-leader:hover td {
+  background: rgba(163, 230, 53, 0.08) !important;
+}
+
+.lb-class-leader-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.14);
+  font-family: var(--premium-mono);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #e2e8f0;
+}
+
+.lb-class-leader-badge.is-f1 {
+  border-color: rgba(244, 63, 94, 0.5);
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+}
+
+.lb-class-leader-badge.is-hyper {
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+}
+
+.lb-class-leader-badge.is-lmp2 {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+.lb-class-leader-badge.is-lmp3 {
+  border-color: rgba(129, 140, 248, 0.5);
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+}
+
+.lb-class-leader-badge.is-gt3 {
+  border-color: rgba(74, 222, 128, 0.45);
+  background: rgba(74, 222, 128, 0.14);
+  color: #86efac;
+}
+
+.lb-class-leader-badge.is-gt4 {
+  border-color: rgba(148, 163, 184, 0.45);
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+}
+
 .lb-country-flag-chip {
   display: inline-flex;
   align-items: center;

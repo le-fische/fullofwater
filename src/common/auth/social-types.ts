@@ -137,19 +137,29 @@ export interface ChatMessage {
 
 export type AdminAction =
   | 'delete_time'
+  | 'edit_time'
+  | 'verify_time'
+  | 'bulk_delete_times'
   | 'delete_chat'
   | 'restore_chat'
   | 'mute_chat'
+  | 'unmute_chat'
+  | 'edit_user'
+  | 'ban_user'
+  | 'unban_user'
+  | 'delete_user'
   | 'adjust_currency'
   | 'grant_membership'
-  | 'grant_cosmetic';
+  | 'grant_cosmetic'
+  | 'grant_short_tag'
+  | 'revoke_short_tag';
 
 export interface AuditLogEntry {
   id: string;
   actorUserId: string;
   actorTag: string;
   action: AdminAction;
-  targetType: 'time' | 'chat' | 'user' | 'economy' | 'membership' | 'cosmetic';
+  targetType: 'time' | 'chat' | 'user' | 'economy' | 'membership' | 'cosmetic' | 'system';
   targetId: string;
   reason: string;
   metadata?: Record<string, unknown>;
@@ -161,22 +171,94 @@ export interface AdminDriverRow {
   driverTag: string;
   displayName: string;
   countryCode: string;
+  email?: string;
+  emailVerified?: boolean;
   isGuest: boolean;
   isDeveloper: boolean;
+  isBanned?: boolean;
+  banReason?: string;
+  bannedAt?: number;
+  mutedUntil?: number | null;
+  leaderboardLapCount?: number;
+  savedSetupsCount?: number;
+  source?: 'account' | 'leaderboard-only';
   createdAt: number;
   stats: DriverStats | null;
   wallet: Wallet;
   membershipExpiresAt: number | null;
 }
 
+export interface AdminTimeRow extends LeaderboardEntry {
+  anomalyFlags: string[];
+  homologationMinMs: number | null;
+  homologationMaxAvgKmh: number | null;
+  sectorSumMs: number | null;
+  sectorMismatchMs: number | null;
+}
+
+export interface AdminDiagnostics {
+  leaderboardBackend: string;
+  accountBackend: string;
+  signalBackend: string;
+  setupBackend: string;
+  runtime: 'vercel' | 'local';
+  nodeVersion: string;
+  uptimeSec: number;
+  serverTime: number;
+  adminSecretEnabled: boolean;
+}
+
 export interface AdminOverview {
   drivers: number;
+  registeredDrivers?: number;
+  guestDrivers?: number;
+  bannedDrivers?: number;
   verifiedTimes: number;
+  flaggedTimes?: number;
+  anomalyTimes?: number;
+  verifiedStatusTimes?: number;
+  activeSignalRooms?: number;
+  circuitsWithTimes?: number;
   chatMessages: number;
   creditsOutstanding: number;
   tokensOutstanding: number;
   activeMemberships: number;
+  diagnostics?: AdminDiagnostics;
   recentAudit: AuditLogEntry[];
+}
+
+export interface AdminGhostSummary {
+  frameCount: number;
+  durationMs: number;
+  maxFrameJumpM: number;
+  maxInferredSpeedKmh: number;
+}
+
+export interface AdminLapDetailResponse extends ApiResult {
+  entry?: AdminTimeRow;
+  classPeers?: AdminTimeRow[];
+  ghostSummary?: AdminGhostSummary | null;
+}
+
+export interface AdminRoomRow {
+  roomCode: string;
+  hostTag: string;
+  circuit: string;
+  sessionStage: string;
+  lapCount: number;
+  driverCount: number;
+  maxDrivers: number;
+  collisionEnabled: boolean;
+  isPublic: boolean;
+  lastActivity: number;
+}
+
+export interface AdminRoomsResponse extends ApiResult {
+  rooms?: AdminRoomRow[];
+}
+
+export interface AdminShortTagsResponse extends ApiResult {
+  tags?: string[];
 }
 
 export interface CheckoutRequest {

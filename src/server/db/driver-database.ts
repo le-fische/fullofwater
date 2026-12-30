@@ -19,6 +19,7 @@ import {
   CIRCUIT_HOMOLOGATION,
   computeLapAverageSpeedKmh,
   isDeveloperTag,
+  normalizeLeaderboardClassBucket,
 } from '../../common/auth/driver-types';
 import {
   validateDriverTag,
@@ -35,8 +36,12 @@ import {
 } from '../../common/car-setup';
 import {
   AdminAction,
+  AdminDiagnostics,
   AdminDriverRow,
+  AdminGhostSummary,
   AdminOverview,
+  AdminRoomRow,
+  AdminTimeRow,
   AuditLogEntry,
   ChatMessage,
   CheckoutReceipt,
@@ -53,6 +58,7 @@ import {
   Wallet,
   getCosmetic,
 } from '../../common/auth/social-types';
+import type { SharedAccountSnapshot } from '../account-store';
 
 const MAX_CREDITED_DISTANCE_KM_PER_REQUEST = 5;
 const SIGNAL_STALE_PEER_MS = 65_000;
@@ -166,6 +172,8 @@ export class DriverDatabase {
 
   // Authorized short tags (2 or 3 letters) approved by developer
   private authorizedShortTags = new Set<string>(['le']);
+  private deletedUserIds = new Set<string>();
+  private bannedUsers = new Map<string, { reason: string; bannedAt: number; bannedBy: string }>();
   private revokedTokens = new Set<string>();
   private readonly sessionSecret = resolveSessionSecret();
 
@@ -286,7 +294,139 @@ export class DriverDatabase {
       testOrders: Array.from(this.testOrders.entries()),
       carSetups: Array.from(this.carSetups.entries()),
       authorizedShortTags: Array.from(this.authorizedShortTags),
+      deletedUserIds: Array.from(this.deletedUserIds),
+      bannedUsers: Array.from(this.bannedUsers.entries()),
     };
+  }
+
+  public exportSharedAccountSnapshot(): SharedAccountSnapshot {
+    return {
+      version: 1,
+      updatedAt: Date.now(),
+      users: Array.from(this.users.entries()),
+      passwords: Array.from(this.passwords.entries()),
+      profiles: Array.from(this.profiles.entries()),
+      stats: Array.from(this.stats.entries()),
+      personalRecords: Array.from(this.personalRecords.entries()),
+      wallets: Array.from(this.wallets.entries()),
+      ledgers: Array.from(this.ledgers.entries()),
+      inventories: Array.from(this.inventories.entries()),
+      loadouts: Array.from(this.loadouts.entries()),
+      memberships: Array.from(this.memberships.entries()),
+      chatMessages: this.chatMessages.slice(-1000),
+      auditLogs: this.auditLogs.slice(0, 500),
+      chatMutes: Array.from(this.chatMutes.entries()),
+      authorizedShortTags: Array.from(this.authorizedShortTags),
+      deletedUserIds: Array.from(this.deletedUserIds),
+      bannedUsers: Array.from(this.bannedUsers.entries()),
+    };
+  }
+
+  public hydrateSharedAccountSnapshot(snapshot: SharedAccountSnapshot): void {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    if (Array.isArray(snapshot.deletedUserIds)) {
+      for (const id of snapshot.deletedUserIds) {
+        if (typeof id === 'string' && id) {
+          this.deletedUserIds.add(id);
+          const u = this.users.get(id);
+          if (u) {
+            this.tagToUserId.delete(u.driverTag.trim().toLowerCase());
+            if (!u.isGuest && u.email) this.emailToUserId.delete(u.email.trim().toLowerCase());
+            this.users.delete(id);
+            this.profiles.delete(id);
+            this.stats.delete(id);
+            this.passwords.delete(id);
+            this.personalRecords.delete(id);
+          }
+        }
+      }
+    }
+    if (Array.isArray(snapshot.bannedUsers)) {
+      for (const [id, info] of snapshot.bannedUsers) {
+        if (id && info && typeof info.reason === 'string') {
+          this.bannedUsers.set(id, info);
+        }
+      }
+    }
+    if (Array.isArray(snapshot.users)) {
+      for (const [id, user] of snapshot.users) {
+        if (!id || !user || this.deletedUserIds.has(id)) continue;
+        if (!this.users.has(id)) {
+          this.users.set(id, user);
+          if (user.driverTag) this.tagToUserId.set(String(user.driverTag).trim().toLowerCase(), id);
+          if (user.email && !user.isGuest) this.emailToUserId.set(String(user.email).trim().toLowerCase(), id);
+        }
+      }
+    }
+    if (Array.isArray(snapshot.passwords)) {
+      for (const [id, hash] of snapshot.passwords) {
+        if (!this.deletedUserIds.has(id) && !this.passwords.has(id)) this.passwords.set(id, hash);
+      }
+    }
+    if (Array.isArray(snapshot.profiles)) {
+      for (const [id, profile] of snapshot.profiles) {
+        if (!this.deletedUserIds.has(id) && !this.profiles.has(id)) this.profiles.set(id, profile);
+      }
+    }
+    if (Array.isArray(snapshot.stats)) {
+      for (const [id, st] of snapshot.stats) {
+        if (!this.deletedUserIds.has(id) && !this.stats.has(id)) this.stats.set(id, st);
+      }
+    }
+    if (Array.isArray(snapshot.personalRecords)) {
+      for (const [id, recs] of snapshot.personalRecords) {
+        if (!this.deletedUserIds.has(id) && !this.personalRecords.has(id)) this.personalRecords.set(id, recs);
+      }
+    }
+    if (Array.isArray(snapshot.wallets)) {
+      for (const [id, wallet] of snapshot.wallets) {
+        if (!this.deletedUserIds.has(id) && !this.wallets.has(id)) this.wallets.set(id, wallet);
+      }
+    }
+    if (Array.isArray(snapshot.ledgers)) {
+      for (const [id, ledger] of snapshot.ledgers) {
+        if (!this.deletedUserIds.has(id) && !this.ledgers.has(id)) this.ledgers.set(id, ledger);
+      }
+    }
+    if (Array.isArray(snapshot.inventories)) {
+      for (const [id, inv] of snapshot.inventories) {
+        if (!this.deletedUserIds.has(id) && !this.inventories.has(id)) this.inventories.set(id, inv);
+      }
+    }
+    if (Array.isArray(snapshot.loadouts)) {
+      for (const [id, loadout] of snapshot.loadouts) {
+        if (!this.deletedUserIds.has(id) && !this.loadouts.has(id)) this.loadouts.set(id, loadout);
+      }
+    }
+    if (Array.isArray(snapshot.memberships)) {
+      for (const [id, mem] of snapshot.memberships) {
+        if (!this.deletedUserIds.has(id) && !this.memberships.has(id)) this.memberships.set(id, mem);
+      }
+    }
+    if (Array.isArray(snapshot.chatMutes)) {
+      for (const [id, until] of snapshot.chatMutes) {
+        if (!this.deletedUserIds.has(id) && !this.chatMutes.has(id)) this.chatMutes.set(id, until);
+      }
+    }
+    if (Array.isArray(snapshot.chatMessages) && snapshot.chatMessages.length > 0) {
+      const byId = new Map<string, ChatMessage>();
+      for (const msg of [...snapshot.chatMessages, ...this.chatMessages]) {
+        if (msg?.id) byId.set(msg.id, msg);
+      }
+      this.chatMessages = Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt).slice(-1000);
+    }
+    if (Array.isArray(snapshot.auditLogs) && snapshot.auditLogs.length > 0) {
+      const byId = new Map<string, AuditLogEntry>();
+      for (const entry of [...snapshot.auditLogs, ...this.auditLogs]) {
+        if (entry?.id) byId.set(entry.id, entry);
+      }
+      this.auditLogs = Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt).slice(0, 500);
+    }
+    if (Array.isArray(snapshot.authorizedShortTags)) {
+      for (const tag of snapshot.authorizedShortTags) {
+        if (typeof tag === 'string' && tag.trim()) this.authorizedShortTags.add(tag.trim().toLowerCase());
+      }
+    }
   }
 
   public saveToDisk(): void {
@@ -393,6 +533,12 @@ export class DriverDatabase {
         for (const tag of data.authorizedShortTags) {
           this.authorizedShortTags.add(tag.trim().toLowerCase());
         }
+      }
+      if (Array.isArray(data.deletedUserIds)) {
+        this.deletedUserIds = new Set(data.deletedUserIds.filter((id: unknown) => typeof id === 'string'));
+      }
+      if (Array.isArray(data.bannedUsers)) {
+        this.bannedUsers = new Map(data.bannedUsers);
       }
       this.migratePasswordHashes();
       this.migrateSectorLayouts();
@@ -799,44 +945,279 @@ export class DriverDatabase {
     return { success: true, chatMessage };
   }
 
-  public getAdminOverview(adminUserId: string): AdminOverview | null {
+  private isProductionEnv(): boolean {
+    return process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
+  }
+
+  private resolveDeveloperGrant(cleanTag: string, email: string | undefined, isGuest: boolean, hasPassword: boolean): boolean {
+    if (isGuest) return false;
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (this.isProductionEnv()) {
+      return cleanEmail === DEVELOPER_EMAIL.toLowerCase() && hasPassword;
+    }
+    return isDeveloperTag(cleanTag, email);
+  }
+
+  private getMaxTopSpeedForClass(vehicleClass?: string): number {
+    const cls = (vehicleClass || '').trim().toUpperCase();
+    if (cls.includes('GT4')) return 280;
+    if (cls.includes('GT3') || cls.includes('GTE') || cls.includes('LMGT3') || cls.includes('GTD')) return 315;
+    if (cls.includes('LMP2')) return 345;
+    if (cls.includes('HYPERCAR') || cls.includes('LMH') || cls.includes('LMDH') || cls.includes('GTP')) return 375;
+    if (cls.includes('F1') || cls.includes('FORMULA')) return 395;
+    return 410;
+  }
+
+  public computeLapAnomalies(entry: LeaderboardEntry): {
+    anomalyFlags: string[];
+    homologationMinMs: number | null;
+    homologationMaxAvgKmh: number | null;
+    sectorSumMs: number | null;
+    sectorMismatchMs: number | null;
+  } {
+    const cid = (entry.circuitId || '').trim().toLowerCase();
+    const bounds = CIRCUIT_HOMOLOGATION[cid];
+    const flags: string[] = [];
+    let sectorSumMs: number | null = null;
+    let sectorMismatchMs: number | null = null;
+
+    if (bounds) {
+      if (entry.lapTimeMs < bounds.minPlausibleLapTimeMs) {
+        flags.push('BELOW_HOMOLOGATION_MIN');
+      }
+      const avgSpeed = entry.averageSpeedKmh ?? computeLapAverageSpeedKmh(cid, entry.lapTimeMs);
+      if (avgSpeed !== null && avgSpeed > bounds.maxPlausibleAverageSpeedKmh * 0.96) {
+        flags.push('HIGH_AVG_SPEED');
+      }
+    }
+
+    const maxTopSpeed = this.getMaxTopSpeedForClass(entry.vehicleClass);
+    if (entry.topSpeedKmh > maxTopSpeed) {
+      flags.push('EXTREME_TOP_SPEED');
+    }
+
+    if (Array.isArray(entry.sectorSplitsMs) && entry.sectorSplitsMs.length > 0) {
+      sectorSumMs = Math.round(entry.sectorSplitsMs.reduce((sum, s) => sum + (Number.isFinite(s) ? s : 0), 0));
+      sectorMismatchMs = Math.round(Math.abs(sectorSumMs - entry.lapTimeMs));
+      if (sectorMismatchMs > 150) {
+        flags.push('SECTOR_SUM_MISMATCH');
+      }
+    }
+
+    if (entry.rank === 1 && !entry.hasGhostTrajectory) {
+      flags.push('NO_GHOST_WR');
+    }
+
+    if (entry.verificationStatus === 'flagged') {
+      flags.push('FLAGGED_BY_STEWARD');
+    }
+
+    return {
+      anomalyFlags: flags,
+      homologationMinMs: bounds ? bounds.minPlausibleLapTimeMs : null,
+      homologationMaxAvgKmh: bounds ? bounds.maxPlausibleAverageSpeedKmh : null,
+      sectorSumMs,
+      sectorMismatchMs,
+    };
+  }
+
+  private enrichAdminTimeRow(entry: LeaderboardEntry): AdminTimeRow {
+    const base = this.enrichLeaderboardEntry(entry);
+    const anomaly = this.computeLapAnomalies(base);
+    return {
+      ...base,
+      ...anomaly,
+    };
+  }
+
+  private recomputeCircuitBoard(cid: string): { clearedGhostKeys: Array<{ circuitId: string; vehicleClass: string; weather: string }> } {
+    const board = this.leaderboards.get(cid);
+    const clearedGhostKeys: Array<{ circuitId: string; vehicleClass: string; weather: string }> = [];
+    if (!board) return { clearedGhostKeys };
+    board.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    const leaderTime = board[0]?.lapTimeMs || 0;
+    board.forEach((entry, idx) => {
+      entry.rank = idx + 1;
+      entry.deltaToLeaderMs = Math.round(entry.lapTimeMs - leaderTime);
+    });
+    return { clearedGhostKeys };
+  }
+
+  private purgeDriverLapsInternal(driverTag: string, userId?: string): {
+    removedCount: number;
+    clearedGhosts: Array<{ circuitId: string; vehicleClass: string; weather: string }>;
+  } {
+    const tagKey = driverTag.trim().toLowerCase();
+    let removedCount = 0;
+    const clearedGhosts: Array<{ circuitId: string; vehicleClass: string; weather: string }> = [];
+    for (const [cid, board] of this.leaderboards.entries()) {
+      const toRemove = board.filter(
+        (entry) =>
+          (tagKey && entry.driverTag.trim().toLowerCase() === tagKey) ||
+          (userId && entry.userId === userId)
+      );
+      if (toRemove.length === 0) continue;
+      removedCount += toRemove.length;
+      const remaining = board.filter((entry) => !toRemove.includes(entry));
+      let hadLeader = false;
+      for (const removed of toRemove) {
+        if (removed.rank === 1) {
+          hadLeader = true;
+          const vClass = removed.vehicleClass || 'GTE';
+          const weather = removed.weather || 'clear';
+          this.wrGhosts.delete(`${cid}_${vClass}_${weather}`);
+          clearedGhosts.push({ circuitId: cid, vehicleClass: vClass, weather });
+        }
+      }
+      remaining.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+      const leaderTime = remaining[0]?.lapTimeMs || 0;
+      remaining.forEach((entry, idx) => {
+        entry.rank = idx + 1;
+        entry.deltaToLeaderMs = Math.round(entry.lapTimeMs - leaderTime);
+        if (hadLeader) entry.hasGhostTrajectory = false;
+      });
+      this.leaderboards.set(cid, remaining);
+    }
+    if (userId) {
+      this.personalRecords.set(userId, []);
+    }
+    return { removedCount, clearedGhosts };
+  }
+
+  public getAdminOverview(adminUserId: string, diagnostics?: Partial<AdminDiagnostics>): AdminOverview | null {
     if (!this.requireDeveloper(adminUserId)) return null;
     let creditsOutstanding = 0;
     let tokensOutstanding = 0;
     let activeMemberships = 0;
-    for (const userId of this.users.keys()) {
+    let registeredDrivers = 0;
+    let guestDrivers = 0;
+    let bannedDrivers = 0;
+    for (const [userId, account] of this.users.entries()) {
       const wallet = this.wallets.get(userId);
       creditsOutstanding += wallet?.credits || 0;
       tokensOutstanding += wallet?.tokens || 0;
       if (this.getActiveMembership(userId)) activeMemberships += 1;
+      if (account.isGuest) guestDrivers += 1;
+      else registeredDrivers += 1;
+      if (this.bannedUsers.has(userId)) bannedDrivers += 1;
     }
+
+    let verifiedTimes = 0;
+    let flaggedTimes = 0;
+    let anomalyTimes = 0;
+    let verifiedStatusTimes = 0;
+    let circuitsWithTimes = 0;
+    for (const board of this.leaderboards.values()) {
+      if (board.length > 0) circuitsWithTimes += 1;
+      for (const entry of board) {
+        verifiedTimes += 1;
+        if (entry.verificationStatus === 'flagged') flaggedTimes += 1;
+        if (entry.verificationStatus === 'verified') verifiedStatusTimes += 1;
+        const { anomalyFlags } = this.computeLapAnomalies(entry);
+        if (anomalyFlags.some((f) => f !== 'NO_GHOST_WR')) anomalyTimes += 1;
+      }
+    }
+
+    const activeRooms = this.listAdminRooms(adminUserId)?.length || 0;
+
     return {
       drivers: this.users.size,
-      verifiedTimes: Array.from(this.leaderboards.values()).reduce((sum, board) => sum + board.length, 0),
+      registeredDrivers,
+      guestDrivers,
+      bannedDrivers,
+      verifiedTimes,
+      flaggedTimes,
+      anomalyTimes,
+      verifiedStatusTimes,
+      activeSignalRooms: activeRooms,
+      circuitsWithTimes,
       chatMessages: this.chatMessages.filter((message) => !message.hidden).length,
       creditsOutstanding,
       tokensOutstanding,
       activeMemberships,
+      diagnostics: diagnostics ? {
+        leaderboardBackend: diagnostics.leaderboardBackend || 'memory',
+        accountBackend: diagnostics.accountBackend || 'memory',
+        signalBackend: diagnostics.signalBackend || 'memory',
+        setupBackend: diagnostics.setupBackend || 'memory',
+        runtime: diagnostics.runtime || (process.env.VERCEL === '1' ? 'vercel' : 'local'),
+        nodeVersion: process.version,
+        uptimeSec: Math.round(process.uptime()),
+        serverTime: Date.now(),
+        adminSecretEnabled: Boolean(diagnostics.adminSecretEnabled),
+      } : undefined,
       recentAudit: this.auditLogs.slice(0, 12),
     };
   }
 
   public listAdminUsers(adminUserId: string): AdminDriverRow[] | null {
     if (!this.requireDeveloper(adminUserId)) return null;
-    return Array.from(this.users.values())
-      .map((account) => ({
+    const now = Date.now();
+    const lapCountsByTag = new Map<string, number>();
+    const leaderboardMetaByTag = new Map<string, LeaderboardEntry>();
+    for (const board of this.leaderboards.values()) {
+      for (const entry of board) {
+        const tagKey = entry.driverTag.trim().toLowerCase();
+        lapCountsByTag.set(tagKey, (lapCountsByTag.get(tagKey) || 0) + 1);
+        const prev = leaderboardMetaByTag.get(tagKey);
+        if (!prev || entry.timestamp > prev.timestamp) {
+          leaderboardMetaByTag.set(tagKey, entry);
+        }
+      }
+    }
+
+    const rows: AdminDriverRow[] = Array.from(this.users.values()).map((account) => {
+      const ban = this.bannedUsers.get(account.id);
+      const muteUntil = this.chatMutes.get(account.id);
+      const tagKey = account.driverTag.trim().toLowerCase();
+      return {
         userId: account.id,
         driverTag: account.driverTag,
         displayName: account.displayName,
         countryCode: account.countryCode,
+        email: account.email,
+        emailVerified: Boolean(account.emailVerified),
         isGuest: account.isGuest,
         isDeveloper: Boolean(account.isDeveloper),
+        isBanned: Boolean(ban),
+        banReason: ban?.reason,
+        bannedAt: ban?.bannedAt,
+        mutedUntil: muteUntil && muteUntil > now ? muteUntil : null,
+        leaderboardLapCount: lapCountsByTag.get(tagKey) || 0,
+        savedSetupsCount: (this.carSetups.get(account.id) || []).length,
+        source: 'account',
         createdAt: account.createdAt,
         stats: this.stats.get(account.id) || null,
         wallet: this.wallets.get(account.id) || { credits: 0, tokens: 0 },
         membershipExpiresAt: this.memberships.get(account.id)?.expiresAt || null,
-      }))
-      .sort((a, b) => (b.stats?.lastActive || b.createdAt) - (a.stats?.lastActive || a.createdAt));
+      };
+    });
+
+    // Include leaderboard-only drivers whose accounts haven't synced into this lambda yet
+    for (const [tagKey, latest] of leaderboardMetaByTag.entries()) {
+      if (this.tagToUserId.has(tagKey)) continue;
+      rows.push({
+        userId: latest.userId || `lb_${tagKey}`,
+        driverTag: latest.driverTag,
+        displayName: latest.displayName || latest.driverTag,
+        countryCode: latest.countryCode || 'GLOBAL',
+        email: undefined,
+        emailVerified: false,
+        isGuest: true,
+        isDeveloper: false,
+        isBanned: false,
+        mutedUntil: null,
+        leaderboardLapCount: lapCountsByTag.get(tagKey) || 0,
+        savedSetupsCount: 0,
+        source: 'leaderboard-only',
+        createdAt: latest.timestamp,
+        stats: null,
+        wallet: { credits: 0, tokens: 0 },
+        membershipExpiresAt: null,
+      });
+    }
+
+    return rows.sort((a, b) => (b.stats?.lastActive || b.createdAt) - (a.stats?.lastActive || a.createdAt));
   }
 
   private enrichLeaderboardEntry(entry: LeaderboardEntry): LeaderboardEntry {
@@ -862,16 +1243,669 @@ export class DriverDatabase {
     };
   }
 
-  public listAdminTimes(adminUserId: string, circuitId?: string, search = '', limit = 100): { entries: LeaderboardEntry[]; total: number } | null {
+  public listAdminTimes(
+    adminUserId: string,
+    circuitId?: string,
+    search = '',
+    limit = 100,
+    options?: { vehicleClass?: string; status?: string; sort?: 'newest' | 'fastest' | 'suspicious' }
+  ): { entries: AdminTimeRow[]; total: number } | null {
     if (!this.requireDeveloper(adminUserId)) return null;
     const query = search.trim().toLowerCase();
+    const classFilter = (options?.vehicleClass || '').trim().toLowerCase();
+    const statusFilter = (options?.status || 'all').trim().toLowerCase();
+    const sortMode = options?.sort || 'newest';
+
     const all = Array.from(this.leaderboards.entries())
       .filter(([circuit]) => !circuitId || circuit === circuitId.toLowerCase())
       .flatMap(([, board]) => board)
-      .map((entry) => this.enrichLeaderboardEntry(entry))
-      .filter((entry) => !query || entry.driverTag.toLowerCase().includes(query) || entry.displayName.toLowerCase().includes(query))
-      .sort((a, b) => b.timestamp - a.timestamp);
-    return { entries: all.slice(0, Math.max(1, Math.min(200, limit))), total: all.length };
+      .map((entry) => this.enrichAdminTimeRow(entry))
+      .filter((entry) => {
+        if (query) {
+          const hay = [entry.driverTag, entry.displayName, entry.vehicleName, entry.vehicleId, entry.id].join(' ').toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        if (classFilter && (entry.vehicleClass || '').trim().toLowerCase() !== classFilter) return false;
+        if (statusFilter === 'flagged') return entry.verificationStatus === 'flagged';
+        if (statusFilter === 'verified') return entry.verificationStatus === 'verified';
+        if (statusFilter === 'unreviewed') return !entry.verificationStatus || entry.verificationStatus === 'unreviewed';
+        if (statusFilter === 'anomalies') return entry.anomalyFlags.length > 0;
+        return true;
+      });
+
+    if (sortMode === 'fastest') {
+      all.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    } else if (sortMode === 'suspicious') {
+      all.sort((a, b) => b.anomalyFlags.length - a.anomalyFlags.length || a.lapTimeMs - b.lapTimeMs);
+    } else {
+      all.sort((a, b) => b.timestamp - a.timestamp);
+    }
+
+    return { entries: all.slice(0, Math.max(1, Math.min(500, limit))), total: all.length };
+  }
+
+  public getAdminLapDetail(
+    adminUserId: string,
+    circuitId: string,
+    entryId: string,
+    externalGhostFrames?: GhostKeyframePayload[] | null
+  ): { entry: AdminTimeRow; classPeers: AdminTimeRow[]; ghostSummary: AdminGhostSummary | null } | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    const cid = circuitId.trim().toLowerCase();
+    const board = this.leaderboards.get(cid);
+    if (!board) return null;
+    const raw = board.find((e) => e.id === entryId);
+    if (!raw) return null;
+
+    const entry = this.enrichAdminTimeRow(raw);
+    const classKey = normalizeClassKey(raw.vehicleClass);
+    const classPeers = board
+      .filter((e) => normalizeClassKey(e.vehicleClass) === classKey)
+      .slice()
+      .sort((a, b) => a.lapTimeMs - b.lapTimeMs)
+      .slice(0, 5)
+      .map((e) => this.enrichAdminTimeRow(e));
+
+    const ghostFrames =
+      externalGhostFrames && externalGhostFrames.length > 0
+        ? externalGhostFrames
+        : this.wrGhosts.get(`${cid}_${raw.vehicleClass}_${raw.weather}`) || null;
+
+    let ghostSummary: AdminGhostSummary | null = null;
+    if (ghostFrames && ghostFrames.length > 0) {
+      let maxFrameJumpM = 0;
+      let maxInferredSpeedKmh = 0;
+      for (let i = 1; i < ghostFrames.length; i++) {
+        const a = ghostFrames[i - 1];
+        const b = ghostFrames[i];
+        const dx = (b.x ?? 0) - (a.x ?? 0);
+        const dy = (b.y ?? 0) - (a.y ?? 0);
+        const dz = (b.z ?? 0) - (a.z ?? 0);
+        const dist = Math.hypot(dx, dy, dz);
+        const dtSec = Math.max(0.001, ((b.timeMs ?? 0) - (a.timeMs ?? 0)) / 1000);
+        if (dist > maxFrameJumpM) maxFrameJumpM = dist;
+        const speedKmh = (dist / dtSec) * 3.6;
+        if (speedKmh > maxInferredSpeedKmh && speedKmh < 2000) maxInferredSpeedKmh = speedKmh;
+      }
+      ghostSummary = {
+        frameCount: ghostFrames.length,
+        durationMs: Math.round(ghostFrames[ghostFrames.length - 1].timeMs - ghostFrames[0].timeMs),
+        maxFrameJumpM: Math.round(maxFrameJumpM * 100) / 100,
+        maxInferredSpeedKmh: Math.round(maxInferredSpeedKmh * 10) / 10,
+      };
+    }
+
+    return { entry, classPeers, ghostSummary };
+  }
+
+  public updateLeaderboardTime(
+    adminUserId: string,
+    payload: {
+      circuitId: string;
+      entryId: string;
+      lapTimeMs?: number;
+      topSpeedKmh?: number;
+      vehicleClass?: string;
+      weather?: string;
+      verificationStatus?: 'unreviewed' | 'verified' | 'flagged';
+      reviewNote?: string;
+      clearGhost?: boolean;
+      reason: string;
+    }
+  ): {
+    success: boolean;
+    message?: string;
+    entry?: AdminTimeRow;
+    clearedGhostKey?: { circuitId: string; vehicleClass: string; weather: string };
+  } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    const cleanReason = String(payload.reason || '').trim();
+    if (cleanReason.length < 3 || cleanReason.length > 300) {
+      return { success: false, message: 'Provide a moderation reason between 3 and 300 characters.' };
+    }
+    const cid = payload.circuitId.trim().toLowerCase();
+    const board = this.leaderboards.get(cid);
+    if (!board) return { success: false, message: 'Leaderboard not found.' };
+    const entry = board.find((e) => e.id === payload.entryId);
+    if (!entry) return { success: false, message: 'Timed entry not found.' };
+
+    const admin = this.users.get(adminUserId);
+    const changes: Record<string, unknown> = {};
+    let isDataEdit = false;
+
+    if (typeof payload.lapTimeMs === 'number') {
+      if (!Number.isFinite(payload.lapTimeMs) || payload.lapTimeMs < 5000 || payload.lapTimeMs > 3_600_000) {
+        return { success: false, message: 'Lap time must be between 5 seconds and 60 minutes.' };
+      }
+      if (Math.round(payload.lapTimeMs) !== Math.round(entry.lapTimeMs)) {
+        changes.prevLapTimeMs = entry.lapTimeMs;
+        changes.lapTimeMs = Math.round(payload.lapTimeMs);
+        entry.lapTimeMs = Math.round(payload.lapTimeMs);
+        entry.lapTimeFormatted = formatLapTime(entry.lapTimeMs);
+        entry.averageSpeedKmh = computeLapAverageSpeedKmh(cid, entry.lapTimeMs) ?? undefined;
+        isDataEdit = true;
+      }
+    }
+
+    if (typeof payload.topSpeedKmh === 'number') {
+      if (!Number.isFinite(payload.topSpeedKmh) || payload.topSpeedKmh < 0 || payload.topSpeedKmh > 600) {
+        return { success: false, message: 'Top speed must be between 0 and 600 km/h.' };
+      }
+      const nextTop = Math.round(payload.topSpeedKmh * 10) / 10;
+      if (nextTop !== entry.topSpeedKmh) {
+        changes.prevTopSpeedKmh = entry.topSpeedKmh;
+        changes.topSpeedKmh = nextTop;
+        entry.topSpeedKmh = nextTop;
+        isDataEdit = true;
+      }
+    }
+
+    if (typeof payload.vehicleClass === 'string' && payload.vehicleClass.trim()) {
+      const nextClass = payload.vehicleClass.trim().slice(0, 24);
+      if (nextClass !== entry.vehicleClass) {
+        changes.prevVehicleClass = entry.vehicleClass;
+        changes.vehicleClass = nextClass;
+        entry.vehicleClass = nextClass;
+        isDataEdit = true;
+      }
+    }
+
+    if (typeof payload.weather === 'string' && payload.weather.trim()) {
+      const nextWeather = payload.weather.trim().toLowerCase().slice(0, 24);
+      if (nextWeather !== entry.weather) {
+        changes.prevWeather = entry.weather;
+        changes.weather = nextWeather;
+        entry.weather = nextWeather;
+        isDataEdit = true;
+      }
+    }
+
+    if (
+      payload.verificationStatus &&
+      ['unreviewed', 'verified', 'flagged'].includes(payload.verificationStatus)
+    ) {
+      changes.verificationStatus = payload.verificationStatus;
+      entry.verificationStatus = payload.verificationStatus;
+      entry.reviewedBy = admin?.driverTag || 'ADMIN';
+      entry.reviewedAt = Date.now();
+    }
+
+    if (typeof payload.reviewNote === 'string') {
+      entry.reviewNote = payload.reviewNote.trim().slice(0, 300);
+      entry.reviewedBy = admin?.driverTag || 'ADMIN';
+      entry.reviewedAt = Date.now();
+      changes.reviewNote = entry.reviewNote;
+    }
+
+    let clearedGhostKey: { circuitId: string; vehicleClass: string; weather: string } | undefined;
+    if (payload.clearGhost) {
+      entry.hasGhostTrajectory = false;
+      const key = `${cid}_${entry.vehicleClass}_${entry.weather}`;
+      this.wrGhosts.delete(key);
+      clearedGhostKey = { circuitId: cid, vehicleClass: entry.vehicleClass, weather: entry.weather };
+      changes.clearedGhost = true;
+    }
+
+    this.recomputeCircuitBoard(cid);
+    this.recordAudit(
+      adminUserId,
+      isDataEdit ? 'edit_time' : 'verify_time',
+      'time',
+      entry.id,
+      cleanReason,
+      { circuitId: cid, driverTag: entry.driverTag, ...changes }
+    );
+    this.saveToDisk();
+    return {
+      success: true,
+      entry: this.enrichAdminTimeRow(entry),
+      clearedGhostKey,
+    };
+  }
+
+  public bulkDeleteLeaderboardTimes(
+    adminUserId: string,
+    targets: Array<{ circuitId: string; entryId: string }>,
+    reason: string
+  ): {
+    success: boolean;
+    message?: string;
+    deleted: number;
+    failed: number;
+    clearedGhostKeys: Array<{ circuitId: string; vehicleClass: string; weather: string }>;
+  } {
+    if (!this.requireDeveloper(adminUserId)) {
+      return { success: false, message: 'Admin authorization required.', deleted: 0, failed: 0, clearedGhostKeys: [] };
+    }
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3 || cleanReason.length > 300) {
+      return { success: false, message: 'Provide a moderation reason between 3 and 300 characters.', deleted: 0, failed: 0, clearedGhostKeys: [] };
+    }
+    if (!Array.isArray(targets) || targets.length === 0 || targets.length > 100) {
+      return { success: false, message: 'Select between 1 and 100 laps to delete.', deleted: 0, failed: 0, clearedGhostKeys: [] };
+    }
+
+    let deleted = 0;
+    let failed = 0;
+    const clearedGhostKeys: Array<{ circuitId: string; vehicleClass: string; weather: string }> = [];
+    for (const target of targets) {
+      if (!target?.circuitId || !target?.entryId) {
+        failed += 1;
+        continue;
+      }
+      const cid = target.circuitId.trim().toLowerCase();
+      const board = this.leaderboards.get(cid);
+      const existing = board?.find((e) => e.id === target.entryId);
+      const res = this.deleteLeaderboardTime(adminUserId, cid, target.entryId, cleanReason);
+      if (res.success) {
+        deleted += 1;
+        if (existing && existing.rank === 1) {
+          clearedGhostKeys.push({ circuitId: cid, vehicleClass: existing.vehicleClass || 'GTE', weather: existing.weather || 'clear' });
+        }
+      } else {
+        failed += 1;
+      }
+    }
+    this.recordAudit(adminUserId, 'bulk_delete_times', 'time', `bulk:${deleted}`, cleanReason, { deleted, failed });
+    this.saveToDisk();
+    return { success: deleted > 0, deleted, failed, clearedGhostKeys };
+  }
+
+  public updateUserAccount(
+    adminUserId: string,
+    payload: {
+      userId: string;
+      driverTag?: string;
+      displayName?: string;
+      countryCode?: string;
+      email?: string;
+      isDeveloper?: boolean;
+      isGuest?: boolean;
+      reason: string;
+    }
+  ): { success: boolean; message?: string; account?: UserAccount } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    const cleanReason = String(payload.reason || '').trim();
+    if (cleanReason.length < 3 || cleanReason.length > 300) {
+      return { success: false, message: 'Provide a reason between 3 and 300 characters.' };
+    }
+    const account = this.users.get(payload.userId);
+    if (!account) return { success: false, message: 'Driver account not found.' };
+    if (payload.userId === adminUserId && payload.isDeveloper === false) {
+      return { success: false, message: 'You cannot remove developer access from your own active session.' };
+    }
+
+    const oldTagKey = account.driverTag.trim().toLowerCase();
+    const oldEmailKey = (account.email || '').trim().toLowerCase();
+    const changes: Record<string, unknown> = {};
+
+    if (typeof payload.driverTag === 'string' && payload.driverTag.trim()) {
+      const nextTag = payload.driverTag.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      if (nextTag.length < 2 || nextTag.length > 16) {
+        return { success: false, message: 'Driver tag must be 2–16 alphanumeric characters.' };
+      }
+      const nextTagKey = nextTag.toLowerCase();
+      const owner = this.tagToUserId.get(nextTagKey);
+      if (owner && owner !== account.id) {
+        return { success: false, message: `Driver tag "${nextTag}" is already taken.` };
+      }
+      if (nextTag !== account.driverTag) {
+        changes.prevDriverTag = account.driverTag;
+        changes.driverTag = nextTag;
+        this.tagToUserId.delete(oldTagKey);
+        this.tagToUserId.set(nextTagKey, account.id);
+        account.driverTag = nextTag;
+      }
+    }
+
+    if (typeof payload.displayName === 'string' && payload.displayName.trim()) {
+      const nextName = payload.displayName.trim().slice(0, 32);
+      if (nextName !== account.displayName) {
+        changes.displayName = nextName;
+        account.displayName = nextName;
+      }
+    }
+
+    if (typeof payload.countryCode === 'string' && payload.countryCode.trim()) {
+      const nextCountry = payload.countryCode.trim().toUpperCase().slice(0, 8);
+      if (nextCountry !== account.countryCode) {
+        changes.countryCode = nextCountry;
+        account.countryCode = nextCountry;
+      }
+    }
+
+    if (typeof payload.email === 'string' && payload.email.trim()) {
+      const nextEmail = payload.email.trim().toLowerCase();
+      const owner = this.emailToUserId.get(nextEmail);
+      if (owner && owner !== account.id) {
+        return { success: false, message: `Email "${nextEmail}" is already registered.` };
+      }
+      if (nextEmail !== oldEmailKey) {
+        this.emailToUserId.delete(oldEmailKey);
+        account.email = nextEmail;
+        if (!account.isGuest) this.emailToUserId.set(nextEmail, account.id);
+        changes.email = nextEmail;
+      }
+    }
+
+    if (typeof payload.isDeveloper === 'boolean' && payload.isDeveloper !== Boolean(account.isDeveloper)) {
+      account.isDeveloper = payload.isDeveloper;
+      changes.isDeveloper = payload.isDeveloper;
+    }
+
+    if (typeof payload.isGuest === 'boolean' && payload.isGuest !== account.isGuest) {
+      account.isGuest = payload.isGuest;
+      if (account.isGuest) this.emailToUserId.delete((account.email || '').trim().toLowerCase());
+      else if (account.email) this.emailToUserId.set(account.email.trim().toLowerCase(), account.id);
+      changes.isGuest = payload.isGuest;
+    }
+
+    const profile = this.profiles.get(account.id);
+    if (profile) {
+      profile.driverTag = account.driverTag;
+      profile.displayName = account.displayName;
+      profile.countryCode = account.countryCode;
+      profile.isDeveloper = account.isDeveloper;
+    }
+    const stats = this.stats.get(account.id);
+    if (stats) stats.driverTag = account.driverTag;
+
+    // Sync renamed driver tag across leaderboards
+    for (const [cid, board] of this.leaderboards.entries()) {
+      let modified = false;
+      for (const entry of board) {
+        if (entry.userId === account.id || entry.driverTag.trim().toLowerCase() === oldTagKey) {
+          entry.driverTag = account.driverTag;
+          entry.displayName = account.displayName;
+          entry.countryCode = account.countryCode;
+          modified = true;
+        }
+      }
+      if (modified) this.leaderboards.set(cid, board);
+    }
+
+    this.recordAudit(adminUserId, 'edit_user', 'user', account.id, cleanReason, changes);
+    this.saveToDisk();
+    return { success: true, account };
+  }
+
+  public setUserBan(
+    adminUserId: string,
+    targetUserId: string,
+    banned: boolean,
+    reason: string,
+    purgeLaps = false
+  ): {
+    success: boolean;
+    message?: string;
+    removedLaps?: number;
+    clearedGhosts?: Array<{ circuitId: string; vehicleClass: string; weather: string }>;
+    driverTag?: string;
+  } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    if (targetUserId === adminUserId) return { success: false, message: 'You cannot ban your own developer account.' };
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3 || cleanReason.length > 300) {
+      return { success: false, message: 'Provide a moderation reason between 3 and 300 characters.' };
+    }
+    const account = this.users.get(targetUserId);
+    if (!account) return { success: false, message: 'Driver account not found.' };
+    const admin = this.users.get(adminUserId);
+
+    let removedLaps = 0;
+    let clearedGhosts: Array<{ circuitId: string; vehicleClass: string; weather: string }> = [];
+    if (banned) {
+      this.bannedUsers.set(targetUserId, {
+        reason: cleanReason,
+        bannedAt: Date.now(),
+        bannedBy: admin?.driverTag || 'ADMIN',
+      });
+      // Revoke active sessions immediately
+      for (const [tok, uid] of this.sessions.entries()) {
+        if (uid === targetUserId) {
+          this.revokedTokens.add(tok);
+          this.sessions.delete(tok);
+        }
+      }
+      if (purgeLaps) {
+        const purged = this.purgeDriverLapsInternal(account.driverTag, targetUserId);
+        removedLaps = purged.removedCount;
+        clearedGhosts = purged.clearedGhosts;
+      }
+    } else {
+      this.bannedUsers.delete(targetUserId);
+    }
+
+    this.recordAudit(adminUserId, banned ? 'ban_user' : 'unban_user', 'user', targetUserId, cleanReason, {
+      driverTag: account.driverTag,
+      purgeLaps,
+      removedLaps,
+    });
+    this.saveToDisk();
+    return { success: true, removedLaps, clearedGhosts, driverTag: account.driverTag };
+  }
+
+  public deleteUserAccount(
+    adminUserId: string,
+    targetUserId: string,
+    reason: string,
+    purgeLaps = true,
+    fallbackDriverTag?: string
+  ): {
+    success: boolean;
+    message?: string;
+    removedLaps?: number;
+    clearedGhosts?: Array<{ circuitId: string; vehicleClass: string; weather: string }>;
+    driverTag?: string;
+  } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    if (targetUserId === adminUserId) return { success: false, message: 'You cannot delete your own developer account.' };
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3 || cleanReason.length > 300) {
+      return { success: false, message: 'Provide a reason between 3 and 300 characters.' };
+    }
+
+    const account = this.users.get(targetUserId);
+    const driverTag = account?.driverTag || fallbackDriverTag?.trim() || '';
+    if (!account && !driverTag) {
+      return { success: false, message: 'Driver account not found.' };
+    }
+
+    let removedLaps = 0;
+    let clearedGhosts: Array<{ circuitId: string; vehicleClass: string; weather: string }> = [];
+    if (purgeLaps && driverTag) {
+      const purged = this.purgeDriverLapsInternal(driverTag, account ? targetUserId : undefined);
+      removedLaps = purged.removedCount;
+      clearedGhosts = purged.clearedGhosts;
+    }
+
+    if (account) {
+      this.tagToUserId.delete(account.driverTag.trim().toLowerCase());
+      if (account.email && !account.isGuest) {
+        this.emailToUserId.delete(account.email.trim().toLowerCase());
+      }
+      this.users.delete(targetUserId);
+      this.passwords.delete(targetUserId);
+      this.profiles.delete(targetUserId);
+      this.stats.delete(targetUserId);
+      this.personalRecords.delete(targetUserId);
+      this.wallets.delete(targetUserId);
+      this.ledgers.delete(targetUserId);
+      this.inventories.delete(targetUserId);
+      this.loadouts.delete(targetUserId);
+      this.memberships.delete(targetUserId);
+      this.chatMutes.delete(targetUserId);
+      this.carSetups.delete(targetUserId);
+      this.bannedUsers.delete(targetUserId);
+      this.deletedUserIds.add(targetUserId);
+      for (const [tok, uid] of this.sessions.entries()) {
+        if (uid === targetUserId) {
+          this.revokedTokens.add(tok);
+          this.sessions.delete(tok);
+        }
+      }
+    }
+
+    this.recordAudit(adminUserId, 'delete_user', 'user', targetUserId, cleanReason, {
+      driverTag,
+      source: account ? 'account' : 'leaderboard-only',
+      purgeLaps,
+      removedLaps,
+    });
+    this.saveToDisk();
+    return { success: true, removedLaps, clearedGhosts, driverTag };
+  }
+
+  public listAuthorizedShortTags(adminUserId: string): string[] | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    return Array.from(this.authorizedShortTags).sort();
+  }
+
+  public setAuthorizedShortTag(
+    adminUserId: string,
+    tag: string,
+    enabled: boolean,
+    reason: string
+  ): { success: boolean; message?: string; tags?: string[] } {
+    if (!this.requireDeveloper(adminUserId)) return { success: false, message: 'Admin authorization required.' };
+    const cleanTag = String(tag || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (cleanTag.length < 2 || cleanTag.length > 3) {
+      return { success: false, message: 'Short tag must be 2 or 3 characters long.' };
+    }
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3 || cleanReason.length > 300) {
+      return { success: false, message: 'Provide a reason between 3 and 300 characters.' };
+    }
+    if (!enabled && cleanTag === 'le') {
+      return { success: false, message: 'The primary developer tag "le" cannot be revoked.' };
+    }
+    if (enabled) this.authorizedShortTags.add(cleanTag);
+    else this.authorizedShortTags.delete(cleanTag);
+
+    this.recordAudit(
+      adminUserId,
+      enabled ? 'grant_short_tag' : 'revoke_short_tag',
+      'system',
+      cleanTag.toUpperCase(),
+      cleanReason
+    );
+    this.saveToDisk();
+    return { success: true, tags: Array.from(this.authorizedShortTags).sort() };
+  }
+
+  public listAdminRooms(adminUserId: string): AdminRoomRow[] | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    const now = Date.now();
+    return Array.from(this.signalRooms.values())
+      .filter((room) => now - room.lastActivity <= SIGNAL_STALE_PEER_MS && room.peers.size > 0)
+      .map((room) => {
+        const host = Array.from(room.peers.values()).find((p) => p.isHost);
+        return {
+          roomCode: room.roomCode,
+          hostTag: host?.driverTag || 'HOST',
+          circuit: room.circuit,
+          sessionStage: room.sessionStage,
+          lapCount: room.lapCount,
+          driverCount: room.peers.size,
+          maxDrivers: room.maxDrivers,
+          collisionEnabled: room.collisionEnabled,
+          isPublic: room.isPublic,
+          lastActivity: room.lastActivity,
+        };
+      })
+      .sort((a, b) => b.lastActivity - a.lastActivity);
+  }
+
+  public exportAdminSanitizedSnapshot(adminUserId: string): Record<string, unknown> | null {
+    if (!this.requireDeveloper(adminUserId)) return null;
+    return {
+      exportedAt: new Date().toISOString(),
+      users: Array.from(this.users.values()).map((u) => ({
+        ...u,
+        isBanned: this.bannedUsers.has(u.id),
+        ban: this.bannedUsers.get(u.id) || null,
+      })),
+      stats: Array.from(this.stats.entries()),
+      personalRecords: Array.from(this.personalRecords.entries()),
+      leaderboards: Array.from(this.leaderboards.entries()),
+      wallets: Array.from(this.wallets.entries()),
+      memberships: Array.from(this.memberships.entries()),
+      chatMessages: this.chatMessages,
+      chatMutes: Array.from(this.chatMutes.entries()),
+      auditLogs: this.auditLogs,
+      authorizedShortTags: Array.from(this.authorizedShortTags).sort(),
+      deletedUserIds: Array.from(this.deletedUserIds),
+    };
+  }
+
+  public ensureDeveloperOwnerSession(): AuthResponse {
+    const devEmail = DEVELOPER_EMAIL.toLowerCase();
+    let userId = this.emailToUserId.get(devEmail) || this.tagToUserId.get('le');
+    let account = userId ? this.users.get(userId) : undefined;
+    if (!account) {
+      userId = `usr_dev_owner`;
+      const now = Date.now();
+      account = {
+        id: userId,
+        driverTag: 'LE',
+        email: DEVELOPER_EMAIL,
+        emailVerified: true,
+        displayName: 'le',
+        countryCode: 'GLOBAL',
+        avatarColor: '#f59e0b',
+        preferredUnits: 'km/h',
+        isGuest: false,
+        isDeveloper: true,
+        createdAt: now,
+      };
+      this.users.set(userId, account);
+      this.tagToUserId.set('le', userId);
+      this.emailToUserId.set(devEmail, userId);
+      this.profiles.set(userId, {
+        userId,
+        driverTag: 'LE',
+        displayName: 'le',
+        countryCode: 'GLOBAL',
+        avatarColor: '#f59e0b',
+        preferredUnits: 'km/h',
+        isDeveloper: true,
+        joinedDate: now,
+      });
+      this.stats.set(userId, {
+        userId,
+        driverTag: 'LE',
+        totalDistanceKm: 0,
+        totalLapsCompleted: 0,
+        cleanLapsCompleted: 0,
+        cleanLapRatio: 100,
+        favoriteVehicle: 'Porsche 911 RSR-19 (992)',
+        favoriteLivery: 'Rexy Green #80',
+        totalFlightTimeSeconds: 0,
+        maxTopSpeedKmh: 0,
+        lastActive: now,
+        vehiclesDriven: {},
+        liveriesUsed: {},
+      });
+      this.personalRecords.set(userId, []);
+    } else if (!account.isDeveloper) {
+      account.isDeveloper = true;
+      const profile = this.profiles.get(account.id);
+      if (profile) profile.isDeveloper = true;
+    }
+    this.deletedUserIds.delete(account.id);
+    this.bannedUsers.delete(account.id);
+    this.ensureSocialState(account.id);
+    const sessionToken = this.createSignedSessionToken(account);
+    this.sessions.set(sessionToken, account.id);
+    this.saveToDisk();
+    return {
+      success: true,
+      account,
+      profile: this.profiles.get(account.id),
+      stats: this.stats.get(account.id),
+      personalRecords: this.personalRecords.get(account.id) || [],
+      sessionToken,
+    };
   }
 
   public deleteLeaderboardTime(adminUserId: string, circuitId: string, entryId: string, reason: string): { success: boolean; message?: string } {
@@ -937,6 +1971,12 @@ export class DriverDatabase {
     if (!this.users.has(targetUserId)) return { success: false, message: 'Driver not found.' };
     const cleanReason = String(reason || '').trim();
     if (cleanReason.length < 3) return { success: false, message: 'Provide a moderation reason.' };
+    if (Math.trunc(minutes) === 0) {
+      this.chatMutes.delete(targetUserId);
+      this.recordAudit(adminUserId, 'unmute_chat', 'user', targetUserId, cleanReason, { minutes: 0 });
+      this.saveToDisk();
+      return { success: true };
+    }
     const duration = Math.max(1, Math.min(10080, Math.trunc(minutes) || 60));
     this.chatMutes.set(targetUserId, Date.now() + duration * 60 * 1000);
     this.recordAudit(adminUserId, 'mute_chat', 'user', targetUserId, cleanReason, { minutes: duration });
@@ -1048,7 +2088,7 @@ export class DriverDatabase {
       return { success: false, message: `Email "${payload.email}" is already in use.` };
     }
 
-    const isDev = isDeveloperTag(cleanTag, payload.email);
+    const isDev = this.resolveDeveloperGrant(cleanTag, payload.email, isGuest, Boolean(payload.password?.trim()));
     const isEmailVerified = isDev || (payload.verificationCode ? this.verifyEmail(payload.email, payload.verificationCode) : false);
 
     const userId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -1151,6 +2191,13 @@ export class DriverDatabase {
     if (!account) {
       return { success: false, message: 'Account not found.' };
     }
+    if (this.deletedUserIds.has(userId)) {
+      return { success: false, message: 'This account has been deleted.' };
+    }
+    const ban = this.bannedUsers.get(userId);
+    if (ban) {
+      return { success: false, message: `This account is banned: ${ban.reason}` };
+    }
 
     const storedPassword = this.passwords.get(userId);
     let authenticated = false;
@@ -1197,6 +2244,12 @@ export class DriverDatabase {
     if (!userId) {
       const restored = this.verifyAndExtractTokenAccount(token);
       if (restored) {
+        if (this.deletedUserIds.has(restored.id)) {
+          return { success: false, message: 'This account has been deleted.' };
+        }
+        if (this.bannedUsers.has(restored.id)) {
+          return { success: false, message: 'This account has been suspended.' };
+        }
         userId = restored.id;
         if (!this.users.has(userId)) {
           this.users.set(userId, restored);
@@ -1237,6 +2290,13 @@ export class DriverDatabase {
 
     if (!userId) {
       return { success: false, message: 'Invalid or expired session token.' };
+    }
+    if (this.deletedUserIds.has(userId)) {
+      return { success: false, message: 'This account has been deleted.' };
+    }
+    const ban = this.bannedUsers.get(userId);
+    if (ban) {
+      return { success: false, message: `This account is suspended: ${ban.reason}` };
     }
     const account = this.users.get(userId);
     if (!account) {
@@ -1294,7 +2354,7 @@ export class DriverDatabase {
       userId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     }
 
-    const isDev = isDeveloperTag(cleanNewTag, payload.email);
+    const isDev = this.resolveDeveloperGrant(cleanNewTag, payload.email, false, Boolean(payload.password?.trim()));
     const countryCode = (payload.countryCode || 'GLOBAL').toUpperCase();
     const isEmailVerified = isDev || (payload.verificationCode ? this.verifyEmail(payload.email, payload.verificationCode) : false);
 
@@ -1510,6 +2570,14 @@ export class DriverDatabase {
     }
 
     const account = this.users.get(userId)!;
+    if (this.bannedUsers.has(userId) || this.deletedUserIds.has(userId)) {
+      return {
+        accepted: false,
+        reason: 'This driver account is suspended or deleted and cannot submit laps.',
+        newPersonalBest: false,
+        newWorldRecord: false,
+      };
+    }
     const circuitId = (submission.circuitId || 'nordschleife').toLowerCase();
     const bounds = CIRCUIT_HOMOLOGATION[circuitId];
     if (!bounds) {
@@ -1784,12 +2852,12 @@ export class DriverDatabase {
     entries: LeaderboardEntry[];
   } {
     const circuitId = (filter.circuitId || 'nordschleife').toLowerCase();
-    let board = this.leaderboards.get(circuitId) || [];
+    let board = [...(this.leaderboards.get(circuitId) || [])];
 
-    // Filter by vehicle class
+    // Filter by canonical vehicle class bucket (e.g. GT3 includes legacy GTE/LMGT3/GTD; Hypercar includes GTP/LMDh/LMH)
     if (filter.vehicleClass && filter.vehicleClass !== 'all') {
-      const targetClass = filter.vehicleClass.toLowerCase();
-      board = board.filter((e) => e.vehicleClass.toLowerCase() === targetClass);
+      const targetBucket = normalizeLeaderboardClassBucket(filter.vehicleClass);
+      board = board.filter((e) => normalizeLeaderboardClassBucket(e.vehicleClass) === targetBucket);
     }
 
     // Filter by weather
@@ -1801,6 +2869,19 @@ export class DriverDatabase {
     // Filter by input category (gyro, keyboard, wheel)
     if (filter.inputCategory && filter.inputCategory !== 'all') {
       board = board.filter((e) => e.inputCategory === filter.inputCategory);
+    }
+
+    board.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+
+    // Uncluttered ALL view: keep only the fastest #1 record per canonical class bucket
+    if (filter.classLeadersOnly && (!filter.vehicleClass || filter.vehicleClass === 'all')) {
+      const seenBuckets = new Set<string>();
+      board = board.filter((entry) => {
+        const bucket = normalizeLeaderboardClassBucket(entry.vehicleClass);
+        if (seenBuckets.has(bucket)) return false;
+        seenBuckets.add(bucket);
+        return true;
+      });
     }
 
     // Recalculate filtered ranks and delta to filtered leader

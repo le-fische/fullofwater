@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-30 (Fix guest driverTag lap-saving mismatch, Time Trial restart keybind, uniform settings buttons)
+**Last updated:** 2026-12-30 (Standalone /admin Race Control backend console, anti-cheat lap review, user management, shared account store)
 
 Previous entry dated 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
 
@@ -1964,6 +1964,14 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2026-12-30** — Fixed leaderboard category filtering (`GT3`/`HYPER` pills previously sent stale `GTE`/`LMDh` queries) via canonical `normalizeLeaderboardClassBucket()` in `src/common/auth/driver-types.ts`, grouping `GT3`/`GTE`/`LMGT3`/`GTD`, `Hypercar`/`GTP`/`LMDh`/`LMH`, and `Formula 1`/`F1`. Updated the `ALL` leaderboard view to show only the single #1 record per class (`CLASS RECORDS` / `mode=class_leaders`), with clickable rows that jump into each class's Top 25, and aligned filter pills to `F1`, `HYPER`, `LMP2`, `LMP3`, `GT3`, and `GT4`.
+
+- **2026-12-30** — Added standalone `/admin` Race Control backend console (`admin.html`, `src/admin/main.ts`, `src/admin/admin.css`) with multi-page Vite/Vercel routing, zero Three.js/Rapier bundle weight (`14.9 kB` gzipped), and link from the in-game admin modal:
+  - Added shared Upstash/KV + Vercel Runtime Cache account persistence (`src/server/account-store.ts`) and shared leaderboard update/bulk-purge/WR-ghost removal helpers (`src/server/leaderboard-store.ts`).
+  - Hardened admin authorization in `src/server/db/driver-database.ts` and `src/server/api-dispatcher.ts`: blocked guest `isDeveloper` grants, enforced `DEVELOPER_EMAIL` owner check in production, added optional rate-limited `ADMIN_SECRET` key login (`POST /api/admin/login`), added deleted/banned user tombstones blocking stateless HMAC rehydration, and protected self-delete/self-ban/self-demote.
+  - Added lap anti-cheat anomaly checks (`BELOW_HOMOLOGATION_MIN`, `HIGH_AVG_SPEED`, `EXTREME_TOP_SPEED`, `SECTOR_SUM_MISMATCH`, `NO_GHOST_WR`, `FLAGGED_BY_STEWARD`), ghost jump telemetry inspector (`GET /api/admin/times/detail`), lap editing/verification (`POST /api/admin/times/update`), bulk deletion (`POST /api/admin/times/bulk-delete`), user edit/ban/delete+purge (`POST /api/admin/users/{update,ban,delete}`), live rooms (`GET /api/admin/rooms`), short-tag whitelist (`GET/POST /api/admin/short-tags`), sanitized JSON export (`GET /api/admin/export`), and full audit trail.
+  - Verified with `scripts/test-admin-console.ts`, `scripts/test-phase-I-C.ts`, `scripts/test-multiplayer-reliability.ts`, and `npm run build`.
 
 - **2026-12-30** — Fixed guest `driverTag` mismatch that rejected clean laps after renaming (`"Lap driverTag does not match"`): `DriverManager.updateGuestIdentity()` now ignores registered accounts and refreshes the guest session cookie on rename; `main-menu.ts` keeps registered account tags locked; and `api-dispatcher.ts` accepts renamed guest submissions holding stale guest cookies (refreshing `Set-Cookie`) while continuing to reject impersonation of registered accounts with `403`/`401`.
 

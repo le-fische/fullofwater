@@ -256,15 +256,15 @@ export class SharedLeaderboardStore {
     return Array.isArray(frames) && frames.length > 0 ? frames : null;
   }
 
-  public async removeEntry(circuitId: string, entryId: string): Promise<void> {
+  public async removeEntry(circuitId: string, entryId: string): Promise<LeaderboardEntry | null> {
     const cid = circuitId.toLowerCase();
     const existing = await this.loadEntries(cid);
-    const target = existing.find((entry) => entry.id === entryId);
+    const target = existing.find((entry) => entry.id === entryId) || null;
     const filtered = existing.filter((entry) => entry.id !== entryId);
     if (target) {
       await this.cache.delete(this.slotKey(cid, target));
     }
-    if (filtered.length === existing.length) return;
+    if (filtered.length === existing.length) return null;
     filtered.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
     if (filtered.length > 0) {
       const leaderTime = filtered[0].lapTimeMs;
@@ -274,6 +274,101 @@ export class SharedLeaderboardStore {
       });
     }
     await this.cache.set(this.boardKey(cid), filtered, this.setOptions());
+    if (target && target.rank === 1) {
+      await this.removeWorldRecordGhost(cid, target.vehicleClass || 'GTE', target.weather || 'clear');
+    }
+    return target;
+  }
+
+  public async updateEntry(
+    circuitId: string,
+    entryId: string,
+    updatedEntry: LeaderboardEntry
+  ): Promise<LeaderboardEntry[]> {
+    const cid = circuitId.toLowerCase();
+    const existing = await this.loadEntries(cid);
+    const idx = existing.findIndex((entry) => entry.id === entryId);
+    const nextList = existing.slice();
+    let previous: LeaderboardEntry | null = null;
+    if (idx >= 0) {
+      previous = existing[idx];
+      nextList[idx] = { ...updatedEntry };
+    } else {
+      nextList.push({ ...updatedEntry });
+    }
+    if (
+      previous &&
+      leaderboardEntrySlotKey(previous) !== leaderboardEntrySlotKey(updatedEntry)
+    ) {
+      await this.cache.delete(this.slotKey(cid, previous));
+    }
+    nextList.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    if (nextList.length > 0) {
+      const leaderTime = nextList[0].lapTimeMs;
+      nextList.forEach((item, index) => {
+        item.rank = index + 1;
+        item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
+      });
+    }
+    const opts = this.setOptions();
+    await this.cache.set(this.slotKey(cid, updatedEntry), updatedEntry, opts);
+    await this.cache.set(this.boardKey(cid), nextList, opts);
+    return nextList;
+  }
+
+  public async removeWorldRecordGhost(
+    circuitId: string,
+    vehicleClass: string,
+    weather: string
+  ): Promise<void> {
+    await this.cache.delete(this.ghostKey(circuitId, vehicleClass || 'GTE', weather || 'clear'));
+  }
+
+  public async removeEntriesByDriver(
+    circuitIds: string[],
+    driverTag: string,
+    userId?: string
+  ): Promise<{ removedCount: number; clearedGhosts: Array<{ circuitId: string; vehicleClass: string; weather: string }> }> {
+    const tagKey = driverTag.trim().toLowerCase();
+    let removedCount = 0;
+    const clearedGhosts: Array<{ circuitId: string; vehicleClass: string; weather: string }> = [];
+
+    for (const rawCid of circuitIds) {
+      const cid = rawCid.toLowerCase();
+      const existing = await this.loadEntries(cid);
+      if (existing.length === 0) continue;
+      const toRemove = existing.filter(
+        (entry) =>
+          (tagKey && entry.driverTag.trim().toLowerCase() === tagKey) ||
+          (userId && entry.userId === userId)
+      );
+      if (toRemove.length === 0) continue;
+      removedCount += toRemove.length;
+      const remaining = existing.filter((entry) => !toRemove.includes(entry));
+      for (const removed of toRemove) {
+        await this.cache.delete(this.slotKey(cid, removed));
+        if (removed.rank === 1) {
+          const ghostInfo = {
+            circuitId: cid,
+            vehicleClass: removed.vehicleClass || 'GTE',
+            weather: removed.weather || 'clear',
+          };
+          clearedGhosts.push(ghostInfo);
+          await this.removeWorldRecordGhost(ghostInfo.circuitId, ghostInfo.vehicleClass, ghostInfo.weather);
+        }
+      }
+      remaining.sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+      if (remaining.length > 0) {
+        const leaderTime = remaining[0].lapTimeMs;
+        remaining.forEach((item, index) => {
+          item.rank = index + 1;
+          item.deltaToLeaderMs = Math.round(item.lapTimeMs - leaderTime);
+        });
+      }
+      await this.cache.set(this.boardKey(cid), remaining, this.setOptions());
+    }
+
+    return { removedCount, clearedGhosts };
   }
 }
 
@@ -282,6 +377,72 @@ export async function loadSharedLeaderboardEntries(circuitId: string): Promise<L
   if (!ctx) return null;
   try {
     return await ctx.store.loadEntries(circuitId);
+  } catch {
+    return null;
+  }
+}
+
+export async function loadAllSharedLeaderboardEntries(
+  circuitIds: string[]
+): Promise<Record<string, LeaderboardEntry[]> | null> {
+  const ctx = getSharedLeaderboardContext();
+  if (!ctx) return null;
+  try {
+    const out: Record<string, LeaderboardEntry[]> = {};
+    await Promise.all(
+      circuitIds.map(async (cid) => {
+        const entries = await ctx.store.loadEntries(cid);
+        if (entries.length > 0) {
+          out[cid.toLowerCase()] = entries;
+        }
+      })
+    );
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateSharedLeaderboardEntry(
+  circuitId: string,
+  entryId: string,
+  updatedEntry: LeaderboardEntry,
+  storeOverride?: SharedLeaderboardStore
+): Promise<LeaderboardEntry[] | null> {
+  const store = storeOverride || getSharedLeaderboardContext()?.store;
+  if (!store) return null;
+  try {
+    return await store.updateEntry(circuitId, entryId, updatedEntry);
+  } catch {
+    return null;
+  }
+}
+
+export async function removeSharedWorldRecordGhost(
+  circuitId: string,
+  vehicleClass = 'GTE',
+  weather = 'clear',
+  storeOverride?: SharedLeaderboardStore
+): Promise<void> {
+  const store = storeOverride || getSharedLeaderboardContext()?.store;
+  if (!store) return;
+  try {
+    await store.removeWorldRecordGhost(circuitId, vehicleClass, weather);
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function removeSharedLeaderboardEntriesByDriver(
+  circuitIds: string[],
+  driverTag: string,
+  userId?: string,
+  storeOverride?: SharedLeaderboardStore
+): Promise<{ removedCount: number; clearedGhosts: Array<{ circuitId: string; vehicleClass: string; weather: string }> } | null> {
+  const store = storeOverride || getSharedLeaderboardContext()?.store;
+  if (!store) return null;
+  try {
+    return await store.removeEntriesByDriver(circuitIds, driverTag, userId);
   } catch {
     return null;
   }

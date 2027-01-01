@@ -456,16 +456,37 @@ class HostApplication {
       audio: this.audio,
       graphicsSettings: this.graphicsSettings,
       onGraphicsChange: (settings) => this.applyGraphicsSettings(settings),
-      getGameplayState: () => ({
-        manualTransmission: this.manualTransmission,
-        absEnabled: this.vehicle?.assists.getAbsEnabled() ?? true,
-        tcLevel: this.vehicle?.assists.getTcLevel() ?? 6,
-        cameraMode: this.cameraCtrl?.mode.toUpperCase() ?? 'COCKPIT',
-        autoPitLimiter: this.pitManager.isAutoPitLimiterEnabled(),
-      }),
+      getGameplayState: () => {
+        const activeSetup = this.getActiveSetupForCar(this.selectedVehicleId);
+        return {
+          manualTransmission: this.manualTransmission,
+          absEnabled: this.vehicle ? this.vehicle.assists.getAbsEnabled() : activeSetup.absEnabled,
+          tcLevel: this.vehicle ? this.vehicle.assists.getTcLevel() : activeSetup.tcLevel,
+          cameraMode: this.cameraCtrl?.mode.toUpperCase() ?? 'COCKPIT',
+          autoPitLimiter: this.pitManager.isAutoPitLimiterEnabled(),
+        };
+      },
       onToggleManualTransmission: () => this.toggleManualTransmission(),
-      onSetAbsEnabled: (enabled) => this.vehicle?.assists.setAbsEnabled(enabled),
-      onSetTcLevel: (level) => this.vehicle?.assists.setTcLevel(level),
+      onSetAbsEnabled: (enabled) => {
+        const profileId = VehicleRegistry.getVehicle(this.selectedVehicleId).id;
+        const cur = this.getActiveSetupForCar(profileId);
+        const nextAbsLevel = enabled ? (cur.absLevel > 0 ? cur.absLevel : 8) : 0;
+        const nextSetup = { ...cur, absEnabled: enabled, absLevel: nextAbsLevel };
+        this.setActiveSetupForCar(profileId, nextSetup, this.activeSetupLabelsByCar.get(profileId) || 'CUSTOM');
+        if (this.vehicle) {
+          this.vehicle.applySetup({ absEnabled: enabled, absLevel: nextAbsLevel });
+        }
+      },
+      onSetTcLevel: (level) => {
+        const clamped = Math.max(0, Math.min(10, Math.round(level)));
+        const profileId = VehicleRegistry.getVehicle(this.selectedVehicleId).id;
+        const cur = this.getActiveSetupForCar(profileId);
+        const nextSetup = { ...cur, tcLevel: clamped };
+        this.setActiveSetupForCar(profileId, nextSetup, this.activeSetupLabelsByCar.get(profileId) || 'CUSTOM');
+        if (this.vehicle) {
+          this.vehicle.applySetup({ tcLevel: clamped });
+        }
+      },
       onToggleAutoPitLimiter: () => {
         const on = this.pitManager.toggleAutoPitLimiter();
         this.hud?.showNotification(on ? 'AUTO PIT LIMITER: ON (THROTTLE CUT)' : 'AUTO PIT LIMITER: OFF (MANUAL [L])');

@@ -1992,6 +1992,8 @@ Answers to project design questions.
 
 ## 11. Changelog
 
+- **2027-01-01** — Fixed the Settings → Controls **ABS** toggle and **TC** slider in `src/host/main.ts` so they work in the Showroom/Main Menu (not only mid-race when `this.vehicle` exists) and persist into the active car setup across session restarts.
+
 - **2027-01-01** — Added a universal **Metric (`KM/H`) / Imperial (`MPH`)** unit toggle (iRacing/ACC style) persisted in `localStorage` (`fullofwater_unit_system`) via `src/common/units.ts`. Switches speed (`mph`), distance (`mi`), elevation (`ft`), temperature (`°F`), and tyre/engine pressure (`psi`) across Settings, Car Setup (`KM/H | MPH` header switch, cold pressure `bar`↔`psi`, `VMAX`, gear speeds, `DF @ 250`/`DF @ 155`), HUD, Pit Lane limiter & penalties, 3D steering-wheel LCDs (RSR, LMDh, F1), Leaderboards, Main Menu, and Driver Profile while keeping engineering setup units (`mm`, `N/mm`, `kNm/rad`, `Nm`, `L`, `kg`, `PS`) in metric.
 
 - **2027-01-01** — Added **Race Ghost** support for any lap in each class's Top 20 directly from the Leaderboards modal: public `GET /api/ghost/entry` endpoint (Top-20 per-class gated, no userId/email exposed, Upstash-backed), `DriverManager.fetchEntryGhost()`, rival ghost wireframe silhouette & color coding in `GhostCarManager` (gold P1, electric violet P2–P20, cyan PB) that keeps local PB recording intact, a sticky-header `GHOST` column in `LeaderboardModal` (with `RACE` buttons launching solo Time Trial with the selected ghost preserved across `Backspace` restarts), and Upstash Redis (`fullofwater-redis`, Free `iad1`) connected in Vercel production.

@@ -4,6 +4,7 @@ import {
   isDistanceInWrappedRange,
 } from '../../common/circuit-features';
 import type { CarSetup } from '../../common/types';
+import { convertSpeed, speedUnitLabel } from '../../common/units';
 import type { GarageBaySpec } from '../render/modular-trackside-assets';
 
 const AUTO_LIMITER_STORAGE_KEY = 'fow_auto_pit_limiter';
@@ -270,9 +271,10 @@ export class PitLaneManager {
           this.totalPenaltySec += penaltySec;
           this.speedingInfractionCount++;
           const isQuali = input.sessionMode === 'qualifying';
+          const overspeedLabel = `+${Math.round(convertSpeed(overspeedKmh))} ${speedUnitLabel(true)}`;
           const msg = isQuali
-            ? `PIT SPEEDING (+${Math.round(overspeedKmh)} km/h) — LAP INVALIDATED`
-            : `PIT SPEEDING (+${Math.round(overspeedKmh)} km/h) — +${penaltySec}s PENALTY`;
+            ? `PIT SPEEDING (${overspeedLabel}) — LAP INVALIDATED`
+            : `PIT SPEEDING (${overspeedLabel}) — +${penaltySec}s PENALTY`;
           this.lastPenaltyMessage = msg;
           this.onPenalty?.({
             seconds: penaltySec,
@@ -284,9 +286,10 @@ export class PitLaneManager {
           this.visitSeverity = 'severe';
           this.totalPenaltySec += 10;
           const isQuali = input.sessionMode === 'qualifying';
+          const overspeedLabel = `+${Math.round(convertSpeed(overspeedKmh))} ${speedUnitLabel(true)}`;
           const msg = isQuali
-            ? `SEVERE PIT SPEEDING (+${Math.round(overspeedKmh)} km/h) — LAP INVALIDATED`
-            : `SEVERE PIT SPEEDING (+${Math.round(overspeedKmh)} km/h) — ESCALATED TO +15s`;
+            ? `SEVERE PIT SPEEDING (${overspeedLabel}) — LAP INVALIDATED`
+            : `SEVERE PIT SPEEDING (${overspeedLabel}) — ESCALATED TO +15s`;
           this.lastPenaltyMessage = msg;
           this.onPenalty?.({
             seconds: 10,
@@ -329,19 +332,20 @@ export class PitLaneManager {
     } else {
       this.pitStopActive = false;
       this.pitStopRemainingSec = 0;
+      const limitLabel = `${Math.round(convertSpeed(limitKmh))} ${speedUnitLabel(true)}`;
       if (inGarageBay) {
         statusLabel = `GARAGE BAY ${String(assignedGarage!.bayNumber).padStart(2, '0')} — DRIVE OUT`;
       } else if (isSpeeding) {
-        statusLabel = `PIT LIMIT ${limitKmh} KM/H — SLOW DOWN`;
+        statusLabel = `PIT LIMIT ${limitLabel} — SLOW DOWN`;
       } else if (input.inPitLane && serviceTarget && !this.servicedThisVisit && input.carPos.distanceTo(serviceTarget)<150) {
         const dist = input.carPos.distanceTo(serviceTarget);
         statusLabel = 'BOX '+(input.boxNumber ?? '')+' · '+(inPitBox ? 'STOP' : dist.toFixed(1)+' m')+
-          ' · '+(limiterActive?'LIMITER':'LIMIT '+limitKmh);
+          ' · '+(limiterActive?'LIMITER':'LIMIT '+Math.round(convertSpeed(limitKmh)));
       } else if (input.inPitLane) {
         statusLabel = limiterActive
-          ? `PIT LIMITER ${limitKmh} KM/H`
+          ? `PIT LIMITER ${limitLabel}`
           : inSpeedZone
-            ? `ENGAGE PIT LIMITER [L] (${limitKmh} KM/H)`
+            ? `ENGAGE PIT LIMITER [L] (${limitLabel})`
             : 'PIT LANE';
       }
     }

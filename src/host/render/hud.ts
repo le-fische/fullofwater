@@ -12,6 +12,20 @@ import { DriverManager } from '../auth/driver-manager';
 import { TrackSectorDefinition, getTrackSectorDefinitions } from '../../common/track-sectors';
 import { TRACK_CONTENT } from '../../common/content-registry';
 import { isDeveloperTag } from '../../common/auth/driver-types';
+import {
+  convertElevationM,
+  convertSpeed,
+  convertTempC,
+  elevationUnitLabel,
+  formatElevationText,
+  formatHotPressurePsi,
+  formatSpeed,
+  formatTempC,
+  formatTrackLengthText,
+  onUnitSystemChange,
+  speedUnitLabel,
+  tempUnitLabel,
+} from '../../common/units';
 
 export interface HudData {
   telemetry: VehicleTelemetry;
@@ -98,6 +112,7 @@ function getDriverCode(driverTag: string): string {
 export class HostHud {
   private container: HTMLElement;
   private speedDigits!: HTMLElement;
+  private speedUnitEl!: HTMLElement;
   private speedMsDigits!: HTMLElement;
   private gearNumeral!: HTMLElement;
   private rpmBar!: HTMLElement;
@@ -249,6 +264,11 @@ export class HostHud {
     this.onSelectTrackCallback = onSelectTrack;
     this.buildDOM();
     this.bindEvents();
+    onUnitSystemChange(() => {
+      this.hudTextCache.clear();
+      if (this.speedUnitEl) this.speedUnitEl.textContent = speedUnitLabel(true);
+      this.renderTrackCards();
+    });
   }
 
   public setDriverManager(dm: DriverManager): void {
@@ -540,6 +560,7 @@ export class HostHud {
     `;
 
     this.speedDigits = this.container.querySelector('#hud-speed')!;
+    this.speedUnitEl = this.container.querySelector('.hud-speed-unit')!;
     this.speedMsDigits = this.container.querySelector('#hud-speed-ms')!;
     this.gearNumeral = this.container.querySelector('#hud-gear')!;
     this.rpmBar = this.container.querySelector('#hud-rpm')!;
@@ -895,7 +916,7 @@ export class HostHud {
     if (state.rollingGuidance) {
       const g = state.rollingGuidance;
       const warnClass = g.earlyPassWarning ? ' is-warn' : g.status === 'GREEN FLAG' ? ' is-green' : '';
-      const html = `<span class="rm-chip">${g.column} LINE</span><span class="rm-chip">${g.targetSpeedKmh} KM/H PACE</span><span class="rm-status${warnClass}">${escapeHtml(g.status)}</span><span class="rm-zone">${escapeHtml(g.landmark)}</span>`;
+      const html = `<span class="rm-chip">${g.column} LINE</span><span class="rm-chip">${Math.round(convertSpeed(g.targetSpeedKmh))} ${speedUnitLabel(true)} PACE</span><span class="rm-status${warnClass}">${escapeHtml(g.status)}</span><span class="rm-zone">${escapeHtml(g.landmark)}</span>`;
       if (html !== this.lastRollingMetaHtml) {
         this.lastRollingMetaHtml = html;
         this.startRollingMetaEl.innerHTML = html;
@@ -981,7 +1002,7 @@ export class HostHud {
             <div class="track-card-metrics">
               <div class="metric-item">
                 <span class="metric-item-label">Length</span>
-                <span class="metric-item-val">${track.length}</span>
+                <span class="metric-item-val">${formatTrackLengthText(track.length)}</span>
               </div>
               <div class="metric-item">
                 <span class="metric-item-label">Configuration</span>
@@ -989,7 +1010,7 @@ export class HostHud {
               </div>
               <div class="metric-item">
                 <span class="metric-item-label">Profile</span>
-                <span class="metric-item-val">${track.elevation}</span>
+                <span class="metric-item-val">${formatElevationText(track.elevation)}</span>
               </div>
             </div>
           </div>
@@ -1654,10 +1675,11 @@ export class HostHud {
 
   public update(data: HudData): void {
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const speedKmh = Math.abs(Math.round(data.telemetry.speedKmh));
+    const displaySpeed = Math.abs(Math.round(convertSpeed(data.telemetry.speedKmh)));
     const speedMs = (Math.abs(data.telemetry.speedKmh) / 3.6).toFixed(1);
 
-    this.setText('speed', this.speedDigits, speedKmh.toString());
+    this.setText('speed', this.speedDigits, displaySpeed.toString());
+    this.setText('speedUnit', this.speedUnitEl, speedUnitLabel(true));
     this.setText('speedMs', this.speedMsDigits, `${speedMs} m/s`);
 
     let gearText = 'N';
@@ -1757,7 +1779,7 @@ export class HostHud {
     }
 
     if (this.maxSpeedDisplay) {
-      this.setText('maxSpd', this.maxSpeedDisplay, `${Math.round(data.telemetry.maxSpeedKmh ?? 0)} km/h`);
+      this.setText('maxSpd', this.maxSpeedDisplay, formatSpeed(data.telemetry.maxSpeedKmh ?? 0, 0));
     }
 
     // Live delta and circuit-specific sector timing breakdown
@@ -1799,7 +1821,7 @@ export class HostHud {
     const penalty = data.penaltySeconds ?? 0;
     const flag=data.flagStatus;
     const localYellow=flag==='SECTOR_'+data.flagSector+'_YELLOW';
-    const caution=flag==='FULL_YELLOW' ? 'FCY · 80 KM/H' : flag==='RED' ? 'RED FLAG' :
+    const caution=flag==='FULL_YELLOW' ? `FCY · ${Math.round(convertSpeed(80))} ${speedUnitLabel(true)}` : flag==='RED' ? 'RED FLAG' :
       flag?.startsWith('SECTOR_') ? 'YELLOW · S'+flag.split('_')[1] : '';
     const title=caution || (data.blueFlag ? 'BLUE FLAG' : penalty ? 'TIME PENALTY' : 'DAMAGE');
     this.blueFlagEl.hidden=!(caution || data.blueFlag || penalty || data.damage);
@@ -1823,9 +1845,9 @@ export class HostHud {
       const hydroTag = data.telemetry.isHydroplaning ? ' | HYDROPLANE' : '';
       const tempPart =
         typeof data.ambientTempC === 'number' && typeof data.trackTempC === 'number'
-          ? ` · ${Math.round(data.ambientTempC)}°/${Math.round(data.trackTempC)}°C`
+          ? ` · ${Math.round(convertTempC(data.ambientTempC))}°/${Math.round(convertTempC(data.trackTempC))}${tempUnitLabel()}`
           : '';
-      const elevPart = typeof data.elevationM === 'number' ? ` · ${Math.round(data.elevationM)}m` : '';
+      const elevPart = typeof data.elevationM === 'number' ? ` · ${Math.round(convertElevationM(data.elevationM))}${elevationUnitLabel()}` : '';
       const envText =
         wetPct > 0
           ? `${weatherStr} (${wetPct}% WET)${tempPart}${elevPart} | ${timeStr}${hydroTag}`
@@ -2012,7 +2034,7 @@ export class HostHud {
       if (!cell) continue;
       const health = Math.max(0, Math.min(100, Math.round(healthArr[i] ?? 100)));
       const tempC = Math.round(tempArr[i] ?? 80);
-      const psi = Number(psiArr[i] ?? 26.5).toFixed(1);
+      const psi = Number(psiArr[i] ?? 26.5);
 
       cell.classList.remove('temp-cold', 'temp-opt', 'temp-hot');
       if (tempC < 65) cell.classList.add('temp-cold');
@@ -2031,8 +2053,8 @@ export class HostHud {
           wearEl.style.color = wCol;
         }
       }
-      this.setText(`tMeta${i}`, metaEl, `${tempC}°`);
-      cell.title = `${labels[i]} · ${tempC}°C · ${psi} PSI`;
+      this.setText(`tMeta${i}`, metaEl, `${Math.round(convertTempC(tempC))}°`);
+      cell.title = `${labels[i]} · ${formatTempC(tempC)} · ${formatHotPressurePsi(psi)}`;
     }
 
     const compTag = this.formatCompoundTag(telemetry.tireCompound);

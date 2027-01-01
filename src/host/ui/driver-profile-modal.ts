@@ -2,6 +2,17 @@ import { DriverManager } from '../auth/driver-manager';
 import { COUNTRIES, formatCountryBadge } from '../../common/auth/countries';
 import { isDeveloperTag } from '../../common/auth/driver-types';
 import { getCosmetic } from '../../common/auth/social-types';
+import {
+  convertDistanceKm,
+  convertSpeed,
+  distanceUnitLabel,
+  formatSpeed,
+  getUnitSystem,
+  onUnitSystemChange,
+  preferredUnitsToSystem,
+  setUnitSystem,
+  speedUnitLabel,
+} from '../../common/units';
 
 export interface DriverProfileModalOptions {
   driverManager: DriverManager;
@@ -27,6 +38,10 @@ export class DriverProfileModal {
     this.modalEl.className = 'driver-modal-backdrop';
     this.modalEl.style.display = 'none';
     this.container.appendChild(this.modalEl);
+
+    onUnitSystemChange(() => {
+      if (this.isOpen) this.render();
+    });
 
     this.modalEl.addEventListener('click', (e) => {
       if (e.target === this.modalEl) {
@@ -117,7 +132,7 @@ export class DriverProfileModal {
                     : '<span class="verified-pill">PRO</span><span class="cookie-pill" style="background: rgba(16, 185, 129, 0.14); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 700;">30-DAY COOKIE</span>'
                 }
               </div>
-              <p class="driver-sub-meta">DRIVER PASSPORT &bull; ${(account?.preferredUnits || 'km/h').toUpperCase()}</p>
+              <p class="driver-sub-meta">DRIVER PASSPORT &bull; ${speedUnitLabel(true)}</p>
             </div>
           </div>
           <button class="driver-modal-close" id="driver-close-btn" type="button" aria-label="Close">
@@ -157,10 +172,10 @@ export class DriverProfileModal {
     const account = this.driverManager.getAccount();
 
     if (this.activeTab === 'stats') {
-      const distanceKm = stats ? stats.totalDistanceKm.toFixed(1) : '0.0';
+      const distanceDisp = stats ? convertDistanceKm(stats.totalDistanceKm).toFixed(1) : '0.0';
       const laps = stats ? stats.totalLapsCompleted : 0;
       const cleanRatio = stats ? stats.cleanLapRatio : 100;
-      const topSpeed = stats ? stats.maxTopSpeedKmh.toFixed(1) : '0.0';
+      const topSpeed = stats ? convertSpeed(stats.maxTopSpeedKmh).toFixed(1) : '0.0';
       const flightTime = stats ? stats.totalFlightTimeSeconds.toFixed(1) : '0.0';
       const favCar = stats ? stats.favoriteVehicle : 'Porsche 911 RSR-19 (992)';
       const favLivery = stats ? stats.favoriteLivery : 'Rexy Green #80';
@@ -169,7 +184,7 @@ export class DriverProfileModal {
         <div class="driver-stats-grid">
           <div class="stat-box">
             <span class="stat-label">DISTANCE</span>
-            <span class="stat-val stat-val-cyan">${distanceKm} <small>KM</small></span>
+            <span class="stat-val stat-val-cyan">${distanceDisp} <small>${distanceUnitLabel(true)}</small></span>
           </div>
           <div class="stat-box">
             <span class="stat-label">LAPS</span>
@@ -181,7 +196,7 @@ export class DriverProfileModal {
           </div>
           <div class="stat-box">
             <span class="stat-label">TOP SPEED</span>
-            <span class="stat-val stat-val-gold">${topSpeed} <small>KM/H</small></span>
+            <span class="stat-val stat-val-gold">${topSpeed} <small>${speedUnitLabel(true)}</small></span>
           </div>
           <div class="stat-box">
             <span class="stat-label">AIRBORNE</span>
@@ -220,7 +235,7 @@ export class DriverProfileModal {
                 <tr>
                   <td><strong>${r.circuitId.toUpperCase()}</strong></td>
                   <td class="record-time">${(r.bestLapTimeMs / 1000).toFixed(3)}s</td>
-                  <td>${r.topSpeedKmh ? r.topSpeedKmh.toFixed(1) + ' km/h' : '--'}</td>
+                  <td>${r.topSpeedKmh ? formatSpeed(r.topSpeedKmh, 1) : '--'}</td>
                   <td><span class="cond-pill">${r.weather || 'DRY'}</span></td>
                 </tr>
               `
@@ -295,8 +310,8 @@ export class DriverProfileModal {
                   <div class="form-row">
                     <label>UNITS</label>
                     <select id="claim-units">
-                      <option value="km/h" selected>KM/H</option>
-                      <option value="mph">MPH</option>
+                      <option value="km/h" ${getUnitSystem() === 'metric' ? 'selected' : ''}>KM/H</option>
+                      <option value="mph" ${getUnitSystem() === 'imperial' ? 'selected' : ''}>MPH</option>
                     </select>
                   </div>
                 </div>
@@ -519,6 +534,9 @@ export class DriverProfileModal {
       const otpCode = (this.modalEl.querySelector('#claim-otp') as HTMLInputElement)?.value.trim();
       const countryCode = (this.modalEl.querySelector('#claim-country') as HTMLSelectElement)?.value || 'GLOBAL';
       const preferredUnits = (this.modalEl.querySelector('#claim-units') as HTMLSelectElement)?.value as any;
+      if (preferredUnits === 'km/h' || preferredUnits === 'mph') {
+        setUnitSystem(preferredUnitsToSystem(preferredUnits));
+      }
 
       const errEl = this.modalEl.querySelector('#claim-error-msg') as HTMLElement;
       if (errEl) errEl.style.display = 'none';

@@ -1,4 +1,11 @@
 import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import {
+  formatDistanceKm,
+  formatElevationText,
+  formatSpeed,
+  formatTrackLengthText,
+  onUnitSystemChange,
+} from '../../common/units';
 import { qualifyingSeconds } from '../gameplay/qualifying-clock';
 import { buildGrid, fieldLabels, fieldModesForCircuit, gridModes, driverIndex, type FieldMode, type Grid, type GridMode } from '../gameplay/ai-grid';
 import { getRollingStartProfile, resolveStartFormat, type StartFormatPreference } from '../gameplay/race-start';
@@ -300,6 +307,11 @@ export class MainMenu {
     this.render();
     this.bindEvents();
     this.notifyStageBackdrop();
+    onUnitSystemChange(() => {
+      this.render();
+      this.bindEvents();
+      this.notifyStageBackdrop();
+    });
   }
 
   public updateCarSetupUI(vehicleId?: string): void {
@@ -311,7 +323,7 @@ export class MainMenu {
     });
     const detailEls = this.rootElement.querySelectorAll('[data-setup-summary-detail]');
     detailEls.forEach((el) => {
-      el.textContent = `${summary.estimatedTopSpeedKmh} km/h · BAL ${summary.aeroBalanceFrontPct}% F · ${summary.gearRatioSet.toUpperCase()}`;
+      el.textContent = `${formatSpeed(summary.estimatedTopSpeedKmh, 0)} · BAL ${summary.aeroBalanceFrontPct}% F · ${summary.gearRatioSet.toUpperCase()}`;
     });
   }
 
@@ -336,7 +348,7 @@ export class MainMenu {
       <div class="setup-menu-entry">
         <div class="setup-menu-meta">
           <strong data-setup-summary-name>${escapeHtml(summary.name)}</strong>
-          <small data-setup-summary-detail>${summary.estimatedTopSpeedKmh} km/h &bull; BAL ${summary.aeroBalanceFrontPct}% F &bull; ${escapeHtml(summary.gearRatioSet.toUpperCase())}</small>
+          <small data-setup-summary-detail>${formatSpeed(summary.estimatedTopSpeedKmh, 0)} &bull; BAL ${summary.aeroBalanceFrontPct}% F &bull; ${escapeHtml(summary.gearRatioSet.toUpperCase())}</small>
         </div>
         <button id="${buttonId}" class="setup-menu-open-btn" type="button">TUNE / PRESETS</button>
       </div>
@@ -1405,7 +1417,7 @@ export class MainMenu {
                 <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path>
                 <circle cx="18" cy="5" r="3"></circle>
               </svg>
-              <span>${escapeHtml(item.length)}</span>
+              <span>${escapeHtml(formatTrackLengthText(item.length))}</span>
             </div>
             <div class="track-card-spec">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1418,7 +1430,7 @@ export class MainMenu {
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m8 3 4 8 5-5 5 15H2L8 3z"></path>
               </svg>
-              <span>${escapeHtml(item.elevation.match(/[\d.]+\s*m/i)?.[0] || item.elevation.replace(/\s*drop/i, ''))}</span>
+              <span>${escapeHtml(formatElevationText(item.elevation.match(/[\d.]+\s*m/i)?.[0] || item.elevation.replace(/\s*drop/i, '')))}</span>
             </div>
           </div>
         </div>
@@ -1440,7 +1452,7 @@ export class MainMenu {
             <div class="track-gallery-selected-chip">
               ${renderCountryFlagSvg(selectedContent.country, 'track-card-flag-svg')}
               <strong>${escapeHtml(selectedContent.name.toUpperCase())}</strong>
-              <span>${escapeHtml(selectedContent.length)}</span>
+              <span>${escapeHtml(formatTrackLengthText(selectedContent.length))}</span>
             </div>
           </div>
 
@@ -1520,7 +1532,7 @@ export class MainMenu {
           <div class="track-telemetry-strip">
             <div class="track-tel-cell">
               <span class="tel-label">LENGTH</span>
-              <strong id="track-metric-length">${track.lengthKm.toFixed(3)} KM</strong>
+              <strong id="track-metric-length">${formatDistanceKm(track.lengthKm, 3, true)}</strong>
             </div>
             <div class="track-tel-cell">
               <span class="tel-label">CORNERS</span>
@@ -1528,7 +1540,7 @@ export class MainMenu {
             </div>
             <div class="track-tel-cell">
               <span class="tel-label">ELEVATION</span>
-              <strong id="track-metric-elev">${escapeHtml(track.elevation.toUpperCase())}</strong>
+              <strong id="track-metric-elev">${escapeHtml(formatElevationText(track.elevation).toUpperCase())}</strong>
             </div>
             <div class="track-tel-cell">
               <span class="tel-label">SERIES</span>
@@ -1640,11 +1652,11 @@ export class MainMenu {
     const locEl = this.rootElement.querySelector('#track-editorial-location');
     if (locEl) locEl.innerHTML = `${renderCountryFlagSvg(track.country, 'track-inspect-flag')} ${escapeHtml(track.location.toUpperCase())} &bull; ${escapeHtml(track.country)}`;
     const lenEl = this.rootElement.querySelector('#track-metric-length');
-    if (lenEl) lenEl.textContent = `${track.lengthKm.toFixed(3)} KM`;
+    if (lenEl) lenEl.textContent = formatDistanceKm(track.lengthKm, 3, true);
     const turnsEl = this.rootElement.querySelector('#track-metric-turns');
     if (turnsEl) turnsEl.textContent = track.corners.toUpperCase();
     const elevEl = this.rootElement.querySelector('#track-metric-elev');
-    if (elevEl) elevEl.textContent = track.elevation.toUpperCase();
+    if (elevEl) elevEl.textContent = formatElevationText(track.elevation).toUpperCase();
     const discEl = this.rootElement.querySelector('#track-metric-disc');
     if (discEl) discEl.textContent = track.discipline.toUpperCase();
     const counterEl = this.rootElement.querySelector('#track-inspect-counter');
@@ -2138,8 +2150,8 @@ export class MainMenu {
                 <div class="ai-field">
                   <label for="race-start-format" style="font-size:10px;color:#94a3b8;font-weight:700;letter-spacing:0.06em;">START</label>
                   <select aria-label="Start procedure" id="race-start-format">
-                    <option value="auto" ${this.startPreference === 'auto' ? 'selected' : ''}>Auto (${resolvedStart === 'rolling_3lights' ? 'Rolling · ' + rollingProfile.paceSpeedKmh + ' km/h' : 'Standing · 5-Light'})</option>
-                    <option value="rolling" ${this.startPreference === 'rolling' ? 'selected' : ''}>Rolling Start (${rollingProfile.paceSpeedKmh} km/h · 2×2)</option>
+                    <option value="auto" ${this.startPreference === 'auto' ? 'selected' : ''}>Auto (${resolvedStart === 'rolling_3lights' ? 'Rolling · ' + formatSpeed(rollingProfile.paceSpeedKmh, 0) : 'Standing · 5-Light'})</option>
+                    <option value="rolling" ${this.startPreference === 'rolling' ? 'selected' : ''}>Rolling Start (${formatSpeed(rollingProfile.paceSpeedKmh, 0)} · 2×2)</option>
                     <option value="standing" ${this.startPreference === 'standing' ? 'selected' : ''}>Standing Start (F1 5-Light)</option>
                   </select>
                 </div>
@@ -2469,7 +2481,7 @@ export class MainMenu {
                   ${this.getVisibleTracks()
                     .filter((t) => isSpaSpecCircuit(t.id))
                     .map(
-                      (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.name} (${t.length})</option>`
+                      (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.name} (${formatTrackLengthText(t.length)})</option>`
                     ).join('')}
                 </select>
                 ${isSpaSpecCircuit(lobbyCfg.circuit) ? `

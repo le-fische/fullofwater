@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CockpitRig, CockpitType } from './types';
 import { VehicleTelemetry } from '../../../common/types';
+import { convertSpeed, getUnitSystem } from '../../../common/units';
 
 export class F1Cockpit implements CockpitRig {
   readonly type: CockpitType = 'f1';
@@ -198,19 +199,20 @@ export class F1Cockpit implements CockpitRig {
       return;
     }
 
-    const speedInt = Math.round(Math.abs(telemetry.speedKmh));
+    const speedInt = Math.round(convertSpeed(Math.abs(telemetry.speedKmh)));
     const rpmInt = Math.round(telemetry.rpm / 50) * 50;
+    const unitTag = getUnitSystem() === 'imperial' ? 1 : 0;
 
     if (
       gearChanged ||
-      speedInt !== this.lastRenderedSpeed ||
+      speedInt + unitTag * 10000 !== this.lastRenderedSpeed ||
       rpmInt !== this.lastRenderedRpm
     ) {
       this.lcdAccum = 0;
       this.lastRenderedGear = telemetry.gear;
-      this.lastRenderedSpeed = speedInt;
+      this.lastRenderedSpeed = speedInt + unitTag * 10000;
       this.lastRenderedRpm = rpmInt;
-      this.renderF1Canvas(telemetry.speedKmh, telemetry.gear, telemetry.rpm);
+      this.renderF1Canvas(speedInt, telemetry.gear, telemetry.rpm);
     }
   }
 

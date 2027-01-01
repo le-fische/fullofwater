@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { VehicleTelemetry } from '../../../common/types';
+import {
+  convertPressureBarToPsi,
+  convertSpeed,
+  convertTempC,
+  getUnitSystem,
+  isImperial,
+  tempUnitLabel,
+} from '../../../common/units';
 
 /**
  * Official Porsche 911 RSR GT/GTE Steering Wheel.
@@ -648,7 +656,7 @@ export class PorscheRsrSteeringWheel {
     drawPill(124, 14, 95, 62, 'TC R', tcRVal, '#dc2626', '#450a0a', '#fca5a5');
 
     // Box 3: SPEED (Center giant digital readout)
-    const speedInt = Math.round(Math.abs(speedKmh));
+    const speedInt = Math.round(convertSpeed(Math.abs(speedKmh)));
     const speedStr = speedInt < 10 ? `00${speedInt}` : speedInt < 100 ? `0${speedInt}` : `${speedInt}`;
 
     ctx.fillStyle = '#0f1117';
@@ -770,22 +778,27 @@ export class PorscheRsrSteeringWheel {
 
     // Calculate realistic dynamic temperature & pressure based on RPM & pace
     const rpmRatio = Math.max(0, Math.min(1.0, rpm / 9000.0));
-    const dynamicWaterTemp = Math.round(82 + rpmRatio * 14);
-    const dynamicOilTemp = Math.round(88 + rpmRatio * 18);
-    const dynamicWaterPress = (1.80 + rpmRatio * 0.45).toFixed(2);
-    const dynamicOilPress = (3.20 + rpmRatio * 2.40).toFixed(2);
+    const imperial = isImperial();
+    const dynamicWaterTemp = Math.round(convertTempC(82 + rpmRatio * 14));
+    const dynamicOilTemp = Math.round(convertTempC(88 + rpmRatio * 18));
+    const waterBar = 1.80 + rpmRatio * 0.45;
+    const oilBar = 3.20 + rpmRatio * 2.40;
+    const dynamicWaterPress = imperial ? convertPressureBarToPsi(waterBar).toFixed(1) : waterBar.toFixed(2);
+    const dynamicOilPress = imperial ? convertPressureBarToPsi(oilBar).toFixed(1) : oilBar.toFixed(2);
+    const tempUnit = tempUnitLabel();
+    const pressUnit = imperial ? 'psi' : 'bar';
 
     // Box 1: Water Temp
-    drawMetricBox(20, lRow1Y, 'Water Temp', dynamicWaterTemp.toString(), '°C');
+    drawMetricBox(20, lRow1Y, 'Water Temp', dynamicWaterTemp.toString(), tempUnit);
 
     // Box 2: Oil Temp
-    drawMetricBox(190, lRow1Y, 'Oil Temp', dynamicOilTemp.toString(), '°C');
+    drawMetricBox(190, lRow1Y, 'Oil Temp', dynamicOilTemp.toString(), tempUnit);
 
     // Box 3: Water Press
-    drawMetricBox(20, lRow2Y, 'Water Press', dynamicWaterPress, 'bar');
+    drawMetricBox(20, lRow2Y, 'Water Press', dynamicWaterPress, pressUnit);
 
     // Box 4: Oil Press
-    drawMetricBox(190, lRow2Y, 'Oil Press', dynamicOilPress, 'bar');
+    drawMetricBox(190, lRow2Y, 'Oil Press', dynamicOilPress, pressUnit);
 
     // Bottom Clean Dark Placeholder Box (reserved space on official RSR display)
     ctx.fillStyle = '#08090d';
@@ -992,21 +1005,22 @@ export class PorscheRsrSteeringWheel {
       return;
     }
 
-    const speedInt = Math.round(Math.abs(telemetry.speedKmh));
+    const unitTag = getUnitSystem() === 'imperial' ? 10000 : 0;
+    const speedInt = Math.round(convertSpeed(Math.abs(telemetry.speedKmh)));
     const rpmInt = Math.round(telemetry.rpm / 40) * 40;
     const lapTimeInt = Math.round((telemetry.lapTimeSeconds || 0) * 10);
     const shiftFlash = telemetry.isShiftLightActive ?? false;
 
     if (
       gearChanged ||
-      speedInt !== this.lastRenderedSpeed ||
+      speedInt + unitTag !== this.lastRenderedSpeed ||
       rpmInt !== this.lastRenderedRpm ||
       lapTimeInt !== this.lastRenderedLapTime ||
       shiftFlash !== this.lastShiftFlash
     ) {
       this.lcdAccum = 0;
       this.lastRenderedGear = telemetry.gear;
-      this.lastRenderedSpeed = speedInt;
+      this.lastRenderedSpeed = speedInt + unitTag;
       this.lastRenderedRpm = rpmInt;
       this.lastRenderedLapTime = lapTimeInt;
       this.lastShiftFlash = shiftFlash;

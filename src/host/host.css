@@ -12287,3 +12287,14 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   background: radial-gradient(circle at 21.5px 50%, #101600 5px, transparent 6px), #d2ff00;
 }
 .race-rule-controls input:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+
+.settings-unit-group {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.setup-header-switches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

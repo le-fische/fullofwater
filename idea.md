@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2027-01-01 (Upstash Redis permanent persistence live, Top-20 rival ghost racing from Leaderboards; Monza barrier placement and rendering performance, pit lane, runoff and forest grounding, satellite-verified Monza barriers, kerbs, and 2024 runoff calibration; rain and tyre spray, twin beams in fog, dynamic headlight exposure and dense fog, 83-car NLS/N24/Le Mans expansion, 64-car `nls` grid on Nordschleife/24h & MP paddock, 48% loading fix)
+**Last updated:** 2027-01-01 (Universal Metric/Imperial unit toggle, Upstash Redis permanent persistence live, Top-20 rival ghost racing from Leaderboards; Monza barrier placement and rendering performance, pit lane, runoff and forest grounding, satellite-verified Monza barriers, kerbs, and 2024 runoff calibration; rain and tyre spray, twin beams in fog, dynamic headlight exposure and dense fog, 83-car NLS/N24/Le Mans expansion, 64-car `nls` grid on Nordschleife/24h & MP paddock, 48% loading fix)
 
 Previous entry dated 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
 
@@ -1991,6 +1991,8 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2027-01-01** — Added a universal **Metric (`KM/H`) / Imperial (`MPH`)** unit toggle (iRacing/ACC style) persisted in `localStorage` (`fullofwater_unit_system`) via `src/common/units.ts`. Switches speed (`mph`), distance (`mi`), elevation (`ft`), temperature (`°F`), and tyre/engine pressure (`psi`) across Settings, Car Setup (`KM/H | MPH` header switch, cold pressure `bar`↔`psi`, `VMAX`, gear speeds, `DF @ 250`/`DF @ 155`), HUD, Pit Lane limiter & penalties, 3D steering-wheel LCDs (RSR, LMDh, F1), Leaderboards, Main Menu, and Driver Profile while keeping engineering setup units (`mm`, `N/mm`, `kNm/rad`, `Nm`, `L`, `kg`, `PS`) in metric.
 
 - **2027-01-01** — Added **Race Ghost** support for any lap in each class's Top 20 directly from the Leaderboards modal: public `GET /api/ghost/entry` endpoint (Top-20 per-class gated, no userId/email exposed, Upstash-backed), `DriverManager.fetchEntryGhost()`, rival ghost wireframe silhouette & color coding in `GhostCarManager` (gold P1, electric violet P2–P20, cyan PB) that keeps local PB recording intact, a sticky-header `GHOST` column in `LeaderboardModal` (with `RACE` buttons launching solo Time Trial with the selected ghost preserved across `Backspace` restarts), and Upstash Redis (`fullofwater-redis`, Free `iad1`) connected in Vercel production.
 

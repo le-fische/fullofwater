@@ -1,5 +1,15 @@
 import { CarProfile, CarSetup } from '../../common/types';
 import {
+  downforceRefLabel,
+  formatSetupDelta,
+  formatSetupMetric,
+  formatSpeed,
+  getUnitSystem,
+  onUnitSystemChange,
+  setUnitSystem,
+  type UnitSystem,
+} from '../../common/units';
+import {
   BuiltInSetupPreset,
   BuiltInSetupPresetId,
   computeEffectiveGearRatios,
@@ -135,6 +145,12 @@ export class CarSetupModal {
     this.container.appendChild(this.modalEl);
 
     this.bindDialogEvents();
+    onUnitSystemChange(() => {
+      if (this.isModalOpen) {
+        this.render();
+        this.bindContentEvents();
+      }
+    });
   }
 
   public isOpen(): boolean {
@@ -231,8 +247,8 @@ export class CarSetupModal {
     switch (tab) {
       case 'tyres':
         return [
-          { key: 'tirePressureBarFront', label: 'FRONT COLD PSI', unit: 'bar', min: 1.40, max: 2.20, step: 0.01, decimals: 2 },
-          { key: 'tirePressureBarRear', label: 'REAR COLD PSI', unit: 'bar', min: 1.40, max: 2.20, step: 0.01, decimals: 2 },
+          { key: 'tirePressureBarFront', label: 'FRONT COLD PRESS.', unit: 'bar', min: 1.40, max: 2.20, step: 0.01, decimals: 2 },
+          { key: 'tirePressureBarRear', label: 'REAR COLD PRESS.', unit: 'bar', min: 1.40, max: 2.20, step: 0.01, decimals: 2 },
           { key: 'frontCamberDeg', label: 'FRONT CAMBER', unit: 'deg', min: -4.2, max: -0.8, step: 0.1, decimals: 1 },
           { key: 'rearCamberDeg', label: 'REAR CAMBER', unit: 'deg', min: -3.8, max: -0.5, step: 0.1, decimals: 1 },
           { key: 'frontToeDeg', label: 'FRONT TOE', unit: 'deg', min: -0.40, max: 0.40, step: 0.02, decimals: 2 },
@@ -344,23 +360,14 @@ export class CarSetupModal {
   }
 
   private formatMetricValue(spec: SliderSpec, value: number): string {
-    const scale = spec.displayScale ?? 1;
-    const dec = spec.decimals ?? 0;
-    const formatted = (value * scale).toFixed(dec);
-    if (spec.unit === 'bar') {
-      const psi = (value * 14.5038).toFixed(1);
-      return `${formatted} bar (${psi} psi)`;
-    }
-    return `${formatted} ${spec.unit}`;
+    return formatSetupMetric(spec.unit, value, spec.displayScale ?? 1, spec.decimals ?? 0);
   }
 
   private formatCompareDelta(spec: SliderSpec, draftVal: number, baseVal: number): string {
     if (!this.compareEnabled) return '';
     const diff = draftVal - baseVal;
     if (Math.abs(diff) < spec.step * 0.25) return '';
-    const scale = spec.displayScale ?? 1;
-    const dec = spec.decimals ?? 0;
-    const signed = `${diff > 0 ? '+' : ''}${(diff * scale).toFixed(dec)}`;
+    const signed = formatSetupDelta(spec.unit, diff, spec.displayScale ?? 1, spec.decimals ?? 0);
     return `<span class="setup-delta-pill">${signed} vs STOCK</span>`;
   }
 
@@ -419,7 +426,7 @@ export class CarSetupModal {
             </div>
             <p class="setup-preset-desc">${escapeHtml(preset.summary)}</p>
             <div class="setup-preset-stats">
-              <span>VMAX <b>${m.estimatedTopSpeedKmh}</b> km/h</span>
+              <span>VMAX <b>${formatSpeed(m.estimatedTopSpeedKmh, 0)}</b></span>
               <span>DF <b>${m.downforceAt250Kg}</b> kg</span>
               <span>BAL <b>${m.aeroBalanceFrontPct}%</b></span>
             </div>
@@ -440,7 +447,7 @@ export class CarSetupModal {
                   <button class="setup-saved-apply" type="button" data-apply-saved-id="${escapeHtml(preset.id)}">
                     <div class="setup-saved-main">
                       <strong>${escapeHtml(preset.name)}</strong>
-                      <small>ANY CIRCUIT &bull; VMAX ${m.estimatedTopSpeedKmh} km/h &bull; WING ${preset.setup.rearWingAngleDeg.toFixed(1)}&deg; &bull; GEAR ${preset.setup.gearRatioSet.toUpperCase()}</small>
+                      <small>ANY CIRCUIT &bull; VMAX ${formatSpeed(m.estimatedTopSpeedKmh, 0)} &bull; WING ${preset.setup.rearWingAngleDeg.toFixed(1)}&deg; &bull; GEAR ${preset.setup.gearRatioSet.toUpperCase()}</small>
                     </div>
                     <span class="setup-saved-pill">${isActive ? 'ACTIVE' : 'LOAD'}</span>
                   </button>
@@ -614,7 +621,7 @@ export class CarSetupModal {
             ${
               hasCustomGears
                 ? '<button id="setup-reset-gears-btn" class="setup-mini-reset-btn" type="button">RESET TO SPREAD</button>'
-                : `<span class="setup-section-note">TOP GEAR: ${gearSpeeds[gearSpeeds.length - 1]} km/h</span>`
+                : `<span class="setup-section-note">TOP GEAR: ${formatSpeed(gearSpeeds[gearSpeeds.length - 1], 0)}</span>`
             }
           </div>
           <div class="setup-gear-ratio-grid">
@@ -624,7 +631,7 @@ export class CarSetupModal {
               <div class="setup-gear-cell">
                 <div class="setup-gear-cell-head">
                   <strong>G${idx + 1}</strong>
-                  <span>${gearSpeeds[idx]} km/h</span>
+                  <span>${formatSpeed(gearSpeeds[idx], 0)}</span>
                 </div>
                 <div class="setup-gear-cell-controls">
                   <button type="button" class="setup-gear-step" data-gear-step="${idx}" data-gear-delta="-0.02" aria-label="Taller gear ${idx + 1}">&minus;</button>
@@ -704,9 +711,15 @@ export class CarSetupModal {
             </div>
           </div>
 
-          <div class="setup-mode-switch" role="group" aria-label="Setup complexity">
-            <button type="button" class="setup-mode-btn ${this.mode === 'simple' ? 'is-active' : ''}" data-setup-mode="simple">SIMPLE</button>
-            <button type="button" class="setup-mode-btn ${this.mode === 'advanced' ? 'is-active' : ''}" data-setup-mode="advanced">ADVANCED</button>
+          <div class="setup-header-switches">
+            <div class="setup-mode-switch" role="group" aria-label="Setup complexity">
+              <button type="button" class="setup-mode-btn ${this.mode === 'simple' ? 'is-active' : ''}" data-setup-mode="simple">SIMPLE</button>
+              <button type="button" class="setup-mode-btn ${this.mode === 'advanced' ? 'is-active' : ''}" data-setup-mode="advanced">ADVANCED</button>
+            </div>
+            <div class="setup-mode-switch" role="radiogroup" aria-label="Measurement units">
+              <button type="button" class="setup-mode-btn ${getUnitSystem() === 'metric' ? 'is-active' : ''}" data-setup-unit="metric" role="radio" aria-checked="${getUnitSystem() === 'metric' ? 'true' : 'false'}">KM/H</button>
+              <button type="button" class="setup-mode-btn ${getUnitSystem() === 'imperial' ? 'is-active' : ''}" data-setup-unit="imperial" role="radio" aria-checked="${getUnitSystem() === 'imperial' ? 'true' : 'false'}">MPH</button>
+            </div>
           </div>
 
           <button id="setup-close-btn" class="setup-close-btn" type="button" aria-label="Close setup garage">&times;</button>
@@ -716,8 +729,8 @@ export class CarSetupModal {
           <div class="setup-tel-metrics">
             <div class="setup-tel-cell"><span>AERO BAL</span><strong id="tel-aero-bal">${metrics.aeroBalanceFrontPct}% F</strong></div>
             <div class="setup-tel-cell"><span>RAKE</span><strong id="tel-rake">${metrics.rakeMm} mm</strong></div>
-            <div class="setup-tel-cell"><span>EST. VMAX</span><strong id="tel-vmax">${metrics.estimatedTopSpeedKmh} km/h</strong></div>
-            <div class="setup-tel-cell"><span>DF @ 250</span><strong id="tel-df">${metrics.downforceAt250Kg} kg</strong></div>
+            <div class="setup-tel-cell"><span>EST. VMAX</span><strong id="tel-vmax">${formatSpeed(metrics.estimatedTopSpeedKmh, 0)}</strong></div>
+            <div class="setup-tel-cell"><span id="tel-df-label">${downforceRefLabel()}</span><strong id="tel-df">${metrics.downforceAt250Kg} kg</strong></div>
             <div class="setup-tel-cell"><span>FUEL MASS</span><strong id="tel-fuel">${metrics.fuelMassKg} kg</strong></div>
           </div>
           <div class="setup-radar-bars">
@@ -773,7 +786,8 @@ export class CarSetupModal {
     };
     setTxt('tel-aero-bal', `${metrics.aeroBalanceFrontPct}% F`);
     setTxt('tel-rake', `${metrics.rakeMm} mm`);
-    setTxt('tel-vmax', `${metrics.estimatedTopSpeedKmh} km/h`);
+    setTxt('tel-vmax', formatSpeed(metrics.estimatedTopSpeedKmh, 0));
+    setTxt('tel-df-label', downforceRefLabel());
     setTxt('tel-df', `${metrics.downforceAt250Kg} kg`);
     setTxt('tel-fuel', `${metrics.fuelMassKg} kg`);
 
@@ -811,6 +825,18 @@ export class CarSetupModal {
         const nextMode = btn.dataset.setupMode as SetupModeView | undefined;
         if (nextMode && nextMode !== this.mode) {
           this.mode = nextMode;
+          this.render();
+          this.bindContentEvents();
+        }
+      });
+    });
+
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-setup-unit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextUnit = btn.dataset.setupUnit as UnitSystem | undefined;
+        if (!nextUnit) return;
+        setUnitSystem(nextUnit);
+        if (this.isModalOpen) {
           this.render();
           this.bindContentEvents();
         }

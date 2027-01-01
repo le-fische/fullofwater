@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { VehicleTelemetry } from '../../../common/types';
+import { convertSpeed, getUnitSystem, speedUnitLabel } from '../../../common/units';
 
 function createCarbonWeaveTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -413,7 +414,7 @@ export class LmdhEnduranceSteeringWheel {
     ctx.fillText(String(state.speed), 38, 232);
     ctx.fillStyle = '#94a3b8';
     ctx.font = 'bold 34px sans-serif';
-    ctx.fillText('KM/H', 44, 312);
+    ctx.fillText(speedUnitLabel(true), 44, 312);
     ctx.fillStyle = '#38bdf8';
     ctx.font = 'bold 48px monospace';
     ctx.fillText(`${state.rpm} RPM`, 44, 382);
@@ -487,7 +488,8 @@ export class LmdhEnduranceSteeringWheel {
       return;
     }
 
-    const speed = Math.round(Math.abs(telemetry.speedKmh));
+    const unitSys = getUnitSystem();
+    const speed = Math.round(convertSpeed(Math.abs(telemetry.speedKmh)));
     const socPct = Math.round((telemetry.ersBatterySoc ?? 1) * 100);
     const deployKw = Math.round(telemetry.ersDeployKw ?? 0);
     const harvestKw = Math.round(telemetry.ersHarvestKw ?? 0);
@@ -496,7 +498,7 @@ export class LmdhEnduranceSteeringWheel {
     const tArr = telemetry.tireHealthPercent ?? [100, 100, 100, 100];
     const tyrePct = Math.round((tArr[0] + tArr[1] + tArr[2] + tArr[3]) * 0.25);
 
-    const key = `${telemetry.gear}|${speed}|${Math.round(rpm / 100)}|${socPct}|${deployKw}|${harvestKw}|${mode}|${boostActive ? 1 : 0}|${tyrePct}`;
+    const key = `${unitSys}|${telemetry.gear}|${speed}|${Math.round(rpm / 100)}|${socPct}|${deployKw}|${harvestKw}|${mode}|${boostActive ? 1 : 0}|${tyrePct}`;
     if (gearChanged || key !== this.lastDrawKey) {
       this.lcdAccum = 0;
       this.lastGear = telemetry.gear;

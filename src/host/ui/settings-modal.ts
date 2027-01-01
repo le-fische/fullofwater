@@ -1,5 +1,11 @@
 import { EngineAudioSynth } from '../audio/engine-synth';
 import {
+  getUnitSystem,
+  onUnitSystemChange,
+  setUnitSystem,
+  type UnitSystem,
+} from '../../common/units';
+import {
   GraphicsQualityPreset,
   GraphicsSettings,
   GraphicsSettingsManager,
@@ -116,6 +122,9 @@ export class SettingsModal {
     this.container.appendChild(this.modalEl);
 
     this.bindDialogEvents();
+    onUnitSystemChange(() => {
+      if (this.isModalOpen) this.updateUnitsUI();
+    });
     this.render();
   }
 
@@ -348,6 +357,32 @@ export class SettingsModal {
                     type="button"
                     aria-pressed="${gfx.useNativePixelRatio ? 'true' : 'false'}"
                   >${gfx.useNativePixelRatio ? 'NATIVE' : 'CAPPED'}</button>
+                </div>
+                <div class="settings-onboard-row">
+                  <div>
+                    <span class="settings-card-title">MEASUREMENT UNITS</span>
+                    <span class="settings-card-desc">Speed, distance, elevation, temp &amp; tyre pressure (setup geometry stays metric)</span>
+                  </div>
+                  <div class="settings-unit-group" role="radiogroup" aria-label="Measurement units">
+                    <button
+                      id="settings-unit-metric"
+                      class="settings-toggle-btn ${getUnitSystem() === 'metric' ? 'is-active' : ''}"
+                      type="button"
+                      role="radio"
+                      aria-checked="${getUnitSystem() === 'metric' ? 'true' : 'false'}"
+                      aria-pressed="${getUnitSystem() === 'metric' ? 'true' : 'false'}"
+                      data-unit-system="metric"
+                    >KM/H</button>
+                    <button
+                      id="settings-unit-imperial"
+                      class="settings-toggle-btn ${getUnitSystem() === 'imperial' ? 'is-active' : ''}"
+                      type="button"
+                      role="radio"
+                      aria-checked="${getUnitSystem() === 'imperial' ? 'true' : 'false'}"
+                      aria-pressed="${getUnitSystem() === 'imperial' ? 'true' : 'false'}"
+                      data-unit-system="imperial"
+                    >MPH</button>
+                  </div>
                 </div>
                 <div class="settings-onboard-row">
                   <div>
@@ -668,6 +703,15 @@ export class SettingsModal {
       this.onGraphicsChange?.(updated);
     });
 
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-unit-system]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.unitSystem as UnitSystem | undefined;
+        if (!next) return;
+        setUnitSystem(next);
+        this.updateUnitsUI();
+      });
+    });
+
     const nativeDprBtn = this.modalEl.querySelector('#settings-native-dpr-btn') as HTMLButtonElement | null;
     nativeDprBtn?.addEventListener('click', () => {
       const nextNative = !this.graphicsSettings.getSettings().useNativePixelRatio;
@@ -805,6 +849,16 @@ export class SettingsModal {
     if (leaveBtn) leaveBtn.textContent = 'LEAVE SESSION';
   }
 
+  private updateUnitsUI(): void {
+    const active = getUnitSystem();
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-unit-system]').forEach((btn) => {
+      const isActive = btn.dataset.unitSystem === active;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+  }
+
   private updateGraphicsUI(): void {
     const gfx = this.graphicsSettings.getSettings();
     const profile = QUALITY_PRESET_PROFILES[gfx.qualityPreset];
@@ -833,6 +887,15 @@ export class SettingsModal {
       cleanBtn.classList.toggle('is-active', gfx.cleanOnboardMode);
       cleanBtn.setAttribute('aria-pressed', gfx.cleanOnboardMode ? 'true' : 'false');
     }
+    this.modalEl.querySelectorAll<HTMLButtonElement>('[data-unit-system]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.unitSystem as UnitSystem | undefined;
+        if (!next) return;
+        setUnitSystem(next);
+        this.updateUnitsUI();
+      });
+    });
+
     const nativeDprBtn = this.modalEl.querySelector('#settings-native-dpr-btn') as HTMLButtonElement | null;
     if (nativeDprBtn) {
       nativeDprBtn.textContent = gfx.useNativePixelRatio ? 'NATIVE' : 'CAPPED';

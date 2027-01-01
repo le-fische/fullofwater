@@ -11,6 +11,12 @@ import { getTrackContent, getVisibleTrackContent, isDevOnlyTrack } from '../../c
 import { DriverManager } from '../auth/driver-manager';
 import { getCountryOption } from '../../common/auth/countries';
 import { renderCountryFlagSvg, renderInputIconSvg, renderNeonTrackSvg } from './menu-icons';
+import {
+  formatElevationText,
+  formatSpeed,
+  formatTrackLengthText,
+  onUnitSystemChange,
+} from '../../common/units';
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -75,6 +81,12 @@ export class LeaderboardModal {
     this.container.appendChild(this.modalEl);
 
     this.render();
+    onUnitSystemChange(() => {
+      if (this.isOpen) {
+        this.renderTrackHero();
+        void this.refresh();
+      }
+    });
   }
 
   private isDeveloperUser(): boolean {
@@ -144,7 +156,7 @@ export class LeaderboardModal {
         <div class="lb-hero-specs">
           <span>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
-            ${escapeHtml(track.length.toUpperCase())}
+            ${escapeHtml(formatTrackLengthText(track.length).toUpperCase())}
           </span>
           <span>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
@@ -152,7 +164,7 @@ export class LeaderboardModal {
           </span>
           <span>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg>
-            ${escapeHtml(track.elevation.toUpperCase())}
+            ${escapeHtml(formatElevationText(track.elevation).toUpperCase())}
           </span>
         </div>
       </div>
@@ -471,8 +483,8 @@ export class LeaderboardModal {
         <td class="lb-input-col">${inputIcon}</td>
         <td class="lb-time-col"><strong>${escapeHtml(entry.lapTimeFormatted)}</strong></td>
         <td class="lb-delta-col">${deltaFormatted}</td>
-        <td class="lb-speed-col">${entry.topSpeedKmh ? entry.topSpeedKmh.toFixed(1) + ' km/h' : '—'}</td>
-        <td class="lb-speed-col lb-avg-speed-col">${avgSpeedKmh !== null ? avgSpeedKmh.toFixed(1) + ' km/h' : '—'}</td>
+        <td class="lb-speed-col">${entry.topSpeedKmh ? formatSpeed(entry.topSpeedKmh, 1) : '—'}</td>
+        <td class="lb-speed-col lb-avg-speed-col">${avgSpeedKmh !== null ? formatSpeed(avgSpeedKmh, 1) : '—'}</td>
         <td class="lb-ghost-col">${ghostCell}</td>
       `;
 

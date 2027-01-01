@@ -2,6 +2,26 @@ import * as THREE from 'three';
 import { spaLineFraction } from '../gameplay/spa-ai';
 import { isNurburgringCircuit, nurburgringLineFraction } from '../gameplay/nurburgring-ai';
 
+// Approximate rubber deposits in metres along Monza. Positive offsets
+// are driver-left. These control shading only, never steering or grip.
+const monzaWear: [number,number][] = [
+  [0,.48],[490,.85],[580,.83],[625,-.94],[660,.91],[730,-.8],
+  [875,.6],[1110,-.66],[1480,-.2],[1760,-.9],[1840,.94],[1885,-.9],
+  [1950,.8],[2160,.86],[2260,-.85],[2390,.83],[2520,.8],[2580,-.96],
+  [2650,.88],[3000,.1],[3500,-.82],[3595,-.91],[3650,.95],[3750,-.9],
+  [3835,.94],[3930,-.78],[4350,.1],[4740,.9],[4860,-.9],[4960,-.78],
+  [5150,.58],[5280,.83],[5550,.48],[5800,.48],
+];
+function monzaWearFraction(d:number) {
+  for(let i=1;i<monzaWear.length;i++) {
+    const [end,to]=monzaWear[i];
+    if(d>end) continue;
+    const [start,from]=monzaWear[i-1];
+    return THREE.MathUtils.lerp(from,to,THREE.MathUtils.smoothstep(d,start,end));
+  }
+  return monzaWear[0][1];
+}
+
 // Bake once into the 32-column road ribbon. World-space coordinates keep the
 // canopy shading stable when LOD changes or the mirror skips nearby foliage.
 export function bakeSpaSurface(
@@ -41,7 +61,7 @@ export function bakeSpaSurface(
     }
     const half=left.fromBufferAttribute(position,row+11).distanceTo(right.fromBufferAttribute(position,row+20))*.5;
     const dist = Math.max(0, d) % length;
-    const lineFrac = isNurb ? nurburgringLineFraction(circuitId, dist, length) : spaLineFraction(dist, length);
+    const lineFrac = circuitId === 'monza' ? monzaWearFraction(dist) : isNurb ? nurburgringLineFraction(circuitId, dist, length) : spaLineFraction(dist, length);
     const line=lineFrac*Math.max(0,half-1.2);
     for(let j=0;j<32;j++) {
       const i=row+j;

@@ -97,6 +97,7 @@ export interface GridCar {
   mistakeAt?: number;
   recoveryUntil?: number;
   qualiPhase?: QualiPhase;
+  invalidLap?: boolean;
   inGarage?: boolean;
   releaseAtSec?: number;
   qualiPushTarget?: number;
@@ -314,6 +315,7 @@ export class CompetitionField {
         carNumber:c.number,liveryIndex:0});
       e.division=c.entry?.division;
       e.damageCode=c.condition.pack();
+      e.isLapValid = !isQuali || !c.invalidLap;
       e.penaltySeconds=isQuali ? 0 : c.condition.seconds;
       const inPitNow = !!(c.pit || c.remotePit || c.inGarage || c.qualiPhase === 'parked' || c.qualiPhase === 'garage');
       e.inPits = inPitNow;
@@ -794,7 +796,8 @@ export class CompetitionField {
       if (car.travel >= car.startGap + (car.completed+1)*length && car.finish===null) {
         car.completed++;
         car.lastLap = this.elapsed-car.lapStart;
-        car.bestLap = Math.min(car.lastLap,car.bestLap ?? Infinity);
+        if (!car.invalidLap) car.bestLap = Math.min(car.lastLap,car.bestLap ?? Infinity);
+        car.invalidLap = false;
         car.lapStart = this.elapsed;
         if (car.completed >= this.laps) car.finish = this.elapsed;
         else if (!car.pit) this.setDriver(car);
@@ -951,6 +954,7 @@ export class CompetitionField {
         }
       }
       if (route && car.pit) {
+        if (car.condition.limits.reviewing) car.condition.limits.reset();
         const visit=car.pit;
         const served=visit.served;
         if(this.flagStatus!==RaceFlagStatus.RED) route.step(car,visit,this.cars,dt,wetness,player,peers);
@@ -1043,8 +1047,20 @@ export class CompetitionField {
         for(const other of activeCars) if(other.finish===null)
           damage.checkPass(other.id,gap(other.distanceM),other.speedKmh);
       }
-      if (!isQuali && damage.penaltiesEnabled && this.grid?.limits)
-        damage.limits.tick(dt,Math.abs(car.offset)-profile.width/2,car.speedKmh<35);
+      const outside = Math.abs(car.offset) > profile.width / 2 + 1;
+      if (outside) car.invalidLap = true;
+      const limits = damage.limits;
+      if (!isQuali && damage.penaltiesEnabled && this.grid?.limits !== false && car.finish === null &&
+          (outside || limits.reviewing)) {
+        const distance = car.completed * length + car.distanceM;
+        if (Math.abs(playerOffset) < 7) limits.observe('player',playerLaps*length+playerM-distance,playerKmh);
+        for (const peer of peers) if (peer.peerId)
+          limits.observe(peer.peerId,(peer.completed ?? 0)*length+peer.distanceM-distance,peer.speedKmh);
+        for (const other of this.cars) if (other !== car && other.finish === null &&
+            !other.inGarage && !other.pit && !other.remotePit)
+          limits.observe(other.id,other.completed*length+other.distanceM-distance,other.speedKmh);
+        limits.tick(dt,outside,car.distanceM,line);
+      }
       const isF1 = line.category === 'f1';
       const isHyper = line.vehicleClass === 'Hypercar' || line.vehicleClass === 'GTP';
       const isLmp2 = line.vehicleClass === 'LMP2';
@@ -1223,6 +1239,7 @@ export class CompetitionField {
         const crossedSf = prevDist > length - 500 && car.distanceM < 500;
         if (crossedSf) {
           if (car.qualiPhase === 'outlap') {
+            car.invalidLap = false;
             car.qualiPhase = this.qualiChequered ? 'inlap' : 'push';
             car.lapStart = this.elapsed;
             car.stint.mode = 'attack';
@@ -1230,9 +1247,10 @@ export class CompetitionField {
             car.stint.temp = 90;
           } else if (car.qualiPhase === 'push') {
             car.lastLap = this.elapsed - car.lapStart;
-            if (car.lastLap > 10) {
+            if (!car.invalidLap && car.lastLap > 10) {
               car.bestLap = Math.min(car.lastLap, car.bestLap ?? Infinity);
             }
+            car.invalidLap = false;
             car.completed++;
             car.pushLapsDone = (car.pushLapsDone ?? 0) + 1;
             car.lapStart = this.elapsed;

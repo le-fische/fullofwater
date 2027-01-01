@@ -244,7 +244,7 @@ export class MainMenu {
       ${endurance ? ' Bronze / Silver / Gold / Platinum ratings. Driver changes use whole laps.' : ''}</p>
       <div class="grid-rules">
       <label><input type="checkbox" id="ai-contact" ${grid.contact?'checked':''}> Car-to-car contact</label>
-      <label><input type="checkbox" id="ai-limits" ${grid.limits && this.raceRules.penaltiesEnabled?'checked':''} ${this.raceRules.penaltiesEnabled?'':'disabled'}> Track limits · ${this.raceRules.penaltiesEnabled ? '3 strikes, +5s race time' : 'penalties off'}</label>
+      <label><input type="checkbox" id="ai-limits" ${grid.limits && this.raceRules.penaltiesEnabled?'checked':''} ${this.raceRules.penaltiesEnabled?'':'disabled'}> Track limits · ${this.raceRules.penaltiesEnabled ? '+5s for keeping a gain or pass' : 'penalties off'}</label>
       ${endurance?`<label class="ai-swap"><input type="checkbox" id="ai-swap" ${grid.rotate?'checked':''} ${this.selectedLapCount<3?'disabled':''}> Rotate AI drivers · 3+ laps</label>`:''}
       </div><table><thead><tr><th>Grid</th><th>Class</th><th>Team</th><th>Drivers in order</th><th>${historical?'Session':'Class gap'}</th></tr></thead><tbody>
       ${grid.entries.map((e,i)=>{

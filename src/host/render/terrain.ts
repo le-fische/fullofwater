@@ -1,6 +1,6 @@
 import { addWaterDetail, HarborReflection } from './water';
 import { compactStaticGeometry } from './compact-geometry';
-import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import { usesDetailedSurface } from '../gameplay/nurburgring-ai';
 import * as THREE from 'three';
 import { getSharedArdennesResources, getSharedSpruceResources } from '../streaming/forest-foliage';
 import { applyEifelAtmosphericFog } from './atmospheric-fog';
@@ -54,7 +54,9 @@ export class CircuitTerrain {
   private sculptedHeights = new Float32Array(0);
   private demMeta = { x0: 0, z0: 0, step: 25, nx: 0, nz: 0 };
   private totalMountainTrees = 0;
+  private readonly horizonSegments = 96;
   private horizonRadiusM = 0;
+  private useTriangleHeights = false;
   private forestLodSummary = { lod0: 0, lod1: 0, lod2: 0, speciesCount: 1 };
 
   constructor(scene?: THREE.Scene, options: CircuitTerrainOptions = {}) {
@@ -68,6 +70,7 @@ export class CircuitTerrain {
     const config = options.config ?? getCircuitRuntimeConfig(circuitId);
     const trackPointSets = options.trackPointSets ?? [];
 
+    this.useTriangleHeights = circuitId === 'monza';
     const result = this.buildTerrainMesh(circuitId, dem, trackPointSets, config, options.features);
     this.mesh = result.mesh;
     this.geometry = result.geometry;
@@ -122,6 +125,11 @@ export class CircuitTerrain {
     const h10 = this.sculptedHeights[i00 + 1];
     const h01 = this.sculptedHeights[i00 + nx];
     const h11 = this.sculptedHeights[i00 + nx + 1];
+    // Use the same b-c diagonal as the terrain index buffer. Bilinear
+    // interpolation can put the root above a sloping triangular face.
+    if (this.useTriangleHeights) return fx+fz<=1
+      ? h00+(h10-h00)*fx+(h01-h00)*fz
+      : h11+(h01-h11)*(1-fx)+(h10-h11)*(1-fz);
     return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
   }
 
@@ -295,7 +303,7 @@ export class CircuitTerrain {
             // At Spa the 25 m DEM cell can contain both the bottom and the
             // climb out of Eau Rouge. Avoid flattening the uphill vertices
             // to the downhill elevation while retaining the local road cap.
-            const allowance = isSpaSpecCircuit(circuitId) && (nearestIdx === -2 || inPitCorridor)
+            const allowance = usesDetailedSurface(circuitId) && (nearestIdx === -2 || inPitCorridor)
               ? Math.min(0.9, Math.max(0, nearestY - minCellY) * 0.45) : 0;
             ceilingY[idx] = Math.min(ceilingY[idx], minCellY - ceilDep + allowance);
             wy = Math.min(wy, ceilingY[idx]);
@@ -342,7 +350,7 @@ export class CircuitTerrain {
 
     // Limit the slope at the edge of the Spa cut. Two directional sweeps
     // only lower high neighbours, so the road clearance ceiling still holds.
-    if (isSpaSpecCircuit(circuitId)) {
+    if (usesDetailedSurface(circuitId)) {
       const h = this.sculptedHeights;
       const rise = step * 0.7;
       for (let i = 0; i < totalVerts; i++) {
@@ -482,7 +490,7 @@ export class CircuitTerrain {
           b = THREE.MathUtils.lerp(b, rock[2], rockBlend);
         }
 
-        if (isSpaSpecCircuit(circuitId)) {
+        if (usesDetailedSurface(circuitId)) {
           // Broad patches of cooler woods and sunlit straw in open meadows.
           const meadow=.5+.25*Math.sin(ix*.31+iz*.18)+.25*Math.cos(iz*.27-ix*.13);
           r*=.85+.46*meadow;
@@ -567,7 +575,7 @@ float tNoiseCoarse = eifelValueNoise( vTerrainWorldPos.xz * 0.045 );
 float tNoiseFine = eifelValueNoise( vTerrainWorldPos.xz * 0.22 );
 float organicGrain = 0.84 + 0.30 * ( tNoiseCoarse * 0.65 + tNoiseFine * 0.35 );
 diffuseColor.rgb *= organicGrain;
-${isSpaSpecCircuit(circuitId) ? `
+${usesDetailedSurface(circuitId) ? `
 float swath = sin(dot(vTerrainWorldPos.xz,vec2(.49,.34)) + 2.2*tNoiseCoarse);
 float grassLight = .91+.18*tNoiseFine+.048*swath;
 diffuseColor.rgb *= mix(vec3(.76,.84,.94),vec3(1.29,1.12,.86),tNoiseCoarse)*grassLight;` : ''}
@@ -676,7 +684,7 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
     const fallbackBaseY = isMonza ? 182.0 : isRbr ? 682.0 : 415.0;
 
     const TARGET_RADIUS_M = 5500;
-    const ANGULAR_SEGS = 96;
+    const ANGULAR_SEGS = this.horizonSegments;
     const RADIAL_RINGS = 14;
     const vertsPerRing = ANGULAR_SEGS;
     const positions = new Float32Array((RADIAL_RINGS + 1) * vertsPerRing * 3);
@@ -764,7 +772,8 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
         const i10 = r * vertsPerRing + aNext;
         const i01 = (r + 1) * vertsPerRing + a;
         const i11 = (r + 1) * vertsPerRing + aNext;
-        indices.push(i00, i01, i10, i10, i01, i11);
+        if (isMonza) indices.push(i00, i10, i01, i10, i11, i01);
+        else indices.push(i00, i01, i10, i10, i01, i11);
       }
     }
 
@@ -1110,6 +1119,9 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
             : 'Spa_Ardennes_Forest_LOD2_Horizon';
       distMesh.userData.lodTier = 2;
       distMesh.frustumCulled = true;
+      // Plant directly on the Monza horizon triangles. The Ardennes
+      // elevation formula can place a whole forest 200 m above the park.
+      const horizon = circuitId === 'monza' ? this.horizonMeshes[0]?.geometry : undefined;
       const rimR = Math.max(worldSpanX, worldSpanZ) * 0.52;
       for (let i = 0; i < DIST_COUNT; i++) {
         const a = (i / DIST_COUNT) * Math.PI * 2 + Math.sin(i * 3.7) * 0.08;
@@ -1123,7 +1135,17 @@ diffuseColor.rgb = mix( diffuseColor.rgb, slateTint, slateFactor * 0.78 );`
           18.0;
         const ty = Math.max(365.0, Math.min(525.0, 422.0 + hill));
         const sc = 1.45 + (i % 4) * 0.25;
-        dummy.position.set(tx, ty - 2.0, tz);
+        if (horizon?.index) {
+          const vertices = horizon.getAttribute('position');
+          // Sample the inner four ring bands in a repeatable scattered pattern.
+          const face = ((i * 317) % (this.horizonSegments * 2 * 4)) * 3;
+          const ia=horizon.index.getX(face), ib=horizon.index.getX(face+1), ic=horizon.index.getX(face+2);
+          const u=.12+.55*((i*.618)%1), v=(1-u)*(.15+.7*((i*.414)%1));
+          dummy.position.fromBufferAttribute(vertices,ia).multiplyScalar(1-u-v)
+            .addScaledVector(new THREE.Vector3().fromBufferAttribute(vertices,ib),u)
+            .addScaledVector(new THREE.Vector3().fromBufferAttribute(vertices,ic),v);
+          dummy.position.y-=1.5;
+        } else dummy.position.set(tx, ty - 2.0, tz);
         dummy.rotation.set(0, a, 0);
         dummy.scale.set(sc * 1.1, sc, sc * 1.1);
         dummy.updateMatrix();

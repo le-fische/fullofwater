@@ -45,6 +45,8 @@ export class GhostCarManager {
   private isEnabled = true;
   private currentTrackId = 'nordschleife';
   private vehicleId = 'porsche_911_rsr_19_992';
+  private silhouetteVehicleId = 'porsche_911_rsr_19_992';
+  private externalGhostActive = false;
 
   private ghostMaterials: THREE.Material[] = [];
   private ghostGeometries: THREE.BufferGeometry[] = [];
@@ -65,6 +67,7 @@ export class GhostCarManager {
   constructor(scene?: THREE.Scene, trackId = 'nordschleife', vehicleId = 'porsche_911_rsr_19_992') {
     this.currentTrackId = trackId;
     this.vehicleId = VehicleRegistry.getVehicle(vehicleId).id;
+    this.silhouetteVehicleId = this.vehicleId;
     this.meshGroup.name = 'Local_Ghost_Car_Rig';
     this.meshGroup.visible = false;
     this.buildGhostCarMesh();
@@ -195,26 +198,61 @@ export class GhostCarManager {
     const resolved = VehicleRegistry.getVehicle(vehicleId).id;
     if (this.vehicleId === resolved) return;
     this.vehicleId = resolved;
+    this.silhouetteVehicleId = resolved;
+    this.externalGhostActive = false;
+    this.applyGhostColorScheme('pb');
     this.currentRecording = [];
     this.bestLapRecording = [];
     this.bestLapDurationMs = null;
     this.lastRecordTimeMs = -1000;
     this.meshGroup.visible = false;
-    this.upgradeToVehicleWireframe();
+    this.upgradeToVehicleWireframe(resolved);
     this.loadFromStorage(this.currentTrackId);
   }
 
-  private upgradeToVehicleWireframe(): void {
-    const cached = getCachedVehicleTemplate(this.vehicleId);
+  private applyGhostColorScheme(mode: 'pb' | 'wr' | 'rival'): void {
+    if (mode === 'wr') {
+      this.wireLineMaterial.color.setHex(0xfbbf24);
+      this.holoFillMaterial.color.setHex(0xf59e0b);
+      this.holoFillMaterial.emissive.setHex(0xb45309);
+      this.holoFillMaterial.opacity = 0.42;
+      if (this.ghostMaterials[1] instanceof THREE.MeshBasicMaterial) {
+        this.ghostMaterials[1].color.setHex(0xfde047);
+      }
+      return;
+    }
+    if (mode === 'rival') {
+      this.wireLineMaterial.color.setHex(0xc084fc);
+      this.holoFillMaterial.color.setHex(0xa855f7);
+      this.holoFillMaterial.emissive.setHex(0x7e22ce);
+      this.holoFillMaterial.opacity = 0.38;
+      if (this.ghostMaterials[1] instanceof THREE.MeshBasicMaterial) {
+        this.ghostMaterials[1].color.setHex(0xd8b4fe);
+      }
+      return;
+    }
+    this.wireLineMaterial.color.setHex(0x7dd3fc);
+    this.holoFillMaterial.color.setHex(0x38bdf8);
+    this.holoFillMaterial.emissive.setHex(0x0284c7);
+    this.holoFillMaterial.opacity = 0.24;
+    if (this.ghostMaterials[1] instanceof THREE.MeshBasicMaterial) {
+      this.ghostMaterials[1].color.setHex(0x7dd3fc);
+    }
+  }
+
+  private upgradeToVehicleWireframe(targetVehicleId = this.silhouetteVehicleId): void {
+    const cached = getCachedVehicleTemplate(targetVehicleId);
     if (cached) {
-      this.applyVehicleTemplateToGhost(cached);
+      this.applyVehicleTemplateToGhost(cached, targetVehicleId);
       return;
     }
     if (typeof window === 'undefined') return;
-    const requestedVehicleId = this.vehicleId;
+    const requestedVehicleId = targetVehicleId;
     loadVehicleTemplate(requestedVehicleId)
       .then((template) => {
-        if (this.vehicleId === requestedVehicleId) this.applyVehicleTemplateToGhost(template);
+        if (this.silhouetteVehicleId === requestedVehicleId) {
+          this.applyVehicleTemplateToGhost(template, requestedVehicleId);
+        }
       })
       .catch(() => {
         // Keep primitive wireframe only if GLB fails to load
@@ -229,10 +267,13 @@ export class GhostCarManager {
     this.applyVehicleTemplateToGhost(template);
   }
 
-  public applyVehicleTemplateToGhost(template: THREE.Group): void {
+  public applyVehicleTemplateToGhost(
+    template: THREE.Group,
+    targetVehicleId = this.silhouetteVehicleId
+  ): void {
     const { wireframeGroup, fillGroup } = buildVehicleWireframeGroup(
       template,
-      VehicleRegistry.getVehicle(this.vehicleId),
+      VehicleRegistry.getVehicle(targetVehicleId),
       this.wireLineMaterial,
       this.holoFillMaterial,
       28
@@ -276,11 +317,15 @@ export class GhostCarManager {
 
   public setTrackId(trackId: string): void {
     this.currentTrackId = trackId;
+    this.externalGhostActive = false;
+    this.silhouetteVehicleId = this.vehicleId;
+    this.applyGhostColorScheme('pb');
     this.currentRecording = [];
     this.bestLapRecording = [];
     this.bestLapDurationMs = null;
     this.lastRecordTimeMs = -1000;
     this.meshGroup.visible = false;
+    this.upgradeToVehicleWireframe(this.vehicleId);
     this.loadFromStorage(trackId);
   }
 
@@ -392,6 +437,30 @@ export class GhostCarManager {
       return false;
     }
 
+    if (this.externalGhostActive) {
+      // Keep the rival/WR ghost active while still updating the player's own PB in localStorage
+      const expectedVersion = getExpectedTerrainVersion(this.currentTrackId);
+      let storedBestMs: number | null = null;
+      try {
+        if (typeof localStorage !== 'undefined') {
+          const raw = localStorage.getItem(this.getStorageKey());
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.terrainVersion === expectedVersion && Number.isFinite(parsed.durationMs)) {
+              storedBestMs = parsed.durationMs;
+            }
+          }
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+      if (storedBestMs === null || lapDurationMs < storedBestMs) {
+        this.saveFramesToStorage(lapDurationMs, recorded);
+        return true;
+      }
+      return false;
+    }
+
     if (this.bestLapDurationMs === null || lapDurationMs < this.bestLapDurationMs) {
       this.bestLapDurationMs = lapDurationMs;
       this.bestLapRecording = recorded;
@@ -443,27 +512,48 @@ export class GhostCarManager {
     return checked === 0 || bad / checked <= 0.15;
   }
 
-  public loadExternalGhost(lapDurationMs: number, frames: GhostKeyframe[], isWorldRecord = true): boolean {
+  public loadExternalGhost(
+    lapDurationMs: number,
+    frames: GhostKeyframe[],
+    isWorldRecord = true,
+    ghostVehicleId?: string
+  ): boolean {
     if (!frames || frames.length < 2) return false;
     if (!this.validateFramesElevation(frames)) {
       console.warn(`[GhostCar] Rejected stale external ghost for ${this.currentTrackId} (elevation mismatch vs current mesh)`);
       return false;
     }
+    this.externalGhostActive = true;
     this.bestLapDurationMs = lapDurationMs;
     this.bestLapRecording = frames;
     this.isEnabled = true;
-    if (isWorldRecord) {
-      // Golden holographic shader styling for World Record ghost
-      if (this.ghostMaterials[0] instanceof THREE.MeshStandardMaterial) {
-        this.ghostMaterials[0].color.setHex(0xf59e0b); // Gold amber
-        this.ghostMaterials[0].emissive.setHex(0xb45309);
-        this.ghostMaterials[0].opacity = 0.42;
-      }
-      if (this.ghostMaterials[1] instanceof THREE.MeshBasicMaterial) {
-        this.ghostMaterials[1].color.setHex(0xfde047);
+    this.applyGhostColorScheme(isWorldRecord ? 'wr' : 'rival');
+    if (ghostVehicleId && VehicleRegistry.hasVehicle(ghostVehicleId)) {
+      const targetSilhouette = VehicleRegistry.getVehicle(ghostVehicleId).id;
+      if (this.silhouetteVehicleId !== targetSilhouette) {
+        this.silhouetteVehicleId = targetSilhouette;
+        this.upgradeToVehicleWireframe(targetSilhouette);
       }
     }
     return true;
+  }
+
+  public clearExternalGhost(): void {
+    const hadRivalSilhouette = this.silhouetteVehicleId !== this.vehicleId;
+    this.externalGhostActive = false;
+    this.silhouetteVehicleId = this.vehicleId;
+    this.bestLapDurationMs = null;
+    this.bestLapRecording = [];
+    this.meshGroup.visible = false;
+    this.applyGhostColorScheme('pb');
+    if (hadRivalSilhouette) {
+      this.upgradeToVehicleWireframe(this.vehicleId);
+    }
+    this.loadFromStorage(this.currentTrackId);
+  }
+
+  public isExternalGhostActive(): boolean {
+    return this.externalGhostActive;
   }
 
   public getCurrentLapRecording(): GhostKeyframe[] {
@@ -585,13 +675,17 @@ export class GhostCarManager {
   }
 
   private saveToStorage(): void {
+    this.saveFramesToStorage(this.bestLapDurationMs, this.bestLapRecording);
+  }
+
+  private saveFramesToStorage(durationMs: number | null, frames: GhostKeyframe[]): void {
     try {
-      if (typeof localStorage === 'undefined') return;
+      if (typeof localStorage === 'undefined' || frames.length < 2) return;
       // Sub-sample if huge to stay well under localStorage quota
-      const step = Math.max(1, Math.ceil(this.bestLapRecording.length / 1800));
-      const compact = this.bestLapRecording.filter((_, idx) => idx % step === 0 || idx === this.bestLapRecording.length - 1);
+      const step = Math.max(1, Math.ceil(frames.length / 1800));
+      const compact = frames.filter((_, idx) => idx % step === 0 || idx === frames.length - 1);
       const payload = JSON.stringify({
-        durationMs: this.bestLapDurationMs,
+        durationMs,
         terrainVersion: getExpectedTerrainVersion(this.currentTrackId),
         frames: compact,
       });

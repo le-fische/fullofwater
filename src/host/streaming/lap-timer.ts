@@ -9,6 +9,7 @@ import {
 export interface CompletedLap {
   timeMs: number;
   isValid: boolean;
+  recordEligible: boolean;
   sectorTimesMs: (number | null)[];
   completedAtMs: number;
 }
@@ -44,6 +45,7 @@ export class TrackLapTimer {
   private completedLapCount = 0;
   private lastCompletedLap: CompletedLap | null = null;
   private isLapValid = true;
+  private recordEligible = true;
 
   private prevDistance = 0;
   private prevTimeMs: number | null = null;
@@ -195,7 +197,7 @@ export class TrackLapTimer {
       this.lastSectorDeltaMs = 0;
     }
 
-    if (this.isLapValid) {
+    if (this.isLapValid && this.recordEligible) {
       if (referencePurpleSector === null || sectorDurationMs <= referencePurpleSector) {
         this.purpleSectorTimesMs[sectorIndex] = sectorDurationMs;
         this.sectorStatuses[sectorIndex] = 'purple';
@@ -210,7 +212,7 @@ export class TrackLapTimer {
     }
   }
 
-  public update(trackDistanceM: number, isOffTrack: boolean, nowMs = performance.now()): LapTelemetry {
+  public update(trackDistanceM: number, isOffTrack: boolean, nowMs = performance.now(), raceRunoff = false): LapTelemetry {
     trackDistanceM *= this.stationScale;
     const elapsed = this.prevTimeMs === null ? 0 : nowMs - this.prevTimeMs;
     const advance = trackDistanceM - this.prevDistance;
@@ -224,6 +226,7 @@ export class TrackLapTimer {
     ) && elapsed > 0 && elapsed <= 250 && span > 0 && span <= 0.13 * elapsed + 0.5;
     const crossingMs = interpolate && advance < 0 ? nowMs - elapsed * trackDistanceM / span : nowMs;
     this.prevTimeMs = nowMs;
+    if (raceRunoff) this.recordEligible = false;
     if (isOffTrack && this.lapStartTime !== null) {
       this.isLapValid = false;
     }
@@ -244,7 +247,8 @@ export class TrackLapTimer {
     ) {
       this.lapStartTime = crossingMs;
       this.lapCount = 1;
-      this.isLapValid = true;
+      this.isLapValid = !isOffTrack;
+      this.recordEligible = !raceRunoff;
       this.hasPassedHalfway = false;
       this.currentSectorIndex = 0;
       this.currentSectorTimesMs.fill(null);
@@ -321,7 +325,7 @@ export class TrackLapTimer {
         }
       }
 
-      if (this.isLapValid) {
+      if (this.isLapValid && this.recordEligible) {
         if (this.bestLapTime === null || this.lastLapTime < this.bestLapTime) {
           this.bestLapTime = this.lastLapTime;
           this.bestLapSectorTimesMs = [...this.currentSectorTimesMs];
@@ -343,6 +347,7 @@ export class TrackLapTimer {
       this.lastCompletedLap = {
         timeMs: this.lastLapTime,
         isValid: completedLapValidity,
+        recordEligible: completedLapValidity && this.recordEligible,
         sectorTimesMs: [...this.currentSectorTimesMs],
         completedAtMs: crossingMs,
       };
@@ -350,7 +355,8 @@ export class TrackLapTimer {
       this.lapCount++;
       this.lapStartTime = crossingMs;
       this.currentLapTime = nowMs - crossingMs;
-      this.isLapValid = true;
+      this.isLapValid = !isOffTrack;
+      this.recordEligible = !raceRunoff;
       this.hasPassedHalfway = false;
       this.currentSectorIndex = 0;
       this.currentSectorTimesMs.fill(null);
@@ -417,6 +423,7 @@ export class TrackLapTimer {
     this.completedLapCount = 0;
     this.lastCompletedLap = null;
     this.isLapValid = true;
+    this.recordEligible = true;
     this.hasPassedHalfway = false;
     this.prevDistance = 0;
     this.prevTimeMs = null;

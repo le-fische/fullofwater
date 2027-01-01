@@ -81,7 +81,7 @@ async function main(): Promise<void> {
   const ascariGravelR = pointAtOffset(spline, 3690, 6.0 + 6.0);
   const ascariExitGravelR = pointAtOffset(spline, 3900, 6.0 + 5.0);
   const ascariExitGrassL = pointAtOffset(spline, 3900, -(6.0 + 5.0));
-  const parabolicaTarmacL = pointAtOffset(spline, 5020, -(6.75 + 5.0));
+  const parabolicaTarmacL = pointAtOffset(spline, 4930, -(6.75 + 5.0));
   assert(resolve(sf.x, sf.z) === 'asphalt', 'S/F centerline resolves to asphalt');
   assert(resolve(t1GravelR.x, t1GravelR.z) === 'gravel', '2024 Rettifilo T2 gravel trap resolves to gravel');
   assert(resolve(roggiaEscapeR.x, roggiaEscapeR.z) === 'asphalt', 'Roggia right tarmac escape resolves to asphalt');
@@ -91,6 +91,11 @@ async function main(): Promise<void> {
   assert(resolve(ascariExitGrassL.x, ascariExitGrassL.z) === 'grass', 'Ascari T10 east infield resolves to grass');
   assert(resolve(parabolicaTarmacL.x, parabolicaTarmacL.z) === 'asphalt', 'Parabolica mid-exit tarmac resolves to asphalt');
 
+  const exitBed = pointAtOffset(spline, 5020, -(6.75 + 5));
+  assert(resolve(exitBed.x,exitBed.z) === 'gravel', 'Alboreto gravel beyond the narrowed exit apron');
+  assert(resolve(72,-1140) === 'asphalt' && resolve(87,-1122) === 'grass', 'Rettifilo bypass and island');
+  assert(resolve(866,-1705) === 'asphalt', 'Roggia escape road');
+  assert(resolve(322,-790) === 'asphalt', 'Ascari access road');
   const scene = new THREE.Scene();
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   const trackside = new TracksideAssetsManager(scene, world, spline.samples, 'monza', { skipGenericBridges: true, features });
@@ -143,6 +148,28 @@ async function main(): Promise<void> {
   assert(modSrc.includes('Monza_F1_Podium'), 'Monza F1 pit building includes overhanging Monza_F1_Podium');
 
   // Phase 5: 5.5 km horizon ring, 3-tier forest LODs, multi-species foliage & AC manifest
+  let architectureMeshes = 0;
+  arch.group.traverse(o => { if (o instanceof THREE.Mesh) architectureMeshes++; });
+  assert(architectureMeshes <= 30, 'Monza architecture batched into ' + architectureMeshes + ' meshes');
+
+  // Check both triangles of each physical runoff quad. Inverted triangles
+  // can hide a wedge of Armco in an apparently open gravel bed.
+  for (const path of features.barrierPaths ?? []) {
+    const first = path.points[0][0], last = path.points[path.points.length - 1][0];
+    const raw = TrackMeshGenerator.generateChunkRawBuffers(spline.samples, first / 5, last / 5, 1, wOpts);
+    const xyz = raw.collisionVertices;
+    const wall = path.driverSide === 'right' ? 4 : 20;
+    const kerb = wall === 4 ? 5 : 19;
+    const stride = 25;
+    for (let row = 0; row + stride * 3 < xyz.length; row += stride * 3) {
+      const at = (i: number) => new THREE.Vector3().fromArray(xyz, row + i * 3);
+      const a = at(wall), b = at(kerb), c = at(wall + stride), d = at(kerb + stride);
+      const area = (p: THREE.Vector3, q: THREE.Vector3, r: THREE.Vector3) =>
+        (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z);
+      if (area(a, c, b) * (kerb - wall) < -0.001 || area(b, c, d) * (kerb - wall) < -0.001)
+        throw Error('Folded runoff at ' + first + '–' + last + ' m');
+    }
+  }
   const horizonR = terrain.getTerrainHorizonRadiusM();
   const forestLods = terrain.getForestLodSummary();
   assert(horizonR >= 5500, `Monza horizon extends >=5.5 km (${horizonR}m)`);
@@ -155,6 +182,49 @@ async function main(): Promise<void> {
     sampleGroundY: (x, z, fb) => terrain.sampleSculptedHeight(x, z, fb),
   });
   assert(chunkTrees.userData.lodTier === 0 && chunkTrees.count > 0, `Monza chunk foliage builds multi-species LOD0 trees (${chunkTrees.count})`);
+  const distant = terrain.getMountainForestSectors().find(m=>m.name==='Monza_Parco_Forest_LOD2_Horizon')!;
+  const ring = terrain.mesh.getObjectByName('monza_Parco_Horizon_5km')!;
+  const treeMatrix = new THREE.Matrix4();
+  const root = new THREE.Vector3();
+  const down = new THREE.Vector3(0,-1,0);
+  const ray = new THREE.Raycaster();
+  for (let i=0; i<distant.count; i++) {
+    distant.getMatrixAt(i,treeMatrix);
+    root.setFromMatrixPosition(treeMatrix);
+    ray.set(root.clone().addScaledVector(down,-4),down);
+    const hit = ray.intersectObject(ring,false)[0];
+    if (!hit || Math.abs(hit.point.y-root.y-1.5)>.02) throw Error('Monza floating horizon tree '+i);
+  }
+  assert(distant.count===220, 'All 220 distant tree roots are seated on the rendered Monza horizon');
+  for (const [metres,sign] of [[690,1],[2320,-1],[2600,-1],[3660,1],[3890,1],[4850,-1]]) {
+    const edge=spline.samples[Math.round(metres/5)].trackWidth/2;
+    const apron=pointAtOffset(spline,metres,sign*(edge+2.6));
+    const bed=pointAtOffset(spline,metres,sign*(edge+(metres===4850 ? 20 : 9)));
+    assert(resolve(apron.x,apron.z)==='asphalt' && resolve(bed.x,bed.z)==='gravel',
+      'Paved margin transitions to gravel at '+metres+' m');
+  }
+  for (const [metres, sign] of [[640, -1], [1855, 1]]) {
+    const edge = spline.samples[Math.round(metres / 5)].trackWidth / 2;
+    const index = Math.round(metres / 5);
+    const raw = TrackMeshGenerator.generateChunkRawBuffers(spline.samples, index - 4, index + 4, 1, wOpts);
+    let measured = 0;
+    for (let row = 0; row < raw.visualPositions.length / 3; row += 32) {
+      const d = raw.visualUvs[2 * row + 1] * 5;
+      if (Math.abs(d - metres) > 4) continue;
+      const inner = row + (sign > 0 ? 8 : 23);
+      const outer = inner - sign;
+      const a = new THREE.Vector3().fromArray(raw.visualPositions, 3 * inner);
+      const b = new THREE.Vector3().fromArray(raw.visualPositions, 3 * outer);
+      if (Math.abs(a.distanceTo(b) - 2.5) > 0.002 || Math.abs(raw.visualColors[3 * inner] - 0.44) > 0.001)
+        throw Error('Missing 2.5 m gravel bed at ' + d);
+      measured++;
+    }
+    assert(measured > 0, 'Rendered gravel bed measures 2.5 m near ' + metres + ' m');
+    const strip = pointAtOffset(spline, metres, sign * (edge + 2.25));
+    const escape = pointAtOffset(spline, metres, sign * (edge + 5));
+    assert(resolve(strip.x, strip.z) === 'gravel' && resolve(escape.x, escape.z) === 'asphalt',
+      'Narrow gravel strip inside paved escape at ' + metres + ' m');
+  }
   const acManifest = JSON.parse(fs.readFileSync('tracks/monza/ac-export-manifest.json', 'utf8'));
   assert(
     acManifest.topologyVerified === true && acManifest.helperCount === 47 && acManifest.collisions.length >= 30,

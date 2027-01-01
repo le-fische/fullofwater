@@ -1,7 +1,7 @@
 import { roadLighting } from './render/road-lighting';
 import { flashPulse } from './gameplay/headlight-flash';
 import { FieldBatch } from './render/field-batches';
-import { isSpaSpecCircuit } from './gameplay/nurburgring-ai';
+import { isSpaSpecCircuit, usesDetailedSurface } from './gameplay/nurburgring-ai';
 import { qualifyingSeconds } from './gameplay/qualifying-clock';
 import * as THREE from 'three';
 import { PhysicsWorld } from './physics/world';
@@ -37,6 +37,7 @@ import { ShowroomStage } from './render/showroom-stage';
 import { resolveVehicleProfile } from '../common/vehicle-bop';
 import { applyQualifyingOrder, sharedGrid, type Grid } from './gameplay/ai-grid';
 import { captureField } from './gameplay/shared-field';
+import { beyondTrack, referenceClock } from './gameplay/solo-rules';
 import { AiTrack } from './gameplay/ai-track';
 import { fieldProxy } from './render/field-proxy';
 import { opponentTemplate } from './render/opponent-lod';
@@ -79,7 +80,7 @@ import {
   REMOTE_FLAG_FLASH,
   REMOTE_FLAG_BURST,
 } from './render/remote-car-rig';
-import { DriverManager } from './auth/driver-manager';
+import { DriverManager, EntryGhostPayload } from './auth/driver-manager';
 import { LeaderboardModal } from './ui/leaderboard-modal';
 import { DriverProfileModal } from './ui/driver-profile-modal';
 import { SettingsModal } from './ui/settings-modal';
@@ -136,6 +137,8 @@ class HostApplication {
   private activeMinTrackY = 315.0;
   private activeTerrainKey = '';
   public lapTimer?: TrackLapTimer;
+  private limitsLine?: AiTrack;
+  private readonly limitsRight = new THREE.Vector3();
   public originManager?: FloatingOriginManager;
   private lastSampleIndex = 0;
   private currentLandmarkName = 'T13 / Antoniusbuche (Start/Finish)';
@@ -223,6 +226,7 @@ class HostApplication {
   private shownRaceResultSessionId: string | null = null;
   private lastGridOrder: string[] | undefined;
   private ghostInvulnerableTimer = 0;
+  private activeChallengeGhost: EntryGhostPayload | null = null;
 
   // Phase I Driver Identity, Leaderboard & Persistence Subsystems
   public driverManager = new DriverManager();
@@ -342,13 +346,48 @@ class HostApplication {
 
     this.leaderboardModal = new LeaderboardModal(menuContainer, {
       driverManager: this.driverManager,
-      onRaceGhost: async (circuitId, vehicleClass, weather) => {
-        if (this.isMultiplayerSession()) return;
-        const ghostData = await this.driverManager.fetchWorldRecordGhost(circuitId, vehicleClass, weather);
-        if (ghostData && ghostData.keyframes && ghostData.keyframes.length > 1 && !this.isMultiplayerSession()) {
-          this.ghostCarManager.loadExternalGhost(ghostData.lapTimeMs, ghostData.keyframes as any, true);
-          this.hud.showNotification(`⚡ WORLD RECORD GHOST LOADED: ${ghostData.driverTag} (${(ghostData.lapTimeMs / 1000).toFixed(3)}s)`);
+      onRaceGhost: async (entry) => {
+        if (this.isMultiplayerSession()) {
+          this.hud.showNotification('GHOST RACING IS ONLY AVAILABLE IN SOLO TIME TRIAL');
+          return false;
         }
+        const ghostData = await this.driverManager.fetchEntryGhost(entry.circuitId, entry.id);
+        if (!ghostData || !ghostData.keyframes || ghostData.keyframes.length < 2) {
+          this.hud.showNotification('NO GHOST AVAILABLE FOR THIS LAP');
+          return false;
+        }
+        if (this.isMultiplayerSession()) return false;
+        this.activeChallengeGhost = ghostData;
+        this.soloGhostPlaybackEnabled = true;
+        this.leaderboardModal.close();
+        const validWeathers = new Set<WeatherCondition>([
+          'clear',
+          'partly_cloudy',
+          'overcast',
+          'drizzle',
+          'light_rain',
+          'heavy_rain',
+          'storm',
+          'fog',
+          'snow',
+          'dynamic',
+        ]);
+        const targetWeather: WeatherCondition = validWeathers.has(entry.weather as WeatherCondition)
+          ? (entry.weather as WeatherCondition)
+          : 'clear';
+        void this.startRace(
+          entry.circuitId as TrackMode,
+          this.mainMenu.getSelectedLiveryIndex(),
+          this.mainMenu.getSelectedCarNumber(),
+          targetWeather,
+          this.mainMenu.getSelectedTimeOfDay(),
+          99,
+          'time_attack',
+          undefined,
+          undefined,
+          this.mainMenu.getSelectedCarId()
+        );
+        return true;
       },
     });
 
@@ -1383,8 +1422,13 @@ class HostApplication {
         isSpaSpecCircuit(this.currentTrack) &&
         Boolean(circuitAssets.features?.pitLane?.roadwayPoints?.length);
 
+      this.limitsLine = undefined;
+      if (timingMode === 'race') {
+        this.limitsLine = new AiTrack(this.centerline, VehicleRegistry.getVehicle(this.selectedVehicleId));
+        referenceClock(this.limitsLine, 0);
+      }
       if (runAiRace || runAiSpaQuali) {
-        const aiTrack = new AiTrack(this.centerline, VehicleRegistry.getVehicle(this.selectedVehicleId));
+        const aiTrack = this.limitsLine ?? new AiTrack(this.centerline, VehicleRegistry.getVehicle(this.selectedVehicleId));
         if (runAiSpaQuali && circuitAssets.features?.pitLane) {
           this.competitionField.startQualifying(
             aiTrack,
@@ -1763,6 +1807,31 @@ class HostApplication {
         : null
     );
     const showGhostAllowed = this.isTimeTrialSession() && !this.isMultiplayerSession();
+    if (
+      showGhostAllowed &&
+      this.activeChallengeGhost &&
+      this.activeChallengeGhost.circuitId.toLowerCase() === this.currentTrack.toLowerCase()
+    ) {
+      const ok = this.ghostCarManager.loadExternalGhost(
+        this.activeChallengeGhost.lapTimeMs,
+        this.activeChallengeGhost.keyframes as any,
+        this.activeChallengeGhost.rank === 1,
+        this.activeChallengeGhost.vehicleId
+      );
+      if (ok) {
+        this.hud.showNotification(
+          `RACING GHOST: ${this.activeChallengeGhost.driverTag} (P${this.activeChallengeGhost.rank} · ${this.activeChallengeGhost.lapTimeFormatted})`,
+          5000
+        );
+      } else {
+        this.activeChallengeGhost = null;
+        this.ghostCarManager.clearExternalGhost();
+        this.hud.showNotification('GHOST INCOMPATIBLE WITH CURRENT TRACK MESH', 4500);
+      }
+    } else if (this.activeChallengeGhost) {
+      this.activeChallengeGhost = null;
+      this.ghostCarManager.clearExternalGhost();
+    }
     this.ghostCarManager.setPlaybackEnabled(showGhostAllowed && this.soloGhostPlaybackEnabled);
     if (!showGhostAllowed) {
       this.ghostCarManager.meshGroup.visible = false;
@@ -2090,6 +2159,8 @@ class HostApplication {
     if (this.appState !== AppState.RACING) return;
     console.log('Returning from race to Showroom Main Menu...');
     this.disposeRaceSession();
+    this.activeChallengeGhost = null;
+    this.ghostCarManager.clearExternalGhost();
 
     this.hud.hide();
     this.hud.setSkipQualifyingVisible(false);
@@ -2927,6 +2998,7 @@ class HostApplication {
       this.vehicle.respawn(0, 0.55, s_respawn, 0);
     }
 
+    this.vehicle.condition.limits.reset();
     // Invalidate current lap on recovery respawn
     this.hasPrevChassisPose = false;
     this.lapTimer?.invalidateCurrentLap();
@@ -3395,10 +3467,18 @@ class HostApplication {
       // Wide gravel beds are supported by the road mesh, even when the
       // raw hillside DEM rises above them. Keep the fall-through checks.
       let roadCut = 16;
-      if (isSpaSpecCircuit(this.currentTrack) && this.activeCircuitFeatures) {
+      if (usesDetailedSurface(this.currentTrack) && this.activeCircuitFeatures) {
         const i = Math.min(this.lastSampleIndex, this.centerline.samples.length - 1);
         const widths = latSign < 0 ? this.activeCircuitFeatures.leftBarrierM : this.activeCircuitFeatures.rightBarrierM;
         roadCut = Math.max(roadCut, this.centerline.samples[i].trackWidth / 2 + (widths[i] ?? 0) + 2);
+      }
+      const paths = this.activeCircuitFeatures?.barrierPaths;
+      if (paths && Math.abs(this.vehicle.currentLateralOffsetM) > roadCut) {
+        for (const path of paths) {
+          const pts = path.points;
+          if (pts.length && proj.distanceMeters >= pts[0][0] && proj.distanceMeters <= pts[pts.length - 1][0])
+            roadCut = Math.max(roadCut, path.recoveryRadiusM);
+        }
       }
       const isFarOutsideRoadCut = Math.abs(this.vehicle.currentLateralOffsetM) > roadCut;
       const isBreached = this.isCurrentlyInPitLane || inGarageBay
@@ -3435,7 +3515,18 @@ class HostApplication {
       const previousLap = this.latestLapTelemetry?.lapCount ?? 0;
       const started = previousLap > 0;
       const pitQualifying = this.sessionMode === 'qualifying' && this.isCurrentlyInPitLane;
-      this.latestLapTelemetry = this.lapTimer.update(proj.distanceMeters, proj.isOffTrack || pitQualifying, now);
+      const nearest = this.centerline.samples[Math.round(proj.distanceMeters / this.centerline.sampleSpacingM) % this.centerline.samples.length];
+      const trackWidth = nearest.trackWidth;
+      const outside = !this.isCurrentlyInPitLane && beyondTrack(proj.distanceFromCenterlineMeters,
+        trackWidth, this.limitsRight.set(1,0,0).applyQuaternion(this.currChassisQuat).dot(nearest.binormal),
+        this.carForwardScratch.dot(nearest.binormal), this.vehicle.wheels);
+      const wasValid = this.latestLapTelemetry?.isLapValid;
+      // Race laps still count for distance. Keep cuts out of records and ghosts.
+      const beyondLimits = outside || this.isCurrentlyInPitLane;
+      this.latestLapTelemetry = this.lapTimer.update(proj.distanceMeters,
+        !raceLive && beyondLimits, now, raceLive && beyondLimits);
+      if (outside && wasValid && !this.latestLapTelemetry.isLapValid && (isQualiSession || this.isTimeTrialSession()))
+        this.hud.showNotification('TRACK LIMITS · LAP INVALIDATED', 3000);
       if (pitQualifying) {
         this.lapTimer.invalidateCurrentLap();
         this.qualifyingTimedLapStarted = false;
@@ -3443,22 +3534,39 @@ class HostApplication {
       if(!started && this.latestLapTelemetry.lapCount) this.vehicle.beginFuelLap();
       this.currentLandmarkName = proj.landmarkName;
       const sector=this.lapTimer.flagSectorAt(proj.distanceMeters);
-      const trackWidth=this.centerline.samples[this.lastSampleIndex]?.trackWidth ?? 12;
       const onRoad=!this.isCurrentlyInPitLane && !isProcedureActive && !this.localRaceFinished &&
         !isModalHoldActive && Math.abs(this.vehicle.currentLateralOffsetM)<trackWidth/2+1;
       if (condition.tick(clampedDelta,sector,speed,onRoad && (raceLive || isQualiSession),
           raceLive && this.competitionField.flagStatus===RaceFlagStatus.FULL_YELLOW))
         this.hud.showNotification('FULL COURSE YELLOW · SPEEDING +5s',3500);
-      if (raceLive && condition.penaltiesEnabled && (soloGrid?.limits ?? this.isMultiplayerSession())) {
-        const message=condition.limits.tick(clampedDelta,
-          Math.abs(this.vehicle.currentLateralOffsetM)-trackWidth/2,
-          this.isCurrentlyInPitLane || isModalHoldActive || speedNow<35 || this.isWrongWayActive);
-        if (message) this.hud.showNotification(message,3500);
+      const limits = condition.limits;
+      const humans = this.webrtcLobby.getRaceTimingSnapshot()?.standings;
+      if (!raceLive || !condition.penaltiesEnabled || soloGrid?.limits === false ||
+          this.isCurrentlyInPitLane || this.isWrongWayActive || isBreached) {
+        if (limits.reviewing) limits.reset();
+      } else if (this.limitsLine && !isModalHoldActive && (outside || limits.reviewing)) {
+        const length = this.centerline.totalLengthM;
+        const d = proj.distanceMeters + this.limitsRight.subVectors(this.carPosScratch,proj.projectedPosition).dot(proj.tangent);
+        const distance = this.latestLapTelemetry.completedLapCount * length + d;
+        for (const car of this.competitionField.cars) {
+          if (car.inGarage || car.pit || car.remotePit || car.finish !== null) continue;
+          limits.observe(car.id, car.completed * length + car.distanceM - distance, car.speedKmh);
+        }
+        for (const peer of activePeers) {
+          const row = humans?.find(r => r.peerId === peer.peerId);
+          if (row?.status !== 'racing' || row.inPits || !row.isConnected) continue;
+          const hit = this.centerline.projectPosition(this.limitsRight.fromArray(peer.pos),
+            Math.floor(row.lapProgressRatio * this.centerline.samples.length));
+          if (!hit.isOffTrack && !this.tracksideAssets?.isInPitLane(this.limitsRight,hit.distanceMeters))
+            limits.observe(peer.peerId, row.completedLaps * length + hit.distanceMeters - distance, peer.speedKmh);
+        }
+        const message = limits.tick(frameDelta, outside, (d+length)%length, this.limitsLine,
+          this.latestLapTelemetry.completedLapCount >= this.sessionLapCount);
+        if (message) this.hud.showNotification(message,3000);
       }
       // The host includes human cautions in the shared field. Human-only
       // lobbies use the same timing stream even with no AI frames.
       let warnings=condition.caution && !this.isCurrentlyInPitLane ? 1<<(condition.caution-1) : 0;
-      const humans=this.webrtcLobby.getRaceTimingSnapshot()?.standings;
       if (humans) for (const row of humans) {
         if (row.peerId!==this.webrtcLobby.getLocalPeerId() && row.isConnected && row.status==='racing' &&
             row.cautionSector && row.cautionSector<=10) warnings|=1<<(row.cautionSector-1);
@@ -3505,10 +3613,21 @@ class HostApplication {
         this.vehicle.onNewLap();
         this.completedLapTimesMs.push(completedLap.timeMs);
         // Capture this exact lap's recording BEFORE onLapCompleted() clears currentRecording.
-        const rawGhostFrames = completedLap.isValid
+        const rawGhostFrames = completedLap.recordEligible
           ? this.ghostCarManager.getCurrentLapRecording()
           : [];
-        this.ghostCarManager.onLapCompleted(completedLap.timeMs, completedLap.isValid);
+        this.ghostCarManager.onLapCompleted(completedLap.timeMs, completedLap.recordEligible);
+        if (
+          this.activeChallengeGhost &&
+          completedLap.recordEligible &&
+          completedLap.timeMs < this.activeChallengeGhost.lapTimeMs
+        ) {
+          const marginSec = ((this.activeChallengeGhost.lapTimeMs - completedLap.timeMs) / 1000).toFixed(3);
+          this.hud.showNotification(
+            `BEAT ${this.activeChallengeGhost.driverTag}'S GHOST BY ${marginSec}s!`,
+            5500
+          );
+        }
 
         const sectorSplits = completedLap.sectorTimesMs.filter(
           (s): s is number => s !== null && isFinite(s)
@@ -3525,7 +3644,7 @@ class HostApplication {
         const submittedLapMaxSpeedKmh = Math.max(this.lapMaxSpeedKmh, 1);
         this.lapMaxSpeedKmh = 0;
 
-        this.driverManager.submitLap(
+        if (completedLap.recordEligible) this.driverManager.submitLap(
           this.currentTrack,
           this.carProfile.id,
           this.carProfile.class,
@@ -4025,7 +4144,7 @@ class HostApplication {
         !this.isCurrentlyInPitLane &&
         !inGarageBay &&
         this.latestLapTelemetry &&
-        !this.latestLapTelemetry.isLapValid &&
+        playerTrackProj?.isOffTrack &&
         speed < 2.0 &&
         this.ghostInvulnerableTimer <= 0
       ) {
@@ -4278,16 +4397,24 @@ class HostApplication {
     ) {
       const gPos = this.ghostCarManager.getCurrentPosition();
       if (gPos) {
+        const ghostColor = this.activeChallengeGhost
+          ? this.activeChallengeGhost.rank === 1
+            ? '#fbbf24'
+            : '#c084fc'
+          : '#38bdf8';
+        const ghostLabel = this.activeChallengeGhost
+          ? `P${this.activeChallengeGhost.rank}`
+          : 'PB';
         radarDots.push({
           x: gPos.x,
           z: gPos.z,
-          color: '#38bdf8', // Cyan PB Ghost
-          number: 'PB',
+          color: ghostColor,
+          number: ghostLabel,
         });
         proximityOpponents.push({
           x: gPos.x,
           z: gPos.z,
-          color: '#38bdf8',
+          color: ghostColor,
         });
       }
     }
@@ -4346,7 +4473,8 @@ class HostApplication {
 
     const foliageUnderLoad = this.denseTraffic || this.stage.postProcessing.budget.scale < 1;
     this.stage.postProcessing.updateBudget(rawFrameMs,
-      isSpaSpecCircuit(this.currentTrack) && this.aiRigs.length>=20,this.denseTraffic);
+      this.currentTrack === 'monza' || (isSpaSpecCircuit(this.currentTrack) && this.aiRigs.length >= 20),
+      this.denseTraffic);
     this.streamer?.updateFoliageLod(this.stage.camera.position, foliageUnderLoad);
 
     // Update shadow frustum & speed-coupled HDR post-processing uniforms

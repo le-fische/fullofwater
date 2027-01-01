@@ -2,6 +2,7 @@ import {
   LeaderboardEntry,
   LeaderboardFilter,
   InputCategory,
+  MAX_STORED_GHOSTS_PER_CLASS,
   isDeveloperTag,
   computeLapAverageSpeedKmh,
   normalizeLeaderboardClassBucket,
@@ -43,13 +44,15 @@ function getClassBadgeVariant(bucket: string): string {
 
 export interface LeaderboardModalOptions {
   driverManager: DriverManager;
-  onRaceGhost?: (circuitId: string, vehicleClass: string, weather: string) => void;
+  onRaceGhost?: (entry: LeaderboardEntry) => Promise<boolean | void> | boolean | void;
 }
 
 export class LeaderboardModal {
   private container: HTMLElement;
   private modalEl: HTMLElement;
   private driverManager: DriverManager;
+  private onRaceGhost?: LeaderboardModalOptions['onRaceGhost'];
+  private entriesById = new Map<string, LeaderboardEntry>();
 
   private currentCircuit = 'spa_francorchamps';
   private currentClass = 'all';
@@ -61,6 +64,7 @@ export class LeaderboardModal {
   constructor(container: HTMLElement, options: LeaderboardModalOptions) {
     this.container = container;
     this.driverManager = options.driverManager;
+    this.onRaceGhost = options.onRaceGhost;
 
     this.modalEl = document.createElement('div');
     this.modalEl.className = 'leaderboard-modal-backdrop';
@@ -243,7 +247,7 @@ export class LeaderboardModal {
         </div>
 
         <!-- Standings Table -->
-        <div class="leaderboard-table-container lb-v2-table-wrap">
+        <div class="leaderboard-table-container lb-v2-table-wrap" tabindex="0" role="region" aria-labelledby="lb-modal-title">
           <table class="leaderboard-table lb-v2-table">
             <thead>
               <tr>
@@ -255,11 +259,12 @@ export class LeaderboardModal {
                 <th style="width: 102px;">GAP</th>
                 <th style="width: 102px; text-align: right;">TOP</th>
                 <th style="width: 102px; text-align: right;">AVG</th>
+                <th style="width: 92px; text-align: right;">GHOST</th>
               </tr>
             </thead>
             <tbody id="lb-table-body">
               <tr>
-                <td colspan="8" class="lb-loading">Loading rankings...</td>
+                <td colspan="9" class="lb-loading">Loading rankings...</td>
               </tr>
             </tbody>
           </table>
@@ -326,6 +331,29 @@ export class LeaderboardModal {
     });
     const tbodyEl = this.modalEl.querySelector('#lb-table-body');
     tbodyEl?.addEventListener('click', (event) => {
+      const ghostBtn = (event.target as HTMLElement | null)?.closest(
+        'button[data-race-ghost-id]'
+      ) as HTMLButtonElement | null;
+      if (ghostBtn) {
+        event.stopPropagation();
+        if (!this.onRaceGhost || ghostBtn.disabled) return;
+        const entryId = ghostBtn.getAttribute('data-race-ghost-id');
+        const entry = entryId ? this.entriesById.get(entryId) : undefined;
+        if (!entry) return;
+        const originalHtml = ghostBtn.innerHTML;
+        ghostBtn.disabled = true;
+        ghostBtn.textContent = 'LOADING';
+        void Promise.resolve(this.onRaceGhost(entry))
+          .catch(() => false)
+          .finally(() => {
+            if (this.isOpen && ghostBtn.isConnected) {
+              ghostBtn.disabled = false;
+              ghostBtn.innerHTML = originalHtml;
+            }
+          });
+        return;
+      }
+
       const row = (event.target as HTMLElement | null)?.closest('tr[data-jump-class]') as HTMLElement | null;
       if (!row) return;
       const targetClass = row.getAttribute('data-jump-class');
@@ -348,7 +376,7 @@ export class LeaderboardModal {
     const firstColHeader = this.modalEl.querySelector('#lb-first-col-header');
     if (firstColHeader) firstColHeader.textContent = isClassLeadersView ? 'CLASS' : 'POS';
 
-    tbody.innerHTML = `<tr><td colspan="8" class="lb-loading">Loading sector rankings...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="lb-loading">Loading sector rankings...</td></tr>`;
 
     const filter: LeaderboardFilter = {
       circuitId: this.currentCircuit,
@@ -362,9 +390,11 @@ export class LeaderboardModal {
     const res = await this.driverManager.fetchLeaderboard(filter);
     if (!this.isOpen) return;
 
+    this.entriesById.clear();
+
     if (!res || res.entries.length === 0) {
       this.renderTrackHero(null);
-      tbody.innerHTML = `<tr><td colspan="8" class="lb-empty">No times recorded on this circuit yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="lb-empty">No times recorded on this circuit yet.</td></tr>`;
       return;
     }
 
@@ -377,6 +407,7 @@ export class LeaderboardModal {
 
     tbody.innerHTML = '';
     res.entries.forEach((entry: LeaderboardEntry) => {
+      this.entriesById.set(entry.id, entry);
       const tr = document.createElement('tr');
       const bucket = normalizeLeaderboardClassBucket(entry.vehicleClass);
       tr.className = isClassLeadersView
@@ -411,6 +442,17 @@ export class LeaderboardModal {
       const badgeGlyphs = (entry.badgeGlyphs || []).slice(0, 3);
       const avgSpeedKmh = entry.averageSpeedKmh ?? computeLapAverageSpeedKmh(entry.circuitId, entry.lapTimeMs);
       const country = getCountryOption(entry.countryCode);
+      const canRaceGhost = Boolean(
+        this.onRaceGhost &&
+          entry.hasGhostTrajectory &&
+          (isClassLeadersView || entry.rank <= MAX_STORED_GHOSTS_PER_CLASS)
+      );
+      const ghostCell = canRaceGhost
+        ? `<button class="lb-ghost-btn" type="button" data-race-ghost-id="${escapeHtml(entry.id)}" title="Race ${escapeHtml(entry.driverTag)}'s ghost in Time Trial" aria-label="Race ghost of ${escapeHtml(entry.driverTag)} (${escapeHtml(entry.lapTimeFormatted)})">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>RACE</span>
+          </button>`
+        : `<span class="lb-ghost-none" title="No recorded ghost for this lap">—</span>`;
 
       tr.innerHTML = `
         <td class="lb-rank-col">${rankBadge}</td>
@@ -431,6 +473,7 @@ export class LeaderboardModal {
         <td class="lb-delta-col">${deltaFormatted}</td>
         <td class="lb-speed-col">${entry.topSpeedKmh ? entry.topSpeedKmh.toFixed(1) + ' km/h' : '—'}</td>
         <td class="lb-speed-col lb-avg-speed-col">${avgSpeedKmh !== null ? avgSpeedKmh.toFixed(1) + ' km/h' : '—'}</td>
+        <td class="lb-ghost-col">${ghostCell}</td>
       `;
 
       tbody.appendChild(tr);

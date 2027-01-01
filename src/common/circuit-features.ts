@@ -324,6 +324,10 @@ export interface CircuitFeatures {
   kerbZones?: CircuitKerbZone[];
   /** Station and paved distance from the white line to the gravel, in metres. */
   runoffAprons?: { driverSide: 'left' | 'right'; widths: [number, number][] }[];
+  /** Narrow gravel beds within asphalt escape roads, measured from the road edge. */
+  gravelStrips?: { driverSide: 'left' | 'right'; startM: number; endM: number; innerM: number; widthM: number }[];
+  /** Outer boundaries of escape roads, [lap metres, local x, local z]. */
+  barrierPaths?: { driverSide: 'left' | 'right'; points: [number, number, number][]; recoveryRadiusM: number }[];
   sausageKerbs?: CircuitSausageKerb[];
   astroStrips?: CircuitAstroStrip[];
   drsZones?: CircuitDrsZone[];
@@ -472,6 +476,28 @@ export function isPointInPolygons(x: number, z: number, polygons: PolygonWithBou
     if (inside) return true;
   }
   return false;
+}
+
+// Escape roads continue straight while the circuit changes direction.
+// A setback along the local normal would turn the wall back across the escape.
+export function applyBarrierPath(features: CircuitFeatures | undefined, d: number,
+  side: 'left' | 'right', point: { x: number; z: number }): void {
+  if (!features?.barrierPaths) return;
+  for (const { driverSide, points } of features.barrierPaths) {
+    if (side !== driverSide || points.length < 2) continue;
+    const start = points[0][0], end = points[points.length - 1][0];
+    if (d <= start || d >= end) continue;
+    const blend = Math.min(1, (d - start) / 15, (end - d) / 15);
+    for (let i = 1; i < points.length; i++) {
+      const [b, bx, bz] = points[i];
+      if (d > b) continue;
+      const [a, ax, az] = points[i - 1];
+      const t = (d - a) / (b - a);
+      point.x += (ax + (bx - ax) * t - point.x) * blend;
+      point.z += (az + (bz - az) * t - point.z) * blend;
+      return;
+    }
+  }
 }
 
 export function pavedRunoffWidth(features: CircuitFeatures | undefined, d: number, side: 'left' | 'right'): number {

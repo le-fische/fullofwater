@@ -73,7 +73,33 @@ def main() -> None:
             "surfR": feat["leftSurface"][i], "surfL": feat["rightSurface"][i],
         })
 
-    pit_pts = feat.get("pitLane", {}).get("roadwayPoints", [])
+    # Match applyBarrierPath in circuit-features.ts. In the chicanes the
+    # barriers follow the straight escape road, not the local track normal.
+    def wall(s: dict, sign: int) -> tuple[float, float]:
+        side = "right" if sign > 0 else "left"
+        offset = sign * (s["hw"] + 1.25 + s["barR" if sign > 0 else "barL"])
+        x, z = s["x"] + offset * s["drx"], s["z"] + offset * s["drz"]
+        d = s["d"]
+        for path in feat.get("barrierPaths", []):
+            pts = path["points"]
+            if side != path["driverSide"] or not pts[0][0] < d < pts[-1][0]:
+                continue
+            weight = min(1, (d - pts[0][0]) / 15, (pts[-1][0] - d) / 15)
+            for (a, ax, az), (b, bx, bz) in zip(pts, pts[1:]):
+                if d <= b:
+                    t = (d - a) / (b - a)
+                    return x + weight * (ax + (bx - ax) * t - x), z + weight * (az + (bz - az) * t - z)
+        return x, z
+
+    pit = feat.get("pitLane", {})
+    pit_pts = pit.get("roadwayPoints", [])
+    def in_bypass(d: float) -> bool:
+        for interval in pit.get("barrierBypassRanges", []):
+            start, end = interval["startM"], interval["endM"]
+            if (d - start) % total < (end - start) % total:
+                return True
+        return False
+
     sectors = [
         ("01_sf_pit_t1", 5500, 780, 55),
         ("02_curva_grande", 880, 1520, 50),
@@ -109,22 +135,24 @@ def main() -> None:
             a, b = samples[i], samples[(i + 1) % n]
             if not (min_x - 100 <= a["mx"] <= max_x + 100 and min_y - 100 <= a["my"] <= max_y + 100):
                 continue
-            for sgn, sk, bk in [(-1, "surfL", "barL"), (1, "surfR", "barR")]:
-                if a[sk] in surf_colors:
+            for sgn, sk in [(-1, "surfL"), (1, "surfR")]:
+                if a[sk] in surf_colors and not (sgn == 1 and in_bypass(a["d"])):
                     dr.polygon([
                         to_px(a["x"] + sgn * a["drx"] * (a["hw"] + 1.25), a["z"] + sgn * a["drz"] * (a["hw"] + 1.25)),
-                        to_px(a["x"] + sgn * a["drx"] * (a["hw"] + 1.25 + a[bk]), a["z"] + sgn * a["drz"] * (a["hw"] + 1.25 + a[bk])),
-                        to_px(b["x"] + sgn * b["drx"] * (b["hw"] + 1.25 + b[bk]), b["z"] + sgn * b["drz"] * (b["hw"] + 1.25 + b[bk])),
+                        to_px(*wall(a, sgn)),
+                        to_px(*wall(b, sgn)),
                         to_px(b["x"] + sgn * b["drx"] * (b["hw"] + 1.25), b["z"] + sgn * b["drz"] * (b["hw"] + 1.25)),
                     ], fill=surf_colors[a[sk]])
-            for sgn, bk in [(-1, "barL"), (1, "barR")]:
+            for sgn in (-1, 1):
                 dr.line([
                     to_px(a["x"] + sgn * a["drx"] * a["hw"], a["z"] + sgn * a["drz"] * a["hw"]),
                     to_px(b["x"] + sgn * b["drx"] * b["hw"], b["z"] + sgn * b["drz"] * b["hw"]),
                 ], fill=(0, 255, 80, 240), width=2)
+                if sgn == 1 and in_bypass(a["d"]):
+                    continue  # The dedicated pit road replaces the main Armco.
                 dr.line([
-                    to_px(a["x"] + sgn * a["drx"] * (a["hw"] + 1.25 + a[bk]), a["z"] + sgn * a["drz"] * (a["hw"] + 1.25 + a[bk])),
-                    to_px(b["x"] + sgn * b["drx"] * (b["hw"] + 1.25 + b[bk]), b["z"] + sgn * b["drz"] * (b["hw"] + 1.25 + b[bk])),
+                    to_px(*wall(a, sgn)),
+                    to_px(*wall(b, sgn)),
                 ], fill=(255, 255, 0, 210), width=2)
 
         for k in range(len(pit_pts) - 1):

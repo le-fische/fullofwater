@@ -1,6 +1,6 @@
 import { addWaterDetail } from './water';
 import * as THREE from 'three';
-import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import { isSpaSpecCircuit, usesDetailedSurface } from '../gameplay/nurburgring-ai';
 import { spaPanel } from './spa-architecture';
 import { SplinePoint } from '../streaming/centerline';
 import { DemGrid, isInsidePolygon, sampleDem } from '../../common/circuit-registry';
@@ -109,7 +109,7 @@ export class CircuitArchitecture {
       ...mergeStaticGroupByMaterial(this.group, {
         skip,
         namePrefix: `${options.features.circuitId}_Arch_Merged`,
-        batchCells: isSpaSpecCircuit(options.features.circuitId),
+        batchCells: usesDetailedSurface(options.features.circuitId),
       })
     );
     const acArchTag =

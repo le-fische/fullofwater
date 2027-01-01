@@ -391,12 +391,30 @@ async function run(): Promise<void> {
   assert.ok(p2Detail.data.ghostSummary.jumpCountOver25m >= 1, 'Teleport jump >25m must be flagged in ghostSummary');
   assert.ok(Array.isArray(p2Detail.data.ghostSummary.tracePoints) && p2Detail.data.ghostSummary.tracePoints.length >= 2);
 
-  // Raw ghost JSON endpoint is admin-only
+  // Raw admin ghost JSON endpoint is admin-only
   const ghostDenied = await req(ghostDb, 'GET', `/api/admin/times/ghost?circuit=spa_francorchamps&entryId=${encodeURIComponent(p2.id)}`, undefined, ghostViewer.sessionToken);
   assert.equal(ghostDenied.status, 403);
   const ghostOk = await req(ghostDb, 'GET', `/api/admin/times/ghost?circuit=spa_francorchamps&entryId=${encodeURIComponent(p2.id)}`, undefined, ghostAdmin.sessionToken);
   assert.equal(ghostOk.status, 200);
   assert.equal(ghostOk.data.frameCount, 12);
+
+  // Public Top-20 entry ghost endpoint (no auth required, no sensitive fields leaked)
+  const pubMissing = await req(ghostDb, 'GET', '/api/ghost/entry?circuit=spa_francorchamps');
+  assert.equal(pubMissing.status, 400);
+  const pubP2 = await req(ghostDb, 'GET', `/api/ghost/entry?circuit=spa_francorchamps&entryId=${encodeURIComponent(p2.id)}`);
+  assert.equal(pubP2.status, 200);
+  assert.equal(pubP2.data.success, true);
+  assert.equal(pubP2.data.ghost.entryId, p2.id);
+  assert.equal(pubP2.data.ghost.driverTag, p2.driverTag);
+  assert.equal(pubP2.data.ghost.vehicleId, 'porsche_911_gt3_r');
+  assert.equal(pubP2.data.ghost.keyframes.length, 12);
+  assert.equal('email' in pubP2.data.ghost, false, 'Public ghost must not leak email');
+  assert.equal('userId' in pubP2.data.ghost, false, 'Public ghost must not leak userId');
+  const pubP20 = await req(ghostDb, 'GET', `/api/ghost/entry?circuit=spa_francorchamps&entryId=${encodeURIComponent(p20.id)}`);
+  assert.equal(pubP20.status, 200);
+  assert.equal(pubP20.data.ghost.keyframes.length, 12);
+  const pubP21 = await req(ghostDb, 'GET', `/api/ghost/entry?circuit=spa_francorchamps&entryId=${encodeURIComponent(p21.id)}`);
+  assert.equal(pubP21.status, 404, 'Displaced P21 must not serve a public ghost');
 
   console.log('✅ ALL /ADMIN CONSOLE, SECURITY, ANTI-CHEAT & SHARED STORE TESTS PASSED');
 }

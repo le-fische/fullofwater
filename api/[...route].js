@@ -4920,6 +4920,26 @@ var DriverDatabase = class {
   entryGhostKey(circuitId, entryId) {
     return `${circuitId.trim().toLowerCase()}::${entryId}`;
   }
+  findLeaderboardEntryWithBucketRank(circuitId, entryId) {
+    const cid = (circuitId || "").trim().toLowerCase();
+    const board = this.leaderboards.get(cid) || [];
+    const entry = board.find((e) => e.id === entryId);
+    if (!entry) return null;
+    const targetBucket = normalizeLeaderboardClassBucket(entry.vehicleClass);
+    const bucketEntries = board.filter((e) => normalizeLeaderboardClassBucket(e.vehicleClass) === targetBucket).sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    const bucketRank = bucketEntries.findIndex((e) => e.id === entryId) + 1;
+    if (bucketRank < 1) return null;
+    return { entry, bucketRank };
+  }
+  getPublicEntryGhost(circuitId, entryId) {
+    const cid = (circuitId || "").trim().toLowerCase();
+    const match = this.findLeaderboardEntryWithBucketRank(cid, entryId);
+    if (!match || match.bucketRank > MAX_STORED_GHOSTS_PER_CLASS) return null;
+    const direct = this.entryGhosts.get(this.entryGhostKey(cid, entryId));
+    const frames = direct && direct.length >= 2 ? direct : match.bucketRank === 1 || match.entry.rank === 1 ? this.wrGhosts.get(`${cid}_${match.entry.vehicleClass}_${match.entry.weather}`) || null : null;
+    if (!frames || frames.length < 2) return null;
+    return { entry: match.entry, bucketRank: match.bucketRank, keyframes: frames };
+  }
   getAdminEntryGhost(adminUserId, circuitId, entryId) {
     if (!this.requireDeveloper(adminUserId)) return null;
     const cid = circuitId.trim().toLowerCase();
@@ -9508,6 +9528,58 @@ async function handleApiRequest(req, res, db = globalDriverDatabase) {
       return true;
     }
     sendJson(res, 200, { success: true, ghost });
+    return true;
+  }
+  if (pathname === "/api/ghost/entry" && req.method === "GET") {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    const circuitId = (url.searchParams.get("circuit") || "").trim().toLowerCase();
+    const entryId = (url.searchParams.get("entryId") || "").trim();
+    if (!circuitId || !entryId) {
+      sendJson(res, 400, { success: false, message: "circuit and entryId are required." });
+      return true;
+    }
+    const sharedEntries = await loadSharedLeaderboardEntries(circuitId);
+    if (sharedEntries && sharedEntries.length > 0) {
+      db.mergeSharedLeaderboardEntries(circuitId, sharedEntries);
+    }
+    const match = db.findLeaderboardEntryWithBucketRank(circuitId, entryId);
+    if (!match || match.bucketRank > MAX_STORED_GHOSTS_PER_CLASS) {
+      sendJson(res, 404, { success: false, message: "No ghost trajectory available for this lap." });
+      return true;
+    }
+    const { entry, bucketRank } = match;
+    let frames = await loadSharedEntryGhost(circuitId, entryId);
+    if (!frames || frames.length < 2) {
+      frames = db.getPublicEntryGhost(circuitId, entryId)?.keyframes || null;
+    }
+    if ((!frames || frames.length < 2) && (bucketRank === 1 || entry.rank === 1)) {
+      frames = await loadSharedWorldRecordGhost(
+        circuitId,
+        entry.vehicleClass || "GTE",
+        entry.weather || "clear"
+      );
+    }
+    if (!frames || frames.length < 2) {
+      sendJson(res, 404, { success: false, message: "No ghost trajectory available for this lap." });
+      return true;
+    }
+    sendJson(res, 200, {
+      success: true,
+      ghost: {
+        hasGhost: true,
+        entryId: entry.id,
+        circuitId: entry.circuitId,
+        vehicleId: entry.vehicleId,
+        vehicleName: entry.vehicleName,
+        vehicleClass: entry.vehicleClass,
+        weather: entry.weather,
+        rank: bucketRank,
+        lapTimeMs: entry.lapTimeMs,
+        lapTimeFormatted: entry.lapTimeFormatted,
+        driverTag: entry.driverTag,
+        keyframes: frames
+      }
+    });
     return true;
   }
   if (pathname === "/api/signal/rooms" && req.method === "GET") {

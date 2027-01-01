@@ -1057,6 +1057,45 @@ export class DriverDatabase {
     return `${circuitId.trim().toLowerCase()}::${entryId}`;
   }
 
+  public findLeaderboardEntryWithBucketRank(
+    circuitId: string,
+    entryId: string
+  ): { entry: LeaderboardEntry; bucketRank: number } | null {
+    const cid = (circuitId || '').trim().toLowerCase();
+    const board = this.leaderboards.get(cid) || [];
+    const entry = board.find((e) => e.id === entryId);
+    if (!entry) return null;
+    const targetBucket = normalizeLeaderboardClassBucket(entry.vehicleClass);
+    const bucketEntries = board
+      .filter((e) => normalizeLeaderboardClassBucket(e.vehicleClass) === targetBucket)
+      .sort((a, b) => a.lapTimeMs - b.lapTimeMs);
+    const bucketRank = bucketEntries.findIndex((e) => e.id === entryId) + 1;
+    if (bucketRank < 1) return null;
+    return { entry, bucketRank };
+  }
+
+  public getPublicEntryGhost(
+    circuitId: string,
+    entryId: string
+  ): {
+    entry: LeaderboardEntry;
+    bucketRank: number;
+    keyframes: GhostKeyframePayload[];
+  } | null {
+    const cid = (circuitId || '').trim().toLowerCase();
+    const match = this.findLeaderboardEntryWithBucketRank(cid, entryId);
+    if (!match || match.bucketRank > MAX_STORED_GHOSTS_PER_CLASS) return null;
+    const direct = this.entryGhosts.get(this.entryGhostKey(cid, entryId));
+    const frames =
+      direct && direct.length >= 2
+        ? direct
+        : match.bucketRank === 1 || match.entry.rank === 1
+          ? this.wrGhosts.get(`${cid}_${match.entry.vehicleClass}_${match.entry.weather}`) || null
+          : null;
+    if (!frames || frames.length < 2) return null;
+    return { entry: match.entry, bucketRank: match.bucketRank, keyframes: frames };
+  }
+
   public getAdminEntryGhost(
     adminUserId: string,
     circuitId: string,

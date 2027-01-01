@@ -74,6 +74,21 @@ export function clearClientCookie(name: string): void {
   }
 }
 
+export interface EntryGhostPayload {
+  hasGhost: boolean;
+  entryId: string;
+  circuitId: string;
+  vehicleId: string;
+  vehicleName: string;
+  vehicleClass: string;
+  weather: string;
+  rank: number;
+  lapTimeMs: number;
+  lapTimeFormatted: string;
+  driverTag: string;
+  keyframes: GhostKeyframePayload[];
+}
+
 export class DriverManager {
   private currentAccount: UserAccount | null = null;
   private currentProfile: DriverProfile | null = null;
@@ -995,6 +1010,27 @@ export class DriverManager {
         const data = await res.json();
         if (data.success && data.ghost) {
           return data.ghost;
+        }
+      }
+    } catch {
+      // Network error
+    }
+    return null;
+  }
+
+  public async fetchEntryGhost(
+    circuitId: string,
+    entryId: string
+  ): Promise<EntryGhostPayload | null> {
+    try {
+      const res = await fetch(
+        `/api/ghost/entry?circuit=${encodeURIComponent(circuitId)}&entryId=${encodeURIComponent(entryId)}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.ghost && Array.isArray(data.ghost.keyframes)) {
+          return data.ghost as EntryGhostPayload;
         }
       }
     } catch {

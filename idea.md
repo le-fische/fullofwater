@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-31 (satellite-verified Monza barriers, kerbs, and 2024 runoff calibration; rain and tyre spray, twin beams in fog, dynamic headlight exposure and dense fog, 83-car NLS/N24/Le Mans expansion, 64-car `nls` grid on Nordschleife/24h & MP paddock, 48% loading fix)
+**Last updated:** 2027-01-01 (Upstash Redis permanent persistence live, Top-20 rival ghost racing from Leaderboards; Monza barrier placement and rendering performance, pit lane, runoff and forest grounding, satellite-verified Monza barriers, kerbs, and 2024 runoff calibration; rain and tyre spray, twin beams in fog, dynamic headlight exposure and dense fog, 83-car NLS/N24/Le Mans expansion, 64-car `nls` grid on Nordschleife/24h & MP paddock, 48% loading fix)
 
 Previous entry dated 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
 
@@ -1220,6 +1220,10 @@ Expanding beyond the Nürburgring complex to iconic international circuits:
 #### AI driving and track readiness
 **Spa-Francorchamps is the reference circuit** because it has the best current circuit and pit-lane combination. The first preview turned through corners but failed to accelerate fully, use the width on entry and exit or stay flat out through fast sections. Tune the line and pace here first.
 
+Monza’s runoff must stay open to a car going straight through a missed chicane. Trace the outer barriers independently of the racing line, keep collision walls on the visible rails and avoid a hidden pinch point at pit entry. Check frame cost in solo driving as well as full fields.
+
+Monza should meet the Spa standard for a continuous pit road and wall, real-world entry markings, usable escape roads, raised anti-cut kerbs and trees planted on the terrain. Keep the visible runoff and tyre grip tied to the same circuit data. Use overhead imagery and FIA diagrams for placement, with estimated dimensions checked in driving tests.
+
 The user has done a full pass on Spa, Monza and Red Bull Ring and still sees issues on all three. Work on AI alongside circuit fixes. Distinguish a usable main driving line from a finished track.
 
 Use real pole times and race pace to benchmark the AI. Drivers should be able to push at different points in a race, carry different fuel loads and manage tyre health. Keep the established line while limiting corner speed, acceleration and braking to the available grip.
@@ -1987,6 +1991,12 @@ Answers to project design questions.
 ---
 
 ## 11. Changelog
+
+- **2027-01-01** — Added **Race Ghost** support for any lap in each class's Top 20 directly from the Leaderboards modal: public `GET /api/ghost/entry` endpoint (Top-20 per-class gated, no userId/email exposed, Upstash-backed), `DriverManager.fetchEntryGhost()`, rival ghost wireframe silhouette & color coding in `GhostCarManager` (gold P1, electric violet P2–P20, cyan PB) that keeps local PB recording intact, a sticky-header `GHOST` column in `LeaderboardModal` (with `RACE` buttons launching solo Time Trial with the selected ghost preserved across `Backspace` restarts), and Upstash Redis (`fullofwater-redis`, Free `iad1`) connected in Vercel production.
+
+- **2027-01-01** — Traced Monza’s outer runoff barriers against overhead imagery, corrected the pit-entry collision wall and added chassis clearance tests. Batched circuit architecture and enabled adaptive Ultra rendering on Monza.
+
+- **2027-01-01** — Reworked Monza’s pit entry, divider and pavement contacts. Added paved margins, chicane gravel strips, six raised anti-cut kerb profiles and terrain-based tree placement.
 
 - **2026-12-31** — Final Esri World Imagery satellite verification & calibration for Monza (`scripts/calibrate-monza-features.mjs`, `tracks/monza/features.json`, `tracks/monza/ac-export-manifest.json`, `scripts/test-monza-realism.ts`):
   - Added inside-right Curva Grande kerb (`1050–1360 m`), extended exit kerbs at Lesmo 1 (`2240–2385 m`), Lesmo 2 (`2595–2705 m`), Ascari T10 (`3850–3955 m`), and Parabolica (`5020–5210 m`).

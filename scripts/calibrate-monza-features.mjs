@@ -16,8 +16,7 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const featuresPath = path.join(rootDir, 'tracks', 'monza', 'features.json');
 const osmPath = path.join(rootDir, 'tracks', 'monza', 'osm_monza.json');
 const pitLidarCsvPath = path.join(rootDir, 'tracks', 'monza', 'monza_pit_lidar_5m.csv');
-const scratchPitPath =
-  '/Users/le/.gemini/antigravity/brain/cd209a27-2b2b-4c80-912f-f4c00e0d6a1c/scratch/monza_research/monza_pit_xz.json';
+const pitWayPath = path.join(rootDir, 'tracks', 'monza', 'pit-way-38168747.json');
 
 const features = JSON.parse(fs.readFileSync(featuresPath, 'utf8'));
 const osm = JSON.parse(fs.readFileSync(osmPath, 'utf8'));
@@ -111,14 +110,17 @@ features.kerbZones = [
 ];
 
 // 2. Phase 2 Special Markings (sausage kerbs, Astroturf strips, 2 DRS zones, 2024 dark asphalt, braking rubber)
+// Separate raised anti-cut ribs from the tricolour kerb. Keep the
+// rounded entries away from the racing surface and the exit astroturf.
 features.sausageKerbs = [
-  { startM: 612, endM: 632, driverSide: 'right', offsetFromEdgeM: 1.56, widthM: 0.42, heightM: 0.062 },
-  { startM: 664, endM: 684, driverSide: 'left', offsetFromEdgeM: 1.56, widthM: 0.42, heightM: 0.062 },
-  { startM: 1830, endM: 1852, driverSide: 'left', offsetFromEdgeM: 1.56, widthM: 0.42, heightM: 0.065 },
-  { startM: 1882, endM: 1902, driverSide: 'right', offsetFromEdgeM: 1.56, widthM: 0.42, heightM: 0.065 },
-  { startM: 3640, endM: 3668, driverSide: 'left', offsetFromEdgeM: 1.56, widthM: 0.42, heightM: 0.058 },
-  { startM: 3822, endM: 3846, driverSide: 'left', offsetFromEdgeM: 1.56, widthM: 0.42, heightM: 0.058 },
-];
+  [615, 634, 'right', 1.80, .085],
+  [652, 671, 'left', 1.80, .085],
+  [1831, 1851, 'left', 1.85, .080],
+  [1876, 1896, 'right', 1.85, .080],
+  [3641, 3664, 'left', 1.85, .070],
+  [3824, 3845, 'left', 1.85, .070],
+].map(([startM,endM,driverSide,offsetFromEdgeM,heightM]) =>
+  ({startM,endM,driverSide,offsetFromEdgeM,widthM:.58,heightM}));
 
 features.astroStrips = [
   { startM: 695, endM: 745, driverSide: 'right', innerOffsetM: 1.72, widthM: 1.40 },
@@ -197,50 +199,52 @@ for (let i = 0; i < N; i++) {
   // Driver-Right pit lane corridor (5225..215m)
   if (inWrappedRange(d, 5225, 215)) {
     ls = 2;
-    lb = 1.2;
+    // Keep the main Armco setback at both joints. The surveyed ribbons
+    // replace the track shoulder everywhere between these two stations.
+    lb = 4.6;
   }
   if (inWrappedRange(d, 5260, 540)) {
     rb = 5.4;
   }
 
   // T1-T2 Rettifilo: straight-on tarmac escape (left) + 2024 reintroduced gravel trap (right)
-  if (d >= 555 && d <= 670) rs = 2;
-  rb = Math.max(rb, lerp(4.6, 23.0, smoothEnvelope(d, 560, 665, 55, 50)));
+  if (d >= 535 && d <= 785) rs = 2;
+  rb = Math.max(rb, lerp(4.6, 33.0, smoothEnvelope(d, 570, 644, 65, 44)));
   if (d >= 630 && d <= 750) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 14.5, smoothEnvelope(d, 635, 745, 45, 55)));
+  lb = Math.max(lb, lerp(4.6, 22.0, smoothEnvelope(d, 655, 739, 35, 62)));
 
   // T3 Curva Grande / Biassono: long sweeping left gravel bed (satellite-verified ~28m max depth)
   if (d >= 995 && d <= 1535) rs = 1;
   rb = Math.max(rb, lerp(4.6, 28.0, smoothEnvelope(d, 1080, 1455, 95, 95)));
 
   // T4-T5 Roggia: right tarmac escape (1835-1960m) + 2024 left gravel trap (1860-1960m)
-  if (d >= 1835 && d <= 1960) ls = 2;
-  lb = Math.max(lb, lerp(4.6, 28.0, smoothEnvelope(d, 1845, 1930, 35, 50)));
+  if (d >= 1805 && d <= 1975) ls = 2;
+  lb = Math.max(lb, lerp(4.6, 34.0, smoothEnvelope(d, 1835, 1880, 55, 73)));
   if (d >= 1860 && d <= 1960) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 17.5, smoothEnvelope(d, 1865, 1935, 45, 50)));
+  rb = Math.max(rb, lerp(4.6, 23.0, smoothEnvelope(d, 1870, 1935, 40, 60)));
 
   // T6 Lesmo 1: wide outer left gravel trap extending down chute
-  if (d >= 2205 && d <= 2450) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 24.0, smoothEnvelope(d, 2245, 2380, 45, 75)));
+  if (d >= 2180 && d <= 2450) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 30.0, smoothEnvelope(d, 2225, 2365, 65, 85)));
 
   // T7 Lesmo 2: wide outer left gravel trap extending down chute
   if (d >= 2550 && d <= 2720) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 23.0, smoothEnvelope(d, 2585, 2660, 45, 70)));
+  rb = Math.max(rb, lerp(4.6, 29.0, smoothEnvelope(d, 2580, 2660, 60, 70)));
 
   // T8-T10 Ascari: 36m right entry gravel + east T9 left gravel + west T10 exit right gravel
   if (d >= 3625 && d <= 3775) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 36.0, smoothEnvelope(d, 3645, 3755, 65, 65)));
+  lb = Math.max(lb, lerp(4.6, 37.0, smoothEnvelope(d, 3645, 3725, 65, 70)));
   if (d >= 3770 && d <= 3870) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 16.5, smoothEnvelope(d, 3775, 3855, 45, 45)));
+  rb = Math.max(rb, lerp(4.6, 21.0, smoothEnvelope(d, 3755, 3800, 55, 65)));
   if (d >= 3845 && d <= 3970) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 13.5, smoothEnvelope(d, 3855, 3955, 40, 45)));
+  lb = Math.max(lb, lerp(4.6, 21.0, smoothEnvelope(d, 3855, 3955, 58, 65)));
 
   // T11 Parabolica / Curva Alboreto: gravel entry -> tarmac mid-exit -> gravel exit strip
   if (d >= 4805 && d < 4890) rs = 1;
   else if (d >= 4890 && d < 5175) rs = 2;
   else if (d >= 5175 && d <= 5245) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 32.0, smoothEnvelope(d, 4875, 5065, 75, 110)));
-  rb = Math.max(rb, lerp(4.6, 15.0, smoothEnvelope(d, 5150, 5235, 40, 35)));
+  rb = Math.max(rb, lerp(4.6, 37.0, smoothEnvelope(d, 4860, 5040, 85, 130)));
+  rb = Math.max(rb, lerp(4.6, 20.0, smoothEnvelope(d, 5150, 5235, 45, 48)));
 
   leftSurface[i] = ls;
   rightSurface[i] = rs;
@@ -261,13 +265,97 @@ const smoothArr = (arr, protectFn, passes = 6) => {
   return cur.map((v) => Number(v.toFixed(1)));
 };
 
+// Estimated wall traces in osm_monza local metres from the Esri overlays
+// in artifacts/aerial/satellite_monza. Space the outer vertices independently of
+// the apex normals. First/last 15 m blend into the approach and exit rails.
+features.barrierPaths = [
+  { driverSide: 'left', points: [
+    [500, 48, -940], [550, 49, -990], [600, 52, -1040], [620, 53, -1063],
+    [635, 54, -1079], [650, 55, -1092], [670, 57, -1105],
+    [690, 59, -1117], [710, 60, -1129], [740, 62, -1150],
+    [770, 65, -1172], [800, 68, -1199], [825, 67, -1222],
+  ] },
+  { driverSide: 'right', points: [
+    [580, 79, -1019], [610, 83, -1041], [620, 87, -1044],
+    [635, 105, -1044], [650, 125, -1047], [665, 134, -1055],
+    [680, 136, -1071], [710, 128, -1105], [750, 114, -1153], [800, 95, -1200],
+  ] },
+  { driverSide: 'right', points: [
+    [1760, 730, -1672], [1810, 780, -1674], [1835, 807, -1675],
+    [1850, 835, -1677], [1870, 860, -1679], [1890, 884, -1681],
+    [1910, 890, -1697], [1930, 899, -1716], [1950, 913, -1730],
+    [1970, 928, -1738], [2000, 944, -1748],
+  ] },
+  { driverSide: 'left', points: [
+    [1780, 749, -1697], [1810, 774, -1699], [1830, 788, -1703],
+    [1850, 795, -1730], [1870, 808, -1749], [1890, 825, -1759],
+    [1910, 851, -1764], [1940, 878, -1769], [1980, 916, -1767],
+  ] },
+  { driverSide: 'left', points: [ // Curva Grande
+    [950, 81.2, -1347.3], [1000, 83.0, -1399.5], [1080, 88.4, -1487.8], [1160, 136.1, -1562.5],
+    [1240, 204.5, -1624.6], [1320, 282.0, -1664.2], [1400, 366.6, -1690.3], [1480, 448.5, -1693.9],
+    [1540, 508.8, -1682.2], [1570, 537.6, -1680.4],
+  ] },
+  { driverSide: 'left', points: [ // Lesmo 1
+    [2140, 1068.8, -1815.0], [2200, 1124.4, -1839.5], [2240, 1172.4, -1843.3], [2280, 1211.0, -1822.6],
+    [2300, 1247.0, -1804.7], [2320, 1249.6, -1754.7], [2360, 1253.4, -1716.1], [2400, 1257.5, -1674.7],
+    [2440, 1259.0, -1638.0], [2480, 1241.1, -1597.5], [2500, 1241.1, -1573.0],
+  ] },
+  { driverSide: 'left', points: [ // Lesmo 2
+    [2510, 1242.1, -1565.4], [2540, 1261.9, -1543.8], [2580, 1261.5, -1496.7], [2610, 1245.0, -1451.5],
+    [2640, 1195.9, -1430.8], [2680, 1147.9, -1420.4], [2720, 1114.0, -1410.1], [2750, 1087.6, -1397.8],
+  ] },
+  { driverSide: 'right', points: [ // Ascari entry and exit
+    [3550, 443.9, -930.3], [3590, 403.7, -902.1], [3620, 360.9, -890.1], [3640, 339.5, -864.4],
+    [3660, 316.0, -837.9], [3700, 312.5, -801.1], [3740, 309.0, -755.7], [3770, 305.5, -725.7],
+    [3800, 303.0, -714.5], [3820, 300.0, -705.0], [3840, 295.0, -689.8], [3860, 289.0, -669.2], [3900, 283.9, -629.9],
+    [3940, 279.6, -589.6], [3980, 275.3, -548.6], [4030, 278.7, -500.6],
+  ] },
+  { driverSide: 'left', points: [ // Alboreto
+    [4730, 231.8, 197.5], [4780, 229.6, 246.3], [4820, 227.5, 298.3], [4860, 211.0, 361.0],
+    [4890, 207.5, 402.0], [4920, 137.4, 389.4], [4960, 81.1, 384.0], [5000, 34.4, 358.0],
+    [5040, -10.0, 314.6], [5080, -28.5, 278.8], [5120, -38.2, 234.3], [5160, -44.7, 192.1],
+    [5200, -46.9, 151.9], [5240, -42.6, 111.8], [5280, -38.2, 73.9], [5310, -38.2, 41.3],
+  ] },
+];
+
+// A wheel in an escape can project onto the next leg of the chicane.
+// Reserve the maximum reach of each traced road for the recovery check.
+for (const path of features.barrierPaths) {
+  path.recoveryRadiusM = Math.ceil(Math.max(...path.points.map(([d, x, z]) => {
+    const p = osm.points[Math.round(d / stepM)];
+    return Math.hypot(p[0] - x, p[2] - z);
+  }))) + 2;
+}
+
+// FIA 2024 Italian GP event notes §25. Widths are specified, longitudinal
+// limits are estimated from the chicane geometry.
+features.gravelStrips = [
+  { driverSide: 'left', startM: 630, endM: 647, innerM: 1.25, widthM: 2.5 },
+  { driverSide: 'right', startM: 1842, endM: 1864, innerM: 1, widthM: 2.5 },
+];
+
+// Paved margin before the gravel, measured outwards from the white
+// edge. Shared by the visual mesh and tyre surface lookup.
+features.runoffAprons = [
+  { driverSide:'right', widths:[[630,1.6],[672,3.1],[700,3.55],[730,4.8],[750,2]] },
+  { driverSide:'left', widths:[[1860,1.8],[1910,4],[1940,4.6],[1960,2]] },
+  { driverSide:'left', widths:[[2180,1],[2240,2.4],[2320,3.8],[2400,3.2],[2450,1]] },
+  { driverSide:'left', widths:[[2550,1.8],[2600,3.6],[2650,4.8],[2720,1]] },
+  { driverSide:'right', widths:[[3625,2],[3660,4.5],[3725,3.1],[3775,1.8]] },
+  { driverSide:'left', widths:[[3770,1.8],[3810,3.8],[3870,1.8]] },
+  { driverSide:'right', widths:[[3845,2],[3890,3.8],[3945,4.8],[3970,2]] },
+  { driverSide:'left', widths:[[4805,1.8],[4850,6.5],[4890,14]] },
+  { driverSide:'left', widths:[[5175,11],[5215,5.6],[5245,2]] },
+];
+
 features.leftSurface = leftSurface;
 features.rightSurface = rightSurface;
 features.leftBarrierM = smoothArr(leftBarrierM, (d) => inWrappedRange(d, 5220, 220), 10);
 features.rightBarrierM = smoothArr(rightBarrierM, () => false, 10);
 
 // 5. Surveyed Non-Parallel Monza Pit Lane (OSM Way 38168747)
-const rawPitWay = JSON.parse(fs.readFileSync(scratchPitPath, 'utf8'));
+const rawPitWay = JSON.parse(fs.readFileSync(pitWayPath, 'utf8'));
 
 function sampleCentripetalCatmullRomXZ(ctrlPts, targetStepM = 5.0) {
   const n = ctrlPts.length;
@@ -413,10 +501,10 @@ for (let k = 0; k < resampledPit.length; k++) {
     trackY: proj.trackY,
     widthM: Number(widthM.toFixed(2)),
     trackDistM: Number(wd.toFixed(1)),
-    hasInnerWall: inWrappedRange(wd, 5320, 45),
+    hasInnerWall: inWrappedRange(wd, 5385, 45),
     hasOuterWall: true,
     hasWhiteEdges: true,
-    hasBlendLine: inWrappedRange(wd, 5240, 5325) || (wd >= 42 && wd <= 200),
+    hasBlendLine: wd >= 5240 && wd < 5385 || wd >= 45 && wd <= 200,
   });
 }
 
@@ -482,10 +570,10 @@ features.pitLane = {
   buildPitBuilding: true,
   barrierBypassRanges: [{ startM: 5225, endM: 215 }],
   openEdgeRanges: [
-    { startM: 5232, endM: 5320 },
-    { startM: 45, endM: 205 },
+    { startM: 5225, endM: 5320 },
+    { startM: 45, endM: 215 },
   ],
-  belgianRunoffZones: [{ startM: 5320, endM: 5455, placement: 'inner_island' }],
+  // A paved wedge separates the straight from the pit entry at Monza.
   roadwayPoints: cleanRoadway,
 };
 

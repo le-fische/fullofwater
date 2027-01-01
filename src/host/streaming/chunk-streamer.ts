@@ -1,4 +1,5 @@
-import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import { monzaMarkings } from '../render/monza-markings';
+import { usesDetailedSurface } from '../gameplay/nurburgring-ai';
 import { bakeSpaSurface } from './spa-surface';
 import { FoliageCells } from './foliage-lod';
 import { compactStaticGeometry, splitRoadStrips, prepareRoadLod, updateRoadLod } from '../render/compact-geometry';
@@ -354,7 +355,7 @@ export class NordschleifeChunkStreamer {
     const detailMap = createTrackDetailTexture(this.features?.kerbPalette);
     const normalMap = createTrackNormalTexture(this.centerline.circuitId);
     const roughnessMap = createTrackRoughnessTexture(this.centerline.circuitId);
-    if(isSpaSpecCircuit(this.centerline.circuitId)) {
+    if(usesDetailedSurface(this.centerline.circuitId)) {
       // Keep painted edges crisp. Micrograin and roughness need fewer taps.
       normalMap.anisotropy=4;
       roughnessMap.anisotropy=2;
@@ -372,14 +373,26 @@ export class NordschleifeChunkStreamer {
       envMapIntensity: 0.38,
       side: THREE.DoubleSide,
     });
-    const spa=isSpaSpecCircuit(this.centerline.circuitId);
+    const spa=usesDetailedSurface(this.centerline.circuitId);
     if (spa) this.trackMaterial.defines={...this.trackMaterial.defines, SPA_SURFACE:1};
+    const paint = this.centerline.circuitId === 'monza' ? monzaMarkings() : undefined;
+    if (paint) {
+      this.trackTextures.push(paint.texture);
+      this.trackMaterial.defines = { ...this.trackMaterial.defines, MONZA_MARKINGS: 1 };
+    }
     applyEifelAtmosphericFog(
       this.trackMaterial,
       (shader) => {
+        if (paint) {
+          shader.uniforms.uRunoffMap = { value: paint.texture };
+          shader.uniforms.uRunoffBounds = { value: paint.bounds };
+        }
         shader.vertexShader = shader.vertexShader
           .replace('#include <common>', `#include <common>
 varying vec2 vTrackWeatherUv;
+#ifdef MONZA_MARKINGS
+varying vec2 vCircuitXZ;
+#endif
 #ifdef SPA_SURFACE
 attribute float aWheelPath;
 varying float vWheelPath;
@@ -388,6 +401,9 @@ varying float vWheelPath;
             '#include <uv_vertex>',
             `#include <uv_vertex>
 vTrackWeatherUv = uv;
+#ifdef MONZA_MARKINGS
+vCircuitXZ = position.xz;
+#endif
 #ifdef SPA_SURFACE
 vWheelPath = aWheelPath / 2048.;
 #endif`
@@ -398,6 +414,11 @@ vWheelPath = aWheelPath / 2048.;
             `#include <common>
 #ifdef SPA_SURFACE
 varying float vWheelPath;
+#endif
+#ifdef MONZA_MARKINGS
+varying vec2 vCircuitXZ;
+uniform sampler2D uRunoffMap;
+uniform vec4 uRunoffBounds[4];
 #endif
 uniform float uTrackAmbientWetness;
 uniform float uTrackGrooveWetness;
@@ -461,6 +482,26 @@ if ((twU > .18 && twU < .23) || (twU > .77 && twU < .82)) {
   float blades = texture2D(normalMap,verge*.48).g;
   diffuseColor.rgb *= vec3(1.08,.98,.79) * (.51 + clumps*.56 + blades*.52);
 }
+#ifdef MONZA_MARKINGS
+float station = vTrackWeatherUv.y * 5.;
+float shoulder = min(twU, 1.-twU);
+bool gravelStrip = ((station >= 630. && station <= 647. && twU > .5) ||
+  (station >= 1842. && station <= 1864. && twU < .5)) && shoulder >= .20 && shoulder <= .21;
+if (shoulder > .18 && shoulder < .245 && !gravelStrip) {
+  for (int i=0; i<4; i++) {
+    vec4 rect = uRunoffBounds[i];
+    vec2 st = (vCircuitXZ - rect.xy) * rect.zw;
+    if (all(greaterThan(st,vec2(.002))) && all(lessThan(st,vec2(.998)))) {
+      vec2 cell = vec2(mod(float(i),2.),floor(float(i)*.5));
+      vec4 paint = texture2D(uRunoffMap, (cell+st)*.5);
+      float grain = texture2D(normalMap,vCircuitXZ*.61).r;
+      float grit = trackPuddleNoise(vCircuitXZ * 3.1);
+      diffuseColor.rgb = mix(diffuseColor.rgb, paint.rgb*(.63+.28*grain+.46*grit), paint.a);
+      if (paint.r < .38 && paint.b > .055) twAsphaltMask = max(twAsphaltMask, paint.a);
+    }
+  }
+}
+#endif
 if (twAsphaltMask > 0.01 && twLocalWet > 0.01) {
   // Darken wet asphalt visibly more off-line while the drying racing groove lightens back toward dry!
   float wetDarken = mix(1.0, 0.56, clamp(twLocalWet, 0.0, 1.0));
@@ -791,7 +832,7 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
           sampleGroundY: this.sampleGroundY,
         }
       );
-      if(isSpaSpecCircuit(this.centerline.circuitId)) {
+      if(usesDetailedSurface(this.centerline.circuitId)) {
         bakeSpaSurface(data.visualGeometry,this.centerline.totalLengthM,source,this.features?.bridges,this.centerline.circuitId);
         surfaceBaked=true;
       }
@@ -801,12 +842,12 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
       console.warn(`[ChunkStreamer] Foliage creation skipped for chunk ${index}:`, err);
     }
 
-    if (!surfaceBaked && isSpaSpecCircuit(this.centerline.circuitId))
+    if (!surfaceBaked && usesDetailedSurface(this.centerline.circuitId))
       bakeSpaSurface(data.visualGeometry,this.centerline.totalLengthM,undefined,this.features?.bridges,this.centerline.circuitId);
     // Visual mesh
     compactStaticGeometry(data.visualGeometry);
     const strips = splitRoadStrips(data.visualGeometry);
-    if (isSpaSpecCircuit(this.centerline.circuitId)) strips.forEach(prepareRoadLod);
+    if (usesDetailedSurface(this.centerline.circuitId)) strips.forEach(prepareRoadLod);
     const visualMesh = new THREE.Mesh(strips[0], this.trackMaterial);
     for (let i = 1; i < strips.length; ++i) {
       const strip = new THREE.Mesh(strips[i], this.trackMaterial);
@@ -854,7 +895,7 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
   public updateFoliageLod(cameraPosition: THREE.Vector3, underLoad = false): void {
     for (const chunk of this.activeChunks.values()) {
       chunk.foliageMesh?.updateLod(cameraPosition, underLoad);
-      if (!isSpaSpecCircuit(this.centerline.circuitId)) continue;
+      if (!usesDetailedSurface(this.centerline.circuitId)) continue;
       updateRoadLod(chunk.visualMesh.geometry, cameraPosition);
       for (const strip of chunk.visualMesh.children) {
         if (strip instanceof THREE.Mesh) updateRoadLod(strip.geometry, cameraPosition);
@@ -873,9 +914,9 @@ gl_FragColor.a = 1. + twAsphaltMask * twLocalWet * (.23 + .77 * puddleMask) * (1
 
   public setMirrorPass(active: boolean): void {
     for (const chunk of this.activeChunks.values()) {
-      if(isSpaSpecCircuit(this.centerline.circuitId)) chunk.foliageMesh?.setMirrorDensity(active);
+      if(usesDetailedSurface(this.centerline.circuitId)) chunk.foliageMesh?.setMirrorDensity(active);
       else chunk.foliageMesh?.setHiddenForMirror(active);
-      if (!active || !isSpaSpecCircuit(this.centerline.circuitId)) continue;
+      if (!active || !usesDetailedSurface(this.centerline.circuitId)) continue;
       // Reuse the prebuilt far indices for the small mirror only.
       this.reduceMirrorRoad(chunk.visualMesh.geometry);
       for (const strip of chunk.visualMesh.children) {

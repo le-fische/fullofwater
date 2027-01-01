@@ -1911,6 +1911,7 @@ export class TracksideAssetsManager {
 
     // 1. Concrete Dividing Pit Wall + Smooth 1.25m C1 Catmull-Rom Trimesh Deck + White Lines + Island Infills
     if (hasSurveyedRoadway && roadway) {
+      const monza = this.circuitId === 'monza';
       const rp = roadway;
       const rn = rp.length;
       this.pitCorridorPoints = [];
@@ -2084,10 +2085,26 @@ export class TracksideAssetsManager {
 
       // Use exactly the rendered triangles for wheel contacts, including banked edges.
       const addPavementCollider = (geometry: THREE.BufferGeometry) => {
-        const desc = RAPIER.ColliderDesc.trimesh(
-          new Float32Array(geometry.getAttribute('position').array),
-          new Uint32Array(geometry.getIndex()!.array)
-        ).setFriction(1).setRestitution(0);
+        const positions = geometry.getAttribute('position');
+        const indices = new Uint32Array(geometry.getIndex()!.array);
+        let verts: Float32Array;
+        if (monza && geometry === roadwayDeckMesh.geometry) {
+          // A wheel ray exactly on a shared edge can miss both faces after
+          // float32 rounding. Extend each triangle within its own plane by
+          // a fraction of a millimetre across the seam, without a second deck.
+          verts = new Float32Array(indices.length*3);
+          const center = new THREE.Vector3(), v = new THREE.Vector3();
+          for (let i=0; i<indices.length; i+=3) {
+            center.set(0,0,0);
+            for (let k=i;k<i+3;k++) center.add(v.fromBufferAttribute(positions,indices[k]));
+            center.multiplyScalar(1/3);
+            for (let k=i;k<i+3;k++) {
+              v.fromBufferAttribute(positions,indices[k]).lerp(center,-.0005).toArray(verts,k*3);
+              indices[k]=k;
+            }
+          }
+        } else verts = new Float32Array(positions.array);
+        const desc = RAPIER.ColliderDesc.trimesh(verts,indices).setFriction(1).setRestitution(0);
         const col = this.rapierWorld.createCollider(desc);
         (col as any).userData = { surface: 'asphalt' };
         this.colliders.push(col);
@@ -2095,7 +2112,7 @@ export class TracksideAssetsManager {
       addPavementCollider(roadwayDeckMesh.geometry);
 
       // Extract smooth 2.5m-spaced stations (stride 2) for walls, painted white lines, and infill strips
-      const wStep = 2;
+      const wStep = monza ? 1 : 2;
       const smoothIndices: number[] = [];
       for (let k = 0; k < dn; k += wStep) smoothIndices.push(k);
       if (smoothIndices[smoothIndices.length - 1] !== dn - 1) smoothIndices.push(dn - 1);
@@ -2107,6 +2124,10 @@ export class TracksideAssetsManager {
         const inset = Math.min(0.22, hw * 0.35);
         outerLinePts.push(denseOuterEdgePts[k].clone().addScaledVector(denseRightDirs[k], -inset));
         if (!denseHasBlendLine[k]) innerSepPts.push(denseInnerEdgePts[k].clone());
+        else if (monza && k>0 && k+1<dn && (!denseHasBlendLine[k-1] || !denseHasBlendLine[k+1])) {
+          // Both paint runs must share an endpoint at the change of width.
+          innerSepPts.push(denseInnerEdgePts[k].clone());
+        }
       }
 
       // Compute continuous Outer Perimeter Wall strictly outside pit tarmac edge
@@ -2427,6 +2448,27 @@ export class TracksideAssetsManager {
         wp.y = this.surfaceYAtPitOffset(pose, wLat, halfW, pit.side === 'right');
         trackWallPts.push(wp);
       }
+      // The Monza divider starts at a single nose on the pit-side edge,
+      // then widens to the fenced island. Join both walls at the very same
+      // vertex rather than leaving an isolated wall beside the entry road.
+      const nose = monza ? denseHasInnerWall.indexOf(true) : -1;
+      if (nose >= 0) {
+        const start = denseInnerEdgePts[nose].clone().addScaledVector(denseRightDirs[nose], -.45);
+        const end = trackWallPts[0];
+        const n = Math.ceil(start.distanceTo(end)/2);
+        const initial=getMainArmcoInfoAtUnw(denseUnwDists[nose]);
+        const offset=start.clone().sub(initial.pose.position).dot(initial.dir);
+        const approach: THREE.Vector3[] = [];
+        for (let j=0;j<n;j++) {
+          const t=j/n;
+          const info=getMainArmcoInfoAtUnw(THREE.MathUtils.lerp(denseUnwDists[nose],divStartUnw,t));
+          const lat=THREE.MathUtils.lerp(offset,pit.wallOffsetM,THREE.MathUtils.smoothstep(t,0,1));
+          const point=info.pose.position.clone().addScaledVector(info.dir,lat);
+          point.y=this.surfaceYAtPitOffset(info.pose,lat,info.halfW,true);
+          approach.push(j===0 ? start : point);
+        }
+        trackWallPts.unshift(...approach);
+      }
       const trackSideWallMesh = new THREE.Mesh(
         buildContinuousWallGeometry(trackWallPts, wallHeightM, wallThicknessM),
         pitWallMat
@@ -2457,9 +2499,9 @@ export class TracksideAssetsManager {
           const startAnchor = findClosestTrackWallPt(islandRun[0]);
           const endAnchor = findClosestTrackWallPt(islandRun[islandRun.length - 1]);
           const fullRun = [
-            ...(startAnchor.dist <= 4.0 ? [startAnchor.pt] : []),
+            ...(!monza && startAnchor.dist <= 4.0 ? [startAnchor.pt] : []),
             ...islandRun,
-            ...(endAnchor.dist <= 4.0 ? [endAnchor.pt] : []),
+            ...(monza ? [trackWallPts[trackWallPts.length-1]] : endAnchor.dist <= 4.0 ? [endAnchor.pt] : []),
           ];
           const islandWallMesh = new THREE.Mesh(
             buildContinuousWallGeometry(fullRun, wallHeightM, wallThicknessM),
@@ -2476,7 +2518,7 @@ export class TracksideAssetsManager {
       };
 
       for (const k of smoothIndices) {
-        if (denseHasInnerWall[k] && findClosestTrackWallPt(denseInnerEdgePts[k]).dist > 1.35) {
+        if (denseHasInnerWall[k] && (monza || findClosestTrackWallPt(denseInnerEdgePts[k]).dist > 1.35)) {
           // Shift wall spine -0.45m onto the island side so wall half-thickness (0.35m) never enters Pit_Roadway_Deck
           islandRun.push(denseInnerEdgePts[k].clone().addScaledVector(denseRightDirs[k], -0.45));
         } else {
@@ -2518,7 +2560,20 @@ export class TracksideAssetsManager {
       if (blendRun.length >= 2) blendSegments.push(blendRun);
 
       // 1) Extend Bus Stop entry inner peel-off line smoothly from right after T18 (6760m, on racing asphalt) onto denseInnerEdgePts
-      if (blendSegments.length >= 1 && denseHasBlendLine[0]) {
+      if (monza && blendSegments.length && denseHasBlendLine[0]) {
+        // After Alboreto the separator follows the straight before it
+        // diverges towards the nose. No Spa-style hook onto the racing line.
+        const entry=blendSegments[0];
+        const end=entry.length-1;
+        for (let j=0;j<end;j++) {
+          const k=smoothIndices[j];
+          const u=denseUnwDists[k];
+          const info=getMainArmcoInfoAtUnw(u);
+          const edge=info.pose.position.clone().addScaledVector(info.dir,info.halfW-.1);
+          edge.y=this.surfaceYAtPitOffset(info.pose,info.halfW-.1,info.halfW,true);
+          entry[j].lerp(edge,1-THREE.MathUtils.smoothstep(u,pit.entryStartM+65,pit.entryStartM+105));
+        }
+      } else if (blendSegments.length >= 1 && denseHasBlendLine[0]) {
         const firstSeg = blendSegments[0];
         const firstInfo = getMainArmcoInfoAtUnw(denseUnwDists[0]);
         const endLat =
@@ -2600,9 +2655,9 @@ export class TracksideAssetsManager {
         }
       });
 
-      // F1 Fast-Lane / Working-Lane Divider (6970m -> 235m)
+      // Fast-lane / working-lane divider
       const fastDivPts: THREE.Vector3[] = [];
-      const divEndD = Math.min(235, pit.firstStallM + pit.stallCount * pit.stallSpacingM - totalLengthM + 20);
+      const divEndD = monza ? (pit.speedLimitEndM ?? 40) : Math.min(235, pit.firstStallM + pit.stallCount * pit.stallSpacingM - totalLengthM + 20);
       for (const k of smoothIndices) {
         if (isDistanceInWrappedRange(denseWrappedDists[k], pit.speedLimitStartM ?? 6970, divEndD, totalLengthM)) {
           fastDivPts.push(denseInnerEdgePts[k].clone().addScaledVector(denseRightDirs[k], 5.0));
@@ -2647,7 +2702,7 @@ export class TracksideAssetsManager {
         const sPose = getSurveyedPoseAtDist(speedDist);
         if (!sPose) continue;
         buildTangentBasis(sPose.tangent, rotMat);
-        const bar = new THREE.Mesh(boxGeo, pitStopLineMat);
+        const bar = new THREE.Mesh(boxGeo, monza ? whiteLineMat : pitStopLineMat);
         bar.scale.set(Math.max(4.0, sPose.widthM - 0.35), 0.026, 0.38);
         bar.position.set(sPose.position.x, sPose.position.y + 0.028, sPose.position.z);
         bar.quaternion.setFromRotationMatrix(rotMat);

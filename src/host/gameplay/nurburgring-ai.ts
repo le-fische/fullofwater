@@ -19,6 +19,12 @@ export function isSpaSpecCircuit(circuitId: string): boolean {
   return SPA_SPEC_CIRCUITS.has(circuitId);
 }
 
+// A track can have surveyed pit pavement, runoff and baked detail before
+// it has a calibrated race field. Keep those two capabilities independent.
+export function usesDetailedSurface(circuitId: string): boolean {
+  return circuitId === 'monza' || isSpaSpecCircuit(circuitId);
+}
+
 export function isNurburgringCircuit(circuitId: string): boolean {
   return NURBURGRING_CIRCUITS.has(circuitId);
 }

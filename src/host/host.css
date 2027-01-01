@@ -11979,12 +11979,62 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
 .lb-v2-table-wrap {
   flex: 1;
   min-height: 180px;
-  overflow-y: auto;
+  overflow: auto;
   overscroll-behavior: contain;
 }
 
 .lb-v2-table {
   font-variant-numeric: tabular-nums;
+}
+
+.lb-v2-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+.lb-ghost-col {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lb-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(192, 132, 252, 0.5);
+  background: rgba(168, 85, 247, 0.14);
+  color: #e9d5ff;
+  font-family: var(--premium-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.lb-ghost-btn:hover:not(:disabled) {
+  background: rgba(192, 132, 252, 0.28);
+  border-color: #d8b4fe;
+  color: #ffffff;
+}
+
+.lb-ghost-btn:focus-visible {
+  outline: 2px solid #d2ff00;
+  outline-offset: 2px;
+}
+
+.lb-ghost-btn:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+.lb-ghost-none {
+  font-family: var(--premium-mono);
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.45);
 }
 
 .lb-input-chip {

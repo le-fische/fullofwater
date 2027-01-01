@@ -1,4 +1,5 @@
-import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import { monzaRunoffAt } from './monza-runoff';
+import { usesDetailedSurface } from '../gameplay/nurburgring-ai';
 import {
   CircuitFeatures,
   getExplicitKerbZoneAt,
@@ -175,7 +176,7 @@ export function createTrackSurfaceResolver(
     // so driving over wide exit or apex kerbs always gives 'rumble_kerb' even next to a pit exit wall.
     const hasExplicitKerbs = Boolean(features?.kerbZones && features.kerbZones.length > 0);
     // Resolve the wheel between 5 m stations, especially on tapered aprons.
-    const station = features?.runoffAprons
+    const station = features?.runoffAprons || features?.gravelStrips
       ? sp.distance + dx * sp.tangent.x + dz * sp.tangent.z : sp.distance;
     const kerbZone = hasExplicitKerbs
       ? getExplicitKerbZoneAt(features, station, meshSide, totalLengthM)
@@ -192,13 +193,36 @@ export function createTrackSurfaceResolver(
       }
     }
 
+    // The raised anti-cut strip sits beyond the flat tricolour kerb.
+    if (circuitId === 'monza' && absLat-halfW < 3) {
+      const side = meshSide === 'left' ? 'right' : 'left';
+      if (features?.sausageKerbs?.some(k => k.driverSide === side &&
+          station >= k.startM && station <= k.endM &&
+          Math.abs(absLat-halfW-k.offsetFromEdgeM) <= (k.widthM ?? .44)/2))
+        return 'rumble_kerb';
+    }
+
+    if (features?.gravelStrips) {
+      const offset = absLat - halfW;
+      const side = meshSide === 'left' ? 'right' : 'left';
+      for (const strip of features.gravelStrips) {
+        if (side === strip.driverSide && station >= strip.startM && station <= strip.endM &&
+            offset >= strip.innerM && offset <= strip.innerM + strip.widthM) return 'gravel';
+      }
+    }
+
+    if (circuitId === 'monza') {
+      const runoff = monzaRunoffAt(gx, gz);
+      if (runoff) return runoff;
+    }
+
     // Check explicit pit lane corridor (surveyed non-parallel roadway or parallel pit corridor fallback)
     if (features?.pitLane) {
       const pit = features.pitLane;
       const pitMeshSide: 'left' | 'right' = pit.side === 'right' ? 'left' : 'right';
       if (pitRoadway && pitRoadway.length >= 2) {
         // Paved tapers continue from the surveyed endpoints to the Armco.
-        if (isSpaSpecCircuit(circuitId) && meshSide === pitMeshSide && absLat <= halfW + 4 &&
+        if (usesDetailedSurface(circuitId) && meshSide === pitMeshSide && absLat <= halfW + 4 &&
             pit.barrierBypassRanges?.some(r =>
               isDistanceInWrappedRange(sp.distance, r.startM, pitRoadway[0].trackDistM, totalLengthM) ||
               isDistanceInWrappedRange(sp.distance, pitRoadway[pitRoadway.length - 1].trackDistM, r.endM, totalLengthM)

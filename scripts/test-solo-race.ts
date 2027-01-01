@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { blueReason, lapsDown, towerGroups } from '../src/host/gameplay/race-display';
-import { SoloLimits } from '../src/host/gameplay/solo-rules';
+import { TrackMode } from '../src/common/types';
+import { TrackLapTimer } from '../src/host/streaming/lap-timer';
+import { AiTrack } from '../src/host/gameplay/ai-track';
+import { CircuitCenterline } from '../src/host/streaming/centerline';
+import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
+import { beyondTrack, referenceClock, SoloLimits } from '../src/host/gameplay/solo-rules';
 import { createDriverRaceTiming } from '../src/host/gameplay/race-timing';
 import { VehicleRegistry } from '../src/common/vehicle-registry';
 import { PRESET_LIVERIES, isLiveryCompatibleWithVehicle } from '../src/host/render/livery-system';
@@ -21,17 +26,54 @@ assert.equal(blueReason('GTD','GTD',24,.99,240,220),'LAPPING');
 assert.equal(blueReason('GTD','GTD',24,-.01,240,220),'');
 assert.equal(blueReason('GTD','GTP',150,-.01,240,220),'');
 assert.equal(blueReason('GTD','GTP',24,-.01,200,220),'');
+const assets = await loadCircuitRuntimeAssets('monza');
+const circuit = new CircuitCenterline('monza',assets.rawData,assets.config);
+const line = new AiTrack(circuit);
+const wheels = [[-.85,0,1],[.85,0,1],[-.85,0,-1],[.85,0,-1]].map(hardpoint => ({hardpoint,width:.3}));
+assert(!beyondTrack(6.98,12,1,0,wheels));
+assert(beyondTrack(-7.05,12,1,0,wheels));
+assert(!beyondTrack(7.05,12,0,1,wheels));
+const timer = new TrackLapTimer(circuit.totalLengthM, TrackMode.MONZA);
+timer.update(40,false,1000);
+timer.update(640,true,11000);
+timer.update(2900,false,50000);
+timer.update(5750,false,90000);
+const crossed = timer.update(8,false,91000);
+assert.equal(crossed.lastCompletedLap?.isValid,false);
+assert.equal(crossed.bestLapTimeMs,null);
+assert(crossed.isLapValid);
 const limits = new SoloLimits();
-limits.tick(1,4,true);
-assert.equal(limits.strikes,0);
-for (let i=0;i<3;i++) {
-  limits.tick(1,-1,false);
-  limits.tick(.5,2,false);
-  limits.tick(1,2,false);
+const clean = referenceClock(line,730)-referenceClock(line,600);
+assert(clean > 1);
+for (let i=0;i<5;i++) {
+  limits.tick(.01,true,600,line);
+  assert.equal(limits.tick(clean+1,false,730,line),'');
+  assert.equal(limits.remaining,0,'avoidance costs no strikes');
 }
-assert.equal(limits.remaining,5);
-limits.tick(10,-1,false);
-assert.equal(limits.remaining,5,'time penalties stay on the result');
+limits.tick(.01,true,600,line);
+assert.match(limits.tick(clean-1,false,730,line),/GIVE BACK/);
+limits.tick(1.4,false,730,line);
+assert(!limits.reviewing && !limits.remaining);
+limits.tick(.01,true,600,line);
+limits.tick(clean-1,false,730,line);
+limits.tick(.1,false,735,line,true);
+assert.equal(limits.remaining,5,'finish settles retained shortcut');
+for (const [returned, stopped] of [[true,false],[false,true],[false,false]]) {
+  const review = new SoloLimits();
+  review.observe('rival',6,90);
+  review.tick(.1,true,600,line);
+  review.observe('rival',-6,stopped ? 0 : 100);
+  review.tick(clean+1,true,730,line);
+  for (let i=0;i<35;i++) {
+    review.observe('rival',returned && i>8 ? 5 : -7,100);
+    review.tick(.1,false,730+i*2,line);
+  }
+  assert.equal(review.remaining,returned || stopped ? 0 : 5);
+}
+const seam = new SoloLimits();
+seam.tick(.02,true,circuit.totalLengthM-8,line);
+seam.tick(1,false,8,line,true);
+assert(!seam.remaining);
 assert(tyreWear(200,2,135,1,false,0)>tyreWear(200,2,85,1,false,0));
 assert(tyreWear(200,2,85,1,true,0)>tyreWear(200,2,85,1,true,.7));
 assert(wearGrip(.9)<wearGrip(.3));

@@ -1,9 +1,10 @@
 import { buildBarrierStrips } from '../physics/barrier-strips';
 import * as THREE from 'three';
-import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import { usesDetailedSurface } from '../gameplay/nurburgring-ai';
 import { spaPanel } from './spa-architecture';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
+  applyBarrierPath,
   BarrierAssetStyle,
   CircuitBarrierZone,
   CircuitFeatures,
@@ -548,7 +549,7 @@ function lookupBarrierOffsetAtDist(
     return fallbackTrackWidth * 0.5 + 3.0;
   }
   const frac = (((distM % totalLengthM) + totalLengthM) % totalLengthM) / totalLengthM;
-  const idx = Math.max(0, Math.min(arr.length - 1, Math.round(frac * (arr.length - 1))));
+  const idx = Math.max(0, Math.min(arr.length - 1, Math.round(frac * (features.circuitId === 'monza' ? arr.length : arr.length - 1))));
   // features.leftBarrierM / rightBarrierM store clearance outward from kerb edge (halfW + 1.25m)
   return Math.max(fallbackTrackWidth * 0.5 + 1.5, fallbackTrackWidth * 0.5 + 1.25 + arr[idx]);
 }
@@ -846,6 +847,7 @@ export function buildModularBarrierZones(
         }
         const sign = side === 'right' ? 1 : -1;
         const surf = sampleBankedTrackSurface(ctx, d, sign * offsetM);
+        applyBarrierPath(features, d, side, surf.pos);
         if (!isPtValid(surf.pos.x, surf.pos.z)) {
           flushRun();
           continue;
@@ -1168,7 +1170,7 @@ export function buildModularPitComplex(
     envMapIntensity: 0.06,
     name: 'Modular_PitBuilding_Roof',
   });
-  const spa=isSpaSpecCircuit(ctx.circuitId ?? '');
+  const spa=usesDetailedSurface(ctx.circuitId ?? '');
   const pitShutterMat = new THREE.MeshStandardMaterial({
     map: spa ? spaPanel('shutter',ctx.textures,ctx.circuitId) : null,
     color: spa ? 0xffffff : 0x334155,

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SplinePoint } from './centerline';
-import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
+import { usesDetailedSurface } from '../gameplay/nurburgring-ai';
 import {
   CircuitRuntimeConfig,
   DemGrid,
@@ -11,6 +11,7 @@ import {
   CircuitFeatures,
   CircuitKerbZone,
   getExplicitKerbZoneAt,
+  applyBarrierPath,
   pavedRunoffWidth,
   hasExplicitKerbAt,
   isDistanceInWrappedRange,
@@ -395,7 +396,9 @@ export class TrackMeshGenerator {
     const totalSamples = samples.length;
     const totalCircuitLen = samples[totalSamples - 1]?.distance || 0;
     // The last sample precedes the timing line by one closing segment.
-    const timingLength = isSpaSpecCircuit(config.id ?? '')
+    // Geometry support is independent of AI series eligibility.
+    const surveyedShoulders = usesDetailedSurface(config.id ?? '');
+    const timingLength = surveyedShoulders
       ? totalCircuitLen + samples[totalSamples - 1].position.distanceTo(samples[0].position)
       : totalCircuitLen;
     const hasExplicitKerbs = Boolean(features?.kerbZones && features.kerbZones.length > 0);
@@ -908,6 +911,9 @@ export class TrackMeshGenerator {
         const pGrassNearRight = pKerbOuterRight.clone().addScaledVector(hRight, 0.05);
         const pGrassFarRight = pKerbOuterRight.clone().addScaledVector(hRight, vergeWidthR);
 
+        applyBarrierPath(features, dist, 'right', pGrassFarLeft);
+        applyBarrierPath(features, dist, 'left', pGrassFarRight);
+
         // Continuous safety barriers (suppressed inside pit hairpin bypass ranges so pit-exit decks connect smoothly)
         const inPitBarrierBypass = Boolean(
           features?.pitLane?.barrierBypassRanges?.some((r) =>
@@ -1389,6 +1395,25 @@ export class TrackMeshGenerator {
           { p: pEmbankOuterRight, u: 1.00, c: cEmbankOuterR },
         ];
 
+        // Split an unkerbed escape road in-place. Preserve the white edge
+        // and wall endpoints so this adds no triangles or overlapping decals.
+        if (features?.gravelStrips) for (const strip of features.gravelStrips) {
+          if (dist < strip.startM || dist > strip.endM) continue;
+          const left = strip.driverSide === 'right';
+          const near = left ? 8 : 23;
+          const step = left ? -1 : 1;
+          const edge = left ? pRoadLeft : pRoadRight;
+          const surface = left ? cVergeNearL : cVergeNearR;
+          const at = (m: number) => edge.clone().addScaledVector(hRight, step * m);
+          const outer = strip.innerM + strip.widthM;
+          section[near + step * 3] = section[near + step];
+          section[near - step * 2] = { p: edge, u: left ? 0.23 : 0.77, c: surface };
+          section[near - step] = { p: at(strip.innerM - 0.04), u: left ? 0.23 : 0.77, c: surface };
+          section[near] = { p: at(strip.innerM), u: left ? 0.21 : 0.79, c: cGravelNear };
+          section[near + step] = { p: at(outer), u: left ? 0.20 : 0.80, c: cGravelFar };
+          section[near + step * 2] = { p: at(outer + 0.04), u: left ? 0.19 : 0.81, c: surface };
+        }
+
         // Reuse two intermediate Armco vertices for a sharp tarmac/gravel
         // boundary. The wall still spans base to top, and the physical verge
         // remains a single flat plane. No second mesh or coplanar decals.
@@ -1413,6 +1438,19 @@ export class TrackMeshGenerator {
             }
           }
         }
+        // Use the same two columns for the wide span on every row.
+        // A change at the gravel transition would stretch a thin stripe
+        // diagonally across the entire escape and flip its normals.
+        if (features?.barrierPaths) {
+          if (section[7].p === pGrassFarLeft) {
+            section[5] = section[7];
+            section[6] = section[7] = section[8];
+          }
+          if (section[24].p === pGrassFarRight) {
+            section[26] = section[24];
+            section[25] = section[24] = section[23];
+          }
+        }
         for (const node of section) {
           visualVerts.push(node.p.x, node.p.y, node.p.z);
           visualUvs.push(node.u, dist * 0.2);
@@ -1421,7 +1459,7 @@ export class TrackMeshGenerator {
 
         // The Spa pit ribbons own the right shoulder inside the bypass.
         // Keep explicit kerbs and the transition row adjoining the Armco.
-        if (isSpaSpecCircuit(config.id ?? '') && inPitBarrierBypass)
+        if (surveyedShoulders && inPitBarrierBypass)
           visualPitTrim[visualSliceCount] = sliceKerbL ? 9 : 11;
         visualSliceCount++;
       }
@@ -1445,7 +1483,7 @@ export class TrackMeshGenerator {
 
     // Limit steep folds where the far bank crosses a DEM cell diagonally.
     // Keep both chunk endpoints untouched so independently built seams match.
-    if (isSpaSpecCircuit(config.id ?? '')) {
+    if (surveyedShoulders) {
       const stride = vertsPerSection * 3;
       for (const side of [0, vertsPerSection - 1]) {
         const start = side * 3 + 1;
@@ -1624,8 +1662,11 @@ export class TrackMeshGenerator {
           getSampleVerge(idx1, 'right', smoothMaxSameR[idx1]),
           t
         );
+        // The embankment fades before the pit opening. The live Armco
+        // must retain its full visual setback right up to the joint.
+        const keepArmco = config.id === 'monza';
         const vergeWidthL =
-          hasSurveyedPitCol && colBypassL > 0
+          hasSurveyedPitCol && !keepArmco && colBypassL > 0
             ? THREE.MathUtils.lerp(
                 rawColVergeL,
                 inPitOpenEdgeCol && colPitMeshSide === 'left' ? 0.05 : 0.25,
@@ -1633,7 +1674,7 @@ export class TrackMeshGenerator {
               )
             : rawColVergeL;
         const vergeWidthR =
-          hasSurveyedPitCol && colBypassR > 0
+          hasSurveyedPitCol && !keepArmco && colBypassR > 0
             ? THREE.MathUtils.lerp(
                 rawColVergeR,
                 inPitOpenEdgeCol && colPitMeshSide === 'right' ? 0.05 : 0.25,
@@ -1696,6 +1737,9 @@ export class TrackMeshGenerator {
         // Horizontal verges match visual mesh & never fold upward/downward on banked turns
         const pGrassLeft = pKerbLeft.clone().addScaledVector(hRight, -vergeWidthL);
         const pGrassRight = pKerbRight.clone().addScaledVector(hRight, vergeWidthR);
+
+        applyBarrierPath(features, colDist, 'right', pGrassLeft);
+        applyBarrierPath(features, colDist, 'left', pGrassRight);
 
         const inPitBarrierBypassCol = Boolean(
           features?.pitLane?.barrierBypassRanges?.some((r) =>
@@ -1765,7 +1809,7 @@ export class TrackMeshGenerator {
         }
         // The Spa pit ribbons own the right shoulder inside the bypass.
         // Keep explicit kerbs and the transition row adjoining the Armco.
-        if (isSpaSpecCircuit(config.id ?? '') && inPitBarrierBypassCol)
+        if (surveyedShoulders && inPitBarrierBypassCol)
           colPitTrim[colSliceCount] = colKerbSpecL.active ? 5 : 6;
         colSliceCount++;
       }

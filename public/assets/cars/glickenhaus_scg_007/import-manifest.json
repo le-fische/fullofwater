@@ -1,0 +1,54 @@
+{
+  "vehicleId": "glickenhaus_scg_007",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/glickenhaus_scg_007/model.glb",
+  "bytes": 5168288,
+  "mb": 4.93,
+  "parts": 86,
+  "tris": 586873,
+  "images": 30,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.763,
+      0.353,
+      1.667
+    ],
+    "FR": [
+      0.763,
+      0.353,
+      1.667
+    ],
+    "RL": [
+      -0.761,
+      0.353,
+      -1.472
+    ],
+    "RR": [
+      0.75,
+      0.353,
+      -1.472
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.999,
+      0.0,
+      -2.233
+    ],
+    "max": [
+      0.999,
+      1.238,
+      2.757
+    ],
+    "size": [
+      1.998,
+      1.238,
+      4.99
+    ]
+  }
+}

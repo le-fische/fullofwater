@@ -1,0 +1,54 @@
+{
+  "vehicleId": "renault_clio_rs_cup",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/renault_clio_rs_cup/model.glb",
+  "bytes": 884692,
+  "mb": 0.84,
+  "parts": 83,
+  "tris": 39744,
+  "images": 15,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.718,
+      0.301,
+      1.012
+    ],
+    "FR": [
+      0.719,
+      0.301,
+      1.012
+    ],
+    "RL": [
+      -0.699,
+      0.318,
+      -1.582
+    ],
+    "RR": [
+      0.699,
+      0.318,
+      -1.582
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.971,
+      0.0,
+      -2.211
+    ],
+    "max": [
+      0.971,
+      1.471,
+      1.879
+    ],
+    "size": [
+      1.942,
+      1.471,
+      4.09
+    ]
+  }
+}

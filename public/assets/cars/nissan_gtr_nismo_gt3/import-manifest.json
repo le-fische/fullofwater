@@ -1,0 +1,54 @@
+{
+  "vehicleId": "nissan_gtr_nismo_gt3",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/nissan_gtr_nismo_gt3/model.glb",
+  "bytes": 2906308,
+  "mb": 2.77,
+  "parts": 1401,
+  "tris": 211061,
+  "images": 41,
+  "wheelParts": {
+    "FL": 135,
+    "FR": 135,
+    "RL": 135,
+    "RR": 135
+  },
+  "hubs": {
+    "FL": [
+      -0.823,
+      0.349,
+      1.433
+    ],
+    "FR": [
+      0.823,
+      0.349,
+      1.433
+    ],
+    "RL": [
+      -0.843,
+      0.35,
+      -1.321
+    ],
+    "RR": [
+      0.843,
+      0.35,
+      -1.321
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.016,
+      0.0,
+      -2.366
+    ],
+    "max": [
+      1.016,
+      1.384,
+      2.454
+    ],
+    "size": [
+      2.031,
+      1.384,
+      4.82
+    ]
+  }
+}

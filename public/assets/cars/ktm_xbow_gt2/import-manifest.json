@@ -1,0 +1,54 @@
+{
+  "vehicleId": "ktm_xbow_gt2",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/ktm_xbow_gt2/model.glb",
+  "bytes": 1776768,
+  "mb": 1.69,
+  "parts": 530,
+  "tris": 111779,
+  "images": 4,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 8,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.618,
+      0.328,
+      1.626
+    ],
+    "FR": [
+      0.618,
+      0.328,
+      1.626
+    ],
+    "RL": [
+      -0.725,
+      0.352,
+      -1.227
+    ],
+    "RR": [
+      0.725,
+      0.352,
+      -1.227
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.022,
+      0.0,
+      -2.051
+    ],
+    "max": [
+      1.022,
+      1.14,
+      2.579
+    ],
+    "size": [
+      2.044,
+      1.14,
+      4.63
+    ]
+  }
+}

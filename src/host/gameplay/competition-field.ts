@@ -351,7 +351,7 @@ export class CompetitionField {
       }
       entries.push(e);
     }
-    const multiClass = grid.mode==='wec' || grid.mode==='imsa' || grid.mode==='n24';
+    const multiClass = grid.mode==='wec' || grid.mode==='imsa' || grid.mode==='n24' || grid.mode==='nls';
     if (!multiClass) for (const e of entries) e.division=undefined;
     const result = buildRaceTimingSnapshot(entries,snapshot.sessionId,isQuali ? 'qualifying' : 'race',this.laps,false,
       snapshot.updatedAtMs,snapshot.sessionElapsedMs);

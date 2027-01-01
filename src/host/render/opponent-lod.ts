@@ -83,18 +83,21 @@ export function opponentTemplate(source: THREE.Group): Promise<THREE.Group> {
     const model = source.clone(true);
     const meshes: THREE.Mesh[] = [];
     const parts: {positions:Float32Array; indices:Uint32Array}[] = [];
+    let totalIndices = 0;
     model.traverse(m=>{
       if (!(m instanceof THREE.Mesh) || m instanceof THREE.SkinnedMesh || m.geometry.groups.length) return;
       if (INTERIOR_PRUNE_RE.test(m.name || '') && !KEEP_NODE_RE.test(m.name || '')) return;
       const {index,attributes} = m.geometry;
-      if (!index || index.count<1200 || !(attributes.position instanceof THREE.BufferAttribute) ||
+      if (!index || index.count<2400 || !(attributes.position instanceof THREE.BufferAttribute) ||
           !(attributes.position.array instanceof Float32Array)) return;
+      totalIndices += index.count;
       meshes.push(m);
       parts.push({positions:attributes.position.array,indices:new Uint32Array(index.array)});
     });
-    if (!parts.length) return resolve(finalizeOpponentModel(model));
+    // Skip spawning a WASM simplifier worker when the opponent is already lightweight (<= 60k tris).
+    if (!parts.length || totalIndices <= 180_000) return resolve(finalizeOpponentModel(model));
     const worker = new Worker(new URL('./opponent-lod.worker.ts',import.meta.url),{type:'module'});
-    const timer = setTimeout(()=>finish(finalizeOpponentModel(model)),12000);
+    const timer = setTimeout(()=>finish(finalizeOpponentModel(model)),4000);
     function finish(group: THREE.Group) {
       clearTimeout(timer);
       worker.terminate();

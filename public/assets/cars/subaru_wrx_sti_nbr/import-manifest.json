@@ -1,0 +1,54 @@
+{
+  "vehicleId": "subaru_wrx_sti_nbr",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/subaru_wrx_sti_nbr/model.glb",
+  "bytes": 602512,
+  "mb": 0.57,
+  "parts": 31,
+  "tris": 31652,
+  "images": 7,
+  "wheelParts": {
+    "FL": 2,
+    "FR": 2,
+    "RL": 2,
+    "RR": 2
+  },
+  "hubs": {
+    "FL": [
+      -0.635,
+      0.271,
+      0.903
+    ],
+    "FR": [
+      0.635,
+      0.271,
+      0.903
+    ],
+    "RL": [
+      -0.635,
+      0.271,
+      -1.221
+    ],
+    "RR": [
+      0.635,
+      0.271,
+      -1.221
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.83,
+      0.0,
+      -2.017
+    ],
+    "max": [
+      0.83,
+      1.325,
+      2.583
+    ],
+    "size": [
+      1.659,
+      1.325,
+      4.6
+    ]
+  }
+}

@@ -5,7 +5,7 @@
 > Implementation roadmap and agent prompts are in [implementation.md](implementation.md).
 
 **Status:** **Web Track ACTIVE (Phase 5E Complete & Validated; Tier 1–2 Streaming & Runtime Optimizations; Multiplayer ACC HUD Polish, TURN Relay Fallback & Realism Refinements).** Phase 1 Complete; Phase 2 Authentic Surveyed Nürburgring Nordschleife & 24h Layout Live; Phase 3 Advanced Motorsport Systems Complete & Validated; Phase 4 Private Multiplayer, Start Procedures & Recovery Complete & Validated; Phase 5 Nürburgring & Car Ultra-Realism Complete & Validated; Phase 5B, 5C, 5D & 5E Complete & Validated; Phase 6 Multiplayer Gameplay, Qualifying, Timing & Results Complete & Validated; Phase 7 Multi-Class & Global Tracks Roadmap. **Roman Numeral Track:** Phase I (Driver Identity, Database & Global Hotlap Leaderboards) Complete & Validated; Phase II-A (Serverless WebRTC Multiplayer & Hermite Interpolation) Complete & Validated; Phase II-B (TURN Relay Fallback & Cloud Multiplayer Polish) Active.
-**Last updated:** 2026-12-30 (rain and tyre spray, twin beams in fog, dynamic headlight exposure and dense fog, headlight flashing and AI pressure, Nürburgring AI, layout-specific grids and pace references, race damage and penalty switches, standalone /admin Race Control backend console, anti-cheat lap review, user management, shared account store)
+**Last updated:** 2026-12-31 (satellite-verified Monza barriers, kerbs, and 2024 runoff calibration; rain and tyre spray, twin beams in fog, dynamic headlight exposure and dense fog, 83-car NLS/N24/Le Mans expansion, 64-car `nls` grid on Nordschleife/24h & MP paddock, 48% loading fix)
 
 Previous entry dated 2026-12-30 (Nürburgring GP-Strecke, Nordschleife, and 24h brought to Spa-spec)
 
@@ -1197,6 +1197,7 @@ Daytime headlights should be visible at the lens without lighting up the road or
 Rain should move with wind and appear to streak past the car at speed. Water on the windshield should bead and move with airflow. Cars should throw up dense spray at the tyres and leave drifting mist in their wake. Include the player, AI and multiplayer traffic, with less spray on a drying line and a shared rendering budget for the grid.
 
 
+
 User request:
 > "phase 5 will be just building more tracks, cars, classes, series, etc and chaning menu based on that"
 
@@ -1987,11 +1988,44 @@ Answers to project design questions.
 
 ## 11. Changelog
 
+- **2026-12-31** — Final Esri World Imagery satellite verification & calibration for Monza (`scripts/calibrate-monza-features.mjs`, `tracks/monza/features.json`, `tracks/monza/ac-export-manifest.json`, `scripts/test-monza-realism.ts`):
+  - Added inside-right Curva Grande kerb (`1050–1360 m`), extended exit kerbs at Lesmo 1 (`2240–2385 m`), Lesmo 2 (`2595–2705 m`), Ascari T10 (`3850–3955 m`), and Parabolica (`5020–5210 m`).
+  - Widened/shifted runoff basins and barrier walls to match satellite imagery at Rettifilo T1/T2, Curva Grande (`28 m` gravel), Roggia (`1835–1960 m` tarmac escape & `17.5 m` gravel), Lesmo 1 (`2205–2450 m`, `24 m`), Lesmo 2 (`2550–2720 m`, `23 m`), Ascari (`36 m` entry right gravel, `3770–3870 m` T9 east gravel, added missing `3845–3970 m` T10 west exit gravel), and Parabolica (`32 m` outer apron + `5175–5245 m` exit gravel strip).
+  - Reduced barrier smoothing passes (`68 → 10`) so chicane and corner barrier arcs stay aligned with real walls. Added Roggia tarmac and Ascari T10 west gravel/east grass assertions in `test-monza-realism.ts`.
+
 - **2026-12-30** — Reworked rain streaks, windshield beads and tyre spray for the player and nearby traffic.
 
 - **2026-12-30** — Added two visible headlight beams in fog and stronger flash pulses from the driver’s seat.
 
+- **2026-12-30** — Enabled the 64-car `nls` multi-class grid on Nordschleife (in addition to 24h Gesamtkurs) in singleplayer and unlocked Spa-Francorchamps, Nordschleife, 24h Gesamtkurs, and GP-Strecke with circuit-matched AI fields (`nls`, `n24`, `gpGT`) in the multiplayer paddock (`ai-grid.ts`, `webrtc-lobby.ts`, `main-menu.ts`, `main.ts`).
+
+- **2026-12-30** — Added the Wave-2 NLS (2026 Sportwarte Trophy `2026-10-10s.pdf`), ADAC 24h Nürburgring, and Le Mans 32-car expansion pack (roster raised from 51 to 83 verified driveable cars):
+  - Hypercar (1): `vanwall_vandervell_680`.
+  - GT3 / SP9 & GTE (6): `nissan_gtr_nismo_gt3`, `bentley_continental_gt3`, `acura_nsx_gt3`, `ferrari_488_gt3`, `ford_gt_lm_gte`, `corvette_c8r_gte`.
+  - GT2 / SP11 (2): `porsche_911_gt2_rs_clubsport`, `maserati_mc20_gt2`.
+  - SP-X N24 Legends (2): `bmw_m3_e46_gtr`, `bmw_m3_e92_gt2`.
+  - Cup / One-Make (4): `lamborghini_huracan_super_trofeo`, `ferrari_488_challenge_evo`, `bmw_325i_e90_challenge`, `renault_clio_rs_cup`.
+  - GT4 / SP10 (3): `nissan_z_gt4`, `lotus_emira_gt4`, `ginetta_g55_gt4`.
+  - TCR (2): `hyundai_elantra_n_tcr`, `alfa_romeo_giulietta_tcr`.
+  - SP3T / SP2T / H2 Specials (6): `vw_golf_gti_clubsport_24h`, `subaru_wrx_sti_nbr`, `mini_jcw_gp_sp3t`, `toyota_gr_yaris_sp2t`, `honda_civic_type_r_h2`, `dacia_logan_n24`.
+  - VT2 / V6 / V3 Production Endurance (6): `porsche_cayman_981_v6`, `bmw_330i_g20_vt2`, `vw_scirocco_r_vt2`, `audi_s3_vt2`, `toyota_gt86_v3`, `mazda_mx5_nd_cup`.
+  - Added `GT2`, `GTE`, `SP3T`, and `VT2` class wiring across `vehicle-registry.ts`, `content-registry.ts`, `vehicle-audio.ts`, `livery-system.ts`, `cockpit-factory.ts`, `driver-types.ts`, `main-menu.ts`, `leaderboard-modal.ts`, `host.css`, and `nurburgring-pace.ts`.
+  - Added the 64-car `nls` multi-class grid mode on Nürburgring 24h (`SP9`, `SP11`, `SP-X`, `Cup`, `SP10`, `TCR`, `SP3T`, `VT2`) while keeping `n24` at 35 cars (`SP9` + `SP10`).
+  - Hardened `scripts/car-pipeline/process_hypercar_glb.py` with multilingual wheel hints and a missing-corner fallback splitter. Skipped 5 candidates (`audi_r8_lms_gt2`, `opel_astra_v8_coupe`, `bmw_m240i_racing_cup`, `audi_rs3_lms_tcr`, `hyundai_i30_n_tcr`) that failed four-wheel separation across all downloadable Sketchfab models.
+  - Verified with `test-vehicle-roster.ts` (83/83 GLB and 240 Hz Rapier3D physics sweeps passed), `test-vehicle-audio.ts`, `test-nurburgring-grids.ts`, `test-admin-console.ts`, and `npm run build`.
+
 - **2026-12-30** — Tied beam intensity, reach and glare to daylight and weather. Matched the sky and scenery in dense fog.
+
+- **2026-12-30** — Added the Nürburgring 24h, NLS, and Le Mans 15-car expansion pack (roster raised from 36 to 51 driveable cars):
+  - Hypercar (3): `genesis_gmr_001`, `glickenhaus_scg_007`, `isotta_fraschini_tipo6`.
+  - LMP2 (1): `dallara_p217_gibson`.
+  - Cup (2): `porsche_911_gt3_cup_992`, `bmw_m2_cs_racing`.
+  - SP-X (2): `scg_004c`, `ktm_xbow_gt2`.
+  - GT4 (6): `bmw_m4_gt4` (2018 F82), `mercedes_amg_gt4`, `audi_r8_lms_gt4`, `aston_martin_vantage_gt4`, `alpine_a110_gt4`, `mclaren_artura_gt4`.
+  - TCR (1): `cupra_leon_tcr`.
+  - Wired `Cup`, `SP-X`, and `TCR` across `vehicle-registry.ts`, `content-registry.ts`, `vehicle-audio.ts`, `livery-system.ts`, `cockpit-factory.ts`, `driver-types.ts`, `main-menu.ts`, `leaderboard-modal.ts`, `host.css`, and `ai-grid.ts`.
+  - Imported all 15 Draco-compressed GLBs from Sketchfab via `scripts/car-pipeline/import-all-cars.ts` (`0.91 MB`–`4.93 MB`, all four wheels separated, creators and licenses logged in `public/assets/cars/ATTRIBUTION.md`). Skipped `hyundai_i30_n_tcr` and `audi_rs3_lms_tcr` because all downloadable Sketchfab candidates failed four-wheel separation.
+  - Verified with `test-vehicle-roster.ts` (51/51 GLB and 240 Hz Rapier3D physics sweeps passed), `test-vehicle-audio.ts`, `test-admin-console.ts`, and `npm run build`.
 
 - **2026-12-30** — Added day and night headlight signals, multiplayer mirror visibility and AI pressure when passing.
 

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "bmw_m3_e92_gt2",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/bmw_m3_e92_gt2/model.glb",
+  "bytes": 1193124,
+  "mb": 1.14,
+  "parts": 19,
+  "tris": 65778,
+  "images": 12,
+  "wheelParts": {
+    "FL": 1,
+    "FR": 1,
+    "RL": 1,
+    "RR": 1
+  },
+  "hubs": {
+    "FL": [
+      -0.787,
+      0.315,
+      1.416
+    ],
+    "FR": [
+      0.787,
+      0.315,
+      1.416
+    ],
+    "RL": [
+      -0.782,
+      0.345,
+      -1.361
+    ],
+    "RR": [
+      0.782,
+      0.345,
+      -1.361
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.956,
+      0.0,
+      -2.387
+    ],
+    "max": [
+      0.956,
+      1.309,
+      2.273
+    ],
+    "size": [
+      1.912,
+      1.309,
+      4.66
+    ]
+  }
+}

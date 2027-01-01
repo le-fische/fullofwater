@@ -1,0 +1,54 @@
+{
+  "vehicleId": "toyota_gt86_v3",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/toyota_gt86_v3/model.glb",
+  "bytes": 1980768,
+  "mb": 1.89,
+  "parts": 301,
+  "tris": 222471,
+  "images": 38,
+  "wheelParts": {
+    "FL": 44,
+    "FR": 44,
+    "RL": 49,
+    "RR": 49
+  },
+  "hubs": {
+    "FL": [
+      -0.762,
+      0.31,
+      1.115
+    ],
+    "FR": [
+      0.762,
+      0.31,
+      1.115
+    ],
+    "RL": [
+      -0.796,
+      0.31,
+      -1.269
+    ],
+    "RR": [
+      0.775,
+      0.308,
+      -1.269
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.927,
+      0.0,
+      -2.174
+    ],
+    "max": [
+      0.927,
+      1.178,
+      2.066
+    ],
+    "size": [
+      1.853,
+      1.178,
+      4.24
+    ]
+  }
+}

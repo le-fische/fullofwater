@@ -1,0 +1,54 @@
+{
+  "vehicleId": "vw_golf_gti_clubsport_24h",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/vw_golf_gti_clubsport_24h/model.glb",
+  "bytes": 2155416,
+  "mb": 2.06,
+  "parts": 55,
+  "tris": 92565,
+  "images": 32,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.764,
+      0.32,
+      1.058
+    ],
+    "FR": [
+      0.764,
+      0.32,
+      1.058
+    ],
+    "RL": [
+      -0.744,
+      0.32,
+      -1.584
+    ],
+    "RR": [
+      0.744,
+      0.32,
+      -1.584
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.025,
+      0.0,
+      -2.345
+    ],
+    "max": [
+      1.025,
+      1.459,
+      1.925
+    ],
+    "size": [
+      2.051,
+      1.459,
+      4.27
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "bmw_m3_e46_gtr",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/bmw_m3_e46_gtr/model.glb",
+  "bytes": 1157552,
+  "mb": 1.1,
+  "parts": 48,
+  "tris": 83736,
+  "images": 34,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.764,
+      0.326,
+      1.362
+    ],
+    "FR": [
+      0.764,
+      0.326,
+      1.362
+    ],
+    "RL": [
+      -0.764,
+      0.326,
+      -1.362
+    ],
+    "RR": [
+      0.764,
+      0.326,
+      -1.362
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.952,
+      0.0,
+      -2.434
+    ],
+    "max": [
+      0.952,
+      1.33,
+      2.176
+    ],
+    "size": [
+      1.905,
+      1.33,
+      4.61
+    ]
+  }
+}

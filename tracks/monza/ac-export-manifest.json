@@ -1,0 +1,1282 @@
+{
+  "circuitId": "monza",
+  "spec": "2024 FIA Grade 1 (5.793 km, 11 turns, 1:1 Lombardia MATTM 5m LiDAR)",
+  "generatedAt": "2027-01-01T05:59:47.271Z",
+  "prefixes": {
+    "road": "1ROAD_",
+    "kerb": "1KERB_",
+    "grass": "1GRASS_",
+    "sand": "1SAND_",
+    "wall": "1WALL_"
+  },
+  "totalLengthM": 5795.13,
+  "chunkCount": 3,
+  "topologyVerified": true,
+  "chunkTopology": [
+    {
+      "chunkIndex": 0,
+      "acCollisionName": "1ROAD_MONZA_CHUNK_0",
+      "visual": {
+        "vertexCount": 96832,
+        "triangleCount": 187550,
+        "drivableTriangleCount": 123474,
+        "invertedDrivableCount": 7,
+        "nanInfCount": 0,
+        "degenerateTriCount": 11951,
+        "upwardNormalRatio": 0.9999190112898262,
+        "ok": true
+      },
+      "collision": {
+        "vertexCount": 75650,
+        "triangleCount": 145200,
+        "drivableTriangleCount": 72600,
+        "invertedDrivableCount": 0,
+        "nanInfCount": 0,
+        "degenerateTriCount": 0,
+        "upwardNormalRatio": 1,
+        "ok": true
+      }
+    },
+    {
+      "chunkIndex": 1,
+      "acCollisionName": "1ROAD_MONZA_CHUNK_1",
+      "visual": {
+        "vertexCount": 105792,
+        "triangleCount": 204910,
+        "drivableTriangleCount": 138808,
+        "invertedDrivableCount": 0,
+        "nanInfCount": 0,
+        "degenerateTriCount": 10386,
+        "upwardNormalRatio": 1,
+        "ok": true
+      },
+      "collision": {
+        "vertexCount": 83150,
+        "triangleCount": 159600,
+        "drivableTriangleCount": 79800,
+        "invertedDrivableCount": 0,
+        "nanInfCount": 0,
+        "degenerateTriCount": 0,
+        "upwardNormalRatio": 1,
+        "ok": true
+      }
+    },
+    {
+      "chunkIndex": 2,
+      "acCollisionName": "1ROAD_MONZA_CHUNK_2",
+      "visual": {
+        "vertexCount": 86592,
+        "triangleCount": 167710,
+        "drivableTriangleCount": 108465,
+        "invertedDrivableCount": 0,
+        "nanInfCount": 0,
+        "degenerateTriCount": 15559,
+        "upwardNormalRatio": 1,
+        "ok": true
+      },
+      "collision": {
+        "vertexCount": 68650,
+        "triangleCount": 131760,
+        "drivableTriangleCount": 65880,
+        "invertedDrivableCount": 0,
+        "nanInfCount": 0,
+        "degenerateTriCount": 0,
+        "upwardNormalRatio": 1,
+        "ok": true
+      }
+    }
+  ],
+  "collisionCount": 36,
+  "collisions": [
+    {
+      "name": "1ROAD_MONZA_CHUNK_0",
+      "surface": "road",
+      "category": "physical_road_mesh"
+    },
+    {
+      "name": "1ROAD_MONZA_CHUNK_1",
+      "surface": "road",
+      "category": "physical_road_mesh"
+    },
+    {
+      "name": "1ROAD_MONZA_CHUNK_2",
+      "surface": "road",
+      "category": "physical_road_mesh"
+    },
+    {
+      "name": "1ROAD_MONZA_PITLANE",
+      "surface": "road",
+      "category": "surveyed_pit_roadway"
+    },
+    {
+      "name": "1KERB_MONZA_0",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_1",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_2",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_3",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_4",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_5",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_6",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_7",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_8",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_9",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_10",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_11",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_12",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_13",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_14",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_15",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_16",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1KERB_MONZA_17",
+      "surface": "kerb",
+      "category": "fia_kerb"
+    },
+    {
+      "name": "1GRASS_MONZA_TERRAIN",
+      "surface": "grass",
+      "category": "parco_di_monza_dem"
+    },
+    {
+      "name": "1GRASS_MONZA_HORIZON_5KM",
+      "surface": "grass",
+      "category": "lombard_plain_horizon_ring"
+    },
+    {
+      "name": "1SAND_MONZA_RETTIFILO",
+      "surface": "sand",
+      "category": "gravel_trap_2022_plus"
+    },
+    {
+      "name": "1SAND_MONZA_CURVA_GRANDE",
+      "surface": "sand",
+      "category": "gravel_trap_2022_plus"
+    },
+    {
+      "name": "1SAND_MONZA_ROGGIA",
+      "surface": "sand",
+      "category": "gravel_trap_2022_plus"
+    },
+    {
+      "name": "1SAND_MONZA_LESMO_1",
+      "surface": "sand",
+      "category": "gravel_trap_2022_plus"
+    },
+    {
+      "name": "1SAND_MONZA_LESMO_2",
+      "surface": "sand",
+      "category": "gravel_trap_2022_plus"
+    },
+    {
+      "name": "1SAND_MONZA_ASCARI",
+      "surface": "sand",
+      "category": "gravel_trap_2022_plus"
+    },
+    {
+      "name": "1SAND_MONZA_PARABOLICA",
+      "surface": "sand",
+      "category": "gravel_trap_2022_plus"
+    },
+    {
+      "name": "1WALL_MONZA_PITWALL",
+      "surface": "wall",
+      "category": "concrete_pitwall"
+    },
+    {
+      "name": "1WALL_MONZA_TECPRO",
+      "surface": "wall",
+      "category": "tecpro_barrier"
+    },
+    {
+      "name": "1WALL_MONZA_TYRE",
+      "surface": "wall",
+      "category": "tyre_wall"
+    },
+    {
+      "name": "1WALL_MONZA_ARMCO",
+      "surface": "wall",
+      "category": "triple_beam_armco"
+    },
+    {
+      "name": "1WALL_MONZA_CATCHFENCE",
+      "surface": "wall",
+      "category": "fia_catch_fence"
+    }
+  ],
+  "helperCount": 47,
+  "helpers": [
+    {
+      "name": "AC_START_0",
+      "position": [
+        9.86,
+        183.275,
+        -431.498
+      ],
+      "quaternion": [
+        -0.000301,
+        0.998691,
+        0.005908,
+        0.050812
+      ],
+      "forward": [
+        0.1015,
+        0.0118,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_1",
+      "position": [
+        14.224,
+        183.15,
+        -423.011
+      ],
+      "quaternion": [
+        -0.00032,
+        0.998698,
+        0.006311,
+        0.050622
+      ],
+      "forward": [
+        0.1011,
+        0.0126,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_2",
+      "position": [
+        8.241,
+        183.07,
+        -415.578
+      ],
+      "quaternion": [
+        -0.000319,
+        0.998692,
+        0.006277,
+        0.050749
+      ],
+      "forward": [
+        0.1014,
+        0.0126,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_3",
+      "position": [
+        12.603,
+        182.96,
+        -407.091
+      ],
+      "quaternion": [
+        -0.000303,
+        0.998694,
+        0.005971,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.012,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_4",
+      "position": [
+        6.619,
+        182.877,
+        -399.658
+      ],
+      "quaternion": [
+        -0.000267,
+        0.998698,
+        0.005247,
+        0.050744
+      ],
+      "forward": [
+        0.1014,
+        0.0105,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_5",
+      "position": [
+        10.981,
+        182.799,
+        -391.172
+      ],
+      "quaternion": [
+        -0.000226,
+        0.998702,
+        0.004444,
+        0.050744
+      ],
+      "forward": [
+        0.1014,
+        0.0089,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_6",
+      "position": [
+        4.997,
+        182.729,
+        -383.739
+      ],
+      "quaternion": [
+        -0.000186,
+        0.998705,
+        0.003652,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0073,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_7",
+      "position": [
+        9.359,
+        182.682,
+        -375.252
+      ],
+      "quaternion": [
+        -0.000163,
+        0.998707,
+        0.003199,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0064,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_8",
+      "position": [
+        3.375,
+        182.625,
+        -367.82
+      ],
+      "quaternion": [
+        -0.000154,
+        0.998707,
+        0.003039,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0061,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_9",
+      "position": [
+        7.737,
+        182.583,
+        -359.333
+      ],
+      "quaternion": [
+        -0.000158,
+        0.998707,
+        0.003101,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0062,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_10",
+      "position": [
+        1.753,
+        182.528,
+        -351.9
+      ],
+      "quaternion": [
+        -0.000157,
+        0.998707,
+        0.003087,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0062,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_11",
+      "position": [
+        6.115,
+        182.481,
+        -343.413
+      ],
+      "quaternion": [
+        -0.00016,
+        0.998707,
+        0.003149,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0063,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_12",
+      "position": [
+        0.131,
+        182.432,
+        -335.981
+      ],
+      "quaternion": [
+        -0.00016,
+        0.998707,
+        0.003152,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0063,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_13",
+      "position": [
+        4.493,
+        182.371,
+        -327.494
+      ],
+      "quaternion": [
+        -0.00016,
+        0.998707,
+        0.003152,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0063,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_14",
+      "position": [
+        -1.491,
+        182.338,
+        -320.061
+      ],
+      "quaternion": [
+        -0.000161,
+        0.998707,
+        0.003167,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0063,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_15",
+      "position": [
+        2.871,
+        182.245,
+        -311.575
+      ],
+      "quaternion": [
+        -0.000159,
+        0.998707,
+        0.003137,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0063,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_16",
+      "position": [
+        -3.113,
+        182.252,
+        -304.142
+      ],
+      "quaternion": [
+        -0.000163,
+        0.998706,
+        0.003209,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0064,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_17",
+      "position": [
+        1.249,
+        182.104,
+        -295.655
+      ],
+      "quaternion": [
+        -0.000164,
+        0.998706,
+        0.003235,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0065,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_18",
+      "position": [
+        -4.735,
+        182.17,
+        -288.222
+      ],
+      "quaternion": [
+        -0.000159,
+        0.998707,
+        0.003135,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0063,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_START_19",
+      "position": [
+        -0.372,
+        181.96,
+        -279.736
+      ],
+      "quaternion": [
+        -0.000162,
+        0.998707,
+        0.003182,
+        0.050745
+      ],
+      "forward": [
+        0.1014,
+        0.0064,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_0",
+      "position": [
+        2.338,
+        181.07,
+        -132.026
+      ],
+      "quaternion": [
+        0.000102,
+        0.998696,
+        -0.001995,
+        0.051005
+      ],
+      "forward": [
+        0.1019,
+        -0.004,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_1",
+      "position": [
+        3.358,
+        181.03,
+        -141.988
+      ],
+      "quaternion": [
+        0.000076,
+        0.998723,
+        -0.001496,
+        0.050509
+      ],
+      "forward": [
+        0.1009,
+        -0.003,
+        -0.9949
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_2",
+      "position": [
+        4.368,
+        181.02,
+        -151.945
+      ],
+      "quaternion": [
+        0,
+        0.998696,
+        0,
+        0.051056
+      ],
+      "forward": [
+        0.102,
+        0,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_3",
+      "position": [
+        5.888,
+        181.05,
+        -166.876
+      ],
+      "quaternion": [
+        -0.000127,
+        0.998695,
+        0.002494,
+        0.051005
+      ],
+      "forward": [
+        0.1019,
+        0.005,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_4",
+      "position": [
+        6.908,
+        181.11,
+        -176.838
+      ],
+      "quaternion": [
+        -0.000126,
+        0.998721,
+        0.002494,
+        0.050508
+      ],
+      "forward": [
+        0.1009,
+        0.005,
+        -0.9949
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_5",
+      "position": [
+        8.428,
+        181.19,
+        -191.767
+      ],
+      "quaternion": [
+        -0.000152,
+        0.998717,
+        0.002996,
+        0.050559
+      ],
+      "forward": [
+        0.101,
+        0.006,
+        -0.9949
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_6",
+      "position": [
+        9.438,
+        181.24,
+        -201.726
+      ],
+      "quaternion": [
+        -0.000102,
+        0.998696,
+        0.001995,
+        0.051005
+      ],
+      "forward": [
+        0.1019,
+        0.004,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_7",
+      "position": [
+        10.448,
+        181.28,
+        -211.688
+      ],
+      "quaternion": [
+        -0.000101,
+        0.998722,
+        0.001995,
+        0.050508
+      ],
+      "forward": [
+        0.1009,
+        0.004,
+        -0.9949
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_8",
+      "position": [
+        11.968,
+        181.32,
+        -226.617
+      ],
+      "quaternion": [
+        -0.000051,
+        0.998721,
+        0.000999,
+        0.050559
+      ],
+      "forward": [
+        0.101,
+        0.002,
+        -0.9949
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_9",
+      "position": [
+        12.988,
+        181.34,
+        -236.578
+      ],
+      "quaternion": [
+        -0.00005,
+        0.998723,
+        0.000998,
+        0.050509
+      ],
+      "forward": [
+        0.1009,
+        0.002,
+        -0.9949
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_10",
+      "position": [
+        13.998,
+        181.37,
+        -246.538
+      ],
+      "quaternion": [
+        -0.000101,
+        0.998722,
+        0.001995,
+        0.050508
+      ],
+      "forward": [
+        0.1009,
+        0.004,
+        -0.9949
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_11",
+      "position": [
+        15.518,
+        181.44,
+        -261.467
+      ],
+      "quaternion": [
+        -0.000177,
+        0.998715,
+        0.003495,
+        0.050559
+      ],
+      "forward": [
+        0.101,
+        0.007,
+        -0.9949
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_12",
+      "position": [
+        16.528,
+        181.52,
+        -271.426
+      ],
+      "quaternion": [
+        -0.000229,
+        0.998688,
+        0.004489,
+        0.051004
+      ],
+      "forward": [
+        0.1019,
+        0.009,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_13",
+      "position": [
+        17.538,
+        181.63,
+        -281.388
+      ],
+      "quaternion": [
+        -0.000303,
+        0.998706,
+        0.005985,
+        0.050508
+      ],
+      "forward": [
+        0.1009,
+        0.012,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_14",
+      "position": [
+        19.058,
+        181.82,
+        -296.317
+      ],
+      "quaternion": [
+        -0.000354,
+        0.998697,
+        0.00699,
+        0.050558
+      ],
+      "forward": [
+        0.101,
+        0.014,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_15",
+      "position": [
+        20.078,
+        181.96,
+        -306.278
+      ],
+      "quaternion": [
+        -0.000353,
+        0.998699,
+        0.006983,
+        0.050507
+      ],
+      "forward": [
+        0.1009,
+        0.014,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_16",
+      "position": [
+        21.088,
+        182.1,
+        -316.238
+      ],
+      "quaternion": [
+        -0.000378,
+        0.998696,
+        0.007482,
+        0.050507
+      ],
+      "forward": [
+        0.1009,
+        0.015,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_17",
+      "position": [
+        22.608,
+        182.32,
+        -331.167
+      ],
+      "quaternion": [
+        -0.000354,
+        0.998697,
+        0.00699,
+        0.050558
+      ],
+      "forward": [
+        0.101,
+        0.014,
+        -0.9948
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_18",
+      "position": [
+        23.618,
+        182.46,
+        -341.126
+      ],
+      "quaternion": [
+        -0.000357,
+        0.998674,
+        0.006982,
+        0.051004
+      ],
+      "forward": [
+        0.1019,
+        0.014,
+        -0.9947
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_PIT_19",
+      "position": [
+        25.138,
+        182.65,
+        -356.065
+      ],
+      "quaternion": [
+        -0.000281,
+        0.998681,
+        0.005491,
+        0.051055
+      ],
+      "forward": [
+        0.102,
+        0.011,
+        -0.9947
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_TIME_0_L",
+      "position": [
+        6.79,
+        183.366,
+        -441.928
+      ],
+      "quaternion": [
+        -0.000278,
+        0.998444,
+        0.005,
+        0.055534
+      ],
+      "forward": [
+        0.1109,
+        0.01,
+        -0.9938
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_TIME_0_R",
+      "position": [
+        20.207,
+        183.282,
+        -440.431
+      ],
+      "quaternion": [
+        -0.000278,
+        0.998444,
+        0.005,
+        0.055534
+      ],
+      "forward": [
+        0.1109,
+        0.01,
+        -0.9938
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_TIME_1_L",
+      "position": [
+        937.946,
+        190.409,
+        -1765.139
+      ],
+      "quaternion": [
+        0.001164,
+        0.81092,
+        -0.001613,
+        0.585154
+      ],
+      "forward": [
+        0.949,
+        -0.004,
+        -0.3152
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_TIME_1_R",
+      "position": [
+        941.726,
+        190.178,
+        -1753.756
+      ],
+      "quaternion": [
+        0.001164,
+        0.81092,
+        -0.001613,
+        0.585154
+      ],
+      "forward": [
+        0.949,
+        -0.004,
+        -0.3152
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_TIME_2_L",
+      "position": [
+        306.6,
+        183.646,
+        -577.169
+      ],
+      "quaternion": [
+        0.006046,
+        -0.06116,
+        0.00037,
+        0.99811
+      ],
+      "forward": [
+        -0.1221,
+        -0.0121,
+        0.9924
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_TIME_2_R",
+      "position": [
+        294.241,
+        183.649,
+        -578.689
+      ],
+      "quaternion": [
+        0.006046,
+        -0.06116,
+        0.00037,
+        0.99811
+      ],
+      "forward": [
+        -0.1221,
+        -0.0121,
+        0.9924
+      ],
+      "determinant": 1
+    },
+    {
+      "name": "AC_HOTLAP_START_0",
+      "position": [
+        -22.244,
+        180.187,
+        102.176
+      ],
+      "quaternion": [
+        0.000022,
+        0.999947,
+        0.002158,
+        -0.010085
+      ],
+      "forward": [
+        -0.0202,
+        0.0043,
+        -0.9998
+      ],
+      "determinant": 1
+    }
+  ],
+  "lodTiers": {
+    "grandstands": [
+      {
+        "tier": 0,
+        "rangeM": [
+          0,
+          220
+        ],
+        "detail": "Full risers, stair aisles, balustrades, canopy"
+      },
+      {
+        "tier": 1,
+        "rangeM": [
+          220,
+          600
+        ],
+        "detail": "Simplified seating deck and canopy shell"
+      },
+      {
+        "tier": 2,
+        "rangeM": [
+          600,
+          5500
+        ],
+        "detail": "Low-poly parkland mass silhouette"
+      }
+    ],
+    "trees": [
+      {
+        "tier": 0,
+        "rangeM": [
+          0,
+          550
+        ],
+        "trisPerTree": 6,
+        "detail": "3 crossed-plane atlas cards"
+      },
+      {
+        "tier": 1,
+        "rangeM": [
+          550,
+          1200
+        ],
+        "trisPerTree": 4,
+        "detail": "2 crossed-plane atlas cards"
+      },
+      {
+        "tier": 2,
+        "rangeM": [
+          1200,
+          5500
+        ],
+        "trisPerTree": 2,
+        "detail": "1 crossed silhouette card"
+      }
+    ],
+    "species": [
+      "european_beech",
+      "scots_pine",
+      "norway_spruce"
+    ]
+  },
+  "pbrAtlases": {
+    "trackNormalMap": "procedural tangent-space 2024 aggregate asphalt + kerb ribs + raked gravel ridges",
+    "trackRoughnessMap": "rubbered racing grooves + offline aggregate + kerb dirt wear + matte gravel/grass",
+    "horizonRadiusM": 5500
+  }
+}

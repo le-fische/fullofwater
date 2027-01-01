@@ -40,3 +40,50 @@ All runtime vehicle 3D models in `public/assets/cars/` are either verified open-
 | `aston_martin_valkyrie_lmh` | `public/assets/cars/aston_martin_valkyrie_lmh/model.glb` | `cc_glb` | CC BY 4.0 | LMP12 (https://sketchfab.com/LMP12) · [source](https://sketchfab.com/3d-models/2026-aston-martin-valkyire-lmh-68ae6eb5e0334c549dfd82df7a7afe16) · scaled, wheel rigged and compressed |
 | `lexus_rc_f_gt3` | `public/assets/cars/lexus_rc_f_gt3/model.glb` | `cc_glb` | CC BY 4.0 | Dave Love SketchFab (https://sketchfab.com/Tyler_Dave) · [source](https://sketchfab.com/3d-models/2018-lexus-rc-f-gt3-fabc1118765741c895f0ef50478706c8) · scaled, wheel rigged and compressed |
 | `lamborghini_huracan_gt3_evo2` | `public/assets/cars/lamborghini_huracan_gt3_evo2/model.glb` | `cc_glb` | CC BY 4.0 | Dave Love SketchFab (https://sketchfab.com/Tyler_Dave) · [source](https://sketchfab.com/3d-models/2023-lamborghini-huracan-gt3-evo2-f8a58f112f544a4f96f2281e0f26eccd) · scaled, wheel rigged and compressed |
+| `genesis_gmr_001` | `public/assets/cars/genesis_gmr_001/model.glb` | `cc_glb` | CC-BY 4.0 | typh12 (https://sketchfab.com/3d-models/none-b78356b7cea64044839219c44329ff82) |
+| `glickenhaus_scg_007` | `public/assets/cars/glickenhaus_scg_007/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | MattDoesBlender (https://sketchfab.com/3d-models/none-5abcb7a4df034dc3b0775541456d1621) |
+| `isotta_fraschini_tipo6` | `public/assets/cars/isotta_fraschini_tipo6/model.glb` | `cc_glb` | CC-BY 4.0 | MattDoesBlender (https://sketchfab.com/3d-models/none-ae6607405db8486b902859e5bbc6a9fb) |
+| `dallara_p217_gibson` | `public/assets/cars/dallara_p217_gibson/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | MattDoesBlender (https://sketchfab.com/3d-models/none-37d256539a2b4b078d94d0fee8eab8d6) |
+| `porsche_911_gt3_cup_992` | `public/assets/cars/porsche_911_gt3_cup_992/model.glb` | `cc_glb` | CC-BY 4.0 | MattDoesBlender (https://sketchfab.com/3d-models/none-ec060d1a7b884caeaf6e28137e628061) |
+| `bmw_m2_cs_racing` | `public/assets/cars/bmw_m2_cs_racing/model.glb` | `cc_glb` | Free Standard | RPMRender (https://sketchfab.com/3d-models/none-d4d6bd0bfae445128dd01e095dd081d3) |
+| `scg_004c` | `public/assets/cars/scg_004c/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-de1b2e02fb094e09a54bc27c72912852) |
+| `ktm_xbow_gt2` | `public/assets/cars/ktm_xbow_gt2/model.glb` | `cc_glb` | CC-BY 4.0 | JUSTGAME (https://sketchfab.com/3d-models/none-9d1c816e89da47fc89700903b021e4cd) |
+| `bmw_m4_gt4` | `public/assets/cars/bmw_m4_gt4/model.glb` | `cc_glb` | CC-BY 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-950f5b87902643a3b6127b639c4ef937) |
+| `mercedes_amg_gt4` | `public/assets/cars/mercedes_amg_gt4/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | vecarz (https://sketchfab.com/3d-models/none-27ca7f92ae284ec58962e1b5e34deb65) |
+| `audi_r8_lms_gt4` | `public/assets/cars/audi_r8_lms_gt4/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-66d16ad682be48209586afa55925fd8c) |
+| `aston_martin_vantage_gt4` | `public/assets/cars/aston_martin_vantage_gt4/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-75ca92f8d548470d83a7daaacb100bc5) |
+| `alpine_a110_gt4` | `public/assets/cars/alpine_a110_gt4/model.glb` | `cc_glb` | CC-BY 4.0 | vecarz (https://sketchfab.com/3d-models/none-5d512b006208454bae137e3b3b08b732) |
+| `mclaren_artura_gt4` | `public/assets/cars/mclaren_artura_gt4/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-13fe32f1216147a8853084be1afa540e) |
+| `cupra_leon_tcr` | `public/assets/cars/cupra_leon_tcr/model.glb` | `cc_glb` | CC-BY-NC 4.0 | BloxBloger (https://sketchfab.com/3d-models/none-bc7bcca1130d47169c256aec03fb69a2) |
+| `vanwall_vandervell_680` | `public/assets/cars/vanwall_vandervell_680/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | MattDoesBlender (https://sketchfab.com/3d-models/none-bc8b377642b64d94b39887f250144094) |
+| `nissan_gtr_nismo_gt3` | `public/assets/cars/nissan_gtr_nismo_gt3/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-1061f7970dc84b6dad0a363540fbc102) |
+| `bentley_continental_gt3` | `public/assets/cars/bentley_continental_gt3/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-07e774a3df514efb9d6527b67e3feb33) |
+| `acura_nsx_gt3` | `public/assets/cars/acura_nsx_gt3/model.glb` | `cc_glb` | CC-BY 4.0 | toddeppe (https://sketchfab.com/3d-models/none-af325e4553e74b1f9b57e277da245254) |
+| `ferrari_488_gt3` | `public/assets/cars/ferrari_488_gt3/model.glb` | `cc_glb` | CC-BY 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-bb14ee3833564f349a317d704a506cd3) |
+| `ford_gt_lm_gte` | `public/assets/cars/ford_gt_lm_gte/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-d46ac634d2a84a23bf6d7532bfb07ccb) |
+| `corvette_c8r_gte` | `public/assets/cars/corvette_c8r_gte/model.glb` | `cc_glb` | CC-BY 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-a323ad3ec049485eb1162efd1b960b25) |
+| `porsche_911_gt2_rs_clubsport` | `public/assets/cars/porsche_911_gt2_rs_clubsport/model.glb` | `cc_glb` | CC-BY 4.0 | DisneyCars (https://sketchfab.com/3d-models/none-97947fc2a58b4e8b8ffa95e827a792e6) |
+| `maserati_mc20_gt2` | `public/assets/cars/maserati_mc20_gt2/model.glb` | `cc_glb` | CC-BY 4.0 | MattDoesBlender (https://sketchfab.com/3d-models/none-3cd5652a533e416cb3b1c0a688533570) |
+| `bmw_m3_e46_gtr` | `public/assets/cars/bmw_m3_e46_gtr/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-2999936a393340c0a389c6bd31961a63) |
+| `bmw_m3_e92_gt2` | `public/assets/cars/bmw_m3_e92_gt2/model.glb` | `cc_glb` | CC-BY 4.0 | Mona x Supercars (https://sketchfab.com/3d-models/none-7266acc392424876922b59fae5f38e2c) |
+| `lamborghini_huracan_super_trofeo` | `public/assets/cars/lamborghini_huracan_super_trofeo/model.glb` | `cc_glb` | CC-BY 4.0 | kevin (https://sketchfab.com/3d-models/none-9b9305754f644509ac7d8913fc5707a3) |
+| `ferrari_488_challenge_evo` | `public/assets/cars/ferrari_488_challenge_evo/model.glb` | `cc_glb` | CC-BY 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-0bf32544a2104244a8ff7c1fd68ce8a0) |
+| `bmw_325i_e90_challenge` | `public/assets/cars/bmw_325i_e90_challenge/model.glb` | `cc_glb` | CC-BY 4.0 | rifdanzz (https://sketchfab.com/3d-models/none-28f0bc2f0083417a8e521150529034d6) |
+| `renault_clio_rs_cup` | `public/assets/cars/renault_clio_rs_cup/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-2bcba971ee1a4882a2e7175b81f10417) |
+| `nissan_z_gt4` | `public/assets/cars/nissan_z_gt4/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-d0bf1d00af3145658c2bdf21fab81a90) |
+| `lotus_emira_gt4` | `public/assets/cars/lotus_emira_gt4/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-9cd34700537745c5a8e1a87b6a76c09a) |
+| `ginetta_g55_gt4` | `public/assets/cars/ginetta_g55_gt4/model.glb` | `cc_glb` | CC-BY 4.0 | JUSTGAME (https://sketchfab.com/3d-models/none-8d5fe726174344db9ec5894e8e54589f) |
+| `hyundai_elantra_n_tcr` | `public/assets/cars/hyundai_elantra_n_tcr/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-4ba1b1b0eb844e318cc708ada1f2f51f) |
+| `alfa_romeo_giulietta_tcr` | `public/assets/cars/alfa_romeo_giulietta_tcr/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | OUTPISTON (https://sketchfab.com/3d-models/none-b3b3a62236244d1cb60c16307cfb4740) |
+| `vw_golf_gti_clubsport_24h` | `public/assets/cars/vw_golf_gti_clubsport_24h/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-492301d401ea4fb7bb1cb63e980051d0) |
+| `subaru_wrx_sti_nbr` | `public/assets/cars/subaru_wrx_sti_nbr/model.glb` | `cc_glb` | CC-BY 4.0 | amogusstrikesback2 (https://sketchfab.com/3d-models/none-13242111d4ae4c7b860a2c445239b758) |
+| `mini_jcw_gp_sp3t` | `public/assets/cars/mini_jcw_gp_sp3t/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-f8fa0409d83a4b099590dbcc7884a908) |
+| `toyota_gr_yaris_sp2t` | `public/assets/cars/toyota_gr_yaris_sp2t/model.glb` | `cc_glb` | CC-BY 4.0 | vecarz (https://sketchfab.com/3d-models/none-1c2ce5ff548f4ab49d72183d1e0f2afe) |
+| `honda_civic_type_r_h2` | `public/assets/cars/honda_civic_type_r_h2/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-8c9484184a2b4254aafd67418b8c18db) |
+| `dacia_logan_n24` | `public/assets/cars/dacia_logan_n24/model.glb` | `cc_glb` | CC-BY 4.0 | Dave Love SketchFab (https://sketchfab.com/3d-models/none-f684b20ac24e4a17b15cb0c1028ac334) |
+| `porsche_cayman_981_v6` | `public/assets/cars/porsche_cayman_981_v6/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-03e383400bb74626bcdedbbe198a5849) |
+| `bmw_330i_g20_vt2` | `public/assets/cars/bmw_330i_g20_vt2/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-a587961a125340738ca1c6ba53c57cd8) |
+| `vw_scirocco_r_vt2` | `public/assets/cars/vw_scirocco_r_vt2/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-65a3bacfe328426baaff2843c1884bf1) |
+| `audi_s3_vt2` | `public/assets/cars/audi_s3_vt2/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-6cfe7fdcb8ea43699ee11049057706ea) |
+| `toyota_gt86_v3` | `public/assets/cars/toyota_gt86_v3/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-388d400c7b944e1c82e7431c45ea5f1a) |
+| `mazda_mx5_nd_cup` | `public/assets/cars/mazda_mx5_nd_cup/model.glb` | `cc_glb` | CC-BY-NC-SA 4.0 | Ddiaz Design (https://sketchfab.com/3d-models/none-4abed89f152b4196b96b6fd1a2ec771e) |

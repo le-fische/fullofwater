@@ -1162,7 +1162,13 @@ function normalizeLeaderboardClassBucket(vehicleClass) {
   }
   if (key === "lmp2") return "LMP2";
   if (key === "lmp3") return "LMP3";
-  if (key === "gt4") return "GT4";
+  if (key === "gt2" || key === "sp11") return "GT2";
+  if (key === "cup" || key === "cup 2" || key === "cup 3" || key === "cup 5" || key === "sp8t") return "Cup";
+  if (key === "sp-x" || key === "spx") return "SP-X";
+  if (key === "gt4" || key === "sp10") return "GT4";
+  if (key === "tcr") return "TCR";
+  if (key === "sp3t" || key === "sp2t" || key === "h2") return "SP3T";
+  if (key === "vt2" || key === "vt2-fwd" || key === "vt2-rwd" || key === "v3" || key === "v4" || key === "v5" || key === "v6") return "VT2";
   return clean || "GT3";
 }
 var MAX_STORED_GHOSTS_PER_CLASS = 20;
@@ -2650,6 +2656,1087 @@ var LAMBORGHINI_HURACAN_GT3_EVO2 = buildGT3FromBenchmark({
   audio: { architecture: "v10na", baseFreqHz: 140, cylinders: 10, turboBoost: 1, redlineRpm: 8500 },
   cockpitEyeOffset: [0.31, 0.5, 0.12]
 });
+function buildGT4FromBenchmark(opts) {
+  const base = PORSCHE_718_CAYMAN_GT4_RS;
+  const rpmScale = opts.redlineRpm / base.engine.redlineRpm;
+  return {
+    ...base,
+    id: opts.id,
+    name: opts.name,
+    year: opts.year,
+    description: opts.description,
+    modelPath: `/assets/cars/${opts.id}/model.glb`,
+    modelOffset: [0, -0.39, 0],
+    cockpitEyeOffset: opts.cockpitEyeOffset,
+    audioProfile: opts.audio,
+    specs: {
+      ...base.specs,
+      engine: opts.engineLabel
+    },
+    chassis: {
+      ...base.chassis,
+      frontWeightFraction: opts.isFrontEngine ? 0.5 : 0.45,
+      wheelbaseM: opts.wheelbaseM,
+      trackFrontM: opts.trackFrontM,
+      trackRearM: opts.trackRearM
+    },
+    engine: {
+      ...base.engine,
+      idleRpm: Math.round(base.engine.idleRpm * rpmScale),
+      redlineRpm: opts.redlineRpm,
+      limiterRpm: Math.round(base.engine.limiterRpm * rpmScale),
+      torqueCurve: base.engine.torqueCurve.map(([rpm, tq]) => [
+        Math.round(rpm * rpmScale),
+        Math.round(tq / rpmScale)
+      ])
+    },
+    transmission: {
+      ...base.transmission,
+      finalDrive: Number((base.transmission.finalDrive * rpmScale).toFixed(3)),
+      upshiftRpm: Math.round(base.transmission.upshiftRpm * rpmScale),
+      downshiftRpm: Math.round(base.transmission.downshiftRpm * rpmScale)
+    }
+  };
+}
+function buildTCRFromBenchmark(opts) {
+  return buildSpecVehicle({
+    id: opts.id,
+    name: opts.name,
+    class: "TCR",
+    category: "gt",
+    year: opts.year,
+    description: opts.description,
+    engineLabel: opts.engineLabel,
+    powerPS: 340,
+    torqueNm: 410,
+    weightKg: 1265,
+    topSpeedKmh: 250,
+    frontWeightFraction: 0.6,
+    wheelbaseM: opts.wheelbaseM,
+    trackFrontM: opts.trackFrontM,
+    trackRearM: opts.trackRearM,
+    redlineRpm: 7e3,
+    gearRatios: [3.35, 2.38, 1.82, 1.45, 1.2, 1.02],
+    finalDrive: 3.3,
+    dragCdA: 0.86,
+    downforceClA: 1.25,
+    aeroBalanceFront: 0.56,
+    abs: true,
+    tractionControl: 0.55,
+    audio: opts.audio,
+    cockpitType: "gt",
+    cockpitEyeOffset: opts.cockpitEyeOffset,
+    tireRadiusFront: 0.33,
+    tireRadiusRear: 0.33,
+    tireWidthFront: 0.25,
+    tireWidthRear: 0.25,
+    tireGrip: 1.42
+  });
+}
+var GENESIS_GMR_001 = buildHypercarFromBenchmark({
+  id: "genesis_gmr_001",
+  name: "Genesis GMR-001 Hypercar",
+  year: 2026,
+  description: "3.2L twin-turbo V8 LMDh Hypercar built by Genesis Magma Racing for WEC and Le Mans.",
+  engineLabel: "3.2L Twin-Turbo V8 Hybrid",
+  wheelbaseM: 3.148,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 8200,
+  audio: { architecture: "v8turbo", baseFreqHz: 108, cylinders: 8, turboBoost: 1.55, redlineRpm: 8200 },
+  cockpitEyeOffset: [0.16, 0.42, 0.42]
+});
+var GLICKENHAUS_SCG_007 = buildHypercarFromBenchmark({
+  id: "glickenhaus_scg_007",
+  name: "Glickenhaus SCG 007 LMH",
+  year: 2023,
+  description: "Non-hybrid 3.5L Pipo Moteurs twin-turbo V8 Le Mans Hypercar campaigned at Le Mans.",
+  engineLabel: "3.5L Twin-Turbo V8",
+  wheelbaseM: 3.05,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 8e3,
+  audio: { architecture: "v8turbo", baseFreqHz: 104, cylinders: 8, turboBoost: 1.5, redlineRpm: 8e3 },
+  cockpitEyeOffset: [0.16, 0.42, 0.42]
+});
+GLICKENHAUS_SCG_007.engine = {
+  ...GLICKENHAUS_SCG_007.engine,
+  type: "ice",
+  torqueCurve: GLICKENHAUS_SCG_007.engine.torqueCurve.map(([rpm, tq]) => [
+    rpm,
+    Math.round(tq * 1.092)
+  ])
+};
+delete GLICKENHAUS_SCG_007.ers;
+var ISOTTA_FRASCHINI_TIPO6 = buildHypercarFromBenchmark({
+  id: "isotta_fraschini_tipo6",
+  name: "Isotta Fraschini Tipo 6 LMH-C",
+  year: 2024,
+  description: "3.0L HWA single-turbo V6 hybrid AWD Le Mans Hypercar.",
+  engineLabel: "3.0L Turbo V6 Hybrid",
+  wheelbaseM: 3.06,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 8500,
+  audio: { architecture: "v6turbo", baseFreqHz: 112, cylinders: 6, turboBoost: 1.6, redlineRpm: 8500 },
+  cockpitEyeOffset: [0.16, 0.42, 0.42]
+});
+var DALLARA_P217_GIBSON = {
+  ...ORECA_07_GIBSON,
+  id: "dallara_p217_gibson",
+  name: "Dallara P217 Gibson",
+  year: 2024,
+  description: "Dallara P217 LMP2 chassis powered by the regulated 4.2L Gibson GK428 NA V8.",
+  modelPath: "/assets/cars/dallara_p217_gibson/model.glb",
+  modelOffset: [0, -0.4, 0]
+};
+var PORSCHE_911_GT3_CUP_992 = buildSpecVehicle({
+  id: "porsche_911_gt3_cup_992",
+  name: "Porsche 911 GT3 Cup (992)",
+  class: "Cup",
+  category: "gt",
+  year: 2025,
+  description: "Cup 2 spec 4.0L naturally aspirated flat-six 992 GT3 Cup without ABS for NLS and N\xFCrburgring 24h.",
+  engineLabel: "4.0L NA Flat-6",
+  powerPS: 510,
+  torqueNm: 470,
+  weightKg: 1260,
+  topSpeedKmh: 285,
+  frontWeightFraction: 0.41,
+  wheelbaseM: 2.457,
+  trackFrontM: 1.595,
+  trackRearM: 1.56,
+  redlineRpm: 8750,
+  gearRatios: [3.2, 2.28, 1.78, 1.46, 1.24, 1.07],
+  finalDrive: 3.44,
+  dragCdA: 0.9,
+  downforceClA: 2.4,
+  aeroBalanceFront: 0.44,
+  abs: false,
+  tractionControl: 0.35,
+  audio: { architecture: "flat6", baseFreqHz: 98, cylinders: 6, turboBoost: 1, redlineRpm: 8750 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.31, 0.54, 0.08]
+});
+var BMW_M2_CS_RACING = buildSpecVehicle({
+  id: "bmw_m2_cs_racing",
+  name: "BMW M2 CS Racing",
+  class: "Cup",
+  category: "gt",
+  year: 2024,
+  description: "NLS Cup 5 / SP8T spec 3.0L twin-turbo inline-six BMW M2 CS Racing endurance cup car.",
+  engineLabel: "3.0L Twin-Turbo Inline-6",
+  powerPS: 450,
+  torqueNm: 550,
+  weightKg: 1500,
+  topSpeedKmh: 260,
+  frontWeightFraction: 0.53,
+  wheelbaseM: 2.693,
+  trackFrontM: 1.579,
+  trackRearM: 1.601,
+  redlineRpm: 7200,
+  gearRatios: [3.4, 2.42, 1.85, 1.48, 1.24, 1.08],
+  finalDrive: 3.1,
+  dragCdA: 0.94,
+  downforceClA: 1.45,
+  aeroBalanceFront: 0.47,
+  abs: true,
+  tractionControl: 0.6,
+  audio: { architecture: "inline6turbo", baseFreqHz: 88, cylinders: 6, turboBoost: 1.45, redlineRpm: 7200 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.32, 0.6, -0.25]
+});
+var SCG_004C = buildSpecVehicle({
+  id: "scg_004c",
+  name: "Glickenhaus SCG 004C",
+  class: "SP-X",
+  category: "gt",
+  year: 2024,
+  description: "N\xFCrburgring 24h SP-X central-seat 6.2L naturally aspirated V8 endurance special.",
+  engineLabel: "6.2L NA V8",
+  powerPS: 540,
+  torqueNm: 560,
+  weightKg: 1320,
+  topSpeedKmh: 290,
+  frontWeightFraction: 0.44,
+  wheelbaseM: 2.68,
+  trackFrontM: 1.64,
+  trackRearM: 1.63,
+  redlineRpm: 7200,
+  gearRatios: [3.2, 2.28, 1.78, 1.46, 1.24, 1.07],
+  finalDrive: 2.95,
+  dragCdA: 0.89,
+  downforceClA: 3.1,
+  aeroBalanceFront: 0.45,
+  abs: true,
+  tractionControl: 0.55,
+  audio: { architecture: "v8na", baseFreqHz: 94, cylinders: 8, turboBoost: 1, redlineRpm: 7200 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0, 0.52, 0.16]
+});
+var KTM_XBOW_GT2 = buildSpecVehicle({
+  id: "ktm_xbow_gt2",
+  name: "KTM X-Bow GT2",
+  class: "SP-X",
+  category: "gt",
+  year: 2024,
+  description: "Lightweight carbon-monocoque SP-X N\xFCrburgring 24h contender powered by a 2.5L 5-cylinder turbo.",
+  engineLabel: "2.5L Turbo Inline-5",
+  powerPS: 530,
+  torqueNm: 550,
+  weightKg: 1048,
+  topSpeedKmh: 285,
+  frontWeightFraction: 0.43,
+  wheelbaseM: 2.85,
+  trackFrontM: 1.64,
+  trackRearM: 1.62,
+  redlineRpm: 7e3,
+  gearRatios: [3.2, 2.28, 1.78, 1.46, 1.24, 1.07],
+  finalDrive: 2.86,
+  dragCdA: 0.88,
+  downforceClA: 2.75,
+  aeroBalanceFront: 0.44,
+  abs: true,
+  tractionControl: 0.5,
+  audio: { architecture: "inline6turbo", baseFreqHz: 106, cylinders: 5, turboBoost: 1.55, redlineRpm: 7e3 },
+  cockpitType: "gt",
+  cockpitEyeOffset: [0.24, 0.46, 0.22]
+});
+var BMW_M4_GT4 = buildGT4FromBenchmark({
+  id: "bmw_m4_gt4",
+  name: "BMW M4 GT4 (F82)",
+  year: 2018,
+  description: "NLS SP10 and N24 GT4 contender powered by a 3.0L twin-turbo inline-six.",
+  engineLabel: "3.0L Twin-Turbo Inline-6",
+  isFrontEngine: true,
+  wheelbaseM: 2.812,
+  trackFrontM: 1.59,
+  trackRearM: 1.6,
+  redlineRpm: 7200,
+  audio: { architecture: "inline6turbo", baseFreqHz: 88, cylinders: 6, turboBoost: 1.45, redlineRpm: 7200 },
+  cockpitEyeOffset: [0.31, 0.62, -0.34]
+});
+var MERCEDES_AMG_GT4 = buildGT4FromBenchmark({
+  id: "mercedes_amg_gt4",
+  name: "Mercedes-AMG GT4",
+  year: 2024,
+  description: "4.0L twin-turbo V8 SP10 endurance GT4 engineered for consistent Nordschleife stints.",
+  engineLabel: "4.0L Twin-Turbo V8",
+  isFrontEngine: true,
+  wheelbaseM: 2.63,
+  trackFrontM: 1.66,
+  trackRearM: 1.65,
+  redlineRpm: 7e3,
+  audio: { architecture: "v8turbo", baseFreqHz: 90, cylinders: 8, turboBoost: 1.45, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.39, 0.55, -0.44]
+});
+var AUDI_R8_LMS_GT4 = buildGT4FromBenchmark({
+  id: "audi_r8_lms_gt4",
+  name: "Audi R8 LMS GT4",
+  year: 2024,
+  description: "5.2L naturally aspirated V10 mid-engine SP10 / GT4 customer racecar.",
+  engineLabel: "5.2L NA V10",
+  isFrontEngine: false,
+  wheelbaseM: 2.65,
+  trackFrontM: 1.64,
+  trackRearM: 1.63,
+  redlineRpm: 8500,
+  audio: { architecture: "v10na", baseFreqHz: 124, cylinders: 10, turboBoost: 1, redlineRpm: 8500 },
+  cockpitEyeOffset: [0.33, 0.52, 0.22]
+});
+var ASTON_MARTIN_VANTAGE_GT4 = buildGT4FromBenchmark({
+  id: "aston_martin_vantage_gt4",
+  name: "Aston Martin Vantage AMR GT4",
+  year: 2024,
+  description: "4.0L twin-turbo V8 SP10 / GT4 racer campaigned at N\xFCrburgring 24h and NLS.",
+  engineLabel: "4.0L Twin-Turbo V8",
+  isFrontEngine: true,
+  wheelbaseM: 2.704,
+  trackFrontM: 1.65,
+  trackRearM: 1.64,
+  redlineRpm: 7e3,
+  audio: { architecture: "v8turbo", baseFreqHz: 90, cylinders: 8, turboBoost: 1.45, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.35, 0.54, -0.38]
+});
+var ALPINE_A110_GT4 = buildGT4FromBenchmark({
+  id: "alpine_a110_gt4",
+  name: "Alpine A110 GT4",
+  year: 2024,
+  description: "Agile lightweight mid-engine 1.8L turbo I4 GT4 chassis built for technical endurance tracks.",
+  engineLabel: "1.8L Turbo Inline-4",
+  isFrontEngine: false,
+  wheelbaseM: 2.42,
+  trackFrontM: 1.56,
+  trackRearM: 1.56,
+  redlineRpm: 6800,
+  audio: { architecture: "inline6turbo", baseFreqHz: 102, cylinders: 4, turboBoost: 1.45, redlineRpm: 6800 },
+  cockpitEyeOffset: [0.31, 0.5, 0.08]
+});
+var MCLAREN_ARTURA_GT4 = buildGT4FromBenchmark({
+  id: "mclaren_artura_gt4",
+  name: "McLaren Artura GT4",
+  year: 2024,
+  description: "Carbon-tub 3.0L 120-degree twin-turbo V6 GT4 endurance challenger.",
+  engineLabel: "3.0L Twin-Turbo V6",
+  isFrontEngine: false,
+  wheelbaseM: 2.64,
+  trackFrontM: 1.63,
+  trackRearM: 1.61,
+  redlineRpm: 8200,
+  audio: { architecture: "v6turbo", baseFreqHz: 104, cylinders: 6, turboBoost: 1.5, redlineRpm: 8200 },
+  cockpitEyeOffset: [0.28, 0.52, 0.22]
+});
+var CUPRA_LEON_TCR = buildTCRFromBenchmark({
+  id: "cupra_leon_tcr",
+  name: "Cupra Leon TCR",
+  year: 2024,
+  description: "2.0L turbo NLS / N24 TCR touring car built by Cupra Racing.",
+  engineLabel: "2.0L Turbo Inline-4",
+  wheelbaseM: 2.665,
+  trackFrontM: 1.655,
+  trackRearM: 1.645,
+  audio: { architecture: "inline6turbo", baseFreqHz: 95, cylinders: 4, turboBoost: 1.5, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.32, 0.61, -0.22]
+});
+function solveFinalDrive(redlineRpm, tireRadiusM, topGearRatio, targetKmh) {
+  const wheelOmega = targetKmh * 1.04 / 3.6 / tireRadiusM;
+  const engOmega = redlineRpm * 2 * Math.PI / 60;
+  return Number((engOmega / (wheelOmega * topGearRatio)).toFixed(3));
+}
+function buildGT2FromBenchmark(opts) {
+  const topSpeedKmh = opts.topSpeedKmh ?? 305;
+  const gearRatios = [3.15, 2.24, 1.75, 1.44, 1.21, 1.05];
+  return buildSpecVehicle({
+    id: opts.id,
+    name: opts.name,
+    class: "GT2",
+    category: "gt",
+    year: opts.year,
+    description: opts.description,
+    engineLabel: opts.engineLabel,
+    powerPS: opts.powerPS,
+    torqueNm: opts.torqueNm,
+    weightKg: opts.weightKg,
+    topSpeedKmh,
+    frontWeightFraction: opts.isFrontEngine ? 0.48 : 0.43,
+    wheelbaseM: opts.wheelbaseM,
+    trackFrontM: opts.trackFrontM,
+    trackRearM: opts.trackRearM,
+    redlineRpm: opts.redlineRpm,
+    gearRatios,
+    finalDrive: solveFinalDrive(opts.redlineRpm, 0.348, gearRatios[5], topSpeedKmh),
+    dragCdA: 0.85,
+    downforceClA: 2.35,
+    aeroBalanceFront: 0.44,
+    abs: true,
+    tractionControl: 0.55,
+    audio: opts.audio,
+    cockpitType: "gt",
+    cockpitEyeOffset: opts.cockpitEyeOffset,
+    tireRadiusFront: 0.342,
+    tireRadiusRear: 0.354,
+    tireGrip: 1.72
+  });
+}
+function buildSP3TFromBenchmark(opts) {
+  const gearRatios = [3.35, 2.38, 1.82, 1.45, 1.2, 1.02];
+  return buildSpecVehicle({
+    id: opts.id,
+    name: opts.name,
+    class: "SP3T",
+    category: "gt",
+    year: opts.year,
+    description: opts.description,
+    engineLabel: opts.engineLabel,
+    powerPS: opts.powerPS,
+    torqueNm: opts.torqueNm,
+    weightKg: opts.weightKg,
+    topSpeedKmh: opts.topSpeedKmh,
+    frontWeightFraction: opts.frontWeightFraction,
+    wheelbaseM: opts.wheelbaseM,
+    trackFrontM: opts.trackFrontM,
+    trackRearM: opts.trackRearM,
+    redlineRpm: opts.redlineRpm,
+    gearRatios,
+    finalDrive: solveFinalDrive(opts.redlineRpm, 0.325, gearRatios[5], opts.topSpeedKmh),
+    dragCdA: 0.88,
+    downforceClA: 1.15,
+    aeroBalanceFront: 0.5,
+    abs: true,
+    tractionControl: 0.5,
+    audio: opts.audio,
+    cockpitType: "gt",
+    cockpitEyeOffset: opts.cockpitEyeOffset,
+    tireRadiusFront: 0.325,
+    tireRadiusRear: 0.325,
+    tireWidthFront: 0.245,
+    tireWidthRear: 0.245,
+    tireGrip: 1.4
+  });
+}
+function buildVT2FromBenchmark(opts) {
+  const gearRatios = [3.4, 2.4, 1.84, 1.46, 1.21, 1.02];
+  return buildSpecVehicle({
+    id: opts.id,
+    name: opts.name,
+    class: "VT2",
+    category: "gt",
+    year: opts.year,
+    description: opts.description,
+    engineLabel: opts.engineLabel,
+    powerPS: opts.powerPS,
+    torqueNm: opts.torqueNm,
+    weightKg: opts.weightKg,
+    topSpeedKmh: opts.topSpeedKmh,
+    frontWeightFraction: opts.frontWeightFraction,
+    wheelbaseM: opts.wheelbaseM,
+    trackFrontM: opts.trackFrontM,
+    trackRearM: opts.trackRearM,
+    redlineRpm: opts.redlineRpm,
+    gearRatios,
+    finalDrive: solveFinalDrive(opts.redlineRpm, 0.32, gearRatios[5], opts.topSpeedKmh),
+    dragCdA: 0.9,
+    downforceClA: 0.85,
+    aeroBalanceFront: 0.5,
+    abs: true,
+    tractionControl: 0.5,
+    audio: opts.audio,
+    cockpitType: "gt",
+    cockpitEyeOffset: opts.cockpitEyeOffset,
+    tireRadiusFront: 0.32,
+    tireRadiusRear: 0.32,
+    tireWidthFront: 0.235,
+    tireWidthRear: 0.235,
+    tireGrip: 1.34
+  });
+}
+function buildWave2Cup(opts) {
+  const r = opts.tireRadiusM ?? 0.34;
+  const gearRatios = [3.25, 2.32, 1.8, 1.46, 1.22, 1.05];
+  return buildSpecVehicle({
+    id: opts.id,
+    name: opts.name,
+    class: "Cup",
+    category: "gt",
+    year: opts.year,
+    description: opts.description,
+    engineLabel: opts.engineLabel,
+    powerPS: opts.powerPS,
+    torqueNm: opts.torqueNm,
+    weightKg: opts.weightKg,
+    topSpeedKmh: opts.topSpeedKmh,
+    frontWeightFraction: opts.frontWeightFraction,
+    wheelbaseM: opts.wheelbaseM,
+    trackFrontM: opts.trackFrontM,
+    trackRearM: opts.trackRearM,
+    redlineRpm: opts.redlineRpm,
+    gearRatios,
+    finalDrive: solveFinalDrive(opts.redlineRpm, r, gearRatios[5], opts.topSpeedKmh),
+    dragCdA: opts.dragCdA,
+    downforceClA: opts.downforceClA,
+    aeroBalanceFront: 0.45,
+    abs: opts.abs,
+    tractionControl: 0.45,
+    audio: opts.audio,
+    cockpitType: "gt",
+    cockpitEyeOffset: opts.cockpitEyeOffset,
+    tireRadiusFront: r,
+    tireRadiusRear: r + 4e-3,
+    tireGrip: opts.tireGrip
+  });
+}
+function buildWave2SPX(opts) {
+  const gearRatios = [3.2, 2.28, 1.78, 1.46, 1.24, 1.07];
+  return buildSpecVehicle({
+    id: opts.id,
+    name: opts.name,
+    class: "SP-X",
+    category: "gt",
+    year: opts.year,
+    description: opts.description,
+    engineLabel: opts.engineLabel,
+    powerPS: opts.powerPS,
+    torqueNm: opts.torqueNm,
+    weightKg: opts.weightKg,
+    topSpeedKmh: opts.topSpeedKmh,
+    frontWeightFraction: opts.frontWeightFraction,
+    wheelbaseM: opts.wheelbaseM,
+    trackFrontM: opts.trackFrontM,
+    trackRearM: opts.trackRearM,
+    redlineRpm: opts.redlineRpm,
+    gearRatios,
+    finalDrive: solveFinalDrive(opts.redlineRpm, 0.342, gearRatios[5], opts.topSpeedKmh),
+    dragCdA: 0.89,
+    downforceClA: 2.95,
+    aeroBalanceFront: 0.45,
+    abs: true,
+    tractionControl: 0.5,
+    audio: opts.audio,
+    cockpitType: "gt",
+    cockpitEyeOffset: opts.cockpitEyeOffset,
+    tireRadiusFront: 0.34,
+    tireRadiusRear: 0.348,
+    tireGrip: 1.7
+  });
+}
+var VANWALL_VANDERVELL_680 = buildHypercarFromBenchmark({
+  id: "vanwall_vandervell_680",
+  name: "Vanwall Vandervell 680 LMH",
+  year: 2023,
+  description: "Non-hybrid 4.5L naturally aspirated Gibson V8 Le Mans Hypercar.",
+  engineLabel: "4.5L Gibson GL458 NA V8",
+  wheelbaseM: 3.12,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 8500,
+  audio: { architecture: "v8na", baseFreqHz: 110, cylinders: 8, turboBoost: 1, redlineRpm: 8500 },
+  cockpitEyeOffset: [0.16, 0.42, 0.42]
+});
+VANWALL_VANDERVELL_680.engine = {
+  ...VANWALL_VANDERVELL_680.engine,
+  type: "ice",
+  torqueCurve: VANWALL_VANDERVELL_680.engine.torqueCurve.map(([rpm, tq]) => [
+    rpm,
+    Math.round(tq * 1.092)
+  ])
+};
+delete VANWALL_VANDERVELL_680.ers;
+var NISSAN_GTR_NISMO_GT3 = buildGT3FromBenchmark({
+  id: "nissan_gtr_nismo_gt3",
+  name: "Nissan GT-R NISMO GT3",
+  year: 2018,
+  description: "3.8L VR38DETT twin-turbo V6 front-mid GT3 built for endurance combat.",
+  engineLabel: "3.8L Twin-Turbo V6",
+  isFrontEngine: true,
+  wheelbaseM: 2.78,
+  trackFrontM: 1.67,
+  trackRearM: 1.66,
+  redlineRpm: 7e3,
+  audio: { architecture: "v6turbo", baseFreqHz: 92, cylinders: 6, turboBoost: 1.55, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.34, 0.56, -0.18]
+});
+var BENTLEY_CONTINENTAL_GT3 = buildGT3FromBenchmark({
+  id: "bentley_continental_gt3",
+  name: "Bentley Continental GT3",
+  year: 2020,
+  description: "4.0L twin-turbo V8 long-wheelbase GT3 cruiser with stable high-speed composure.",
+  engineLabel: "4.0L Twin-Turbo V8",
+  isFrontEngine: true,
+  wheelbaseM: 2.851,
+  trackFrontM: 1.68,
+  trackRearM: 1.665,
+  redlineRpm: 7200,
+  audio: { architecture: "v8turbo", baseFreqHz: 90, cylinders: 8, turboBoost: 1.5, redlineRpm: 7200 },
+  cockpitEyeOffset: [0.36, 0.58, -0.22]
+});
+var ACURA_NSX_GT3 = buildGT3FromBenchmark({
+  id: "acura_nsx_gt3",
+  name: "Honda / Acura NSX GT3 Evo",
+  year: 2020,
+  description: "Mid-engine 3.5L twin-turbo V6 GT3 challenger from IMSA, IGTC, and N24.",
+  engineLabel: "3.5L Twin-Turbo V6",
+  isFrontEngine: false,
+  wheelbaseM: 2.63,
+  trackFrontM: 1.66,
+  trackRearM: 1.65,
+  redlineRpm: 7500,
+  audio: { architecture: "v6turbo", baseFreqHz: 98, cylinders: 6, turboBoost: 1.55, redlineRpm: 7500 },
+  cockpitEyeOffset: [0.31, 0.5, 0.14]
+});
+var FERRARI_488_GT3 = buildGT3FromBenchmark({
+  id: "ferrari_488_gt3",
+  name: "Ferrari 488 GT3 Evo",
+  year: 2020,
+  description: "3.9L flat-plane twin-turbo V8 GT3 icon with sharp mid-corner agility.",
+  engineLabel: "3.9L Twin-Turbo V8",
+  isFrontEngine: false,
+  wheelbaseM: 2.65,
+  trackFrontM: 1.66,
+  trackRearM: 1.645,
+  redlineRpm: 7800,
+  audio: { architecture: "v8turbo", baseFreqHz: 106, cylinders: 8, turboBoost: 1.55, redlineRpm: 7800 },
+  cockpitEyeOffset: [0.31, 0.5, 0.14]
+});
+var FORD_GT_LM_BASE = buildGT3FromBenchmark({
+  id: "ford_gt_lm_gte",
+  name: "Ford GT LM GTE",
+  year: 2016,
+  description: "Le Mans winning 3.5L twin-turbo EcoBoost V6 LMGTE Pro chassis without ABS.",
+  engineLabel: "3.5L Twin-Turbo EcoBoost V6",
+  isFrontEngine: false,
+  wheelbaseM: 2.71,
+  trackFrontM: 1.66,
+  trackRearM: 1.65,
+  redlineRpm: 7400,
+  audio: { architecture: "v6turbo", baseFreqHz: 96, cylinders: 6, turboBoost: 1.55, redlineRpm: 7400 },
+  cockpitEyeOffset: [0.28, 0.48, 0.22]
+});
+var FORD_GT_LM_GTE = {
+  ...FORD_GT_LM_BASE,
+  class: "GTE",
+  assists: { ...FORD_GT_LM_BASE.assists, abs: false }
+};
+var CORVETTE_C8R_BASE = buildGT3FromBenchmark({
+  id: "corvette_c8r_gte",
+  name: "Chevrolet Corvette C8.R GTE",
+  year: 2020,
+  description: "5.5L flat-plane naturally aspirated V8 LMGTE Pro machine without ABS.",
+  engineLabel: "5.5L Flat-Plane NA V8",
+  isFrontEngine: false,
+  wheelbaseM: 2.722,
+  trackFrontM: 1.665,
+  trackRearM: 1.655,
+  redlineRpm: 8600,
+  audio: { architecture: "v8flat", baseFreqHz: 114, cylinders: 8, turboBoost: 1, redlineRpm: 8600 },
+  cockpitEyeOffset: [0.32, 0.53, -0.02]
+});
+var CORVETTE_C8R_GTE = {
+  ...CORVETTE_C8R_BASE,
+  class: "GTE",
+  assists: { ...CORVETTE_C8R_BASE.assists, abs: false }
+};
+var PORSCHE_911_GT2_RS_CLUBSPORT = buildGT2FromBenchmark({
+  id: "porsche_911_gt2_rs_clubsport",
+  name: "Porsche 911 GT2 RS Clubsport",
+  year: 2019,
+  description: "SP11 / GT2 700 PS 3.8L twin-turbo flat-six 991.2 Clubsport racer.",
+  engineLabel: "3.8L Twin-Turbo Flat-6",
+  powerPS: 700,
+  torqueNm: 750,
+  weightKg: 1390,
+  isFrontEngine: false,
+  wheelbaseM: 2.453,
+  trackFrontM: 1.59,
+  trackRearM: 1.57,
+  redlineRpm: 7200,
+  audio: { architecture: "flat6", baseFreqHz: 94, cylinders: 6, turboBoost: 1.55, redlineRpm: 7200 },
+  cockpitEyeOffset: [0.31, 0.54, 0.08]
+});
+var MASERATI_MC20_GT2 = buildGT2FromBenchmark({
+  id: "maserati_mc20_gt2",
+  name: "Maserati MC20 GT2",
+  year: 2024,
+  description: "SP11 / SRO GT2 3.0L twin-turbo Nettuno V6 carbon-tub racer.",
+  engineLabel: "3.0L Twin-Turbo V6",
+  powerPS: 630,
+  torqueNm: 730,
+  weightKg: 1350,
+  isFrontEngine: false,
+  wheelbaseM: 2.7,
+  trackFrontM: 1.655,
+  trackRearM: 1.645,
+  redlineRpm: 8e3,
+  audio: { architecture: "v6turbo", baseFreqHz: 104, cylinders: 6, turboBoost: 1.6, redlineRpm: 8e3 },
+  cockpitEyeOffset: [0.3, 0.5, 0.14]
+});
+var BMW_M3_E46_GTR = buildWave2SPX({
+  id: "bmw_m3_e46_gtr",
+  name: "BMW M3 GTR (E46) N24",
+  year: 2005,
+  description: "Legendary N\xFCrburgring 24h overall winner powered by the 4.0L P60B40 NA V8.",
+  engineLabel: "4.0L P60B40 NA V8",
+  powerPS: 500,
+  torqueNm: 480,
+  weightKg: 1120,
+  topSpeedKmh: 290,
+  frontWeightFraction: 0.5,
+  wheelbaseM: 2.731,
+  trackFrontM: 1.61,
+  trackRearM: 1.6,
+  redlineRpm: 8200,
+  audio: { architecture: "v8flat", baseFreqHz: 108, cylinders: 8, turboBoost: 1, redlineRpm: 8200 },
+  cockpitEyeOffset: [0.32, 0.58, -0.22]
+});
+var BMW_M3_E92_GT2 = buildWave2SPX({
+  id: "bmw_m3_e92_gt2",
+  name: "BMW M3 GT2 (E92) N24",
+  year: 2010,
+  description: "2010 N\xFCrburgring 24h overall winner with a 4.0L high-revving V8.",
+  engineLabel: "4.0L P65B40 NA V8",
+  powerPS: 500,
+  torqueNm: 465,
+  weightKg: 1245,
+  topSpeedKmh: 290,
+  frontWeightFraction: 0.49,
+  wheelbaseM: 2.761,
+  trackFrontM: 1.63,
+  trackRearM: 1.62,
+  redlineRpm: 8300,
+  audio: { architecture: "v8flat", baseFreqHz: 110, cylinders: 8, turboBoost: 1, redlineRpm: 8300 },
+  cockpitEyeOffset: [0.32, 0.58, -0.24]
+});
+var LAMBORGHINI_HURACAN_SUPER_TROFEO = buildWave2Cup({
+  id: "lamborghini_huracan_super_trofeo",
+  name: "Lamborghini Hurac\xE1n Super Trofeo EVO2",
+  year: 2022,
+  description: "620 PS 5.2L V10 one-make prototype-style cup racer with high top speed.",
+  engineLabel: "5.2L NA V10",
+  powerPS: 620,
+  torqueNm: 570,
+  weightKg: 1270,
+  topSpeedKmh: 295,
+  frontWeightFraction: 0.43,
+  wheelbaseM: 2.62,
+  trackFrontM: 1.62,
+  trackRearM: 1.6,
+  redlineRpm: 8500,
+  dragCdA: 0.87,
+  downforceClA: 2.45,
+  tireGrip: 1.68,
+  abs: true,
+  audio: { architecture: "v10na", baseFreqHz: 136, cylinders: 10, turboBoost: 1, redlineRpm: 8500 },
+  cockpitEyeOffset: [0.31, 0.5, 0.12]
+});
+var FERRARI_488_CHALLENGE_EVO = buildWave2Cup({
+  id: "ferrari_488_challenge_evo",
+  name: "Ferrari 488 Challenge EVO",
+  year: 2021,
+  description: "670 PS 3.9L twin-turbo V8 Ferrari one-make Challenge EVO racer.",
+  engineLabel: "3.9L Twin-Turbo V8",
+  powerPS: 670,
+  torqueNm: 760,
+  weightKg: 1340,
+  topSpeedKmh: 298,
+  frontWeightFraction: 0.43,
+  wheelbaseM: 2.65,
+  trackFrontM: 1.65,
+  trackRearM: 1.64,
+  redlineRpm: 8e3,
+  dragCdA: 0.86,
+  downforceClA: 2.35,
+  tireGrip: 1.66,
+  abs: true,
+  audio: { architecture: "v8turbo", baseFreqHz: 108, cylinders: 8, turboBoost: 1.55, redlineRpm: 8e3 },
+  cockpitEyeOffset: [0.31, 0.5, 0.14]
+});
+var BMW_325I_E90_CHALLENGE = buildWave2Cup({
+  id: "bmw_325i_e90_challenge",
+  name: "BMW 325i E90 Challenge",
+  year: 2012,
+  description: "Classic NLS BMW 325i Challenge by Goodyear rear-drive club endurance sedan.",
+  engineLabel: "2.5L NA Inline-6",
+  powerPS: 225,
+  torqueNm: 265,
+  weightKg: 1270,
+  topSpeedKmh: 228,
+  frontWeightFraction: 0.51,
+  wheelbaseM: 2.76,
+  trackFrontM: 1.52,
+  trackRearM: 1.53,
+  redlineRpm: 7200,
+  dragCdA: 0.93,
+  downforceClA: 0.85,
+  tireGrip: 1.32,
+  abs: true,
+  tireRadiusM: 0.318,
+  audio: { architecture: "inline6turbo", baseFreqHz: 82, cylinders: 6, turboBoost: 1, redlineRpm: 7200 },
+  cockpitEyeOffset: [0.33, 0.63, -0.22]
+});
+var RENAULT_CLIO_RS_CUP = buildWave2Cup({
+  id: "renault_clio_rs_cup",
+  name: "Renault Clio RS Cup",
+  year: 2013,
+  description: "Nimble lightweight 1.6L turbo FWD club endurance cup hatchback.",
+  engineLabel: "1.6L Turbo Inline-4",
+  powerPS: 220,
+  torqueNm: 270,
+  weightKg: 1080,
+  topSpeedKmh: 232,
+  frontWeightFraction: 0.61,
+  wheelbaseM: 2.589,
+  trackFrontM: 1.52,
+  trackRearM: 1.5,
+  redlineRpm: 6800,
+  dragCdA: 0.9,
+  downforceClA: 1.05,
+  tireGrip: 1.35,
+  abs: true,
+  tireRadiusM: 0.312,
+  audio: { architecture: "inline6turbo", baseFreqHz: 94, cylinders: 4, turboBoost: 1.45, redlineRpm: 6800 },
+  cockpitEyeOffset: [0.3, 0.63, -0.2]
+});
+var NISSAN_Z_GT4 = buildGT4FromBenchmark({
+  id: "nissan_z_gt4",
+  name: "Nissan Z GT4",
+  year: 2023,
+  description: "3.0L VR30DDTT twin-turbo V6 SP10 / SRO GT4 endurance contender.",
+  engineLabel: "3.0L Twin-Turbo V6",
+  isFrontEngine: true,
+  wheelbaseM: 2.55,
+  trackFrontM: 1.575,
+  trackRearM: 1.595,
+  redlineRpm: 7e3,
+  audio: { architecture: "v6turbo", baseFreqHz: 90, cylinders: 6, turboBoost: 1.5, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.32, 0.56, -0.26]
+});
+var LOTUS_EMIRA_GT4 = buildGT4FromBenchmark({
+  id: "lotus_emira_gt4",
+  name: "Lotus Emira GT4",
+  year: 2023,
+  description: "3.5L supercharged V6 mid-engine British GT4 track machine.",
+  engineLabel: "3.5L Supercharged V6",
+  isFrontEngine: false,
+  wheelbaseM: 2.575,
+  trackFrontM: 1.6,
+  trackRearM: 1.6,
+  redlineRpm: 7200,
+  audio: { architecture: "v6turbo", baseFreqHz: 98, cylinders: 6, turboBoost: 1.4, redlineRpm: 7200 },
+  cockpitEyeOffset: [0.3, 0.5, 0.1]
+});
+var GINETTA_G55_GT4 = buildGT4FromBenchmark({
+  id: "ginetta_g55_gt4",
+  name: "Ginetta G55 GT4",
+  year: 2020,
+  description: "Lightweight tubular-frame 3.7L NA V6 endurance GT4 racer.",
+  engineLabel: "3.7L NA V6",
+  isFrontEngine: true,
+  wheelbaseM: 2.45,
+  trackFrontM: 1.58,
+  trackRearM: 1.57,
+  redlineRpm: 7200,
+  audio: { architecture: "v6turbo", baseFreqHz: 95, cylinders: 6, turboBoost: 1, redlineRpm: 7200 },
+  cockpitEyeOffset: [0.31, 0.52, -0.18]
+});
+var HYUNDAI_ELANTRA_N_TCR = buildTCRFromBenchmark({
+  id: "hyundai_elantra_n_tcr",
+  name: "Hyundai Elantra N TCR",
+  year: 2024,
+  description: "N24 TCR class-winning 2.0L turbo front-wheel-drive touring sedan.",
+  engineLabel: "2.0L Turbo Inline-4",
+  wheelbaseM: 2.72,
+  trackFrontM: 1.66,
+  trackRearM: 1.65,
+  audio: { architecture: "inline6turbo", baseFreqHz: 97, cylinders: 4, turboBoost: 1.5, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.32, 0.61, -0.22]
+});
+var ALFA_ROMEO_GIULIETTA_TCR = buildTCRFromBenchmark({
+  id: "alfa_romeo_giulietta_tcr",
+  name: "Alfa Romeo Giulietta TCR",
+  year: 2016,
+  description: "1.75L turbo Italian TCR touring hatchback.",
+  engineLabel: "1.75L Turbo Inline-4",
+  wheelbaseM: 2.634,
+  trackFrontM: 1.64,
+  trackRearM: 1.63,
+  audio: { architecture: "inline6turbo", baseFreqHz: 93, cylinders: 4, turboBoost: 1.5, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.32, 0.62, -0.2]
+});
+var VW_GOLF_GTI_CLUBSPORT_24H = buildSP3TFromBenchmark({
+  id: "vw_golf_gti_clubsport_24h",
+  name: "VW Golf GTI Clubsport 24h",
+  year: 2016,
+  description: "NLS SP3T / AT Max Kruse Racing 2.0L turbo N\xFCrburgring endurance hatchback.",
+  engineLabel: "2.0L Turbo Inline-4",
+  powerPS: 340,
+  torqueNm: 420,
+  weightKg: 1240,
+  topSpeedKmh: 250,
+  frontWeightFraction: 0.6,
+  wheelbaseM: 2.631,
+  trackFrontM: 1.58,
+  trackRearM: 1.56,
+  redlineRpm: 7e3,
+  audio: { architecture: "inline6turbo", baseFreqHz: 92, cylinders: 4, turboBoost: 1.5, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.32, 0.64, -0.2]
+});
+var SUBARU_WRX_STI_NBR = buildSP3TFromBenchmark({
+  id: "subaru_wrx_sti_nbr",
+  name: "Subaru WRX STI NBR Challenge",
+  year: 2020,
+  description: "Multi-time N24 SP3T winner powered by the 2.0L EJ20 boxer turbo.",
+  engineLabel: "2.0L Boxer Turbo AWD",
+  powerPS: 340,
+  torqueNm: 440,
+  weightKg: 1220,
+  topSpeedKmh: 252,
+  frontWeightFraction: 0.56,
+  wheelbaseM: 2.65,
+  trackFrontM: 1.59,
+  trackRearM: 1.58,
+  redlineRpm: 7400,
+  audio: { architecture: "flat6", baseFreqHz: 88, cylinders: 4, turboBoost: 1.55, redlineRpm: 7400 },
+  cockpitEyeOffset: [-0.32, 0.62, -0.22]
+});
+var MINI_JCW_GP_SP3T = buildSP3TFromBenchmark({
+  id: "mini_jcw_gp_sp3t",
+  name: "Mini John Cooper Works GP",
+  year: 2020,
+  description: "N24 SP3T widebody 306 PS 2.0L turbo hot hatch.",
+  engineLabel: "2.0L Turbo Inline-4",
+  powerPS: 306,
+  torqueNm: 450,
+  weightKg: 1180,
+  topSpeedKmh: 248,
+  frontWeightFraction: 0.61,
+  wheelbaseM: 2.495,
+  trackFrontM: 1.545,
+  trackRearM: 1.53,
+  redlineRpm: 6800,
+  audio: { architecture: "inline6turbo", baseFreqHz: 91, cylinders: 4, turboBoost: 1.5, redlineRpm: 6800 },
+  cockpitEyeOffset: [0.3, 0.63, -0.18]
+});
+var TOYOTA_GR_YARIS_SP2T = buildSP3TFromBenchmark({
+  id: "toyota_gr_yaris_sp2t",
+  name: "Toyota GR Yaris SP2T",
+  year: 2021,
+  description: "NLS SP2T #385 agile 1.6L turbo 3-cylinder AWD endurance entry.",
+  engineLabel: "1.6L Turbo Inline-3 AWD",
+  powerPS: 280,
+  torqueNm: 390,
+  weightKg: 1190,
+  topSpeedKmh: 238,
+  frontWeightFraction: 0.57,
+  wheelbaseM: 2.56,
+  trackFrontM: 1.535,
+  trackRearM: 1.545,
+  redlineRpm: 7e3,
+  audio: { architecture: "inline6turbo", baseFreqHz: 99, cylinders: 3, turboBoost: 1.55, redlineRpm: 7e3 },
+  cockpitEyeOffset: [-0.3, 0.64, -0.2]
+});
+var HONDA_CIVIC_TYPE_R_H2 = buildSP3TFromBenchmark({
+  id: "honda_civic_type_r_h2",
+  name: "Honda Civic Type R (FL5) H2",
+  year: 2023,
+  description: "NLS H2 / SP3T 2.0L VTEC turbo endurance touring car.",
+  engineLabel: "2.0L Turbo Inline-4",
+  powerPS: 325,
+  torqueNm: 420,
+  weightKg: 1260,
+  topSpeedKmh: 250,
+  frontWeightFraction: 0.6,
+  wheelbaseM: 2.735,
+  trackFrontM: 1.61,
+  trackRearM: 1.6,
+  redlineRpm: 7e3,
+  audio: { architecture: "inline6turbo", baseFreqHz: 98, cylinders: 4, turboBoost: 1.45, redlineRpm: 7e3 },
+  cockpitEyeOffset: [0.32, 0.62, -0.22]
+});
+var DACIA_LOGAN_N24 = buildSP3TFromBenchmark({
+  id: "dacia_logan_n24",
+  name: "Dacia Logan Ollis Garage N24",
+  year: 2026,
+  description: "Fan-favorite N\xFCrburgring 24h underdog powered by a 2.0L Renault Sport engine.",
+  engineLabel: "2.0L NA Inline-4",
+  powerPS: 215,
+  torqueNm: 230,
+  weightKg: 1040,
+  topSpeedKmh: 224,
+  frontWeightFraction: 0.59,
+  wheelbaseM: 2.63,
+  trackFrontM: 1.49,
+  trackRearM: 1.48,
+  redlineRpm: 7200,
+  audio: { architecture: "inline6turbo", baseFreqHz: 89, cylinders: 4, turboBoost: 1, redlineRpm: 7200 },
+  cockpitEyeOffset: [0.32, 0.68, -0.18]
+});
+var PORSCHE_CAYMAN_981_V6 = buildVT2FromBenchmark({
+  id: "porsche_cayman_981_v6",
+  name: "Porsche Cayman S (981) V6",
+  year: 2014,
+  description: "NLS V5/V6 production endurance favorite with a 3.4L naturally aspirated flat-six.",
+  engineLabel: "3.4L NA Flat-6",
+  powerPS: 325,
+  torqueNm: 370,
+  weightKg: 1320,
+  topSpeedKmh: 258,
+  frontWeightFraction: 0.46,
+  wheelbaseM: 2.475,
+  trackFrontM: 1.526,
+  trackRearM: 1.536,
+  redlineRpm: 7600,
+  audio: { architecture: "flat6", baseFreqHz: 90, cylinders: 6, turboBoost: 1, redlineRpm: 7600 },
+  cockpitEyeOffset: [0.33, 0.56, -0.05]
+});
+var BMW_330I_G20_VT2 = buildVT2FromBenchmark({
+  id: "bmw_330i_g20_vt2",
+  name: "BMW 330i (G20) VT2-RWD",
+  year: 2019,
+  description: "NLS VT2-RWD class staple run by Adrenalin Motorsport and Team Sorg Rennsport.",
+  engineLabel: "2.0L Turbo Inline-4",
+  powerPS: 285,
+  torqueNm: 420,
+  weightKg: 1410,
+  topSpeedKmh: 244,
+  frontWeightFraction: 0.51,
+  wheelbaseM: 2.851,
+  trackFrontM: 1.589,
+  trackRearM: 1.604,
+  redlineRpm: 6800,
+  audio: { architecture: "inline6turbo", baseFreqHz: 85, cylinders: 4, turboBoost: 1.45, redlineRpm: 6800 },
+  cockpitEyeOffset: [0.34, 0.64, -0.24]
+});
+var VW_SCIROCCO_R_VT2 = buildVT2FromBenchmark({
+  id: "vw_scirocco_r_vt2",
+  name: "VW Scirocco R VT2-FWD",
+  year: 2015,
+  description: "NLS VT2-FWD Mathilda Racing #490 2.0L turbo front-drive coupe.",
+  engineLabel: "2.0L Turbo Inline-4",
+  powerPS: 280,
+  torqueNm: 380,
+  weightKg: 1310,
+  topSpeedKmh: 242,
+  frontWeightFraction: 0.61,
+  wheelbaseM: 2.578,
+  trackFrontM: 1.569,
+  trackRearM: 1.575,
+  redlineRpm: 6800,
+  audio: { architecture: "inline6turbo", baseFreqHz: 87, cylinders: 4, turboBoost: 1.45, redlineRpm: 6800 },
+  cockpitEyeOffset: [0.32, 0.6, -0.2]
+});
+var AUDI_S3_VT2 = buildVT2FromBenchmark({
+  id: "audi_s3_vt2",
+  name: "Audi S3 VT2-4WD",
+  year: 2018,
+  description: "NLS VT2-4WD #480 2.0L TFSI turbo all-wheel-drive production touring car.",
+  engineLabel: "2.0L Turbo Inline-4 AWD",
+  powerPS: 300,
+  torqueNm: 400,
+  weightKg: 1380,
+  topSpeedKmh: 246,
+  frontWeightFraction: 0.58,
+  wheelbaseM: 2.631,
+  trackFrontM: 1.552,
+  trackRearM: 1.528,
+  redlineRpm: 6800,
+  audio: { architecture: "inline6turbo", baseFreqHz: 86, cylinders: 4, turboBoost: 1.45, redlineRpm: 6800 },
+  cockpitEyeOffset: [0.32, 0.63, -0.22]
+});
+var TOYOTA_GT86_V3 = buildVT2FromBenchmark({
+  id: "toyota_gt86_v3",
+  name: "Toyota GT86 Cup V3",
+  year: 2017,
+  description: "NLS V3 balanced rear-drive 2.0L naturally aspirated boxer-four club coupe.",
+  engineLabel: "2.0L NA Boxer-4",
+  powerPS: 210,
+  torqueNm: 215,
+  weightKg: 1220,
+  topSpeedKmh: 222,
+  frontWeightFraction: 0.53,
+  wheelbaseM: 2.57,
+  trackFrontM: 1.52,
+  trackRearM: 1.54,
+  redlineRpm: 7400,
+  audio: { architecture: "flat6", baseFreqHz: 84, cylinders: 4, turboBoost: 1, redlineRpm: 7400 },
+  cockpitEyeOffset: [-0.32, 0.56, -0.18]
+});
+var MAZDA_MX5_ND_CUP = buildVT2FromBenchmark({
+  id: "mazda_mx5_nd_cup",
+  name: "Mazda MX-5 ND Cup V3",
+  year: 2015,
+  description: "Featherweight 2.0L naturally aspirated rear-drive endurance cup roadster.",
+  engineLabel: "2.0L NA Inline-4",
+  powerPS: 195,
+  torqueNm: 205,
+  weightKg: 1040,
+  topSpeedKmh: 218,
+  frontWeightFraction: 0.5,
+  wheelbaseM: 2.31,
+  trackFrontM: 1.495,
+  trackRearM: 1.505,
+  redlineRpm: 7500,
+  audio: { architecture: "inline6turbo", baseFreqHz: 91, cylinders: 4, turboBoost: 1, redlineRpm: 7500 },
+  cockpitEyeOffset: [-0.31, 0.54, -0.15]
+});
 var VEHICLE_DATABASE = {
   porsche_911_rsr_19_992: PORSCHE_992_RSR,
   redbull_rb22_2026: REDBULL_RB22_2026,
@@ -2686,7 +3773,54 @@ var VEHICLE_DATABASE = {
   audi_r8_lms_gt3_evo2: AUDI_R8_LMS_GT3_EVO2,
   mclaren_720s_gt3_evo: MCLAREN_720S_GT3_EVO,
   porsche_718_cayman_gt4_rs: PORSCHE_718_CAYMAN_GT4_RS,
-  toyota_gr_supra_gt4_evo: TOYOTA_GR_SUPRA_GT4_EVO
+  toyota_gr_supra_gt4_evo: TOYOTA_GR_SUPRA_GT4_EVO,
+  genesis_gmr_001: GENESIS_GMR_001,
+  glickenhaus_scg_007: GLICKENHAUS_SCG_007,
+  isotta_fraschini_tipo6: ISOTTA_FRASCHINI_TIPO6,
+  dallara_p217_gibson: DALLARA_P217_GIBSON,
+  porsche_911_gt3_cup_992: PORSCHE_911_GT3_CUP_992,
+  bmw_m2_cs_racing: BMW_M2_CS_RACING,
+  scg_004c: SCG_004C,
+  ktm_xbow_gt2: KTM_XBOW_GT2,
+  bmw_m4_gt4: BMW_M4_GT4,
+  mercedes_amg_gt4: MERCEDES_AMG_GT4,
+  audi_r8_lms_gt4: AUDI_R8_LMS_GT4,
+  aston_martin_vantage_gt4: ASTON_MARTIN_VANTAGE_GT4,
+  alpine_a110_gt4: ALPINE_A110_GT4,
+  mclaren_artura_gt4: MCLAREN_ARTURA_GT4,
+  cupra_leon_tcr: CUPRA_LEON_TCR,
+  vanwall_vandervell_680: VANWALL_VANDERVELL_680,
+  nissan_gtr_nismo_gt3: NISSAN_GTR_NISMO_GT3,
+  bentley_continental_gt3: BENTLEY_CONTINENTAL_GT3,
+  acura_nsx_gt3: ACURA_NSX_GT3,
+  ferrari_488_gt3: FERRARI_488_GT3,
+  ford_gt_lm_gte: FORD_GT_LM_GTE,
+  corvette_c8r_gte: CORVETTE_C8R_GTE,
+  porsche_911_gt2_rs_clubsport: PORSCHE_911_GT2_RS_CLUBSPORT,
+  maserati_mc20_gt2: MASERATI_MC20_GT2,
+  bmw_m3_e46_gtr: BMW_M3_E46_GTR,
+  bmw_m3_e92_gt2: BMW_M3_E92_GT2,
+  lamborghini_huracan_super_trofeo: LAMBORGHINI_HURACAN_SUPER_TROFEO,
+  ferrari_488_challenge_evo: FERRARI_488_CHALLENGE_EVO,
+  bmw_325i_e90_challenge: BMW_325I_E90_CHALLENGE,
+  renault_clio_rs_cup: RENAULT_CLIO_RS_CUP,
+  nissan_z_gt4: NISSAN_Z_GT4,
+  lotus_emira_gt4: LOTUS_EMIRA_GT4,
+  ginetta_g55_gt4: GINETTA_G55_GT4,
+  hyundai_elantra_n_tcr: HYUNDAI_ELANTRA_N_TCR,
+  alfa_romeo_giulietta_tcr: ALFA_ROMEO_GIULIETTA_TCR,
+  vw_golf_gti_clubsport_24h: VW_GOLF_GTI_CLUBSPORT_24H,
+  subaru_wrx_sti_nbr: SUBARU_WRX_STI_NBR,
+  mini_jcw_gp_sp3t: MINI_JCW_GP_SP3T,
+  toyota_gr_yaris_sp2t: TOYOTA_GR_YARIS_SP2T,
+  honda_civic_type_r_h2: HONDA_CIVIC_TYPE_R_H2,
+  dacia_logan_n24: DACIA_LOGAN_N24,
+  porsche_cayman_981_v6: PORSCHE_CAYMAN_981_V6,
+  bmw_330i_g20_vt2: BMW_330I_G20_VT2,
+  vw_scirocco_r_vt2: VW_SCIROCCO_R_VT2,
+  audi_s3_vt2: AUDI_S3_VT2,
+  toyota_gt86_v3: TOYOTA_GT86_V3,
+  mazda_mx5_nd_cup: MAZDA_MX5_ND_CUP
 };
 var VehicleRegistry = class {
   static hasVehicle(id) {

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "dallara_p217_gibson",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/dallara_p217_gibson/model.glb",
+  "bytes": 3224556,
+  "mb": 3.08,
+  "parts": 84,
+  "tris": 229743,
+  "images": 37,
+  "wheelParts": {
+    "FL": 5,
+    "FR": 5,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.804,
+      0.347,
+      1.621
+    ],
+    "FR": [
+      0.803,
+      0.347,
+      1.621
+    ],
+    "RL": [
+      -0.793,
+      0.368,
+      -1.414
+    ],
+    "RR": [
+      0.793,
+      0.368,
+      -1.414
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.999,
+      0.0,
+      -2.151
+    ],
+    "max": [
+      0.999,
+      1.265,
+      2.599
+    ],
+    "size": [
+      1.997,
+      1.265,
+      4.75
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import { qualifyingSeconds } from '../gameplay/qualifying-clock';
-import { buildGrid, fieldLabels, gridModes, driverIndex, type FieldMode, type Grid, type GridMode } from '../gameplay/ai-grid';
+import { buildGrid, fieldLabels, fieldModesForCircuit, gridModes, driverIndex, type FieldMode, type Grid, type GridMode } from '../gameplay/ai-grid';
 import { getRollingStartProfile, resolveStartFormat, type StartFormatPreference } from '../gameplay/race-start';
 import { VehicleRegistry } from '../../common/vehicle-registry';
 import { CarSetup, TrackMode, WeatherCondition } from '../../common/types';
@@ -122,7 +122,7 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#039;');
 }
 
-const CAR_CLASS_FILTERS = ['ALL', 'F1', 'HYPERCAR', 'LMP', 'GT3', 'GT4'] as const;
+const CAR_CLASS_FILTERS = ['ALL', 'F1', 'HYPERCAR', 'LMP', 'GT3', 'GT2', 'CUP', 'SP-X', 'GT4', 'TCR', 'SP3T', 'VT2'] as const;
 const TRACK_DISCIPLINE_FILTERS = ['ALL', 'F1 / GP', 'ENDURANCE', 'GT / SPRINT', 'IMSA / US'] as const;
 const MENU_COMPOUND_OPTIONS: ReadonlyArray<{ id: CarSetup['tireCompound']; label: string; color: string }> = [
   { id: 'slick_soft', label: 'SOFT', color: '#ef4444' },
@@ -149,10 +149,16 @@ function matchesCarFilter(carClass: string, category: string, filter: string): b
   const cls = carClass.toUpperCase();
   const cat = category.toUpperCase();
   if (filter === 'GT3') return cls.includes('GT3') || cls.includes('GTE') || cls === 'RSR';
+  if (filter === 'GT2') return cls === 'GT2' || cls.includes('GT2');
   if (filter === 'HYPERCAR') return cls.includes('LMH') || cls.includes('LMDH') || cls === 'GTP' || cat.includes('HYPERCAR');
   if (filter === 'F1') return cls.includes('F1') || cat.includes('FORMULA');
   if (filter === 'LMP' || filter === 'LMP2') return cls.includes('LMP');
+  if (filter === 'CUP') return cls === 'CUP' || cls.includes('CUP');
+  if (filter === 'SP-X') return cls === 'SP-X' || cls.includes('SP-X');
   if (filter === 'GT4') return cls.includes('GT4');
+  if (filter === 'TCR') return cls === 'TCR' || cls.includes('TCR');
+  if (filter === 'SP3T') return cls === 'SP3T' || cls.includes('SP3T') || cls === 'SP2T' || cls === 'H2';
+  if (filter === 'VT2') return cls === 'VT2' || cls.includes('VT2');
   return true;
 }
 
@@ -221,7 +227,7 @@ export class MainMenu {
     const division = grid.entries[grid.playerSlot].division;
     const eligible = (name:string) => name===division || (name.startsWith('GTD') && division.startsWith('GTD'));
     const historical = grid.mode === 'spa25';
-    const endurance = grid.mode === 'wec' || grid.mode === 'imsa' || grid.mode === 'n24';
+    const endurance = grid.mode === 'wec' || grid.mode === 'imsa' || grid.mode === 'n24' || grid.mode === 'nls';
     const schedule = (entry: Grid['entries'][number]) => {
       const counts = entry.crew.map(()=>0);
       for (let lap=0;lap<this.selectedLapCount;lap++) counts[grid.rotate ? driverIndex(entry.minutes,this.selectedLapCount,lap) : 0]++;
@@ -233,6 +239,7 @@ export class MainMenu {
       <p>Select a seat in ${division.startsWith('GTD')?'GTD or GTD Pro':division}. You replace its driver for the whole race. Unranked race.</p>
       <p>${historical ? '2025 Belgian GP qualifying before penalties. Q1 fastest 1:41.010 · 107% threshold 1:48.081. Estimated team pace, shared car model.' :
         grid.mode === 'n24' ? '2025 Nürburgring 24h · 26 SP9 (GT3) and 9 SP10 (GT4) starters · simulated crews.' :
+        grid.mode === 'nls' ? '2026 NLS Multi-Class · 64 cars across SP9, SP11, SP-X, Cup, SP10, TCR, SP3T & VT2.' :
         'Simulated qualifying · shared performance by class.'}
       ${endurance ? ' Bronze / Silver / Gold / Platinum ratings. Driver changes use whole laps.' : ''}</p>
       <div class="grid-rules">
@@ -1000,7 +1007,7 @@ export class MainMenu {
   }
 
   private renderPaddockVehicleOptions(selectedId: string): string {
-    const classOrder = ['Hypercar', 'GTP', 'LMP2', 'LMP3', 'GT3', 'GT4', 'Formula 1'];
+    const classOrder = ['Hypercar', 'GTP', 'LMP2', 'LMP3', 'GT3', 'GTE', 'GT2', 'Cup', 'SP-X', 'GT4', 'TCR', 'SP3T', 'VT2', 'Formula 1'];
     const available = this.getAvailableCars();
     const groups = new Map<string, typeof available>();
     for (const car of available) {
@@ -2087,6 +2094,7 @@ export class MainMenu {
     const gridLabels: Record<GridMode,string> = {
       off:'Solo', duel:'2 AI', class:'20 cars · Custom class',
       n24:'35 cars · N24 SP9 + SP10',
+      nls:'64 cars · NLS Multi-Class (2026)',
       gpGT: VehicleRegistry.getVehicle(this.selectedCarId).class === 'GT3'
         ? '61 cars · GT World Challenge' : '38 cars · GT4 European Series',
       wec:'36 cars · WEC',imsa:'61 cars · IMSA',spa25:'20 · F1 Spa 2025'};
@@ -2459,15 +2467,15 @@ export class MainMenu {
                 </div>
                 <select id="paddock-circuit-select" class="paddock-select">
                   ${this.getVisibleTracks()
-                    .filter((t) => t.id === TrackMode.SPA_FRANCORCHAMPS)
+                    .filter((t) => isSpaSpecCircuit(t.id))
                     .map(
                       (t) => `<option value="${t.id}" ${lobbyCfg.circuit === t.id ? 'selected' : ''}>${t.name} (${t.length})</option>`
                     ).join('')}
                 </select>
-                ${lobbyCfg.circuit === TrackMode.SPA_FRANCORCHAMPS ? `
+                ${isSpaSpecCircuit(lobbyCfg.circuit) ? `
                   <label for="paddock-field-mode" style="display:block;margin-top:8px;margin-bottom:4px;font-size:10px;font-weight:700;letter-spacing:0.08em;color:#94a3b8;">AI FIELD</label>
                   <select id="paddock-field-mode" class="paddock-select">
-                    ${(Object.keys(fieldLabels) as FieldMode[]).map(
+                    ${fieldModesForCircuit(lobbyCfg.circuit).map(
                       (fm) => `<option value="${fm}" ${(lobbyCfg.fieldMode ?? 'off') === fm ? 'selected' : ''}>${fieldLabels[fm]}</option>`
                     ).join('')}
                   </select>

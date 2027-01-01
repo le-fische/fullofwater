@@ -1,0 +1,54 @@
+{
+  "vehicleId": "bentley_continental_gt3",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/bentley_continental_gt3/model.glb",
+  "bytes": 3800252,
+  "mb": 3.62,
+  "parts": 1869,
+  "tris": 238558,
+  "images": 32,
+  "wheelParts": {
+    "FL": 226,
+    "FR": 226,
+    "RL": 200,
+    "RR": 200
+  },
+  "hubs": {
+    "FL": [
+      -0.819,
+      0.344,
+      1.424
+    ],
+    "FR": [
+      0.819,
+      0.344,
+      1.424
+    ],
+    "RL": [
+      -0.811,
+      0.345,
+      -1.31
+    ],
+    "RR": [
+      0.811,
+      0.345,
+      -1.31
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.994,
+      0.0,
+      -2.525
+    ],
+    "max": [
+      0.994,
+      1.64,
+      2.335
+    ],
+    "size": [
+      1.988,
+      1.64,
+      4.86
+    ]
+  }
+}

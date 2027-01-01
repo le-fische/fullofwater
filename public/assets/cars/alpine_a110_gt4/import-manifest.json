@@ -1,0 +1,54 @@
+{
+  "vehicleId": "alpine_a110_gt4",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/alpine_a110_gt4/model.glb",
+  "bytes": 2673364,
+  "mb": 2.55,
+  "parts": 40,
+  "tris": 117782,
+  "images": 15,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.765,
+      0.32,
+      1.305
+    ],
+    "FR": [
+      0.765,
+      0.32,
+      1.305
+    ],
+    "RL": [
+      -0.759,
+      0.32,
+      -1.063
+    ],
+    "RR": [
+      0.759,
+      0.32,
+      -1.063
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.966,
+      0.0,
+      -1.912
+    ],
+    "max": [
+      0.966,
+      1.196,
+      2.268
+    ],
+    "size": [
+      1.932,
+      1.196,
+      4.18
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "nissan_z_gt4",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/nissan_z_gt4/model.glb",
+  "bytes": 1639520,
+  "mb": 1.56,
+  "parts": 92,
+  "tris": 84220,
+  "images": 17,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.785,
+      0.341,
+      1.261
+    ],
+    "FR": [
+      0.785,
+      0.341,
+      1.261
+    ],
+    "RL": [
+      -0.785,
+      0.341,
+      -1.261
+    ],
+    "RR": [
+      0.785,
+      0.341,
+      -1.261
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.002,
+      0.0,
+      -2.134
+    ],
+    "max": [
+      1.002,
+      1.292,
+      2.246
+    ],
+    "size": [
+      2.004,
+      1.292,
+      4.38
+    ]
+  }
+}

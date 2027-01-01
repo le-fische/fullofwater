@@ -1,0 +1,54 @@
+{
+  "vehicleId": "audi_r8_lms_gt4",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/audi_r8_lms_gt4/model.glb",
+  "bytes": 1204428,
+  "mb": 1.15,
+  "parts": 96,
+  "tris": 71409,
+  "images": 15,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.805,
+      0.332,
+      1.457
+    ],
+    "FR": [
+      0.805,
+      0.332,
+      1.457
+    ],
+    "RL": [
+      -0.796,
+      0.353,
+      -1.192
+    ],
+    "RR": [
+      0.796,
+      0.353,
+      -1.192
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.023,
+      0.0,
+      -1.972
+    ],
+    "max": [
+      1.023,
+      1.252,
+      2.498
+    ],
+    "size": [
+      2.046,
+      1.252,
+      4.47
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "honda_civic_type_r_h2",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/honda_civic_type_r_h2/model.glb",
+  "bytes": 2807012,
+  "mb": 2.68,
+  "parts": 941,
+  "tris": 237181,
+  "images": 38,
+  "wheelParts": {
+    "FL": 147,
+    "FR": 147,
+    "RL": 132,
+    "RR": 132
+  },
+  "hubs": {
+    "FL": [
+      -0.815,
+      0.327,
+      1.101
+    ],
+    "FR": [
+      0.815,
+      0.327,
+      1.101
+    ],
+    "RL": [
+      -0.811,
+      0.327,
+      -1.648
+    ],
+    "RR": [
+      0.811,
+      0.327,
+      -1.648
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.051,
+      0.0,
+      -2.551
+    ],
+    "max": [
+      1.051,
+      1.407,
+      2.039
+    ],
+    "size": [
+      2.103,
+      1.407,
+      4.59
+    ]
+  }
+}

@@ -31,7 +31,13 @@ function getClassBadgeVariant(bucket: string): string {
   if (bucket === 'Hypercar') return 'is-hyper';
   if (bucket === 'LMP2') return 'is-lmp2';
   if (bucket === 'LMP3') return 'is-lmp3';
+  if (bucket === 'GT2') return 'is-gt2';
+  if (bucket === 'Cup') return 'is-cup';
+  if (bucket === 'SP-X') return 'is-spx';
   if (bucket === 'GT4') return 'is-gt4';
+  if (bucket === 'TCR') return 'is-tcr';
+  if (bucket === 'SP3T') return 'is-sp3t';
+  if (bucket === 'VT2') return 'is-vt2';
   return 'is-gt3';
 }
 
@@ -220,7 +226,13 @@ export class LeaderboardModal {
             <button class="lb-chip" data-class="LMP2" type="button">LMP2</button>
             <button class="lb-chip" data-class="LMP3" type="button">LMP3</button>
             <button class="lb-chip" data-class="GT3" type="button">GT3</button>
+            <button class="lb-chip" data-class="GT2" type="button">GT2</button>
+            <button class="lb-chip" data-class="Cup" type="button">CUP</button>
+            <button class="lb-chip" data-class="SP-X" type="button">SP-X</button>
             <button class="lb-chip" data-class="GT4" type="button">GT4</button>
+            <button class="lb-chip" data-class="TCR" type="button">TCR</button>
+            <button class="lb-chip" data-class="SP3T" type="button">SP3T</button>
+            <button class="lb-chip" data-class="VT2" type="button">VT2</button>
           </div>
 
           <div class="lb-filter-row" id="lb-input-pills" role="group" aria-label="Filter by input device">

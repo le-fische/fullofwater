@@ -1,0 +1,54 @@
+{
+  "vehicleId": "scg_004c",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/scg_004c/model.glb",
+  "bytes": 953024,
+  "mb": 0.91,
+  "parts": 73,
+  "tris": 36437,
+  "images": 18,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.76,
+      0.324,
+      1.481
+    ],
+    "FR": [
+      0.76,
+      0.324,
+      1.481
+    ],
+    "RL": [
+      -0.76,
+      0.324,
+      -1.159
+    ],
+    "RR": [
+      0.76,
+      0.324,
+      -1.16
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.936,
+      0.0,
+      -2.046
+    ],
+    "max": [
+      0.936,
+      1.298,
+      2.574
+    ],
+    "size": [
+      1.873,
+      1.298,
+      4.62
+    ]
+  }
+}

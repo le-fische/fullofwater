@@ -1,0 +1,54 @@
+{
+  "vehicleId": "vw_scirocco_r_vt2",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/vw_scirocco_r_vt2/model.glb",
+  "bytes": 2148340,
+  "mb": 2.05,
+  "parts": 147,
+  "tris": 123583,
+  "images": 19,
+  "wheelParts": {
+    "FL": 1,
+    "FR": 1,
+    "RL": 1,
+    "RR": 1
+  },
+  "hubs": {
+    "FL": [
+      -0.784,
+      0.327,
+      1.021
+    ],
+    "FR": [
+      0.784,
+      0.327,
+      1.021
+    ],
+    "RL": [
+      -0.774,
+      0.327,
+      -1.589
+    ],
+    "RR": [
+      0.774,
+      0.327,
+      -1.589
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.042,
+      0.0,
+      -2.338
+    ],
+    "max": [
+      1.042,
+      1.389,
+      1.922
+    ],
+    "size": [
+      2.084,
+      1.389,
+      4.26
+    ]
+  }
+}

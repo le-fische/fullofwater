@@ -1,0 +1,54 @@
+{
+  "vehicleId": "ford_gt_lm_gte",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/ford_gt_lm_gte/model.glb",
+  "bytes": 3488464,
+  "mb": 3.33,
+  "parts": 1512,
+  "tris": 251859,
+  "images": 25,
+  "wheelParts": {
+    "FL": 187,
+    "FR": 187,
+    "RL": 199,
+    "RR": 199
+  },
+  "hubs": {
+    "FL": [
+      -0.818,
+      0.336,
+      1.47
+    ],
+    "FR": [
+      0.818,
+      0.336,
+      1.47
+    ],
+    "RL": [
+      -0.823,
+      0.35,
+      -1.145
+    ],
+    "RR": [
+      0.823,
+      0.35,
+      -1.145
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.073,
+      0.0,
+      -2.191
+    ],
+    "max": [
+      1.073,
+      1.459,
+      2.589
+    ],
+    "size": [
+      2.146,
+      1.459,
+      4.78
+    ]
+  }
+}

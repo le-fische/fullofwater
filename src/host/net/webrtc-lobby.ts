@@ -2,7 +2,7 @@ import { PoseLoss } from './pose-loss';
 import type { SpatialOpponentSnapshot } from '../audio/spatial-audio';
 import { isSpaSpecCircuit } from '../gameplay/nurburgring-ai';
 import { QualifyingClock, qualifyingSeconds, qualifyingClearance } from '../gameplay/qualifying-clock';
-import { applyQualifyingOrder, sharedGrid, type FieldDriver, type FieldMode } from '../gameplay/ai-grid';
+import { applyQualifyingOrder, fieldModesForCircuit, sharedGrid, type FieldDriver, type FieldMode } from '../gameplay/ai-grid';
 import { resolveStartFormat, type StartFormat, type StartFormatPreference } from '../gameplay/race-start';
 import type { FieldFrame } from '../gameplay/shared-field';
 import * as THREE from 'three';
@@ -1392,7 +1392,7 @@ export class WebRTCMultiplayerLobby {
     const drivers = this.getFieldDrivers();
     const seed = this.lobbyConfig.fieldSeed ?? Math.floor(1 + Math.random() * 99999);
     try {
-      sharedGrid(mode, drivers, this.localPeerId, seed, this.lobbyConfig.collisionEnabled);
+      sharedGrid(mode, drivers, this.localPeerId, seed, this.lobbyConfig.collisionEnabled, this.lobbyConfig.circuit);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Incompatible cars for selected AI field.';
       this.notifySessionLocked(msg);
@@ -1644,7 +1644,9 @@ export class WebRTCMultiplayerLobby {
   }
 
   private normalizeField(): void {
-    if (this.lobbyConfig.circuit===TrackMode.SPA_FRANCORCHAMPS) return;
+    const circuit = this.lobbyConfig.circuit;
+    const mode = this.lobbyConfig.fieldMode ?? 'off';
+    if (isSpaSpecCircuit(circuit) && fieldModesForCircuit(circuit).includes(mode)) return;
     Object.assign(this.lobbyConfig,{fieldMode:'off',fieldDrivers:undefined,fieldSeed:undefined,qualiTimesMs:undefined});
   }
 
@@ -2207,7 +2209,7 @@ export class WebRTCMultiplayerLobby {
             const incomingCircuit = data.circuit || this.lobbyConfig.circuit;
             const shouldNormalizeToSpa =
               this.isHost &&
-              incomingCircuit !== TrackMode.SPA_FRANCORCHAMPS &&
+              !isSpaSpecCircuit(incomingCircuit) &&
               (!Array.isArray(data.activePeers) || data.activePeers.length === 0);
             this.applyIncomingLobbyConfig({
               circuit: shouldNormalizeToSpa ? TrackMode.SPA_FRANCORCHAMPS : incomingCircuit,
@@ -3372,7 +3374,7 @@ export class WebRTCMultiplayerLobby {
     if (!this.gridRosterTableEl) return;
     const { fieldMode, fieldDrivers, fieldSeed, collisionEnabled, qualiTimesMs } = this.lobbyConfig;
     const base = fieldMode && fieldDrivers?.length
-      ? sharedGrid(fieldMode, fieldDrivers, this.localPeerId, fieldSeed ?? 25, collisionEnabled) : undefined;
+      ? sharedGrid(fieldMode, fieldDrivers, this.localPeerId, fieldSeed ?? 25, collisionEnabled, this.lobbyConfig.circuit) : undefined;
     const seeded = base && applyQualifyingOrder(base, new Map(Object.entries(qualiTimesMs ?? {})));
     const names = new Map(this.getPaddockRoster().map(d => [d.peerId, d.driverTag]));
     const grid = seeded ? seeded.entries.map((e, i) => ({

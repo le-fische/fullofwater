@@ -1,0 +1,54 @@
+{
+  "vehicleId": "mini_jcw_gp_sp3t",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/mini_jcw_gp_sp3t/model.glb",
+  "bytes": 2614252,
+  "mb": 2.49,
+  "parts": 43,
+  "tris": 228619,
+  "images": 41,
+  "wheelParts": {
+    "FL": 1,
+    "FR": 1,
+    "RL": 1,
+    "RR": 1
+  },
+  "hubs": {
+    "FL": [
+      -0.746,
+      0.31,
+      0.973
+    ],
+    "FR": [
+      0.743,
+      0.31,
+      0.973
+    ],
+    "RL": [
+      -0.746,
+      0.311,
+      -1.521
+    ],
+    "RR": [
+      0.743,
+      0.311,
+      -1.521
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.964,
+      0.0,
+      -2.116
+    ],
+    "max": [
+      0.964,
+      1.544,
+      1.764
+    ],
+    "size": [
+      1.929,
+      1.544,
+      3.88
+    ]
+  }
+}

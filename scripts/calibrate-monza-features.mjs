@@ -82,7 +82,8 @@ features.kerbZones = [
   { startM: 648, endM: 702, driverSide: 'left', style: 'flat_modern', widthM: 1.40, heightM: 0.024 },
   { startM: 688, endM: 748, driverSide: 'right', style: 'wide_exit', widthM: 1.70, heightM: 0.028 },
 
-  // T3 Curva Grande / Biassono exit
+  // T3 Curva Grande / Biassono (inside-right + outside-left exit)
+  { startM: 1050, endM: 1360, driverSide: 'right', style: 'flat_modern', widthM: 1.25, heightM: 0.022 },
   { startM: 1140, endM: 1420, driverSide: 'left', style: 'flat_modern', widthM: 1.35, heightM: 0.022 },
 
   // T4-T5 Variante della Roggia
@@ -92,21 +93,21 @@ features.kerbZones = [
 
   // T6 Lesmo 1
   { startM: 2180, endM: 2265, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.35, heightM: 0.042 },
-  { startM: 2235, endM: 2350, driverSide: 'left', style: 'wide_exit', widthM: 1.80, heightM: 0.030 },
+  { startM: 2240, endM: 2385, driverSide: 'left', style: 'wide_exit', widthM: 1.80, heightM: 0.030 },
 
   // T7 Lesmo 2
   { startM: 2540, endM: 2615, driverSide: 'right', style: 'sawtooth_fia', widthM: 1.35, heightM: 0.042 },
-  { startM: 2595, endM: 2695, driverSide: 'left', style: 'wide_exit', widthM: 1.80, heightM: 0.030 },
+  { startM: 2595, endM: 2705, driverSide: 'left', style: 'wide_exit', widthM: 1.80, heightM: 0.030 },
 
   // T8-T10 Variante Ascari (2024 reprofiled flat kerbs)
   { startM: 3620, endM: 3695, driverSide: 'left', style: 'flat_modern', widthM: 1.40, heightM: 0.024 },
   { startM: 3700, endM: 3800, driverSide: 'right', style: 'flat_modern', widthM: 1.45, heightM: 0.024 },
   { startM: 3805, endM: 3865, driverSide: 'left', style: 'flat_modern', widthM: 1.40, heightM: 0.024 },
-  { startM: 3845, endM: 3935, driverSide: 'right', style: 'wide_exit', widthM: 1.85, heightM: 0.030 },
+  { startM: 3850, endM: 3955, driverSide: 'right', style: 'wide_exit', widthM: 1.85, heightM: 0.030 },
 
   // T11 Curva Alboreto / Parabolica
   { startM: 4825, endM: 5060, driverSide: 'right', style: 'flat_modern', widthM: 1.30, heightM: 0.022 },
-  { startM: 5020, endM: 5200, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.028 },
+  { startM: 5020, endM: 5210, driverSide: 'left', style: 'wide_exit', widthM: 1.85, heightM: 0.028 },
 ];
 
 // 2. Phase 2 Special Markings (sausage kerbs, Astroturf strips, 2 DRS zones, 2024 dark asphalt, braking rubber)
@@ -159,23 +160,24 @@ features.barrierZones = [
   // High-speed interlocking TecPro barriers
   { startM: 555, endM: 670, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
   { startM: 635, endM: 745, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
-  { startM: 1785, endM: 1895, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
-  { startM: 1870, endM: 1975, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
-  { startM: 3600, endM: 3785, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
-  { startM: 3765, endM: 3935, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
-  { startM: 4770, endM: 5190, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
+  { startM: 1835, endM: 1960, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
+  { startM: 1860, endM: 1960, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
+  { startM: 3625, endM: 3780, driverSide: 'right', style: 'tecpro', heightM: 1.05 },
+  { startM: 3765, endM: 3875, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
+  { startM: 4805, endM: 5245, driverSide: 'left', style: 'tecpro', heightM: 1.05 },
 
   // Conveyor-belt-fronted tire walls
-  { startM: 920, endM: 1470, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
-  { startM: 2150, endM: 2380, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
-  { startM: 2520, endM: 2720, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
+  { startM: 995, endM: 1535, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
+  { startM: 2205, endM: 2450, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
+  { startM: 2550, endM: 2720, driverSide: 'left', style: 'tyre_wall', heightM: 0.96 },
+  { startM: 3840, endM: 3975, driverSide: 'right', style: 'tyre_wall', heightM: 0.96 },
 
   // Triple-beam Armco guardrails on straight parkland corridors
-  { startM: 770, endM: 910, driverSide: 'both', style: 'armco', heightM: 0.95 },
-  { startM: 1495, endM: 1770, driverSide: 'both', style: 'armco', heightM: 0.95 },
-  { startM: 1995, endM: 2135, driverSide: 'both', style: 'armco', heightM: 0.95 },
-  { startM: 2740, endM: 3580, driverSide: 'both', style: 'armco', heightM: 0.95 },
-  { startM: 3955, endM: 4745, driverSide: 'both', style: 'armco', heightM: 0.95 },
+  { startM: 770, endM: 980, driverSide: 'both', style: 'armco', heightM: 0.95 },
+  { startM: 1550, endM: 1820, driverSide: 'both', style: 'armco', heightM: 0.95 },
+  { startM: 1975, endM: 2190, driverSide: 'both', style: 'armco', heightM: 0.95 },
+  { startM: 2735, endM: 3610, driverSide: 'both', style: 'armco', heightM: 0.95 },
+  { startM: 3990, endM: 4790, driverSide: 'both', style: 'armco', heightM: 0.95 },
 ];
 
 // 4. Satellite-Verified 2024 Runoffs & Smooth Barrier Curves
@@ -203,39 +205,42 @@ for (let i = 0; i < N; i++) {
 
   // T1-T2 Rettifilo: straight-on tarmac escape (left) + 2024 reintroduced gravel trap (right)
   if (d >= 555 && d <= 670) rs = 2;
-  rb = Math.max(rb, lerp(4.6, 16.5, smoothEnvelope(d, 555, 670, 70, 65)));
+  rb = Math.max(rb, lerp(4.6, 23.0, smoothEnvelope(d, 560, 665, 55, 50)));
   if (d >= 630 && d <= 750) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 11.5, smoothEnvelope(d, 630, 750, 60, 65)));
+  lb = Math.max(lb, lerp(4.6, 14.5, smoothEnvelope(d, 635, 745, 45, 55)));
 
-  // T3 Curva Grande / Biassono: long sweeping left gravel bed
-  if (d >= 900 && d <= 1480) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 14.0, smoothEnvelope(d, 900, 1480, 85, 85)));
+  // T3 Curva Grande / Biassono: long sweeping left gravel bed (satellite-verified ~28m max depth)
+  if (d >= 995 && d <= 1535) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 28.0, smoothEnvelope(d, 1080, 1455, 95, 95)));
 
-  // T4-T5 Roggia: right tarmac escape + 2024 left gravel trap
-  if (d >= 1785 && d <= 1895) ls = 2;
-  lb = Math.max(lb, lerp(4.6, 15.0, smoothEnvelope(d, 1785, 1895, 70, 65)));
-  if (d >= 1865 && d <= 1980) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 14.0, smoothEnvelope(d, 1865, 1980, 65, 70)));
+  // T4-T5 Roggia: right tarmac escape (1835-1960m) + 2024 left gravel trap (1860-1960m)
+  if (d >= 1835 && d <= 1960) ls = 2;
+  lb = Math.max(lb, lerp(4.6, 28.0, smoothEnvelope(d, 1845, 1930, 35, 50)));
+  if (d >= 1860 && d <= 1960) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 17.5, smoothEnvelope(d, 1865, 1935, 45, 50)));
 
-  // T6 Lesmo 1: wide outer left gravel trap
-  if (d >= 2175 && d <= 2375) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 20.5, smoothEnvelope(d, 2175, 2375, 85, 85)));
+  // T6 Lesmo 1: wide outer left gravel trap extending down chute
+  if (d >= 2205 && d <= 2450) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 24.0, smoothEnvelope(d, 2245, 2380, 45, 75)));
 
-  // T7 Lesmo 2: wide outer left gravel trap
-  if (d >= 2535 && d <= 2680) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 19.0, smoothEnvelope(d, 2535, 2680, 85, 85)));
+  // T7 Lesmo 2: wide outer left gravel trap extending down chute
+  if (d >= 2550 && d <= 2720) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 23.0, smoothEnvelope(d, 2585, 2660, 45, 70)));
 
-  // T8-T10 Ascari: massive right gravel entry + left gravel exit
-  if (d >= 3600 && d <= 3790) ls = 1;
-  lb = Math.max(lb, lerp(4.6, 21.0, smoothEnvelope(d, 3600, 3790, 80, 80)));
-  if (d >= 3760 && d <= 3940) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 14.0, smoothEnvelope(d, 3760, 3940, 70, 75)));
+  // T8-T10 Ascari: 36m right entry gravel + east T9 left gravel + west T10 exit right gravel
+  if (d >= 3625 && d <= 3775) ls = 1;
+  lb = Math.max(lb, lerp(4.6, 36.0, smoothEnvelope(d, 3645, 3755, 65, 65)));
+  if (d >= 3770 && d <= 3870) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 16.5, smoothEnvelope(d, 3775, 3855, 45, 45)));
+  if (d >= 3845 && d <= 3970) ls = 1;
+  lb = Math.max(lb, lerp(4.6, 13.5, smoothEnvelope(d, 3855, 3955, 40, 45)));
 
-  // T11 Parabolica / Curva Alboreto: gravel entry -> tarmac mid-exit -> gravel exit
-  if (d >= 4760 && d < 4885) rs = 1;
-  else if (d >= 4885 && d < 5175) rs = 2;
-  else if (d >= 5175 && d <= 5205) rs = 1;
-  rb = Math.max(rb, lerp(4.6, 20.0, smoothEnvelope(d, 4760, 5200, 85, 80)));
+  // T11 Parabolica / Curva Alboreto: gravel entry -> tarmac mid-exit -> gravel exit strip
+  if (d >= 4805 && d < 4890) rs = 1;
+  else if (d >= 4890 && d < 5175) rs = 2;
+  else if (d >= 5175 && d <= 5245) rs = 1;
+  rb = Math.max(rb, lerp(4.6, 32.0, smoothEnvelope(d, 4875, 5065, 75, 110)));
+  rb = Math.max(rb, lerp(4.6, 15.0, smoothEnvelope(d, 5150, 5235, 40, 35)));
 
   leftSurface[i] = ls;
   rightSurface[i] = rs;
@@ -258,8 +263,8 @@ const smoothArr = (arr, protectFn, passes = 6) => {
 
 features.leftSurface = leftSurface;
 features.rightSurface = rightSurface;
-features.leftBarrierM = smoothArr(leftBarrierM, (d) => inWrappedRange(d, 5220, 220), 36);
-features.rightBarrierM = smoothArr(rightBarrierM, () => false, 36);
+features.leftBarrierM = smoothArr(leftBarrierM, (d) => inWrappedRange(d, 5220, 220), 10);
+features.rightBarrierM = smoothArr(rightBarrierM, () => false, 10);
 
 // 5. Surveyed Non-Parallel Monza Pit Lane (OSM Way 38168747)
 const rawPitWay = JSON.parse(fs.readFileSync(scratchPitPath, 'utf8'));
@@ -525,6 +530,25 @@ if (Array.isArray(features.grandstands)) {
 features.bridges = [
   { distanceM: 1620, widthM: 22, spanM: 22, heightClearanceM: 6.8, style: 'truss', label: '', colorHex: 1973803, textColor: '#f8fafc' },
   { distanceM: 3280, widthM: 22, spanM: 22, heightClearanceM: 6.8, style: 'truss', label: '', colorHex: 10034203, textColor: '#f8fafc' },
+];
+features.startGantry = { distanceM: 0, heightClearanceM: 6.4, lightPods: 5 };
+features.marshalLightPanels = [
+  { distanceM: 180, driverSide: 'left' },
+  { distanceM: 520, driverSide: 'left' },
+  { distanceM: 740, driverSide: 'right' },
+  { distanceM: 1050, driverSide: 'left' },
+  { distanceM: 1420, driverSide: 'left' },
+  { distanceM: 1740, driverSide: 'right' },
+  { distanceM: 1960, driverSide: 'left' },
+  { distanceM: 2160, driverSide: 'left' },
+  { distanceM: 2360, driverSide: 'left' },
+  { distanceM: 2520, driverSide: 'left' },
+  { distanceM: 2950, driverSide: 'right' },
+  { distanceM: 3520, driverSide: 'right' },
+  { distanceM: 3920, driverSide: 'left' },
+  { distanceM: 4550, driverSide: 'left' },
+  { distanceM: 4840, driverSide: 'left' },
+  { distanceM: 5280, driverSide: 'left' },
 ];
 features.landmarks = [];
 

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "toyota_gr_yaris_sp2t",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/toyota_gr_yaris_sp2t/model.glb",
+  "bytes": 2060964,
+  "mb": 1.97,
+  "parts": 34,
+  "tris": 231372,
+  "images": 9,
+  "wheelParts": {
+    "FL": 1,
+    "FR": 1,
+    "RL": 1,
+    "RR": 1
+  },
+  "hubs": {
+    "FL": [
+      -0.757,
+      0.328,
+      1.032
+    ],
+    "FR": [
+      0.756,
+      0.328,
+      1.032
+    ],
+    "RL": [
+      -0.757,
+      0.328,
+      -1.39
+    ],
+    "RR": [
+      0.756,
+      0.328,
+      -1.39
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.959,
+      0.0,
+      -2.059
+    ],
+    "max": [
+      0.959,
+      1.515,
+      1.941
+    ],
+    "size": [
+      1.918,
+      1.515,
+      4.0
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "bmw_330i_g20_vt2",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/bmw_330i_g20_vt2/model.glb",
+  "bytes": 1459308,
+  "mb": 1.39,
+  "parts": 41,
+  "tris": 89577,
+  "images": 26,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.782,
+      0.332,
+      1.4
+    ],
+    "FR": [
+      0.782,
+      0.332,
+      1.4
+    ],
+    "RL": [
+      -0.774,
+      0.333,
+      -1.457
+    ],
+    "RR": [
+      0.777,
+      0.333,
+      -1.457
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.036,
+      0.0,
+      -2.513
+    ],
+    "max": [
+      1.036,
+      1.45,
+      2.197
+    ],
+    "size": [
+      2.072,
+      1.45,
+      4.71
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "genesis_gmr_001",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/genesis_gmr_001/model.glb",
+  "bytes": 2896984,
+  "mb": 2.76,
+  "parts": 84,
+  "tris": 383574,
+  "images": 13,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.829,
+      0.354,
+      1.666
+    ],
+    "FR": [
+      0.827,
+      0.354,
+      1.666
+    ],
+    "RL": [
+      -0.813,
+      0.356,
+      -1.465
+    ],
+    "RR": [
+      0.811,
+      0.356,
+      -1.465
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.008,
+      0.0,
+      -2.292
+    ],
+    "max": [
+      1.008,
+      1.207,
+      2.758
+    ],
+    "size": [
+      2.017,
+      1.207,
+      5.05
+    ]
+  }
+}

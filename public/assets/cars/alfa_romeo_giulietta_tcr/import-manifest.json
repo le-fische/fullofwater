@@ -1,0 +1,54 @@
+{
+  "vehicleId": "alfa_romeo_giulietta_tcr",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/alfa_romeo_giulietta_tcr/model.glb",
+  "bytes": 931008,
+  "mb": 0.89,
+  "parts": 69,
+  "tris": 49194,
+  "images": 11,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.786,
+      0.306,
+      0.975
+    ],
+    "FR": [
+      0.786,
+      0.306,
+      0.975
+    ],
+    "RL": [
+      -0.792,
+      0.306,
+      -1.502
+    ],
+    "RR": [
+      0.792,
+      0.306,
+      -1.502
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.938,
+      0.0,
+      -2.471
+    ],
+    "max": [
+      0.938,
+      1.319,
+      1.879
+    ],
+    "size": [
+      1.875,
+      1.319,
+      4.35
+    ]
+  }
+}

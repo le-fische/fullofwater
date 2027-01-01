@@ -29,7 +29,6 @@ async function runVehicleAudioSuite(): Promise<void> {
   // 1. Verify scrapped non-track, street-legal & Carrera Cup cars are completely removed
   const scrappedIds = [
     'porsche_992_gt3_street',
-    'porsche_911_gt3_cup_992',
     'autorickshaw_tuk_tuk',
     'tuk_tuk_turbo_hayabusa',
   ];
@@ -39,7 +38,7 @@ async function runVehicleAudioSuite(): Promise<void> {
   }
 
   const allVehicles = VehicleRegistry.getAllVehicles();
-  assert(allVehicles.length === 36, `Race-only roster contains exactly 36 cars (got ${allVehicles.length})`);
+  assert(allVehicles.length === 83, `Race-only roster contains exactly 83 cars (got ${allVehicles.length})`);
   assert(
     allVehicles.every((v) => v.trim === 'race' && (v.category === 'gt' || v.category === 'f1' || v.category === 'prototype')),
     'Every remaining vehicle is a dedicated GT / F1 / Prototype racecar'

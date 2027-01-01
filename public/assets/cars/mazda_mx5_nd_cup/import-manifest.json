@@ -1,0 +1,54 @@
+{
+  "vehicleId": "mazda_mx5_nd_cup",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/mazda_mx5_nd_cup/model.glb",
+  "bytes": 2041048,
+  "mb": 1.95,
+  "parts": 157,
+  "tris": 69466,
+  "images": 26,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.748,
+      0.309,
+      1.123
+    ],
+    "FR": [
+      0.749,
+      0.309,
+      1.123
+    ],
+    "RL": [
+      -0.773,
+      0.316,
+      -1.123
+    ],
+    "RR": [
+      0.773,
+      0.316,
+      -1.123
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.948,
+      0.0,
+      -2.048
+    ],
+    "max": [
+      0.948,
+      1.298,
+      1.872
+    ],
+    "size": [
+      1.897,
+      1.298,
+      3.92
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "dacia_logan_n24",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/dacia_logan_n24/model.glb",
+  "bytes": 3532036,
+  "mb": 3.37,
+  "parts": 69,
+  "tris": 199019,
+  "images": 61,
+  "wheelParts": {
+    "FL": 1,
+    "FR": 2,
+    "RL": 2,
+    "RR": 2
+  },
+  "hubs": {
+    "FL": [
+      -0.754,
+      0.355,
+      1.085
+    ],
+    "FR": [
+      0.754,
+      0.355,
+      1.085
+    ],
+    "RL": [
+      -0.734,
+      0.327,
+      -1.558
+    ],
+    "RR": [
+      0.734,
+      0.327,
+      -1.558
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.005,
+      0.0,
+      -2.386
+    ],
+    "max": [
+      1.005,
+      1.573,
+      1.904
+    ],
+    "size": [
+      2.011,
+      1.573,
+      4.29
+    ]
+  }
+}

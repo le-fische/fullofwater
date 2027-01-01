@@ -1,0 +1,54 @@
+{
+  "vehicleId": "maserati_mc20_gt2",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/maserati_mc20_gt2/model.glb",
+  "bytes": 2567588,
+  "mb": 2.45,
+  "parts": 179,
+  "tris": 461371,
+  "images": 0,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.837,
+      0.353,
+      1.538
+    ],
+    "FR": [
+      0.837,
+      0.353,
+      1.538
+    ],
+    "RL": [
+      -0.832,
+      0.351,
+      -1.16
+    ],
+    "RR": [
+      0.831,
+      0.351,
+      -1.16
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.084,
+      0.0,
+      -2.139
+    ],
+    "max": [
+      1.084,
+      1.298,
+      2.681
+    ],
+    "size": [
+      2.168,
+      1.298,
+      4.82
+    ]
+  }
+}

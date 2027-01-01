@@ -1,0 +1,54 @@
+{
+  "vehicleId": "aston_martin_vantage_gt4",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/aston_martin_vantage_gt4/model.glb",
+  "bytes": 1213500,
+  "mb": 1.16,
+  "parts": 109,
+  "tris": 70971,
+  "images": 20,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.807,
+      0.345,
+      1.352
+    ],
+    "FR": [
+      0.807,
+      0.345,
+      1.352
+    ],
+    "RL": [
+      -0.807,
+      0.345,
+      -1.352
+    ],
+    "RR": [
+      0.807,
+      0.345,
+      -1.352
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.078,
+      0.0,
+      -2.221
+    ],
+    "max": [
+      1.078,
+      1.264,
+      2.249
+    ],
+    "size": [
+      2.157,
+      1.264,
+      4.47
+    ]
+  }
+}

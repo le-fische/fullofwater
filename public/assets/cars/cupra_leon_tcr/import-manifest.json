@@ -1,0 +1,54 @@
+{
+  "vehicleId": "cupra_leon_tcr",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/cupra_leon_tcr/model.glb",
+  "bytes": 4897032,
+  "mb": 4.67,
+  "parts": 105,
+  "tris": 1328563,
+  "images": 3,
+  "wheelParts": {
+    "FL": 4,
+    "FR": 4,
+    "RL": 4,
+    "RR": 4
+  },
+  "hubs": {
+    "FL": [
+      -0.789,
+      0.308,
+      1.015
+    ],
+    "FR": [
+      0.797,
+      0.308,
+      1.007
+    ],
+    "RL": [
+      -0.796,
+      0.308,
+      -1.54
+    ],
+    "RR": [
+      0.779,
+      0.308,
+      -1.548
+    ]
+  },
+  "bounds": {
+    "min": [
+      -0.957,
+      0.0,
+      -2.517
+    ],
+    "max": [
+      0.957,
+      1.291,
+      1.883
+    ],
+    "size": [
+      1.914,
+      1.291,
+      4.4
+    ]
+  }
+}

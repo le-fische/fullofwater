@@ -1334,7 +1334,8 @@ class HostApplication {
             lobbyCfg.fieldDrivers,
             this.webrtcLobby.getLocalPeerId(),
             lobbyCfg.fieldSeed ?? 25,
-            lobbyCfg.collisionEnabled
+            lobbyCfg.collisionEnabled,
+            lobbyCfg.circuit
           );
           if (effectiveGrid && lobbyCfg.qualiTimesMs) {
             effectiveGrid = applyQualifyingOrder(
@@ -1419,17 +1420,34 @@ class HostApplication {
           if(geo) proxies.set(id,geo);
         }));
         const pending = [...models];
+        const totalModels = pending.length;
+        let loadedModels = 0;
+        const loadWithTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+          new Promise<T>((resolve, reject) => {
+            const t = setTimeout(() => reject(new Error(`Timeout loading ${label}`)), ms);
+            promise.then(
+              (v) => { clearTimeout(t); resolve(v); },
+              (e) => { clearTimeout(t); reject(e); }
+            );
+          });
         const loadNext = async () => {
           while (pending.length && generation === this.raceStartGeneration) {
             const id = pending.pop()!;
             try {
-              templates.set(id,await opponentTemplate(await loadVehicleTemplate(id)));
-            } catch {
-              console.warn('Using proxy for unavailable opponent',id);
+              const raw = await loadWithTimeout(loadVehicleTemplate(id), 8000, id);
+              templates.set(id, await opponentTemplate(raw));
+            } catch (err) {
+              console.warn('Using proxy for unavailable opponent', id, err);
+            } finally {
+              loadedModels++;
+              if (generation === this.raceStartGeneration && totalModels > 0) {
+                const frac = loadedModels / totalModels;
+                this.setLoading(true, `LOADING FIELD MODELS (${loadedModels}/${totalModels})`, 0.50 + 0.22 * frac);
+              }
             }
           }
         };
-        await Promise.all([loadNext(),loadNext(),bakeReady]);
+        await Promise.all([loadNext(), loadNext(), loadNext(), loadNext(), bakeReady]);
         if (generation !== this.raceStartGeneration) return;
         this.aiModelOffsetsY = [];
         for (const car of this.competitionField.cars) {

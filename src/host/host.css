@@ -12069,6 +12069,42 @@ html:active-view-transition-type(backward)::view-transition-new(stage-content) {
   color: #cbd5e1;
 }
 
+.lb-class-leader-badge.is-cup {
+  border-color: rgba(250, 204, 21, 0.48);
+  background: rgba(250, 204, 21, 0.14);
+  color: #fef08a;
+}
+
+.lb-class-leader-badge.is-spx {
+  border-color: rgba(249, 115, 22, 0.5);
+  background: rgba(249, 115, 22, 0.15);
+  color: #fdba74;
+}
+
+.lb-class-leader-badge.is-tcr {
+  border-color: rgba(34, 211, 238, 0.48);
+  background: rgba(34, 211, 238, 0.14);
+  color: #67e8f9;
+}
+
+.lb-class-leader-badge.is-gt2 {
+  border-color: rgba(236, 72, 153, 0.48);
+  background: rgba(236, 72, 153, 0.14);
+  color: #f9a8d4;
+}
+
+.lb-class-leader-badge.is-sp3t {
+  border-color: rgba(52, 211, 153, 0.48);
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
+.lb-class-leader-badge.is-vt2 {
+  border-color: rgba(167, 139, 250, 0.48);
+  background: rgba(167, 139, 250, 0.14);
+  color: #c4b5fd;
+}
+
 .lb-country-flag-chip {
   display: inline-flex;
   align-items: center;

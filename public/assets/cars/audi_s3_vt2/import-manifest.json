@@ -1,0 +1,54 @@
+{
+  "vehicleId": "audi_s3_vt2",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/audi_s3_vt2/model.glb",
+  "bytes": 551496,
+  "mb": 0.53,
+  "parts": 34,
+  "tris": 34823,
+  "images": 20,
+  "wheelParts": {
+    "FL": 3,
+    "FR": 3,
+    "RL": 3,
+    "RR": 3
+  },
+  "hubs": {
+    "FL": [
+      -0.776,
+      0.329,
+      1.114
+    ],
+    "FR": [
+      0.776,
+      0.329,
+      1.114
+    ],
+    "RL": [
+      -0.766,
+      0.329,
+      -1.535
+    ],
+    "RR": [
+      0.766,
+      0.329,
+      -1.535
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.005,
+      0.0,
+      -2.314
+    ],
+    "max": [
+      1.005,
+      1.478,
+      2.006
+    ],
+    "size": [
+      2.01,
+      1.478,
+      4.32
+    ]
+  }
+}

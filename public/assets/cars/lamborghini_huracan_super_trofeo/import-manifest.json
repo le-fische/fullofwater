@@ -1,0 +1,54 @@
+{
+  "vehicleId": "lamborghini_huracan_super_trofeo",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/lamborghini_huracan_super_trofeo/model.glb",
+  "bytes": 2297760,
+  "mb": 2.19,
+  "parts": 66,
+  "tris": 217139,
+  "images": 19,
+  "wheelParts": {
+    "FL": 1,
+    "FR": 1,
+    "RL": 1,
+    "RR": 1
+  },
+  "hubs": {
+    "FL": [
+      -0.821,
+      0.329,
+      1.483
+    ],
+    "FR": [
+      0.821,
+      0.329,
+      1.483
+    ],
+    "RL": [
+      -0.803,
+      0.339,
+      -1.117
+    ],
+    "RR": [
+      0.803,
+      0.339,
+      -1.117
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.073,
+      0.0,
+      -1.961
+    ],
+    "max": [
+      1.073,
+      1.203,
+      2.589
+    ],
+    "size": [
+      2.145,
+      1.203,
+      4.55
+    ]
+  }
+}

@@ -127,7 +127,13 @@ export function normalizeLeaderboardClassBucket(vehicleClass?: string): string {
   }
   if (key === 'lmp2') return 'LMP2';
   if (key === 'lmp3') return 'LMP3';
-  if (key === 'gt4') return 'GT4';
+  if (key === 'gt2' || key === 'sp11') return 'GT2';
+  if (key === 'cup' || key === 'cup 2' || key === 'cup 3' || key === 'cup 5' || key === 'sp8t') return 'Cup';
+  if (key === 'sp-x' || key === 'spx') return 'SP-X';
+  if (key === 'gt4' || key === 'sp10') return 'GT4';
+  if (key === 'tcr') return 'TCR';
+  if (key === 'sp3t' || key === 'sp2t' || key === 'h2') return 'SP3T';
+  if (key === 'vt2' || key === 'vt2-fwd' || key === 'vt2-rwd' || key === 'v3' || key === 'v4' || key === 'v5' || key === 'v6') return 'VT2';
   return clean || 'GT3';
 }
 

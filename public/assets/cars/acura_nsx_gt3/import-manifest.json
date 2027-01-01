@@ -1,0 +1,54 @@
+{
+  "vehicleId": "acura_nsx_gt3",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/acura_nsx_gt3/model.glb",
+  "bytes": 2524912,
+  "mb": 2.41,
+  "parts": 101,
+  "tris": 152261,
+  "images": 20,
+  "wheelParts": {
+    "FL": 5,
+    "FR": 5,
+    "RL": 5,
+    "RR": 5
+  },
+  "hubs": {
+    "FL": [
+      -0.845,
+      0.329,
+      1.446
+    ],
+    "FR": [
+      0.845,
+      0.329,
+      1.446
+    ],
+    "RL": [
+      -0.819,
+      0.341,
+      -1.13
+    ],
+    "RR": [
+      0.819,
+      0.341,
+      -1.13
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.009,
+      0.0,
+      -2.061
+    ],
+    "max": [
+      1.009,
+      1.149,
+      2.549
+    ],
+    "size": [
+      2.018,
+      1.149,
+      4.61
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "vehicleId": "bmw_325i_e90_challenge",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/bmw_325i_e90_challenge/model.glb",
+  "bytes": 188064,
+  "mb": 0.18,
+  "parts": 49,
+  "tris": 13441,
+  "images": 1,
+  "wheelParts": {
+    "FL": 2,
+    "FR": 2,
+    "RL": 2,
+    "RR": 2
+  },
+  "hubs": {
+    "FL": [
+      -0.785,
+      0.32,
+      1.367
+    ],
+    "FR": [
+      0.768,
+      0.32,
+      1.367
+    ],
+    "RL": [
+      -0.785,
+      0.32,
+      -1.423
+    ],
+    "RR": [
+      0.768,
+      0.32,
+      -1.423
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.01,
+      0.0,
+      -2.419
+    ],
+    "max": [
+      1.01,
+      1.433,
+      2.111
+    ],
+    "size": [
+      2.021,
+      1.433,
+      4.53
+    ]
+  }
+}

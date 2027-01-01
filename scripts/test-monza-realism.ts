@@ -9,7 +9,10 @@ import { loadCircuitRuntimeAssets } from '../src/host/streaming/circuit-loader';
 import { TrackMeshGenerator } from '../src/host/streaming/track-mesh-generator';
 import { rehydrateSplineSamples, type SerializedSplinePoint } from '../src/host/streaming/track-mesh.worker';
 import { createTrackSurfaceResolver } from '../src/host/streaming/track-surface-resolver';
+import fs from 'node:fs';
 import { CircuitTerrain } from '../src/host/render/terrain';
+import { CircuitArchitecture } from '../src/host/render/circuit-architecture';
+import { ForestFoliage } from '../src/host/streaming/forest-foliage';
 import { TracksideAssetsManager, detectBrakingZones } from '../src/host/render/trackside-assets';
 import { GhostCarManager } from '../src/host/gameplay/ghost-car';
 
@@ -73,13 +76,19 @@ async function main(): Promise<void> {
   const resolve = createTrackSurfaceResolver(spline, features, assets.config);
   const sf = pointAtOffset(spline, 100, 0);
   const t1GravelR = pointAtOffset(spline, 690, 6.0 + 4.5);
+  const roggiaEscapeR = pointAtOffset(spline, 1890, 6.0 + 6.0);
   const lesmo1GravelL = pointAtOffset(spline, 2260, -(5.75 + 6.0));
   const ascariGravelR = pointAtOffset(spline, 3690, 6.0 + 6.0);
+  const ascariExitGravelR = pointAtOffset(spline, 3900, 6.0 + 5.0);
+  const ascariExitGrassL = pointAtOffset(spline, 3900, -(6.0 + 5.0));
   const parabolicaTarmacL = pointAtOffset(spline, 5020, -(6.75 + 5.0));
   assert(resolve(sf.x, sf.z) === 'asphalt', 'S/F centerline resolves to asphalt');
   assert(resolve(t1GravelR.x, t1GravelR.z) === 'gravel', '2024 Rettifilo T2 gravel trap resolves to gravel');
+  assert(resolve(roggiaEscapeR.x, roggiaEscapeR.z) === 'asphalt', 'Roggia right tarmac escape resolves to asphalt');
   assert(resolve(lesmo1GravelL.x, lesmo1GravelL.z) === 'gravel', 'Lesmo 1 outer gravel resolves to gravel');
   assert(resolve(ascariGravelR.x, ascariGravelR.z) === 'gravel', 'Ascari entry outer gravel resolves to gravel');
+  assert(resolve(ascariExitGravelR.x, ascariExitGravelR.z) === 'gravel', 'Ascari T10 exit west gravel resolves to gravel');
+  assert(resolve(ascariExitGrassL.x, ascariExitGrassL.z) === 'grass', 'Ascari T10 east infield resolves to grass');
   assert(resolve(parabolicaTarmacL.x, parabolicaTarmacL.z) === 'asphalt', 'Parabolica mid-exit tarmac resolves to asphalt');
 
   const scene = new THREE.Scene();
@@ -118,6 +127,41 @@ async function main(): Promise<void> {
     return { timeMs: i * 1000, distanceM: i * 100, x: sp.position.x, y: sp.position.y + 12, z: sp.position.z, qx: 0, qy: 0, qz: 0, qw: 1, steerRad: 0 };
   });
   assert(!gm.loadExternalGhost(90000, bad, true), 'Rejects stale flying Monza ghost (+12m)');
+
+  // Phase 4: Architecture, gantry, marshal panels, truss bridges & podium
+  const arch = new CircuitArchitecture(spline.samples, {
+    dem: assets.dem,
+    features,
+    trackside,
+    sampleGroundY: (x, z, fb) => terrain.sampleSculptedHeight(x, z, fb),
+  });
+  assert(arch.phase4Stats.hasStartGantry && arch.phase4Stats.startLightPods === 5, 'Monza builds 5-pod FIA start-light gantry');
+  assert(arch.phase4Stats.marshalPanelCount >= 16, `Monza builds >=16 digital marshal panels (${arch.phase4Stats.marshalPanelCount})`);
+  assert(arch.phase4Stats.trussBridgeCount >= 2, `Monza builds >=2 steel-truss parkland footbridges (${arch.phase4Stats.trussBridgeCount})`);
+  assert(arch.phase5LodStats.grandstandLodTiers === 3, 'Monza configures 3-tier grandstand LOD specs');
+  const modSrc = fs.readFileSync('src/host/render/modular-trackside-assets.ts', 'utf8');
+  assert(modSrc.includes('Monza_F1_Podium'), 'Monza F1 pit building includes overhanging Monza_F1_Podium');
+
+  // Phase 5: 5.5 km horizon ring, 3-tier forest LODs, multi-species foliage & AC manifest
+  const horizonR = terrain.getTerrainHorizonRadiusM();
+  const forestLods = terrain.getForestLodSummary();
+  assert(horizonR >= 5500, `Monza horizon extends >=5.5 km (${horizonR}m)`);
+  assert(forestLods.lod0 > 0 && forestLods.lod2 > 0 && forestLods.speciesCount >= 3, `Monza builds 3-species forest LODs (${JSON.stringify(forestLods)})`);
+  const chunkTrees = ForestFoliage.createChunkFoliage(spline.samples, 0, 200, 0, {
+    circuitId: 'monza',
+    config: assets.config,
+    dem: assets.dem,
+    features,
+    sampleGroundY: (x, z, fb) => terrain.sampleSculptedHeight(x, z, fb),
+  });
+  assert(chunkTrees.userData.lodTier === 0 && chunkTrees.count > 0, `Monza chunk foliage builds multi-species LOD0 trees (${chunkTrees.count})`);
+  const acManifest = JSON.parse(fs.readFileSync('tracks/monza/ac-export-manifest.json', 'utf8'));
+  assert(
+    acManifest.topologyVerified === true && acManifest.helperCount === 47 && acManifest.collisions.length >= 30,
+    `Monza AC manifest verified (topology=${acManifest.topologyVerified}, helpers=${acManifest.helperCount}, collisions=${acManifest.collisions.length})`
+  );
+
+  arch.dispose();
   gm.dispose();
   terrain.dispose();
   trackside.dispose();

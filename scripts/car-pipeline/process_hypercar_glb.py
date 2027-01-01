@@ -316,6 +316,7 @@ WHEEL_MAT_HINTS = (
     "tire", "tyre", "tread", "slick", "pzero", "p_zero", "michelin",
     "goodyear", "pirelli", "rim", "wheel", "wheel_hub", "hubcap",
     "wheelcover", "disc", "rotor", "hub", "caliper", "brake_cal", "brembo",
+    "reifen", "felge", "pneu", "jante", "llanta", "rueda", "tires", "wheels", "rims",
 )
 WHEEL_SKIP_HINTS = (
     "body", "paint", "carpaint", "livery", "glass", "window", "windscreen",
@@ -405,7 +406,7 @@ def split_combined_wheel_parts(parts, front_z, rear_z, tire_radius, half_track_m
         max_y = max(ys)
         looks_wheel = is_wheel_label(label)
         looks_cal = is_caliper_label(label)
-        spans_multi_corners = (dx > 0.95 or dz > 1.35) and max_y < tire_radius * 2.55
+        spans_multi_corners = (dx > 0.95 or dz > 1.35) and max_y < tire_radius * 2.80
         if not ((looks_wheel or looks_cal) and spans_multi_corners):
             out.append(part)
             continue
@@ -492,7 +493,7 @@ def is_wheel_part(part, tire_radius, half_track_min, front_z, rear_z):
     dy = max_y - min_y
     dz = max_z - min_z
     span = max(max_x - min_x, dy, dz)
-    if span > tire_radius * 2.65:
+    if span > tire_radius * 2.95:
         return False, None, False
 
     if is_caliper_label(label) and abs(cx) > half_track_min * 0.65 and cy < tire_radius * 2.15:
@@ -1086,6 +1087,105 @@ def main():
         else:
             part["parent"] = "Chassis_Body"
             part["corner"] = None
+
+    # Missing-corner fallback: ONLY when 2 or 3 corners were found so real hub coords are known
+    found_corners = [c for c in ("FL", "FR", "RL", "RR") if wheel_groups[c]]
+    if 2 <= len(found_corners) <= 3:
+        found_centers = {c: compute_corner_center(wheel_groups[c]) for c in found_corners}
+        missing_corners = [c for c in ("FL", "FR", "RL", "RR") if c not in found_centers]
+        opp_lr = {"FL": "FR", "FR": "FL", "RL": "RR", "RR": "RL"}
+        same_side = {"FL": "RL", "RL": "FL", "FR": "RR", "RR": "FR"}
+        skip_fb_kw = (
+            "glass", "window", "windshield", "windscreen", "interior",
+            "cockpit", "seat", "dash", "steering", "steer", "carpaint", "livery",
+        )
+        new_fallback_parts = []
+        for mc in missing_corners:
+            if opp_lr[mc] in found_centers:
+                ox, oy, oz = found_centers[opp_lr[mc]]
+                tx, ty, tz = -ox, oy, oz
+            elif same_side[mc] in found_centers:
+                sx, sy, _sz = found_centers[same_side[mc]]
+                same_axle_opp = opp_lr[same_side[mc]]
+                tz = found_centers[same_axle_opp][2] if same_axle_opp in found_centers else (front_z if mc.startswith("F") else rear_z)
+                tx, ty = sx, sy
+            else:
+                continue
+
+            # Pass 1: prefer wheel-named Chassis_Body parts; Pass 2: allow general Chassis_Body geometry
+            extracted_any = False
+            for require_wheel_hint in (True, False):
+                if extracted_any:
+                    break
+                for part in parts:
+                    if part.get("parent") != "Chassis_Body":
+                        continue
+                    lbl = f"{part['name']} {part['mat_name']}".lower()
+                    if any(k in lbl for k in skip_fb_kw):
+                        continue
+                    if require_wheel_hint and not is_wheel_label(lbl):
+                        continue
+                    pts = part["pts"]
+                    inds = part["inds"]
+                    take_tris = []
+                    keep_tris = []
+                    for t in range(0, len(inds) - 2, 3):
+                        i0, i1, i2 = inds[t], inds[t + 1], inds[t + 2]
+                        cx = (pts[i0][0] + pts[i1][0] + pts[i2][0]) / 3.0
+                        cy = (pts[i0][1] + pts[i1][1] + pts[i2][1]) / 3.0
+                        cz = (pts[i0][2] + pts[i1][2] + pts[i2][2]) / 3.0
+                        if (
+                            abs(cx - tx) <= 0.28
+                            and abs(cz - tz) <= args.tire_radius * 1.25
+                            and cy <= args.tire_radius * 2.35
+                            and abs(cx) >= half_track_min * 0.85
+                        ):
+                            take_tris.append((i0, i1, i2))
+                        else:
+                            keep_tris.append((i0, i1, i2))
+                    if len(take_tris) < 12:
+                        continue
+                    extracted_any = True
+                    has_n = len(part["norms"]) == len(pts)
+                    has_u = len(part["uvs"]) == len(pts)
+
+                    def build_subpart(tris, name, parent, corner):
+                        remap = {}
+                        np_, nn_, nu_, ni_ = [], [], [], []
+                        for tri in tris:
+                            for vi in tri:
+                                nv = remap.get(vi)
+                                if nv is None:
+                                    nv = len(np_)
+                                    remap[vi] = nv
+                                    np_.append(pts[vi])
+                                    if has_n:
+                                        nn_.append(part["norms"][vi])
+                                    if has_u:
+                                        nu_.append(part["uvs"][vi])
+                                ni_.append(nv)
+                        return {
+                            "name": name,
+                            "mat_idx": part["mat_idx"],
+                            "mat_name": part["mat_name"],
+                            "pts": np_,
+                            "norms": nn_,
+                            "uvs": nu_,
+                            "inds": ni_,
+                            "parent": parent,
+                            "corner": corner,
+                        }
+
+                    fb_part = build_subpart(take_tris, f"{part['name']}_{mc}_fb", f"Spin_Node_{mc}", mc)
+                    new_fallback_parts.append(fb_part)
+                    wheel_groups[mc].append(fb_part)
+                    if keep_tris:
+                        kept_sub = build_subpart(keep_tris, part["name"], "Chassis_Body", None)
+                        part.update(kept_sub)
+                    else:
+                        part["inds"] = []
+        if new_fallback_parts:
+            parts = [p for p in parts if len(p["inds"]) >= 3] + new_fallback_parts
 
     # Shift entire vehicle along Z so visual axle midpoint aligns with physics axle midpoint
     front_centers = [compute_corner_center(wheel_groups[c]) for c in ("FL", "FR") if wheel_groups[c]]

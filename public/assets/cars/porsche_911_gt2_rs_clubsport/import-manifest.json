@@ -1,0 +1,54 @@
+{
+  "vehicleId": "porsche_911_gt2_rs_clubsport",
+  "outputPath": "/Users/le/Documents/racing game/public/assets/cars/porsche_911_gt2_rs_clubsport/model.glb",
+  "bytes": 2221572,
+  "mb": 2.12,
+  "parts": 35,
+  "tris": 78845,
+  "images": 21,
+  "wheelParts": {
+    "FL": 2,
+    "FR": 2,
+    "RL": 2,
+    "RR": 2
+  },
+  "hubs": {
+    "FL": [
+      -0.775,
+      0.383,
+      1.402
+    ],
+    "FR": [
+      0.762,
+      0.388,
+      1.402
+    ],
+    "RL": [
+      -0.783,
+      0.355,
+      -1.058
+    ],
+    "RR": [
+      0.783,
+      0.355,
+      -1.058
+    ]
+  },
+  "bounds": {
+    "min": [
+      -1.007,
+      0.0,
+      -2.259
+    ],
+    "max": [
+      1.007,
+      1.407,
+      2.481
+    ],
+    "size": [
+      2.013,
+      1.407,
+      4.74
+    ]
+  }
+}
